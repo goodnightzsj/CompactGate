@@ -295,7 +295,7 @@ export class RequestLogger extends EventTarget {
 
   rememberProviderStateRecoveryEvidence(
     evidenceKey: string,
-    kind: "target_health" | "legacy_failure",
+    kind: "target_health" | "legacy_failure" | "confirmed_window",
     ttlMs: number,
     now = Date.now()
   ): number {

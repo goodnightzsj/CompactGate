@@ -30,7 +30,7 @@ export function primaryRouteRequestContextFromBody(
     ...(modelRoute === "compact" ? { modelRoute } : {}),
     previousResponseId,
     ...(remoteConversationId ? { remoteConversationId } : {}),
-    sessionKey: readSessionKey(parsed, headers),
+    sessionKey: readTrimmedString(parsed?.prompt_cache_key) ?? readTrimmedString(parsed?.promptCacheKey) ?? explicitSessionKey(parsed, headers),
     compactionStateKey: readCompactionStateKey(parsed)
   };
 }
@@ -82,15 +82,14 @@ export function normalizeRequestContext(
   };
 }
 
-function readSessionKey(
+/** Prompt-cache affinity alone does not establish a conversation for lossy recovery. */
+export function explicitSessionKey(
   parsed: Record<string, unknown> | null,
   headers: IncomingHttpHeaders
 ): string | null {
   const metadata = isRecord(parsed?.metadata) ? parsed.metadata : null;
   const clientMetadata = isRecord(parsed?.client_metadata) ? parsed.client_metadata : null;
   return (
-    readTrimmedString(parsed?.prompt_cache_key) ??
-    readTrimmedString(parsed?.promptCacheKey) ??
     readTrimmedString(parsed?.session_hash) ??
     readTrimmedString(parsed?.session_id) ??
     readTrimmedString(parsed?.conversation_id) ??

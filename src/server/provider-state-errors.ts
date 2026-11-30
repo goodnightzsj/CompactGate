@@ -15,6 +15,7 @@ export interface ProviderStateFailure {
   itemId: string | null;
   inputIndex: number | null;
   contentIndex?: number;
+  nonSealParam?: true;
   encryptedContentHash: string | null;
   ciphertextHint?: { mask: string; param: unknown };
   inputItemHash?: string;
@@ -68,6 +69,8 @@ export function classifyProviderStateFailure(
 
   const block = typeof error.param === "string" ? error.param.match(/^input\[\d{1,6}\]\.content\[(\d{1,6})\]\.encrypted_content$/) : null;
   const base = { itemId: null, inputIndex: inputIndex(error.param), encryptedContentHash: null,
+    ...(error.param != null && error.param !== "" && !(typeof error.param === "string" &&
+      /^input\[\d{1,6}\](?:\.encrypted_content)?$/.test(error.param)) ? { nonSealParam: true as const } : {}),
     ...(block ? { contentIndex: Number(block[1]) } : {}) };
   const codes = [error.code, parsed.code, error.type, parsed.type]
     .filter((value): value is string => typeof value === "string")

@@ -47,6 +47,10 @@ export interface CompileProviderStateOptions {
   requiredCheckpointSeal?: string;
   /** Only the coordinator may enable loss after a fresh upstream rejection, never from cache alone. */
   allowCompactionDrop?: boolean;
+  /** Request-local last resort after the same uniquely identified compaction fails without its ID. */
+  visibleHistorySeal?: string;
+  /** A cross-request proof requires an independently replayable tail even when a checkpoint wins. */
+  replayConfirmedWindow?: boolean;
   recoverCompaction?: (body: Buffer) => { body: Buffer; fidelity: ProviderStateFidelity } | null;
 }
 
@@ -64,6 +68,7 @@ export interface CompiledProviderStateAttempt {
   bodyHash: string;
   fidelity: ProviderStateFidelity;
   metrics: ProviderStateMetrics;
+  visibleHistorySeal?: string;
 }
 
 const MAX_ENCRYPTED_CONTENT_LENGTH = 32 * 1024 * 1024;
@@ -216,6 +221,8 @@ export function compileProviderStateAttempt(
     }
     if (!currentTargetsCompaction) applyErrorRecovery(parsed, metrics, options.errorCode, options.failure);
   }
+  const visibleHistorySeal = metrics.compactionItemsRemoved > 0 || options.replayConfirmedWindow ? options.visibleHistorySeal : undefined;
+  if (visibleHistorySeal) retainVisibleHistory(parsed, metrics);
   if (metrics.encryptedAgentMessageBlocksRemoved > 0 || metrics.encryptedReasoningFieldsRemoved > 0 ||
     metrics.encryptedReplayFieldsRemoved > 0 || metrics.reasoningItemsRemoved > 0) {
     fidelity = "degraded";
@@ -231,7 +238,8 @@ export function compileProviderStateAttempt(
     body,
     bodyHash: hashProviderStateBody(body),
     fidelity,
-    metrics
+    metrics,
+    ...(visibleHistorySeal ? { visibleHistorySeal } : {})
   };
 }
 
@@ -510,6 +518,53 @@ function hasReplayPayload(item: Record<string, unknown>): boolean {
     case "custom_tool_call_output": return typeof item.call_id === "string" && Object.hasOwn(item, "output");
     default: return false;
   }
+}
+
+/** Only self-contained local text and completed tool exchanges can replace an opaque window. */
+function retainVisibleHistory(body: Record<string, unknown>, metrics: ProviderStateMetrics): void {
+  if (body.store !== false || hasStoredProviderStateReferences(body) || !Array.isArray(body.input)) {
+    throw new ProviderStateRecoveryUnavailableError();
+  }
+  applyErrorRecovery(body, metrics, "invalid_encrypted_content");
+  let userTurns = 0, hasSupportingHistory = false;
+  const calls = new Set<string>(), pending = new Map<string, string>();
+  const textBlocks = (value: unknown, types = ["input_text", "output_text"]) => typeof value === "string" ||
+    Array.isArray(value) && value.every(block => isRecord(block) && types.includes(String(block.type)) &&
+      typeof block.text === "string" && !Object.hasOwn(block, "encrypted_content"));
+  stripPrivateMetadata(body, metrics);
+  for (const item of body.input) {
+    if (!isRecord(item) || hasEncryptedProviderState(item)) throw new ProviderStateRecoveryUnavailableError();
+    if (item.type === "message" || item.type === undefined || item.type === "agent_message") {
+      if (!textBlocks(item.content) || !hasReadableText(item.content)) throw new ProviderStateRecoveryUnavailableError();
+      if (item.type !== "agent_message") {
+        if (!["user", "assistant", "developer", "system"].includes(String(item.role))) throw new ProviderStateRecoveryUnavailableError();
+        if (item.role === "user") userTurns++;
+      }
+      if (item.type === "agent_message" || item.role === "assistant") hasSupportingHistory = true;
+    } else if (item.type === "reasoning") {
+      if (item.content != null && !textBlocks(item.content, ["reasoning_text"]) ||
+        item.summary != null && !textBlocks(item.summary, ["summary_text"])) throw new ProviderStateRecoveryUnavailableError();
+      hasSupportingHistory ||= hasReadableText(item.summary) || hasReadableText(item.content);
+    } else if (item.type === "function_call" || item.type === "custom_tool_call") {
+      const id = toolCallId(item);
+      if (!id || !hasReplayPayload(item) || calls.has(id) || item.status != null && item.status !== "completed") throw new ProviderStateRecoveryUnavailableError();
+      calls.add(id);
+      pending.set(id, item.type + "_output");
+    } else if (item.type === "function_call_output" || item.type === "custom_tool_call_output") {
+      const id = toolCallId(item);
+      if (!id || pending.get(id) !== item.type || !textBlocks(item.output) ||
+        item.status != null && item.status !== "completed") throw new ProviderStateRecoveryUnavailableError();
+      pending.delete(id);
+      hasSupportingHistory ||= hasReadableText(item.output);
+    } else if (item.type !== "compaction_trigger" &&
+      !(item.type === "additional_tools" && Array.isArray(item.tools))) {
+      throw new ProviderStateRecoveryUnavailableError();
+    }
+    if (Object.hasOwn(item, "id")) { delete item.id; metrics.providerItemIdsRemoved += 1; }
+    stripPrivateMetadata(item, metrics);
+    if (Array.isArray(item.content)) for (const block of item.content) stripPrivateMetadata(block, metrics);
+  }
+  if (!userTurns || (userTurns === 1 && !hasSupportingHistory) || pending.size > 0) throw new ProviderStateRecoveryUnavailableError();
 }
 
 function removeEncryptedReplayContent(

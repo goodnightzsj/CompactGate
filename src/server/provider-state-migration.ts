@@ -1,4 +1,5 @@
 import type { BufferedUpstreamResult } from "./upstream-client.js";
+import type { ProviderStatePortabilityLog } from "../shared/types.js";
 import { isRecord, parseJsonRecord } from "./http-utils.js";
 import { classifyProviderStateFailure, type ProviderStateFailure } from "./provider-state-errors.js";
 import {
@@ -21,11 +22,7 @@ import {
 import type { ProviderStateRecoveryPolicy } from "./provider-state-recovery-store.js";
 import { isEligibleGenericProviderStateFailure } from "./provider-state-evidence.js";
 
-export type ProviderStateRecoveryTrigger =
-  | "explicit_400"
-  | "profile_switch_failure"
-  | "legacy_failure_threshold"
-  | "cached_recovery";
+export type ProviderStateRecoveryTrigger = Exclude<ProviderStatePortabilityLog["trigger"], "none">;
 
 export interface ProviderStateMigrationAttempt {
   strategy: ProviderStateStrategy;
@@ -51,6 +48,8 @@ interface RunProviderStateMigrationOptions {
   targetStateDomain: string;
   recoverCompaction?: CompileProviderStateOptions["recoverCompaction"];
   cachedPolicy?: ProviderStateRecoveryPolicy | null;
+  allowVisibleHistoryRetry?: boolean;
+  hasConfirmedWindow?: () => boolean;
   canReplay: () => boolean;
   startGenericRecovery: (
     result: BufferedUpstreamResult,
@@ -76,7 +75,7 @@ export async function runProviderStateMigration(
   const attempts: ProviderStateMigrationAttempt[] = [];
   let finalResult: BufferedUpstreamResult | null = null;
   let finalBody = options.canonicalBody;
-  const cached = options.cachedPolicy;
+  const cached = options.cachedPolicy && !options.hasConfirmedWindow?.() ? options.cachedPolicy : null;
   let strategy: ProviderStateStrategy = cached?.failure ? "error_400" : cached?.base ?? "original";
   let priorStrategy: ProviderStateBaseStrategy = cached?.base ?? "original";
   let errorCode: ProviderStateErrorCode | undefined = cached?.failure?.code ?? undefined;
@@ -88,7 +87,8 @@ export async function runProviderStateMigration(
   let failure: ProviderStateFailure | undefined = cached?.failure ?? undefined;
   let rejectedCompaction = cached?.rejectedCompaction ?? false;
   let checkpointRecovery = cached?.checkpointRecovery;
-  let pendingIdProbe: string | undefined;
+  let pendingIdProbe: { hash: string; freshMixedRejection?: boolean } | undefined;
+  let visibleHistorySeal: string | undefined;
   let requiredCheckpointSeal: string | undefined;
   let requestLocal = false;
   let requireMaterial = false;
@@ -110,7 +110,8 @@ export async function runProviderStateMigration(
     try {
       compiled = compileProviderStateAttempt(options.canonicalBody, {
         strategy, priorStrategy, errorCode, failure, rejectedCompaction, priorEncryptedFailures, checkpointRecovery, requiredCheckpointSeal,
-        allowCompactionDrop: attempts.length > 0 && !requireMaterial,
+        allowCompactionDrop: attempts.length > 0 && (!requireMaterial || visibleHistorySeal !== undefined), visibleHistorySeal,
+        replayConfirmedWindow: trigger === "confirmed_window_retry",
         targetStateDomain: options.targetStateDomain,
         recoverCompaction: options.recoverCompaction
       });
@@ -136,7 +137,7 @@ export async function runProviderStateMigration(
         if (attempts.length === 0 && compactionCount === 1 && repaired.removedIds === 1) {
           const target = parseJsonRecord(compiled.body)?.input;
           const seal = Array.isArray(target) ? target.find(item => isRecord(item) && item.type === "compaction" && typeof item.id === "string")?.encrypted_content : null;
-          if (typeof seal === "string") pendingIdProbe = hashProviderStateBody(Buffer.from(seal));
+          if (typeof seal === "string") pendingIdProbe = { hash: hashProviderStateBody(Buffer.from(seal)) };
         }
         compiled.body = repaired.body;
         compiled.bodyHash = hashProviderStateBody(repaired.body);
@@ -164,6 +165,9 @@ export async function runProviderStateMigration(
       continue;
     }
 
+    const finalVisibleAttempt = compiled.visibleHistorySeal !== undefined || trigger === "confirmed_window_retry";
+    visibleHistorySeal = undefined;
+    if (finalVisibleAttempt && !options.canReplay()) return finish();
     attemptedBodyHashes.add(compiled.bodyHash);
     const appliedRepair = compiled.body !== options.canonicalBody || strategy === "cross_domain" || priorStrategy === "cross_domain";
     const recoverySource = attempts.length === 0 && trigger === "cached_recovery" ? "cached" : "recovered";
@@ -182,7 +186,7 @@ export async function runProviderStateMigration(
     };
     attempts.push(attempt);
 
-    if (result.status < 400 && !responseFailure || result.responseBodyTruncated || !options.canReplay()) {
+    if (finalVisibleAttempt || result.status < 400 && !responseFailure || result.responseBodyTruncated || !options.canReplay()) {
       return finish();
     }
 
@@ -193,7 +197,7 @@ export async function runProviderStateMigration(
       !responseFailure.encryptedContentHash && responseFailure.itemId === null && responseFailure.inputIndex === null) {
       requestLocal = true;
       if (!justProbed) return finish(true);
-      requiredCheckpointSeal = justProbed;
+      requiredCheckpointSeal = justProbed.hash;
       requireMaterial = true;
       if (strategy !== "error_400") priorStrategy = strategy;
       strategy = "error_400";
@@ -206,6 +210,18 @@ export async function runProviderStateMigration(
     if (responseFailure && (genericCandidate || responseFailure.ciphertextHint)) {
       requestLocal = true;
       if (genericCandidate && (compactionCount !== 1 || checkpointRecovery)) return finish(true);
+      if (genericCandidate && attempts.length === 1 && strategy === "original" && !cached &&
+        options.allowVisibleHistoryRetry !== false && isEligibleGenericProviderStateFailure(result) && options.hasConfirmedWindow?.()) {
+        const target = resolveReportedSeal(compiled.body, responseFailure);
+        if (!target?.compaction) return finish(true);
+        // Earlier confirmed success selects the repair, not the classification of this 400.
+        trigger = "confirmed_window_retry";
+        strategy = "error_400";
+        errorCode = "invalid_encrypted_content";
+        failure = { ...responseFailure, encryptedContentHash: target.hash };
+        visibleHistorySeal = target.hash;
+        continue;
+      }
       if (genericCandidate && !genericProbeAuthorized) {
         if (resourceRepair || genericRecoveryEvaluated) return finish();
         genericRecoveryEvaluated = true;
@@ -236,7 +252,8 @@ export async function runProviderStateMigration(
       if (idRepair.targetHash) {
         if (resourceRepair) resourceRepair.add(idRepair.targetHash);
         else resourceRepair = new Set([idRepair.targetHash]);
-        pendingIdProbe = idRepair.targetHash;
+        pendingIdProbe = { hash: idRepair.targetHash, freshMixedRejection:
+          !genericCandidate && mixedHint && attempts.length === 1 && strategy === "original" && !cached };
         if (compactionCount > 1) requestLocal = true;
       } else resourceRepair = "all";
       trigger ??= "explicit_400";
@@ -254,6 +271,15 @@ export async function runProviderStateMigration(
       continue;
     }
     if (probeHash && mixedHint) requireMaterial = true;
+    // Only two explicit rejections of the same seal around a fresh ID-only probe authorize this fallback.
+    if (options.allowVisibleHistoryRetry !== false && justProbed?.freshMixedRejection && compactionCount === 1 &&
+      responseFailure?.kind === "encrypted_content") {
+      const exactLocator = !responseFailure.nonSealParam && responseFailure.itemId === null &&
+        (responseFailure.encryptedContentHash !== null || responseFailure.inputIndex !== null);
+      const confirmed = probeHash ?? (exactLocator ? resolveReportedSeal(compiled.body, responseFailure)?.hash : null);
+      if (confirmed === justProbed.hash) visibleHistorySeal = confirmed;
+      else if (responseFailure.nonSealParam || exactLocator) requireMaterial = true;
+    }
 
     if (
       responseErrorCode === "invalid_responses_request" &&
@@ -308,7 +334,7 @@ export async function runProviderStateMigration(
   return finish();
 }
 
-// A masked value can nominate an ID-only probe, not authorize dropping opaque history.
+// A single masked value can nominate an ID-only probe, not authorize dropping opaque history.
 // Search only actual protocol seals, never free text, tool arguments, or tool output.
 function resolveReportedSeal(body: Buffer, failure: ProviderStateFailure) {
   const parsed = parseJsonRecord(body);
@@ -323,7 +349,10 @@ function resolveReportedSeal(body: Buffer, failure: ProviderStateFailure) {
   const visit = (seal: unknown, index: number, isCompaction: boolean, block?: number) => {
     count++;
     if (typeof seal !== "string" || !seal) return;
-    if (hint ? seal.length <= hint[1].length + hint[2].length || !seal.startsWith(hint[1]) || !seal.endsWith(hint[2]) : !isCompaction) return;
+    if (hint) {
+      if (seal.length <= hint[1].length + hint[2].length || !seal.startsWith(hint[1]) || !seal.endsWith(hint[2])) return;
+    } else if (!isCompaction || failure.inputIndex !== null && index !== failure.inputIndex ||
+      failure.encryptedContentHash !== null && hashProviderStateBody(Buffer.from(seal)) !== failure.encryptedContentHash) return;
     matches++;
     const param = failure.ciphertextHint?.param;
     const path = `input[${index}]`;

@@ -517,7 +517,7 @@ export interface RequestLogEntry {
 
 export interface ProviderStatePortabilityLog {
   decision: "not_applicable" | "disabled" | "observed" | "recovery";
-  trigger: "none" | "explicit_400" | "profile_switch_failure" | "legacy_failure_threshold" | "cached_recovery";
+  trigger: "none" | "explicit_400" | "profile_switch_failure" | "legacy_failure_threshold" | "cached_recovery" | "confirmed_window_retry";
   recovery_unavailable?: boolean;
   target_state_free_success: boolean;
   conversation_hash: string | null;

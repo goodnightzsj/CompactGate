@@ -3,6 +3,7 @@ import { gzipSync } from "node:zlib";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { agentrouterResourceErrorCases } from "./helpers/agentrouter-resource-errors.js";
 import { encryptedAgentMessage } from "./helpers/encrypted-agent-message.js";
+import { saveCodexProfile, startCapturedOpenAiUpstream } from "./server-openai-failover-helpers.js";
 import {
   captureRequest, postJson, startApp, startUpstream, waitForLogEntry, writeJsonResponse,
   type CapturedRequest
@@ -34,6 +35,51 @@ const requestBody = (stream = false) => ({
   ]
 });
 const betaHeaders = { "x-codex-beta-features": "remote_compaction_v2" };
+
+it.each(["agentrouter.org", "relay.example"])("continues the same session on %s after switching profiles", async host => {
+  const scope = { type: "additional_tools", role: "developer", tools: [] };
+  const user = { role: "user", content: "Use the blue notebook." };
+  const tool = { type: "custom_tool_call", name: "lookup", call_id: "lookup1", input: "notebook" };
+  const result = { type: "custom_tool_call_output", call_id: "lookup1", output: [{ type: "input_text", text: "blue" }] };
+  const history = [scope, user, tool, result];
+  const oldState = [{ ...compaction, encrypted_content: "gAAA_fixture_HgA=" }, { type: "reasoning", encrypted_content: "opaque_other", summary: [] }];
+  const sourceRequests: CapturedRequest[] = [];
+  const source = await startCapturedOpenAiUpstream(sourceRequests, res => writeJsonResponse(res, { id: "resp_a", status: "completed", output: oldState }));
+  const seen: CapturedRequest[] = [];
+  const upstream = await startUpstream(async (req, res) => {
+    const captured = await captureRequest(req); seen.push(captured);
+    const input = JSON.parse(captured.body).input;
+    if (input.some((v: { type?: string }) => v.type === "compaction")) {
+      writeJsonResponse(res, { error: { type: "invalid_request_error", code: null, message: "The encrypted content gAAA...HgA= could not be verified." } }, 400);
+    } else writeJsonResponse(res, { status: "completed", output: [{ type: "message", role: "assistant", content: [{ type: "output_text", text: input.at(-1).output[0].text }] }] });
+  });
+  const targetUrl = upstream.url.replace("127.0.0.1", host);
+  const app = await startApp(source.url, source.url);
+  const a = await saveCodexProfile(app.url, source.url, "fixture-a", source.url);
+  const b = await saveCodexProfile(app.url, targetUrl, "fixture-b", targetUrl);
+  const apply = (id: string) => postJson(app.url, "/api/config/profiles/apply", { scope: "codex", profile_id: id });
+  const headers = { "x-compactgate-session": "same-visible-history" };
+  expect((await apply(a)).status).toBe(200);
+  const first = await postJson(app.url, "/v1/responses", { store: false, model: "fixture", input: [user] }, headers);
+  const { output } = await first.json();
+  expect(output).toEqual(oldState);
+  await waitForLogEntry(app.url, e => e.request_id === first.headers.get("x-compactgate-request-id"));
+  expect((await apply(b)).status).toBe(200);
+  const request = { store: false, model: "fixture", input: [
+    { ...scope, id: "tools_old" }, user, ...output, { ...tool, id: "call_old" }, { ...result, id: "result_old" }
+  ] };
+  for (let turn = 1; turn <= 2; turn++) {
+    const response = await postJson(app.url, "/v1/responses", request, headers);
+    expect(response.status).toBe(200);
+    expect(await response.text()).toContain("blue");
+    await waitForLogEntry(app.url, e => e.request_id === response.headers.get("x-compactgate-request-id"));
+    expect(seen).toHaveLength(3 * turn);
+    expect(JSON.parse(seen.at(-1)!.body).input).toEqual(history);
+    expect(seen.every(r => r.headers.host?.startsWith(host + ":"))).toBe(true);
+    expect(seen.every(r => r.headers.authorization === "Bearer fixture-b-token")).toBe(true);
+    expect(sourceRequests).toHaveLength(1);
+  }
+});
 
 describe.each(["agentrouter.org", "api.anyrouter.top", "relay.example", "127.0.0.1"])("%s encrypted compaction recovery without retention", host => {
   it.each([false, true])("returns an unlocated rejection after a targeted probe without losing other history or caching (stream=%s)", async stream => {

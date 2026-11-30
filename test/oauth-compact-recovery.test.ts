@@ -71,6 +71,34 @@ it("retains OAuth compact deduplication when the upstream JSON needs no conversi
   expect(requests).toBe(1);
 });
 
+it.each([false, true])("validates the buffered Remote V2 visible retry before delivering Codex JSON/SSE (stream=%s)", async stream => {
+  let requests = 0;
+  const item = { type: "compaction", encrypted_content: "synthetic-new-window" };
+  const complete = { id: "resp_visible", status: "completed", output: [item] };
+  const upstream = await startUpstream(async (req, res) => {
+    await captureRequest(req);
+    if (++requests <= 2) {
+      writeJsonResponse(res, { error: { type: "invalid_request_error", code: null,
+        message: "The encrypted content gAAA...HgA= could not be verified." } }, 400);
+    } else {
+      res.writeHead(200, { "content-type": "text/event-stream" });
+      res.end(`data: ${JSON.stringify({ type: "response.done", response: complete })}\n\n`);
+    }
+  });
+  const app = await startCodexApp(upstream.url);
+  const response = await postJson(app.url, "/v1/responses", { model: "synthetic-model", stream, store: false, input: [
+    { role: "user", content: "Remember the notebook." }, { type: "compaction", id: "cmp_old", encrypted_content: "gAAA_fixture_HgA=" },
+    { type: "reasoning", encrypted_content: "gAAA_reasoning", summary: [] },
+    { role: "assistant", content: "The notebook is blue." }, { type: "compaction_trigger" }
+  ] });
+  expect(response.status).toBe(200);
+  expect(response.headers.get("x-compactgate-context-fidelity")).toBe("degraded");
+  expect(response.headers.get("content-type")).toContain(stream ? "text/event-stream" : "application/json");
+  if (stream) expect(await response.text()).toContain("response.completed");
+  else expect(await response.json()).toEqual(complete);
+  expect(requests).toBe(3);
+});
+
 it.each([
   ["response.done", false], ["response.done", true],
   ["response.completed", false], ["response.completed", true]

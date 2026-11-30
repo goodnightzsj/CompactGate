@@ -333,7 +333,7 @@ export function sendBufferedUpstreamRequest(
             /^(text\/html|application\/xhtml\+xml)(?:\s*;|$)/i.test(String(response.headers["content-type"] ?? ""))) {
             throw new Error("Upstream returned HTML instead of an API response. Check the upstream base_url and endpoint protocol.");
           }
-          responseTransform = shouldWriteResponse
+          responseTransform = !shouldDeferResponse
             ? options.responseTransform?.(status, response.headers) ?? null
             : null;
         } catch (error) {
@@ -491,6 +491,9 @@ export function sendBufferedUpstreamRequest(
           } else {
             response.pipe(options.res);
           }
+        } else if (responseTransform) {
+          // A buffered caller may need the adapted wire body before committing its response.
+          response.pipe(responseTransform.stream);
         }
 
         response.on("end", () => {

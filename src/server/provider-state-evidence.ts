@@ -15,6 +15,7 @@ export interface ProviderStateTargetScope {
 export const PROVIDER_STATE_TARGET_HEALTH_TTL_MS = 15 * 60 * 1000;
 export const PROVIDER_STATE_LEGACY_FAILURE_TTL_MS = 10 * 60 * 1000;
 export const PROVIDER_STATE_LEGACY_FAILURE_THRESHOLD = 2;
+export const CONFIRMED_WINDOW_TTL_MS = 2 * 60 * 1000;
 
 export function providerStateTargetHealthKey(scope: ProviderStateTargetScope): string {
   // Older evidence did not isolate effective resources or prove local history.

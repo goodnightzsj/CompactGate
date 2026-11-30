@@ -22,6 +22,7 @@ import { createCodexResponseTransform } from "./oauth-response.js";
 import type { DebugCaptureWriter } from "./debug-capture.js";
 import {
   endpointFromPath,
+  isRecord,
   parseJsonRecord,
   RequestBodyTooLargeError,
   readHeaderString,
@@ -29,6 +30,8 @@ import {
   summaryForError
 } from "./http-utils.js";
 import type { RequestLogger } from "./logger.js";
+import { responseFailureSummary } from "./usage-error.js";
+import { parseJsonRecord as parseResponseJson } from "./usage-utils.js";
 import {
   PrimaryFailoverState,
   primaryRouteRequestContextFromBody,
@@ -90,6 +93,7 @@ import {
 } from "./protocol-stream.js";
 import {
   analyzeProviderState,
+  hashProviderStateBody,
   ProviderStateRecoveryUnavailableError,
   type CompileProviderStateOptions,
   type ProviderStateFidelity,
@@ -110,6 +114,7 @@ import {
 } from "./provider-state-domain.js";
 import {
   isEligibleGenericProviderStateFailure,
+  CONFIRMED_WINDOW_TTL_MS,
   PROVIDER_STATE_LEGACY_FAILURE_THRESHOLD,
   PROVIDER_STATE_LEGACY_FAILURE_TTL_MS,
   PROVIDER_STATE_TARGET_HEALTH_TTL_MS,
@@ -120,7 +125,7 @@ import {
 import type { CodexVersionMonitor } from "./codex-version.js";
 import type { ClientIdentityStore } from "./client-identity-store.js";
 import { isNativeCodexUserAgent } from "./client-identity.js";
-import { rememberProviderCheckpoint, restoreProviderCheckpoint, recoveryPlanKey } from "./provider-state-checkpoints.js";
+import { completedResponseOutput, confirmedWindowEvidenceKey, rememberProviderCheckpoint, restoreProviderCheckpoint, recoveryPlanKey } from "./provider-state-checkpoints.js";
 import { createOpenAiStreamObserver } from "./upstream-openai-stream.js";
 import { recoveryHash, type ProviderStateRecoveryPolicy } from "./provider-state-recovery-store.js";
 
@@ -434,6 +439,14 @@ async function proxyPrimaryRequest(
     const retentionHours = config.primary_failover.state_recovery_retention_hours ?? 0;
     const recoveryStore = logger.providerStateRecovery;
     const attemptRecovery = recoveryEnabled && stateAnalysis.hasProviderOwnedState;
+    let windowKey: string | null | undefined;
+    const getWindowKey = () => {
+      if (windowKey === undefined) windowKey = req.method === "POST" && targetScope.endpoint === "/responses" &&
+        stateAnalysis.compactionItemCount === 1 ? confirmedWindowEvidenceKey(
+          recoveryHash(targetHealthKey, primarySelection?.profileId ?? "", primarySelection?.keyId ?? ""),
+          plan.upstreamBody, req.headers) : null;
+      return windowKey;
+    };
     let recoveryKey: string | null = null;
     if (attemptRecovery && conversationIdentityHash) {
       recoveryKey = recoveryPlanKey(recoveryHash(
@@ -445,6 +458,7 @@ async function proxyPrimaryRequest(
     const recovery = attemptRecovery
       ? await sendRecoveringResponsesRequest({
           send: sendUpstream,
+          visibleRetryMode: classification.compactionMode === "remote_v2" ? "remote_v2" : "turn",
           req,
           res,
           upstream,
@@ -459,6 +473,10 @@ async function proxyPrimaryRequest(
           targetStateDomain,
           recoverCompaction,
           cachedPolicy: recoveryKey ? recoveryStore.findPolicy(recoveryKey) : null,
+          hasConfirmedWindow: () => {
+            const key = getWindowKey();
+            return key !== null && logger.hasProviderStateRecoveryEvidence(key);
+          },
           responseTransform: pickResponseTransform(plan, false, transaction, oauthProvider),
           startGenericRecovery: (result, afterErrorSpecificRepair) => {
             if (
@@ -538,11 +556,42 @@ async function proxyPrimaryRequest(
       recovery
     });
 
+    const finalAttempt = recovery?.attempts.at(-1)?.compiled;
+    const rejectedSeal = finalAttempt?.visibleHistorySeal;
+    const wire = rejectedSeal && result.clientResponseHeaders ? { ...result, responseBody: result.clientResponseBody!,
+      responseHeaders: result.clientResponseHeaders, streamSummary: result.clientStreamSummary ?? null,
+      responseBodyTruncated: result.clientResponseBodyTruncated !== false } : result;
+    const sourceOutput = rejectedSeal ? completedResponseOutput(result, oauthProvider === "openai-codex") : null;
+    const clientOutput = wire === result ? sourceOutput : completedResponseOutput(wire);
+    if (classification.compactionMode === "remote_v2" && rejectedSeal && result.status < 400 && !res.destroyed) {
+      const hasCompactOutput = (output: unknown[] | null) => output?.some(item =>
+        isRecord(item) && item.type === "compaction" && typeof item.encrypted_content === "string" && item.encrypted_content.trim().length > 0 &&
+        hashProviderStateBody(Buffer.from(item.encrypted_content)) !== rejectedSeal);
+      const explicitFailure = result.streamSummary?.sawFailedEvent || result.streamSummary?.sawIncompleteEvent ||
+        (!result.streamSummary && result.errorSummary && responseFailureSummary(parseResponseJson(result.responseBody, result.responseHeaders)));
+      if (!explicitFailure && (transaction.streamOutcome !== "success" || !hasCompactOutput(clientOutput) || !hasCompactOutput(sourceOutput))) {
+        transaction.status = 502;
+        transaction.streamOutcome = "upstream_stream_incomplete";
+        transaction.errorSummary ??= "Remote V2 visible-history retry did not return a complete compaction item.";
+        for (const [name, value] of Object.entries(extraResponseHeaders)) res.setHeader(name, value);
+        sendTransactionJson(transaction, res, { error: { type: "upstream_compaction_missing", message: transaction.errorSummary }, request_id: requestId });
+      } else {
+        writeBufferedUpstreamResult(res, wire, { ...extraResponseHeaders, ...(!explicitFailure ? {
+          "x-compactgate-state-recovery": "recovered", "x-compactgate-context-fidelity": finalAttempt.fidelity } : {}) });
+      }
+    }
+
     const completedSuccessfully =
       transaction.status >= 200 &&
       transaction.status < 300 &&
       transaction.streamOutcome === "success" &&
       transaction.errorSummary === null;
+    if (completedSuccessfully && res.headersSent && (!res.destroyed || res.writableFinished) &&
+      rejectedSeal && recovery?.trigger === "explicit_400" &&
+      result.clientDisconnectPhase === "none" && sourceOutput?.length && clientOutput?.length) {
+      const key = getWindowKey();
+      if (key) logger.rememberProviderStateRecoveryEvidence(key, "confirmed_window", CONFIRMED_WINDOW_TTL_MS);
+    }
     if (recoveryKey && recovery?.policy && recovery.trigger && completedSuccessfully) {
       recoveryStore.rememberPolicy(recoveryKey, recovery.policy, Math.round((performance.timeOrigin + startedAt) * 1_000));
     }
@@ -656,6 +705,8 @@ async function proxyPrimaryRequest(
 
 async function sendRecoveringResponsesRequest(input: {
   send: typeof sendOpenAiUpstreamRequest;
+  visibleRetryMode?: "turn" | "remote_v2";
+  hasConfirmedWindow?: () => boolean;
   req: IncomingMessage;
   res: ServerResponse;
   upstream: URL;
@@ -682,6 +733,8 @@ async function sendRecoveringResponsesRequest(input: {
     targetStateDomain: input.targetStateDomain,
     recoverCompaction: input.recoverCompaction,
     cachedPolicy: input.cachedPolicy,
+    allowVisibleHistoryRetry: input.visibleRetryMode !== undefined,
+    hasConfirmedWindow: input.hasConfirmedWindow,
     canReplay: () =>
       !input.res.headersSent &&
       !input.res.writableEnded &&
@@ -704,6 +757,9 @@ async function sendRecoveringResponsesRequest(input: {
       ),
       proxyUrl: input.proxyUrl,
       body,
+      ...(compiled.visibleHistorySeal && input.visibleRetryMode === "remote_v2" ? {
+        writeResponse: false, requireCompleteResponse: true, maxBufferedResponseBytes: MAX_COMPLETE_UPSTREAM_RESPONSE_BYTES
+      } : {}),
       extraResponseHeaders: {
         ...input.extraResponseHeaders,
         ...(recoverySource ? {

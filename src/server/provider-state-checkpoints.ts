@@ -1,4 +1,5 @@
 import { isDeepStrictEqual } from "node:util";
+import type { IncomingHttpHeaders } from "node:http";
 import { isRecord, readTrimmedString } from "../shared/records.js";
 import type { UpstreamProtocol } from "../shared/types.js";
 import { parseJsonRecord } from "./http-utils.js";
@@ -10,6 +11,22 @@ import { hasEncryptedProviderState, hasStoredProviderStateReferences, lowerFidel
 import { sseDataFrames } from "./sse-frames.js";
 import { stripResponsesInputItemIds } from "./host-quirks.js";
 import { decodeCompactGateState } from "./protocol-conversion.js";
+import { explicitSessionKey } from "./primary-failover-context.js";
+
+export function confirmedWindowEvidenceKey(scope: string, body: Buffer, headers: IncomingHttpHeaders): string | null {
+  const parsed = parseJsonRecord(body);
+  if (!parsed || parsed.store !== false || !Array.isArray(parsed.input) || hasStoredProviderStateReferences(parsed)) return null;
+  const session = explicitSessionKey(parsed, headers);
+  const windows = parsed.input.filter(item => isRecord(item) && item.type === "compaction");
+  if (!session || windows.length !== 1 || typeof windows[0].encrypted_content !== "string" || !windows[0].encrypted_content) return null;
+  // Bind the whole ordered prefix including the seal, but let the next turn append new input.
+  try {
+    return recoveryHash("confirmed-window-v1", scope, session, JSON.stringify(parsed.input.slice(0, parsed.input.indexOf(windows[0]) + 1)));
+  } catch (error) {
+    if (error instanceof RangeError) return null; // Too deeply nested to fingerprint; no evidence.
+    throw error;
+  }
+}
 
 export function recoveryPlanKey(scope: string, body: Buffer): string {
   const parsed = parseJsonRecord(body);
