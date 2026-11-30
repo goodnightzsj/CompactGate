@@ -19,12 +19,14 @@ import { getProfileScopeState } from "./config-profile-scope.js";
 import { resolveRequestScopedProfile } from "./request-profile.js";
 import {
   fetchUpstreamModels,
+  OPENAI_MODEL_CATALOG_HEADERS,
   type UpstreamModelsResponse
 } from "./upstream-models.js";
 import { buildUpstreamUrlWithMode } from "./upstream-url.js";
 import type { OAuthStore } from "./oauth-store.js";
 import { fetchOAuthModels } from "./oauth-transport.js";
 import { ProtocolConversionError } from "./protocol-conversion.js";
+import { serializeModelRewrite } from "./model-rewrite-json.js";
 
 export const MIMO_IMAGE_INPUT_MODEL = "mimo-v2.5";
 const MIMO_IMAGE_INPUT_HOSTNAME = "token-plan-sgp.xiaomimimo.com";
@@ -83,8 +85,7 @@ export interface ClaudeRequestRouting {
 }
 
 /**
- * Same identity gate the Codex probe faces (see `CODEX_CLIENT_IDENTITY` in
- * `openai-models.ts`): a relay that whitelists clients answers 401 without a
+ * Same identity gate the Codex probe faces: a relay that whitelists clients answers 401 without a
  * recognised `user-agent`, and neither `x-app` nor `anthropic-beta` satisfies it
  * on their own. `extra_headers` still overrides every entry here.
  */
@@ -105,9 +106,11 @@ export async function fetchClaudeModels(
     ? clientIdentity.userAgentFor(identityKind)
     : factoryClientUserAgent(identityKind);
   if (config.claude.primary.oauth_account_id) return fetchOAuthModels(config.claude.primary, oauth, config.timeouts.claude_ms, userAgent);
-  const headers = buildAnthropicUpstreamHeaders(
+  const anthropic = identityKind === "claude";
+  const buildHeaders = anthropic ? buildAnthropicUpstreamHeaders : buildUpstreamHeaders;
+  const headers = buildHeaders(
     {
-      ...CLAUDE_CLIENT_IDENTITY,
+      ...(anthropic ? CLAUDE_CLIENT_IDENTITY : OPENAI_MODEL_CATALOG_HEADERS),
       ...(userAgent ? { "user-agent": userAgent } : {})
     },
     auth.apiKey,
@@ -115,6 +118,7 @@ export async function fetchClaudeModels(
   );
   return fetchUpstreamModels({
     baseUrl: config.claude.primary.base_url,
+    protocol: config.claude.primary.upstream_protocol,
     headers,
     proxyUrl: config.claude.primary.proxy_url,
     timeoutMs: config.timeouts.claude_ms
@@ -212,12 +216,12 @@ export function rewriteClaudeModelBody(
     return rawBody;
   }
 
-  return Buffer.from(JSON.stringify({
+  return serializeModelRewrite(rawBody, {
     ...parsed,
     ...(thinkingUpstream && typeof parsed.model === "string"
       ? alignClaudeThinkingToModel(parsed, model, thinkingUpstream) : {}),
     model
-  }));
+  });
 }
 
 /**

@@ -3,6 +3,21 @@ import type { PublicConfig } from "../src/shared/types.js";
 import { fetchJson, startApp } from "./helpers/server-test-utils.js";
 
 describe("CompactGate config API", () => {
+  it("rejects a cross-scope copy confirmed against an outdated source", async () => {
+    const { url } = await startApp();
+    const api = url + "/api/config/profiles";
+    const { body: preview } = await fetchJson<PublicConfig>(api, "POST", { name: "Source",
+      config: { primary: { base_url: "https://old.invalid", api_key: "synthetic-old" } } });
+    const profile_id = preview.profiles[0].id;
+    const { body: latest } = await fetchJson<PublicConfig>(api, "PATCH", { profile_id,
+      config: { primary: { base_url: "https://new.invalid", api_key: "synthetic-new" } } });
+    const copy = { profile_id, target_scope: "claude", name: "Copy" };
+    expect((await fetchJson(api + "/duplicate", "POST", { ...copy, revision: preview.revision })).response.status).toBe(409);
+    expect((await fetchJson<PublicConfig>(url + "/api/config", "GET")).body).toEqual(latest);
+    const { body: saved } = await fetchJson<PublicConfig>(api + "/duplicate", "POST", { ...copy, revision: latest.revision });
+    expect(saved.profile_scopes.claude.profiles[0].claude_primary_base_url).toBe("https://new.invalid");
+  });
+
   it("keeps the winning reorder when two tabs submit the same revision", async () => {
     const { url } = await startApp();
     const profiles = url + "/api/config/profiles";

@@ -272,6 +272,19 @@ describe("Claude key pool selection", () => {
     expect(state.select(config, "claude-a", HEADERS)?.keyId).toBe("k1");
   });
 
+  it.each([0, 0.99])("uses a recovered sticky-only key before a still-cooling key (first roll %s)", firstRoll => {
+    const { config } = setup([key("k1", "synthetic-first"), key("k2", "synthetic-second")]);
+    config.claude.primary.sticky_reserve_seconds = 30;
+    const rolls = [firstRoll, 0.99 - firstRoll];
+    let now = 1_000;
+    const state = new ClaudeKeyPoolState({ now: () => now, random: () => rolls.shift() ?? 0 });
+    for (const ms of [1000, 1500]) state.recordResult(state.select(config, "claude-a", {}), {
+      status: 429, responseHeaders: { "retry-after-ms": String(ms) }
+    });
+    now += 1_100;
+    expect(state.select(config, "claude-a", {})?.keyId).toBe("k1");
+  });
+
   it("fixed selection overrides old session pins without erasing rotation health", () => {
     const { state, config } = setup([key("k1", "synthetic-1"), key("k2", "synthetic-2")]);
     config.claude.primary.key_strategy = "spread";

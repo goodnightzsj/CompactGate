@@ -15,6 +15,24 @@ import {
 import { postClaudeMessage } from "./server-claude-core-helpers.js";
 
 describe("Anthropic Messages to OpenAI Responses conversion", () => {
+  it.each([false, true])("keeps each document's context beside its file, tool result=%s", tool => {
+    const text = (value: string) => ({ type: "text", text: value });
+    const parts = [text("Before"), { type: "document", context: "Units: minutes.",
+      source: { type: "url", url: "https://fixture.invalid/table.pdf" } }, text("Between"),
+      { type: "document", context: "Units: days.", source: { type: "base64", media_type: "application/pdf", data: "JVBERg==" } },
+      { type: "document", context: null, source: { type: "url", url: "https://fixture.invalid/other.pdf" } }, text("After")];
+    const convert = (content: unknown[]) => JSON.parse(anthropicRequestToResponses(Buffer.from(JSON.stringify({
+      model: "fixture", messages: [{ role: "user", content: tool ? [{ type: "tool_result", tool_use_id: "call", is_error: true, content }] : content }]
+    }))).toString()).input[0];
+    const x = convert(parts);
+    const inputText = (value: string) => ({ type: "input_text", text: value });
+    expect(tool ? x.output : x.content).toEqual([...(tool ? [inputText("[tool_error]")] : []), inputText("Before"),
+      { type: "input_file", file_url: "https://fixture.invalid/table.pdf" }, inputText("Units: minutes."), inputText("Between"),
+      { type: "input_file", file_data: "data:application/pdf;base64,JVBERg==", mime_type: "application/pdf" }, inputText("Units: days."),
+      { type: "input_file", file_url: "https://fixture.invalid/other.pdf" }, inputText("After")]);
+    expect(() => convert([{ ...parts[1], context: { invalid: true } }])).toThrow(/document context/);
+  });
+
   it("maps system, media, thinking, tools, tool results, and limits", () => {
     const converted = anthropicRequestToResponses(Buffer.from(JSON.stringify({
       model: "gpt-5.5",

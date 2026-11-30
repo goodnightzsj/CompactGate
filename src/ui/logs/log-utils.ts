@@ -188,7 +188,8 @@ export async function fetchLogPage({
   search,
   drilldown,
   limit,
-  offset
+  offset,
+  beforeSequence
 }: {
   route: "all" | RouteKind;
   status: "all" | LogStatusKind;
@@ -197,11 +198,11 @@ export async function fetchLogPage({
   drilldown?: LogDrilldownFilter;
   limit: number;
   offset: number;
+  beforeSequence?: number;
 }, signal?: AbortSignal): Promise<RequestLogPage> {
-  const params = new URLSearchParams({
-    limit: String(limit),
-    offset: String(offset)
-  });
+  const params = new URLSearchParams({ limit: String(limit) });
+  if (beforeSequence === undefined) params.set("offset", String(offset));
+  else params.set("before_sequence", String(beforeSequence));
 
   if (route !== "all") {
     params.set("route", route);
@@ -235,7 +236,8 @@ export function appendLogPage(previous: RequestLogPage, nextPage: RequestLogPage
     ...nextPage,
     offset: 0,
     logs,
-    has_more: logs.length < nextPage.total
+    ...(nextPage.next_before_sequence === null ? { next_before_sequence: previous.next_before_sequence ?? null } : {}),
+    has_more: nextPage.next_before_sequence === undefined ? logs.length < nextPage.total : nextPage.has_more
   };
 }
 
@@ -243,13 +245,21 @@ export function mergeSnapshotLogPage(
   previous: RequestLogPage,
   snapshotPage: RequestLogPage
 ): RequestLogPage {
+  const previousOwnsTail = previous.next_before_sequence != null && snapshotPage.next_before_sequence != null &&
+    previous.next_before_sequence < snapshotPage.next_before_sequence;
+  // Disjoint head/tail windows can hide a middle page. Restart at the head rather than skipping it.
+  const previousHead = previous.logs[0]?.sequence;
+  if (previousOwnsTail && previousHead !== undefined && snapshotPage.next_before_sequence! > previousHead + 1) {
+    return snapshotPage;
+  }
   const logs = mergeUniqueLogs([...snapshotPage.logs, ...previous.logs]);
-
   return {
     ...snapshotPage,
     offset: 0,
     logs,
-    has_more: logs.length < snapshotPage.total
+    has_more: snapshotPage.next_before_sequence === undefined ? logs.length < snapshotPage.total :
+      previousOwnsTail ? previous.has_more : snapshotPage.has_more,
+    ...(previousOwnsTail ? { next_before_sequence: previous.next_before_sequence } : {})
   };
 }
 
@@ -287,10 +297,11 @@ export function mergeLiveLogPage(
   const matchesStatusCountScope = logEntryMatchesFilter(nextEntry, routeFilter, "all", hostFilter, searchFilter, drilldown);
   const matchesHostCountScope = logEntryMatchesFilter(nextEntry, routeFilter, statusFilter, ALL_HOSTS_FILTER, searchFilter, drilldown);
   const loadedWindowSize = Math.max(previous.limit, previous.logs.length);
-  const nextLogs = matchesFilter
+  const matchingLogs = matchesFilter
     ? mergeUniqueLogs([nextEntry, ...previous.logs.filter((entry) => entry.request_id !== nextEntry.request_id)])
-        .slice(0, loadedWindowSize)
     : previous.logs;
+  const cropped = matchingLogs.length > loadedWindowSize;
+  const nextLogs = cropped ? matchingLogs.slice(0, loadedWindowSize) : matchingLogs;
   const nextTotal = previous.total + (matchesFilter && !duplicate ? 1 : 0);
   const nextRouteCounts = bump(
     previous.counts,
@@ -305,7 +316,9 @@ export function mergeLiveLogPage(
     logs: nextLogs,
     total: nextTotal,
     all_total: previous.all_total + (duplicate ? 0 : 1),
-    has_more: nextLogs.length < nextTotal,
+    has_more: previous.next_before_sequence === undefined ? nextLogs.length < nextTotal : previous.has_more || cropped,
+    ...(previous.next_before_sequence !== undefined && (cropped || previous.next_before_sequence === null)
+      ? { next_before_sequence: nextLogs.at(-1)?.sequence ?? null } : {}),
     counts: nextRouteCounts,
     provider_counts: bump(
       previous.provider_counts,

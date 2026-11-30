@@ -33,7 +33,7 @@ export function DashboardStatsGrid({
         {listen ? <>
           <EndpointDisplay key={`openai-${listen}`} label="OpenAI" tone="codex" endpoint={`http://${listen}/v1`} />
           <EndpointDisplay key={`claude-${listen}`} label="Claude" tone="claude" endpoint={`http://${listen}/anthropic`} />
-        </> : <p role="status">等待配置数据</p>}
+        </> : <p role="status">等待监听地址</p>}
       </div>
 
       <div className="stat-card">

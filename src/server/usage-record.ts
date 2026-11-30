@@ -7,6 +7,7 @@ import {
 } from "./usage-utils.js";
 import {
   sumNullableNumberList,
+  usageTotal,
   usageTotalFloor
 } from "./usage-merge.js";
 
@@ -48,6 +49,8 @@ export function normalizeUsageRecord(usage: Record<string, unknown>): TokenUsage
     "output_cache_read_tokens"
   ]);
   const cachedInputTokens =
+    // A relay may repeat the cache read as an OpenAI alias; it is not the read+write aggregate.
+    (cacheReadInputTokens !== null && cacheCreationInputTokens !== null ? cacheReadInputTokens + cacheCreationInputTokens : null) ??
     readNestedNumber(usage.input_tokens_details, "cached_tokens") ??
     readNestedNumber(usage.prompt_tokens_details, "cached_tokens") ??
     readNestedNumber(usage.inputTokensDetails, "cachedTokens") ??
@@ -74,6 +77,8 @@ export function normalizeUsageRecord(usage: Record<string, unknown>): TokenUsage
   const inputCacheIsAdditive = additiveCachedInputTokens !== null;
   const outputCacheIsAdditive = additiveCachedOutputTokens !== null;
   const totalFloor = usageTotalFloor({
+    reasoningTokens,
+    cacheCreationInputTokens,
     inputTokens,
     outputTokens,
     cachedInputTokens,
@@ -82,9 +87,6 @@ export function normalizeUsageRecord(usage: Record<string, unknown>): TokenUsage
     additiveCachedOutputTokens: outputCacheIsAdditive
   });
   const explicitTotal = readFirstNumber(usage, ["total_tokens", "totalTokens", "totalTokenCount"]);
-  const totalTokens = explicitTotal !== null && totalFloor !== null
-    ? Math.max(explicitTotal, totalFloor)
-    : explicitTotal ?? totalFloor;
 
   return {
     inputTokens,
@@ -94,7 +96,7 @@ export function normalizeUsageRecord(usage: Record<string, unknown>): TokenUsage
     cacheReadInputTokens,
     cacheCreationInputTokens,
     reasoningTokens,
-    totalTokens,
+    ...usageTotal(explicitTotal, totalFloor),
     additiveCachedInputTokens: inputCacheIsAdditive,
     additiveCachedOutputTokens: outputCacheIsAdditive
   };

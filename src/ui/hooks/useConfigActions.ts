@@ -5,12 +5,12 @@ import type {
   PublicConfig
 } from "../../shared/types.js";
 import {
-  applyDraftToConfigExport,
   formAfterConfigConflict,
   formAfterConfigImport,
   formToPatch
 } from "../config/config-form-state.js";
 import type { ConfigFormState, SaveState } from "../config/types.js";
+import type { ConfigWriteForm } from "../config/studio-config-state.js";
 import { useConfigImportWorkflow } from "../config/useConfigImportWorkflow.js";
 import { api, errorSummary } from "../shared/api.js";
 import { createConfigProfileCollectionActions } from "./configProfileCollectionActions.js";
@@ -27,6 +27,7 @@ export function useConfigActions({
   formRevision,
   formBaseline,
   commitConfig,
+  trackDraftWrite,
   applyWrittenConfig,
   applyProfileConfig,
   setConfig,
@@ -39,10 +40,11 @@ export function useConfigActions({
   draftRevision: number;
   formRevision: string | null;
   formBaseline: PublicConfig | null;
-  commitConfig: (config: PublicConfig, submittedRevision: number) => Promise<void>;
+  commitConfig: (config: PublicConfig, submittedRevision: number, submittedForm: ConfigFormState) => Promise<void>;
+  trackDraftWrite: <T>(write: () => Promise<T>) => Promise<T>;
   applyWrittenConfig: (config: PublicConfig) => Promise<void>;
   applyProfileConfig: (config: PublicConfig, scope: ConfigProfileScope) => Promise<void>;
-  setConfig: (config: PublicConfig, form?: SetStateAction<ConfigFormState>) => Promise<void>;
+  setConfig: (config: PublicConfig, form?: ConfigWriteForm) => Promise<void>;
   setForm: Dispatch<SetStateAction<ConfigFormState>>;
   refreshHealthAfterWrite: () => Promise<void>;
 }) {
@@ -81,6 +83,7 @@ export function useConfigActions({
     form,
     formRevision,
     setConfig,
+    trackDraftWrite,
     applyProfileConfig,
     refreshHealthAfterWrite,
     setSaveError,
@@ -106,9 +109,9 @@ export function useConfigActions({
       if (includeDraft && (!formRevision || formBaseline?.revision !== formRevision)) {
         throw new Error("草稿版本尚未就绪，请重新加载配置后再导出。");
       }
-      const query = includeDraft ? `?revision=${encodeURIComponent(formRevision!)}` : "";
-      const savedConfig = await api<CompactGateConfig>(`/api/config/export${query}`);
-      const payload = includeDraft ? applyDraftToConfigExport(savedConfig, form, formBaseline!) : savedConfig;
+      const payload = includeDraft ? await api<CompactGateConfig>(`/api/config/export?revision=${encodeURIComponent(formRevision!)}`, {
+        method: "POST", body: JSON.stringify(formToPatch(form))
+      }) : await api<CompactGateConfig>("/api/config/export");
       const blob = new Blob([`${JSON.stringify(payload, null, 2)}\n`], {
         type: "application/json"
       });
@@ -124,18 +127,20 @@ export function useConfigActions({
       const summary = errorSummary(error);
       setExportError(/superseded revision/i.test(summary)
         ? "配置已在其他页面或调度中更新，未导出混合版本。请先处理草稿冲突，或选择“仅导出已保存配置”。"
+        : /redacted credentials/i.test(summary) ? "地址含有其他连接的隐藏凭据，请填写完整地址或重新选择已保存连接。"
         : summary);
     }
   }
 
   async function importConfig(payload: unknown) {
     const submittedDraft = form;
-    const nextConfig = await api<PublicConfig>("/api/config/import", {
-      method: "POST",
-      body: JSON.stringify(payload)
+    await trackDraftWrite(async () => {
+      const nextConfig = await api<PublicConfig>("/api/config/import", {
+        method: "POST", body: JSON.stringify(payload)
+      });
+      await setConfig(nextConfig, (current, adopted) => adopted && nextConfig.revision !== config?.revision
+        ? current : formAfterConfigImport(current, submittedDraft, nextConfig));
     });
-    // Import replaces the baseline, unlike a patch of this form's own values.
-    await setConfig(nextConfig, (current) => formAfterConfigImport(current, submittedDraft, nextConfig));
     setSaveError(null);
     setSaveConflict(false);
     setSaveState("idle");
@@ -153,12 +158,15 @@ export function useConfigActions({
       const submittedForm = resolveConflict && formBaseline && config
         ? formAfterConfigConflict(form, formBaseline, config) : form;
       if (submittedForm.importConnectionConflict) setForm(current => ({ ...current, importConnectionConflict: true }));
-      const nextConfig = await api<PublicConfig>("/api/config", {
-        method: "PATCH",
-        body: JSON.stringify({ ...formToPatch(submittedForm), revision })
+      await trackDraftWrite(async () => {
+        const nextConfig = await api<PublicConfig>("/api/config", {
+          method: "PATCH",
+          body: JSON.stringify({ ...formToPatch(submittedForm), revision })
+        });
+        if (resolveConflict && formBaseline && config) await setConfig(nextConfig,
+          current => formAfterConfigConflict(current, formBaseline, config, { submitted: form, result: nextConfig }));
+        else await commitConfig(nextConfig, submittedRevision, form);
       });
-      if (resolveConflict) await setConfig(nextConfig, current => formAfterConfigImport(current, form, nextConfig));
-      else await commitConfig(nextConfig, submittedRevision);
       setSaveState("saved");
       window.setTimeout(() => setSaveState((current) => current === "saved" ? "idle" : current), 1400);
     } catch (error) {

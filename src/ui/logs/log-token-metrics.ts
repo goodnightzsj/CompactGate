@@ -1,4 +1,6 @@
 import type { RequestLogEntry } from "../../shared/types.js";
+import { hasAdditiveCachedInput, cacheReadInputTokens } from "../../shared/usage-total.js";
+export { hasAdditiveCachedInput, cacheReadInputTokens, cachedInputTotalTokens, effectiveLogTotal as displayTotalTokens } from "../../shared/usage-total.js";
 
 export function hasTokenDetails(entry: RequestLogEntry): boolean {
   return (
@@ -23,22 +25,6 @@ export function displayInputTokens(entry: RequestLogEntry): number | null {
     : entry.input_tokens;
 }
 
-export function cacheReadInputTokens(entry: RequestLogEntry): number | null {
-  if (entry.cache_read_input_tokens !== null) {
-    return entry.cache_read_input_tokens;
-  }
-
-  if (entry.cached_input_tokens === null) {
-    return null;
-  }
-
-  if (!hasAdditiveCachedInput(entry)) {
-    return entry.cached_input_tokens;
-  }
-
-  return Math.max(0, entry.cached_input_tokens - (entry.cache_creation_input_tokens ?? 0));
-}
-
 export function cacheCreationInputTokens(entry: RequestLogEntry): number | null {
   // Reported for both dialects. The additive flag decides whether the cache is
   // *added* to the input total — which `displayInputTokens` and the analytics
@@ -47,20 +33,6 @@ export function cacheCreationInputTokens(entry: RequestLogEntry): number | null 
   // recorded its cache writes and then showed none, while the same model on the
   // native Anthropic route showed them.
   return entry.cache_creation_input_tokens;
-}
-
-export function cachedInputTotalTokens(entry: RequestLogEntry): number | null {
-  if (entry.cached_input_tokens !== null) {
-    return entry.cached_input_tokens;
-  }
-
-  const cacheReadTokens = entry.cache_read_input_tokens;
-  const cacheCreationTokens = entry.cache_creation_input_tokens;
-  if (cacheReadTokens === null && cacheCreationTokens === null) {
-    return null;
-  }
-
-  return (cacheReadTokens ?? 0) + (cacheCreationTokens ?? 0);
 }
 
 export function totalInputTokens(entry: RequestLogEntry): number | null {
@@ -95,32 +67,6 @@ export function formatCacheHitRate(entry: RequestLogEntry): string {
 
   const rate = Math.min(100, (cachedInputTokens / denominator) * 100);
   return `${formatPercentRate(rate)}%`;
-}
-
-export function displayTotalTokens(entry: RequestLogEntry): number | null {
-  const inputTokens = entry.input_tokens ?? 0;
-  const outputTokens = entry.output_tokens ?? 0;
-  const cachedInputTokens = cachedInputTotalTokens(entry) ?? 0;
-  const cachedOutputTokens = entry.cached_output_tokens ?? 0;
-
-  if (!hasTokenDetails(entry)) {
-    return null;
-  }
-
-  const floor = inputTokens +
-    outputTokens +
-    (hasAdditiveCachedInput(entry) ? cachedInputTokens : 0) +
-    (hasAdditiveCachedOutput(entry) ? cachedOutputTokens : 0);
-  return Math.max(entry.total_tokens ?? 0, floor);
-}
-
-export function hasAdditiveCachedInput(entry: RequestLogEntry): boolean {
-  return entry.additive_cached_input_tokens ||
-    (
-      entry.cached_input_tokens !== null &&
-      entry.input_tokens !== null &&
-      entry.cached_input_tokens > entry.input_tokens
-    );
 }
 
 export function hasAdditiveCachedOutput(entry: RequestLogEntry): boolean {

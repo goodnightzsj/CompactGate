@@ -1,9 +1,10 @@
 import type { IncomingHttpHeaders } from "node:http";
 import { createHash } from "node:crypto";
 import type { CompactGateConfig, StreamOutcome } from "../shared/types.js";
-import { credentialCandidateId, enabledApiKeyPool } from "./credentials.js";
+import { credentialCandidateId, DIRECT_API_KEY_ID, enabledApiKeyPool } from "./credentials.js";
 import { readTrimmedString } from "./http-utils.js";
 import { enforceMaxEntries, rememberMapEntry } from "./primary-failover-limits.js";
+import { firstRecoveringCandidate } from "./primary-failover-health.js";
 import { rateLimitCooldownMs } from "./primary-failover-result.js";
 
 /**
@@ -21,7 +22,6 @@ const TRANSIENT_THRESHOLD = 3;
 const TRANSIENT_COOLDOWN_MS = 60 * 1000;
 const TRANSIENT_COOLDOWN_MAX_MS = 5 * 60 * 1000;
 const SESSION_STICKY_TTL_MS = 30 * 60 * 1000;
-const UNBLOCK_JITTER_MS = 2_000;
 /** Same bound the codex stickiness store uses; sessions arrive from clients. */
 const MAX_STICKY_ENTRIES = 2_048;
 
@@ -85,8 +85,8 @@ export class ClaudeKeyPoolState {
 
   /**
    * Pick the key for a request that the routing already resolved to `config`.
-   * Returns the key to use. Profiles without a pool — and pools whose only
-   * entry is the current single key — fall through untouched.
+   * Named keys keep their health and session history even before a second key is added.
+   * A standalone direct credential still follows the unpooled route.
    */
   select(
     config: CompactGateConfig,
@@ -96,7 +96,7 @@ export class ClaudeKeyPoolState {
   ): ClaudeKeySelection | null {
     const entries = enabledApiKeyPool(config.claude.primary);
     this.reconcile(config, profileId);
-    if (entries.length <= 1) {
+    if (!entries.length || (entries.length === 1 && entries[0].id === DIRECT_API_KEY_ID)) {
       return null;
     }
 
@@ -145,16 +145,7 @@ export class ClaudeKeyPoolState {
     const priority = Math.max(...eligible.map((candidate) => candidate.entry.priority ?? 0));
     const pick = eligible.length > 0
       ? rollAmong(eligible.filter((candidate) => (candidate.entry.priority ?? 0) === priority), this.random)
-      : // Nothing takes traffic: the soonest-to-unblock key, with jitter so
-        // concurrent requests do not all wake on the same deadline.
-        [...candidates]
-          .sort((left, right) => {
-            const leftUntil = this.blockedUntilWithJitter(left.id, now);
-            const rightUntil = this.blockedUntilWithJitter(right.id, now);
-            return leftUntil !== rightUntil
-              ? leftUntil - rightUntil
-              : left.order - right.order;
-          })[0] ?? candidates[0];
+      : firstRecoveringCandidate(candidates, candidate => this.blockedUntil(candidate.id, now), now, this.random);
 
     return selectKey(pick.entry);
   }
@@ -262,10 +253,6 @@ export class ClaudeKeyPoolState {
 
     // Everything else — request-shape 4xx, model-not-found 404, cancellations —
     // is the client's or the model's business, not the key's.
-  }
-
-  private blockedUntilWithJitter(composite: string, now: number): number {
-    return this.blockedUntil(composite, now) + Math.round(this.random() * UNBLOCK_JITTER_MS);
   }
 
   private reconcile(config: CompactGateConfig, profileId: string | null): void {

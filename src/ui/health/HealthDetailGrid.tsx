@@ -25,7 +25,7 @@ export function HealthDetailGrid({
         </div>
 
         <div className="health-checklist">
-          <div className={`health-check-row is-${health ? "good" : "warn"}`}>
+          <div className={`health-check-row is-${health?.listen ? "good" : "warn"}`}>
             <span>01</span>
             <p>监听地址可见，说明代理进程已经启动并绑定到本地端口。</p>
           </div>

@@ -32,6 +32,7 @@ import type {
 } from "./usage.js";
 import { extractResponseUsage, hasTokenUsage } from "./usage.js";
 import { mergeUsage } from "./usage-merge.js";
+import { reportedTotal } from "./usage-types.js";
 import { buildCompactionDiagnostics } from "./compaction-diagnostics.js";
 import { readResponseId } from "./primary-failover-result.js";
 
@@ -224,13 +225,17 @@ export function extractProxyUsage(
   const sourceUsage = result.responseBodyTruncated
     ? result.streamSummary?.usage ?? emptyUsageMetrics()
     : mergeUsage(result.streamSummary?.usage ?? null, extractResponseUsage(result.responseBody, result.responseHeaders));
-  // Error envelopes omit final usage; client placeholders and older counts cannot replace it.
-  if (!responseWasTransformed || !hasTokenUsage(sourceUsage) || result.errorSummary) return sourceUsage;
-  return result.clientResponseBodyTruncated
+  // A partial source cannot justify the zeroes required by some client envelopes.
+  if (!responseWasTransformed || result.errorSummary || sourceUsage.inputTokens === null || sourceUsage.outputTokens === null) return sourceUsage;
+  const clientUsage = result.clientResponseBodyTruncated
     ? result.clientStreamSummary?.usage ?? emptyUsageMetrics()
     : mergeUsage(result.clientStreamSummary?.usage ?? null, extractResponseUsage(
         result.clientResponseBody!, result.clientResponseHeaders!
       ));
+  // Keep the translated cache dialect as a unit, but never infer the upstream total from it.
+  return hasTokenUsage(clientUsage)
+    ? { ...clientUsage, totalTokens: sourceUsage.totalTokens, [reportedTotal]: sourceUsage[reportedTotal] }
+    : sourceUsage;
 }
 
 /**
@@ -400,6 +405,7 @@ export async function finalizeOpenAiProxyTransaction(input: OpenAiProxyTransacti
     requestSummary: input.requestMetadata?.requestSummary ?? null,
     incomingRequestBody: input.rawBody,
     upstreamRequestBody: input.upstreamBody,
+    upstreamRequestHeaders: input.requestHeaders,
     upstreamResponseBody: input.responseBody,
     clientResponseBodyTruncated: input.clientResponseBodyTruncated,
     upstreamResponseHeaders: input.responseHeaders,

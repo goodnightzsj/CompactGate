@@ -30,6 +30,7 @@ describe("config profile persistence", () => {
       const controls = { name: "Synthetic", selectedId: id, createMode: false, selectionRevision: 0, interactionRevision: 0, state: "idle" as const,
         setName: vi.fn(), commitSavedName: vi.fn(), setSelectedId: vi.fn(), setState: vi.fn(), setError: vi.fn() };
       const makeActions = () => createConfigProfilePersistenceActions({ config, form, formRevision: config.revision,
+        trackDraftWrite: write => write(),
         setConfig: vi.fn(), applyProfileConfig: vi.fn(), refreshHealthAfterWrite: async () => {},
         setSaveError: vi.fn(), setSaveState: vi.fn(), scopedProfileAccessors: () => controls });
       const submit = () => operation === "save" ? makeActions().saveConfigProfile(scope) : makeActions().updateSelectedProfile(scope, id);
@@ -80,7 +81,7 @@ describe("config profile persistence", () => {
       setError: vi.fn()
     };
     const actions = createConfigProfilePersistenceActions({
-      config: createdClaudeProfile(),
+      config: createdClaudeProfile(), trackDraftWrite: write => write(),
       form: currentForm,
       formRevision: "loaded-revision",
       setConfig: vi.fn(),
@@ -149,7 +150,7 @@ describe("config profile persistence", () => {
       setError: vi.fn()
     };
     const actions = createConfigProfilePersistenceActions({
-      config: renamedConfig,
+      config: renamedConfig, trackDraftWrite: write => write(),
       form: emptyForm(),
       formRevision: "loaded-revision",
       setConfig: vi.fn(),
@@ -221,7 +222,7 @@ describe("config profile persistence", () => {
       setError: vi.fn()
     };
     const actions = createConfigProfilePersistenceActions({
-      config: serverConfig,
+      config: serverConfig, trackDraftWrite: write => write(),
       form: draft,
       formRevision: serverConfig.revision,
       setConfig,
@@ -239,7 +240,7 @@ describe("config profile persistence", () => {
     const updater = operation === "apply"
       ? (current: ConfigFormState) => reduceStudioConfigState(
         { ...INITIAL_STUDIO_CONFIG_STATE, config: serverConfig, form: current, formRevision: serverConfig.revision },
-        { type: "apply_profile", config: applyProfileConfig.mock.calls[0][0], scope: applyProfileConfig.mock.calls[0][1], baselineConfig: serverConfig, baselineRevision: serverConfig.revision }
+        { type: "apply_profile", submittedForm: draft, config: applyProfileConfig.mock.calls[0][0], scope: applyProfileConfig.mock.calls[0][1], baselineConfig: serverConfig, baselineRevision: serverConfig.revision }
       ).form
       : setConfig.mock.calls[0]?.[1] as (current: ConfigFormState) => ConfigFormState;
     if (operation === "apply") expect(applyProfileConfig).toHaveBeenCalledExactlyOnceWith(serverConfig, "codex");
@@ -250,8 +251,8 @@ describe("config profile persistence", () => {
     // The saved scope adopts the server's answer.
     expect(nextForm.codexPrimaryBaseUrl).toBe("https://saved.example/v1");
 
-    // Apply explicitly loads the saved profile; save/update must not erase newer edits.
-    if (operation !== "apply") {
+    // All three writes retain edits made after the click.
+    {
       const newerDraft = { ...draft, codexPrimaryBaseUrl: "https://newer-draft.example/v1" };
       expect(updater(newerDraft)).toEqual(newerDraft);
     }

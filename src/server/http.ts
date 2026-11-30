@@ -30,6 +30,7 @@ import { createStudioSnapshot, StudioEventBroadcaster } from "./studio-events.js
 import { CodexVersionMonitor } from "./codex-version.js";
 import { retainUpstreamProxyAgents } from "./upstream-proxy-agent.js";
 import { isLoopbackAddress } from "./request-profile.js";
+import { tcpListenAddress } from "./health.js";
 
 /**
  * Why a rejection reason rather than a boolean: the two headers fail for different
@@ -130,7 +131,7 @@ function createDebugCaptureWriter(
       const entries = logger.markCapturesPurged(capturePaths, CAPTURE_PURGE_SNAPSHOT_THRESHOLD);
       if (capturePaths.length > CAPTURE_PURGE_SNAPSHOT_THRESHOLD) {
         studioEvents.broadcastSnapshot(
-          { ...createStudioSnapshot(configStore, logger, codexVersionMonitor, clientIdentity), logs_invalidated: true }
+          { ...createStudioSnapshot(configStore, studioEvents.listen, logger, codexVersionMonitor, clientIdentity), logs_invalidated: true }
         );
         return;
       }
@@ -157,7 +158,7 @@ export async function createCompactGateServer(
   await clientIdentity.load();
   const actualLogger = logger ?? createRequestLogger(configStore);
   const notifyLogPrune = () => studioEvents.broadcastSnapshot({
-    ...createStudioSnapshot(configStore, actualLogger, codexVersionMonitor, clientIdentity),
+    ...createStudioSnapshot(configStore, studioEvents.listen, actualLogger, codexVersionMonitor, clientIdentity),
     logs_invalidated: true
   });
   actualLogger.addEventListener("storage-pruned", notifyLogPrune);
@@ -190,7 +191,7 @@ export async function createCompactGateServer(
   const claudeKeyPool = new ClaudeKeyPoolState();
   const stopIdentityUpdates = clientIdentity.subscribe(() => {
     studioEvents.broadcastSnapshot(
-      createStudioSnapshot(configStore, actualLogger, codexVersionMonitor, clientIdentity)
+      createStudioSnapshot(configStore, studioEvents.listen, actualLogger, codexVersionMonitor, clientIdentity)
     );
   });
   void clientIdentity.start().catch((error) => {
@@ -218,6 +219,7 @@ export async function createCompactGateServer(
       res.destroy();
     });
   });
+  server.on("listening", () => { studioEvents.listen = tcpListenAddress(server); });
   server.on("upgrade", (_req, socket) => {
     socket.end(
       "HTTP/1.1 426 Upgrade Required\r\n" +

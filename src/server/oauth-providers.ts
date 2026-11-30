@@ -37,6 +37,9 @@ export class OAuthProviderError extends ConfigError {
   }
 }
 
+class TemporaryTransportError extends OAuthProviderError {}
+const TEMPORARY_DEVICE_STATUSES = [408, 429, 500, 502, 503, 504];
+
 const DEVICE_GRANT = "urn:ietf:params:oauth:grant-type:device_code";
 export const CODEX_REDIRECT_URI = "http://localhost:1455/auth/callback";
 const CODEX_CLIENT_ID = "app_EMoamEEZ73f0CkXaXp7hrann";
@@ -164,7 +167,12 @@ export async function requestOAuthJson(
     if (error instanceof OAuthProviderError) throw error;
     if (signal.aborted) throw new ConfigError("OAuth request was cancelled or expired.", 409);
     // Provider bodies and fetch errors may echo secrets or URLs with credentials.
-    throw new OAuthProviderError("OAuth provider request failed or timed out. Check network connectivity.");
+    const cause = error instanceof Error ? error.cause : null;
+    const transient = (error instanceof Error && error.name === "TimeoutError") ||
+      (isRecord(cause) && ["ETIMEDOUT", "ECONNRESET", "ECONNREFUSED", "EAI_AGAIN",
+        "UND_ERR_CONNECT_TIMEOUT", "UND_ERR_HEADERS_TIMEOUT", "UND_ERR_BODY_TIMEOUT", "UND_ERR_SOCKET"].includes(String(cause.code)));
+    const ErrorType = transient ? TemporaryTransportError : OAuthProviderError;
+    throw new ErrorType("OAuth provider request failed or timed out. Check network connectivity.");
   }
 }
 
@@ -242,22 +250,31 @@ export async function beginOAuthFlow(
   return flow;
 }
 
+function requestDeviceGrant(flow: OAuthFlow, fetcher: typeof fetch, signal: AbortSignal): Promise<OAuthHttpResponse> {
+  if (flow.input.provider === "openai-codex") {
+    return requestOAuthJson(fetcher, "https://auth.openai.com/api/accounts/deviceauth/token", signal, {
+      device_auth_id: flow.device_code, user_code: flow.user_code!
+    }, {}, [403, 404, ...TEMPORARY_DEVICE_STATUSES]);
+  }
+  const settings = DEVICE_PROVIDERS[flow.input.provider as keyof typeof DEVICE_PROVIDERS];
+  return requestOAuthJson(fetcher, settings.token_url, signal, new URLSearchParams({
+    client_id: settings.client_id, device_code: flow.device_code, grant_type: DEVICE_GRANT,
+    ...(flow.input.provider === "qwen-code" ? { code_verifier: flow.verifier } : {})
+  }), {}, TEMPORARY_DEVICE_STATUSES);
+}
+
 export async function pollOAuthFlow(
   flow: OAuthFlow, fetcher: typeof fetch, signal: AbortSignal, now: number
 ): Promise<OAuthTokens | "pending" | { retry_interval_ms: number }> {
-  let response: OAuthHttpResponse;
-  if (flow.input.provider === "openai-codex") {
-    response = await requestOAuthJson(fetcher, "https://auth.openai.com/api/accounts/deviceauth/token", signal, {
-      device_auth_id: flow.device_code, user_code: flow.user_code!
-    }, {}, [403, 404]);
-    if (response.status === 403 || response.status === 404) return "pending";
-  } else {
-    const settings = DEVICE_PROVIDERS[flow.input.provider as keyof typeof DEVICE_PROVIDERS];
-    response = await requestOAuthJson(fetcher, settings.token_url, signal, new URLSearchParams({
-      client_id: settings.client_id, device_code: flow.device_code, grant_type: DEVICE_GRANT,
-      ...(flow.input.provider === "qwen-code" ? { code_verifier: flow.verifier } : {})
-    }));
+  // Only the poll is repeatable, not the one-time code exchange that can follow it.
+  const response = await requestDeviceGrant(flow, fetcher, signal).catch(error => {
+    if (error instanceof TemporaryTransportError) return null;
+    throw error;
+  });
+  if (!response || TEMPORARY_DEVICE_STATUSES.includes(response.status)) {
+    return { retry_interval_ms: Math.max(flow.interval_ms, Math.min(60_000, flow.interval_ms * 2)) };
   }
+  if (flow.input.provider === "openai-codex" && (response.status === 403 || response.status === 404)) return "pending";
   const code = response.body.error;
   if (code === "authorization_pending" || code === "deviceauth_authorization_pending") return "pending";
   if (code === "slow_down") {

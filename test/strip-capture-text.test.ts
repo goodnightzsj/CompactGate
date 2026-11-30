@@ -9,6 +9,35 @@ const script = path.resolve("scripts/strip-capture-text.py");
 const fixture = { incoming_request: { body: { text: "Synthetic body", base64: "U3ludGhldGljIGJvZHk=" } },
   upstream_response: { body: { text: "Only readable copy" } } };
 
+it("retains and reports each unverified text field without printing its contents", async () => {
+  const dir = await makeConfigDir();
+  const name = path.join(dir, "compactgate-capture-test.json");
+  const record = {
+    incoming_request: { body: { text: "only readable copy", base64: "" } },
+    upstream_request: { body: { text: "only readable copy", base64: "eA==" } },
+    upstream_response: { body: { text: "x", base64: "eA==!" } },
+    client_response: { body: { text: "x", base64: "eA==" } }
+  };
+  await writeFile(name, JSON.stringify(record));
+  const result = spawnSync("python3", [script, dir, "--apply"], { encoding: "utf8" });
+  expect(result.status).toBe(0);
+  expect(JSON.parse(await readFile(name, "utf8"))).toEqual({ ...record, client_response: { body: { base64: "eA==" } } });
+  for (const slot of ["incoming_request", "upstream_request", "upstream_response"]) expect(result.stdout).toContain(slot);
+  expect(result.stdout).not.toContain("only readable copy");
+});
+
+it("round-trips a lone UTF-16 code unit while deduplicating legacy UTF-8 replacement text", async () => {
+  const dir = await makeConfigDir();
+  const name = path.join(dir, "compactgate-capture-test.json");
+  const bytes = Buffer.from([0xff, 0xfe]);
+  await writeFile(name, JSON.stringify({ source_model: "synthetic_\ud800", incoming_request: {
+    body: { text: bytes.toString("utf8"), base64: bytes.toString("base64") } } }));
+  const result = spawnSync("python3", [script, dir, "--apply"], { encoding: "utf8" });
+  expect(result.status, result.stderr).toBe(0);
+  expect(JSON.parse(await readFile(name, "utf8"))).toEqual({ source_model: "synthetic_\ud800",
+    incoming_request: { body: { base64: bytes.toString("base64") } } });
+});
+
 it.each([false, true])("strips a real writer's legal filename, long=%s", async long => {
   const dir = await makeConfigDir();
   const writer = DebugCaptureWriter.fromConfig(dir);

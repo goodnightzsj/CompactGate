@@ -1,7 +1,8 @@
 import { hash } from "node:crypto";
 import { expect, it } from "vitest";
 import { publicRouteUrl } from "../src/shared/route-url.js";
-import { applyDraftToConfigExport, formFromConfig, formToPatch } from "../src/ui/config/config-form-state.js";
+import { applyDraftToConfigExport } from "./helpers/draft-config-export.js";
+import { formFromConfig, formToPatch } from "../src/ui/config/config-form-state.js";
 import { routeUrlSuggestions } from "../src/ui/config/RouteConfigPanel.js";
 import { fetchJson, postJson, startApp } from "./helpers/server-test-utils.js";
 
@@ -87,7 +88,7 @@ it("rejects edited masked targets without leaking or transferring hidden credent
   const response = await fetchJson(app.url + "/api/config", "PATCH", formToPatch(form));
   expect(response.response.status).toBe(400);
   expect(app.config.get().primary.base_url).toBe(urls[0]);
-  expect(() => applyDraftToConfigExport(app.config.get(), form)).toThrow("隐藏凭据");
+  expect(() => applyDraftToConfigExport(app.config.get(), form)).toThrow("redacted credentials");
   await app.config.patch({ primary: { base_url: "https://different.invalid/v1" } });
   expect(app.config.get().primary.base_url).toBe("https://different.invalid/v1");
 });

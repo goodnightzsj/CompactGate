@@ -26,8 +26,6 @@ DELAY="${1:-15}"
 
 source "$(dirname "$SCRIPT_PATH")/service-common.sh"
 
-resolve_listen_target
-
 mkdir -p "$RUNTIME_DIR"
 
 if [[ "${1:-}" == "--fire" ]]; then
@@ -36,6 +34,7 @@ if [[ "${1:-}" == "--fire" ]]; then
 
   exec >>"$DEFER_LOG" 2>&1
   echo "[$(timestamp)] Deferred start fired after ${2}s"
+  resolve_listen_target
 
   if [[ -n "$(list_listener_pids)" ]]; then
     if wait_for_server "$LAUNCH_LABEL" >/dev/null; then

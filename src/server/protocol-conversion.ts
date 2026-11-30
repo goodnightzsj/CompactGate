@@ -79,6 +79,7 @@ function responsesRecordToAnthropic(
   if (typeof body.model !== "string" || body.model.trim().length === 0) {
     throw new ProtocolConversionError("Responses request requires a string model.", 400);
   }
+  rejectResponsesBackground(body.background);
   if (body.previous_response_id != null || body.previousResponseId != null) {
     throw new ProtocolConversionError(
       "previous_response_id cannot be translated without the provider-owned response history."
@@ -88,6 +89,9 @@ function responsesRecordToAnthropic(
     throw new ProtocolConversionError(
       "conversation cannot be translated without the provider-owned conversation history."
     );
+  }
+  if (body.prompt != null) {
+    throw new ProtocolConversionError("prompt cannot be translated without the provider-owned prompt template.");
   }
 
   const input = responsesInputToAnthropicMessages(body.input, compaction);
@@ -125,7 +129,10 @@ function responsesRecordToAnthropic(
   if (toolChoice) {
     translated.tool_choice = toolChoice;
   }
-  let maxTokens = positiveInteger(body.max_output_tokens) ?? positiveInteger(body.max_tokens) ?? 8192;
+  const limit = body.max_output_tokens ?? body.max_tokens;
+  const explicitMax = positiveInteger(limit);
+  if (limit != null && explicitMax === null) throw new ProtocolConversionError("Responses output token limit must be a positive integer.", 400);
+  let maxTokens = explicitMax ?? 8192;
   const temperature = finiteNumber(body.temperature);
   if (temperature !== null) {
     translated.temperature = temperature;
@@ -136,8 +143,14 @@ function responsesRecordToAnthropic(
   }
   const thinking = responsesThinkingToAnthropic(body.reasoning);
   if (thinking) {
+    if (explicitMax === null) {
+      maxTokens = Math.max(maxTokens, thinking.budget_tokens + 1024);
+    } else {
+      if (explicitMax <= 1024) throw new ProtocolConversionError("Anthropic thinking requires an output limit greater than 1024.");
+      // Reserve room for the answer without raising the caller's hard cap.
+      thinking.budget_tokens = Math.min(thinking.budget_tokens, Math.max(1024, explicitMax - 1024));
+    }
     translated.thinking = thinking;
-    maxTokens = Math.max(maxTokens, (positiveInteger(thinking.budget_tokens) ?? 0) + 1024);
   }
   translated.max_tokens = maxTokens;
   // Only meaningful alongside tools: Anthropic can express "no parallel calls" only
@@ -175,6 +188,11 @@ export function decodeCompactGateCompactionSummary(value: unknown): string | nul
     : null;
 }
 
+export function anthropicIncompleteDetails(stopReason: unknown): { reason: "max_output_tokens" | "content_filter" } | null {
+  if (stopReason === "max_tokens") return { reason: "max_output_tokens" };
+  return stopReason === "refusal" ? { reason: "content_filter" } : null;
+}
+
 export function anthropicMessageToResponses(rawBody: Buffer, status: number): Buffer {
   const body = parseJsonRecord(rawBody);
   if (!body) {
@@ -184,7 +202,8 @@ export function anthropicMessageToResponses(rawBody: Buffer, status: number): Bu
     return Buffer.from(JSON.stringify(anthropicErrorToOpenAi(body, status)));
   }
 
-  const content = Array.isArray(body.content) ? body.content : [];
+  if (!Array.isArray(body.content)) throw new ProtocolConversionError("Anthropic message did not include a content array.", 502);
+  const content = body.content;
   const output: unknown[] = [];
   const outputText: string[] = [];
   for (const block of content) {
@@ -235,16 +254,17 @@ export function anthropicMessageToResponses(rawBody: Buffer, status: number): Bu
   }
 
   const usage = anthropicUsageToResponses(body.usage);
+  const incomplete = anthropicIncompleteDetails(body.stop_reason);
   const response: Record<string, unknown> = {
     id: typeof body.id === "string" ? body.id : `resp_${randomUUID()}`,
     object: "response",
     created_at: Math.floor(Date.now() / 1000),
-    status: body.stop_reason === "max_tokens" ? "incomplete" : "completed",
+    status: incomplete ? "incomplete" : "completed",
     model: typeof body.model === "string" ? body.model : null,
     output,
     output_text: outputText.join(""),
     error: null,
-    incomplete_details: body.stop_reason === "max_tokens" ? { reason: "max_output_tokens" } : null
+    incomplete_details: incomplete
   };
   if (usage) {
     response.usage = usage;
@@ -384,6 +404,7 @@ function responsesRecordToChat(body: Record<string, unknown>, inputGroups?: unkn
   if (typeof body.model !== "string" || body.model.trim().length === 0) {
     throw new ProtocolConversionError("Responses request requires a string model.", 400);
   }
+  rejectResponsesBackground(body.background);
   rejectUnsupportedResponsesChatFields(body);
 
   // Keep original Messages boundaries through the otherwise flat Responses input.
@@ -454,9 +475,7 @@ export function responsesRemoteV2CompactionToChat(rawBody: Buffer): Buffer {
   if (!body) {
     throw new ProtocolConversionError("Responses request body must be a JSON object.", 400);
   }
-  const input = Array.isArray(body.input)
-    ? body.input.filter((item) => !isRecord(item) || item.type !== "compaction_trigger")
-    : body.input === undefined ? [] : body.input;
+  const input = body.input === undefined ? [] : body.input;
   const translated = responsesRecordToChat({ ...body, input, stream: false });
   translated.messages.push({
     role: "user",
@@ -628,10 +647,12 @@ export function openAiResponseToAnthropic(rawBody: Buffer, status: number): Buff
   if (!body) {
     throw new ProtocolConversionError("OpenAI response body was not a JSON object.", 502);
   }
-  if (status >= 400 || body.error != null || body.status === "failed") {
-    return Buffer.from(JSON.stringify(openAiErrorToAnthropic(body, status)));
-  }
+  const error = status >= 400 ? openAiErrorToAnthropic(body, status) : openAiMessageFailure(body, status);
+  if (error) return Buffer.from(JSON.stringify(error));
 
+  if (!Array.isArray(body.output) && typeof body.output_text !== "string") {
+    throw new ProtocolConversionError("OpenAI response did not include output or output_text.", 502);
+  }
   const output = Array.isArray(body.output) ? body.output : [];
   const content = output.flatMap((item) => openAiOutputItemToAnthropic(item));
   if (content.length === 0 && typeof body.output_text === "string" && body.output_text.length > 0) {
@@ -679,6 +700,15 @@ export function openAiErrorToAnthropic(
         : responseFailureSummary(body) ?? `OpenAI upstream returned HTTP ${status}.`
     }
   };
+}
+
+/** Messages cannot deliver or poll a cancelled or still-pending Responses result. */
+export function openAiMessageFailure(body: Record<string, unknown>, status: number): Record<string, unknown> | null {
+  if (body.error != null || body.status === "failed") return openAiErrorToAnthropic(body, status);
+  if (body.status === "cancelled" || body.status === "in_progress" || body.status === "queued") {
+    return openAiErrorToAnthropic({ message: `OpenAI response has no final message (status: ${body.status}).` }, 502);
+  }
+  return null;
 }
 
 /**
@@ -827,6 +857,12 @@ function chatReasoningEffort(value: unknown): string | null {
   return typeof value.effort === "string" && value.effort.length > 0 ? value.effort : null;
 }
 
+function rejectResponsesBackground(background: unknown): void {
+  if (background != null && background !== false) {
+    throw new ProtocolConversionError("Responses background cannot be translated to this upstream protocol.");
+  }
+}
+
 function rejectUnsupportedResponsesChatFields(body: Record<string, unknown>): void {
   for (const field of [
     "previous_response_id",
@@ -834,11 +870,10 @@ function rejectUnsupportedResponsesChatFields(body: Record<string, unknown>): vo
     "reasoning",
     "context_management",
     "conversation",
-    "background",
     "prompt",
     "truncation"
   ]) {
-    if ((field === "previous_response_id" || field === "previousResponseId") && body[field] == null) {
+    if (body[field] == null && ["previous_response_id", "previousResponseId", "conversation", "prompt"].includes(field)) {
       continue;
     }
     if (field === "reasoning" && chatReasoningEffort(body.reasoning) !== null) {
@@ -990,7 +1025,11 @@ function responsesInputToChatMessages(
     }
     // A compaction_trigger *is* content — the instruction asking for the summary.
     if (item.type === "compaction_trigger") {
-      messages.push({ role: "user", content: responsesContentToChat(item.content, "user") });
+      if (item.content != null && typeof item.content !== "string" && !Array.isArray(item.content)) {
+        throw new ProtocolConversionError("Responses compaction_trigger content must be a string or array.", 400);
+      }
+      const content = responsesContentToChat(item.content, "user");
+      if (typeof content !== "string" || content.trim()) messages.push({ role: "user", content });
       continue;
     }
     throw new ProtocolConversionError(`Unsupported Responses input item type for OpenAI Chat: ${item.type}.`);
@@ -1289,7 +1328,7 @@ function appendAnthropicMessageToResponses(
       if (role !== "user") {
         throw new ProtocolConversionError(`${role} document blocks cannot be translated to Responses input.`);
       }
-      messageContent.push(anthropicDocumentToResponses(block));
+      messageContent.push(...anthropicDocumentToResponses(block));
       continue;
     }
 
@@ -1364,23 +1403,27 @@ function anthropicImageToResponses(block: Record<string, unknown>): Record<strin
   throw new ProtocolConversionError("Unsupported Anthropic image source.");
 }
 
-function anthropicDocumentToResponses(block: Record<string, unknown>): Record<string, unknown> {
+function anthropicDocumentToResponses(block: Record<string, unknown>): Array<Record<string, unknown>> {
   if (!isRecord(block.source) || typeof block.source.type !== "string") {
     throw new ProtocolConversionError("Anthropic document source is required.", 400);
   }
+  if (block.context != null && typeof block.context !== "string") {
+    throw new ProtocolConversionError("Anthropic document context must be text.", 400);
+  }
+  const context = block.context ? [{ type: "input_text", text: block.context }] : [];
   if (
     block.source.type === "base64" &&
     typeof block.source.media_type === "string" &&
     typeof block.source.data === "string"
   ) {
-    return {
+    return [{
       type: "input_file",
       file_data: `data:${block.source.media_type};base64,${block.source.data}`,
       mime_type: block.source.media_type
-    };
+    }, ...context];
   }
   if (block.source.type === "url" && typeof block.source.url === "string") {
-    return { type: "input_file", file_url: block.source.url };
+    return [{ type: "input_file", file_url: block.source.url }, ...context];
   }
   throw new ProtocolConversionError("Unsupported Anthropic document source.");
 }
@@ -1392,7 +1435,7 @@ function anthropicToolResultToResponses(content: unknown, isError: boolean): unk
   if (!Array.isArray(content)) {
     return isError ? "[tool_error]" : "";
   }
-  const output = content.map((block) => {
+  const output = content.flatMap<Record<string, unknown>>((block) => {
     if (!isRecord(block)) {
       throw new ProtocolConversionError("Anthropic tool_result blocks must be objects.", 400);
     }
@@ -1867,7 +1910,7 @@ function responsesToolChoiceToAnthropic(value: unknown): Record<string, unknown>
   throw new ProtocolConversionError("Unsupported Responses tool_choice for Anthropic Messages.");
 }
 
-function responsesThinkingToAnthropic(value: unknown): Record<string, unknown> | null {
+function responsesThinkingToAnthropic(value: unknown): { type: "enabled"; budget_tokens: number } | null {
   if (!isRecord(value)) {
     return null;
   }
@@ -1879,7 +1922,7 @@ function responsesThinkingToAnthropic(value: unknown): Record<string, unknown> |
     // 1024 is Anthropic's floor for an enabled thinking budget, which is the
     // closest thing to OpenAI's `minimal`. Without this entry `minimal` fell to
     // the `?? 4096` default — the same budget as `medium` — and because
-    // `responsesRecordToAnthropic` raises `max_tokens` to `budget + 1024`, a client
+    // the uncapped default raises `max_tokens` to `budget + 1024`, a client
     // asking for the least reasoning was billed for a mid-tier request. `minimal`
     // is not in `PrimaryReasoningEffort`, so CompactGate's own config cannot emit
     // it, but a Codex-compatible client posting to /v1/responses can.
@@ -1944,6 +1987,9 @@ function toolOutputBlockText(block: unknown): string {
   }
   if (!isRecord(block)) {
     return JSON.stringify(block ?? null);
+  }
+  if (block.type === "input_file") {
+    throw new ProtocolConversionError("OpenAI Chat tool messages cannot carry an input_file.");
   }
   if (typeof block.text === "string") {
     return block.text;

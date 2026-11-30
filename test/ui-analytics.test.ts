@@ -73,6 +73,7 @@ describe("analytics data helpers", () => {
     expect(queries[2].get("to")).toBe("2026-09-14T02:01:00.000Z");
     expect(queries[2].get("from")).toBe("2026-09-13T02:01:00.000Z");
     expect(queries[2].get("overview")).toBe("1");
+    expect(queries[2].get("calendar_tz")).toBe(Intl.DateTimeFormat().resolvedOptions().timeZone);
     expect(Object.fromEntries(queries[1])).toEqual(fixed);
     expect(Object.fromEntries(queries[3])).toEqual(fixed);
   });

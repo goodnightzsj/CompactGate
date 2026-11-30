@@ -34,7 +34,7 @@ export function DashboardPage({
   onExport: () => void | Promise<void>;
   onNavigate: (page: StudioPage) => void;
 }) {
-  const listen = config?.listen ?? null;
+  const listen = health?.listen ?? null;
 
   return (
     <div className="dashboard-page">
@@ -44,7 +44,8 @@ export function DashboardPage({
           <h2>CompactGate 控制台</h2>
         </div>
         <div className="dashboard-header-actions">
-          <span className={`status-pill ${listen ? "is-good" : ""}`}>{listen ? `监听 ${listen}` : "等待配置数据"}</span>
+          <span className={`status-pill ${listen ? "is-good" : ""}`}>{listen ? `监听 ${listen}` : "等待监听地址"}</span>
+          {config && listen && config.listen !== listen && <span className="status-pill">下次启动配置：{config.listen}</span>}
           {config && <span className="status-pill">
             {saveLabel(saveState, hasPendingChanges, config.last_saved_at)}
           </span>}
@@ -91,7 +92,7 @@ export function DashboardPage({
       </section>}
 
       {logCounts && listen ? <DashboardRecentRequests logs={logs} totalCount={logCounts.all} listen={listen} /> :
-        <p role="status">{!listen ? "等待配置数据以显示最近请求。" : logError ? "尚未取得全局请求数据。" : "正在读取全局最近请求…"}</p>}
+        <p role="status">{!listen ? "等待监听地址以显示最近请求。" : logError ? "尚未取得全局请求数据。" : "正在读取全局最近请求…"}</p>}
     </div>
   );
 }

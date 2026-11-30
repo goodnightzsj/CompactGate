@@ -430,25 +430,24 @@ describe("sticky-only three-zone admission", () => {
     expect(clock.state.preview(config, { model: "gpt-5.5", sessionKey: "fresh-2" }).keyId).toBe("k1");
   });
 
-  it("makes a sticky-only key the last resort for new sessions", () => {
+  it.each([0, 0.99])("uses a recovered sticky-only key before a still-cooling key (first roll %s)", firstRoll => {
     const config = configWithCodexProfiles([
       withReserve(pooledProfile("codex-a", "A", [key("k1", "", "sk-1"), key("k2", "", "sk-2")]), 300)
     ]);
-    const clock = createClock(1_000);
+    const rolls = [firstRoll, 0.99 - firstRoll];
+    const clock = createClock(1_000, () => rolls.shift() ?? 0);
 
-    // Both keys hit the cap; both are cooling, then sticky-only.
+    // The second key is still cooling when the first enters its reserve window.
     clock.state.recordResult(
       selectAndReserve(clock.state, config, { model: "gpt-5.5" }),
-      { status: 429, errorSummary: "rate limit", responseHeaders: { "retry-after": "2" } }
+      { status: 429, errorSummary: "rate limit", responseHeaders: { "retry-after-ms": "1000" } }
     );
     clock.state.recordResult(
       selectAndReserve(clock.state, config, { model: "gpt-5.5" }),
-      { status: 429, errorSummary: "rate limit", responseHeaders: { "retry-after": "2" } }
+      { status: 429, errorSummary: "rate limit", responseHeaders: { "retry-after-ms": "1500" } }
     );
-    clock.advance(2_100);
+    clock.advance(1_100);
 
-    // Nobody takes new sessions; the flood-back lands on the sticky-only key
-    // (deadline 0) rather than failing the request.
     expect(clock.state.preview(config, { model: "gpt-5.5", sessionKey: "fresh" }).keyId).toBe("k1");
   });
 });
@@ -711,10 +710,10 @@ function createState(): { state: PrimaryFailoverState } {
   return { state: new PrimaryFailoverState({ now: () => 0, random: () => 0 }) };
 }
 
-function createClock(startNow = 0): { state: PrimaryFailoverState; advance: (ms: number) => void } {
+function createClock(startNow = 0, random = () => 0): { state: PrimaryFailoverState; advance: (ms: number) => void } {
   let now = startNow;
   return {
-    state: new PrimaryFailoverState({ now: () => now, random: () => 0 }),
+    state: new PrimaryFailoverState({ now: () => now, random }),
     advance: (ms: number) => {
       now += ms;
     }

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type {
   HealthResponse,
   LogStatusKind,
@@ -77,7 +77,8 @@ export async function fetchMoreLogPage(
   isCurrent: () => boolean
 ): Promise<RequestLogPage> {
   const { query } = pending;
-  const next = await fetchLogPage({ ...query, offset: baseline.logs.length }, pending.controller.signal);
+  const beforeSequence = baseline.next_before_sequence ?? undefined;
+  const next = await fetchLogPage({ ...query, offset: baseline.logs.length, beforeSequence }, pending.controller.signal);
   if (pending.snapshot && isCurrent()) return fetchPendingLogPage(pending, isCurrent);
   // Live inserts may have cropped the displayed tail while this request was
   // pending. Start from its original window and grow it before replaying.
@@ -125,6 +126,7 @@ export function useLogFeed({
   const [drilldown, setDrilldown] = useState<LogDrilldownFilter>();
   const [requestError, setRequestError] = useState<LogRequestError | null>(null);
   const [streamError, setStreamError] = useState<string | null>(null);
+  const [polling, setPolling] = useState(false);
   const [keyActivity, setKeyActivity] = useState<StudioKeyActivityEvent[]>([]);
   const [reloadToken, setReloadToken] = useState(0);
   const [isLoadingLogs, setIsLoadingLogs] = useState(false);
@@ -151,6 +153,9 @@ export function useLogFeed({
   const hasStaleLogs = (requestError !== null && requestError.operation !== "more") || pageQueryKey !== logPageQueryKey(requestedQuery);
 
   const logPage = logState.page;
+  const browsingHistory = filterLogs && logPage.logs.length > logPage.limit;
+  const browsingHistoryRef = useRef(browsingHistory);
+  useLayoutEffect(() => { browsingHistoryRef.current = browsingHistory; }, [browsingHistory]);
 
   const hostOptions = useMemo(
     () => buildHostFilterOptions(logPage.host_counts, hostFilter),
@@ -313,10 +318,18 @@ export function useLogFeed({
       return false;
     }
 
-    if (typeof window.EventSource !== "function") {
+    function pollLatestPage(isRelevant: () => boolean) {
+      // A timer must not take ownership from a pending or expanded history page.
+      if (pendingMoreLoadRef.current || browsingHistoryRef.current) return false;
+      return refreshAppliedLogPage(isRelevant);
+    }
+
+    const noEventSource = typeof window.EventSource !== "function";
+    setPolling(noEventSource);
+    if (noEventSource) {
       setStreamError("当前浏览器不支持 SSE，已回退为轮询刷新。");
       const interval = window.setInterval(() => {
-        void refreshAppliedLogPage(() => true);
+        void pollLatestPage(() => true);
       }, 2500);
 
       return () => {
@@ -336,7 +349,7 @@ export function useLogFeed({
         return;
       }
 
-      if (await refreshAppliedLogPage(() => streamInterrupted)) {
+      if (await pollLatestPage(() => streamInterrupted)) {
         pollingFallbackActive = true;
       }
     }
@@ -349,6 +362,7 @@ export function useLogFeed({
       const wasInterrupted = streamInterrupted;
       streamInterrupted = false;
       pollingFallbackActive = false;
+      setPolling(false);
       setStreamError(null);
       // A reconnect snapshot may not overlap the loaded window. Re-query even
       // unfiltered pages so subsequent offsets start from a contiguous page.
@@ -457,6 +471,7 @@ export function useLogFeed({
     const handleError = () => {
       setKeyActivity([]);
       streamInterrupted = true;
+      setPolling(true);
       if (!pollingFallbackActive) {
         setStreamError(STREAM_RECONNECTING_MESSAGE);
       }
@@ -557,6 +572,7 @@ export function useLogFeed({
     hostOptions,
     logError: requestError?.message ?? streamError,
     hasStaleLogs,
+    historyPollingPaused: polling && browsingHistory,
     retryLogs,
     isLoadingLogs,
     isLoadingMoreLogs,

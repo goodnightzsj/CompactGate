@@ -106,9 +106,9 @@ function toPublicProfile(
 ): PublicConfigProfile {
   const runtime = profileConfigToRuntime(profile.config);
   const codexProfile = scope === "codex";
-  const storedApiKeys = codexProfile
-    ? [runtime.primary.api_key, runtime.compact.api_key]
-    : [runtime.claude.primary.api_key, runtime.claude.compact.api_key];
+  const routes = codexProfile ? runtime : runtime.claude;
+  const storedApiKeys = [routes.primary, routes.compact].flatMap(route =>
+    [route.api_key, ...(route.api_keys ?? []).map(entry => entry.api_key)]);
 
   return {
     id: profile.id,
@@ -138,11 +138,11 @@ function toPublicProfile(
     claude_primary_upstream_protocol: codexProfile ? null : runtime.claude.primary.upstream_protocol,
     claude_compact_upstream_protocol: codexProfile ? null : runtime.claude.compact.upstream_protocol,
     stored_api_key_count: storedApiKeys.filter(directApiKeyConfigured).length,
-    ...((codexProfile ? runtime.primary : runtime.claude.primary).oauth_account_id ? {
-      oauth_account_id: (codexProfile ? runtime.primary : runtime.claude.primary).oauth_account_id
+    ...(routes.primary.oauth_account_id ? {
+      oauth_account_id: routes.primary.oauth_account_id
     } : {}),
-    ...((codexProfile ? runtime.compact : runtime.claude.compact).oauth_account_id ? {
-      compact_oauth_account_id: (codexProfile ? runtime.compact : runtime.claude.compact).oauth_account_id
+    ...(routes.compact.oauth_account_id ? {
+      compact_oauth_account_id: routes.compact.oauth_account_id
     } : {})
   };
 }

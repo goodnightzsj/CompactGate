@@ -1,4 +1,5 @@
 import http, {
+  validateHeaderValue,
   type IncomingHttpHeaders,
   type IncomingMessage,
   type ServerResponse
@@ -10,6 +11,7 @@ import { copyResponseHeaders, decodeBodyText } from "./http-utils.js";
 import {
   createAnthropicStreamObserver,
   createOpenAiStreamObserver,
+  type OpenAiStreamObserverOptions,
   type OpenAiStreamSummary
 } from "./upstream-openai-stream.js";
 import { parseRetryAfterMs } from "./primary-failover-result.js";
@@ -24,6 +26,7 @@ import {
   normalizeMaxObservedStreamEventBytes
 } from "./upstream-response-buffer.js";
 import { extractResponseErrorSummary } from "./usage.js";
+import { decodeResponseText } from "./usage-utils.js";
 import { ProviderStateStreamGate } from "./provider-state-stream.js";
 import type { ProviderStateFailure } from "./provider-state-errors.js";
 import type { ClientDisconnectPhase, StreamOutcome } from "../shared/types.js";
@@ -52,6 +55,7 @@ export interface BufferedUpstreamOptions {
   rejectHtmlResponse?: boolean;
   maxDeferredHttpErrorBytes?: number;
   maxObservedStreamEventBytes?: number;
+  onOpenAiSourceEvent?: OpenAiStreamObserverOptions["onEvent"];
   streamProtocol?: "openai" | "anthropic";
   responseTransform?: (status: number, headers: IncomingHttpHeaders) => UpstreamResponseTransform | null;
 }
@@ -387,6 +391,7 @@ export function sendBufferedUpstreamRequest(
             })
           : createOpenAiStreamObserver(response.headers, {
               sourceStreamProtocol: responseTransform?.sourceStreamProtocol,
+              onEvent: options.onOpenAiSourceEvent,
               requestStartedAt: options.startedAt,
               maxEventBytes: normalizeMaxObservedStreamEventBytes(options.maxObservedStreamEventBytes),
               onTerminalEvent: diagnostics ? () => diagnostics.mark("terminal_observed_ms") : undefined
@@ -412,14 +417,25 @@ export function sendBufferedUpstreamRequest(
         };
         activeResponse = responseState;
         const writeHeaders = () => {
-          if (options.res.headersSent || options.res.destroyed) return;
-          copyResponseHeaders(responseTransform?.responseHeaders ?? response.headers, options.res);
-          for (const [name, value] of Object.entries(options.extraResponseHeaders)) {
-            options.res.setHeader(name, value);
+          if (options.res.headersSent) return true;
+          if (settled || options.res.destroyed) return false;
+          try {
+            for (const [name, value] of Object.entries(options.extraResponseHeaders)) {
+              validateHeaderValue(name, value);
+            }
+            copyResponseHeaders(responseTransform?.responseHeaders ?? response.headers, options.res);
+            for (const [name, value] of Object.entries(options.extraResponseHeaders)) {
+              options.res.setHeader(name, value);
+            }
+            options.res.writeHead(status);
+            return true;
+          } catch (cause) {
+            rejectOnce(new UpstreamRequestError(cause instanceof Error ? cause.message : "Invalid response headers.",
+              responseDetails("upstream_request_error", "before_headers"), { cause }));
+            return false;
           }
-          options.res.writeHead(status);
         };
-        if (shouldWriteResponse && !providerStateGate) writeHeaders();
+        if (shouldWriteResponse && !providerStateGate && !writeHeaders()) return;
         response.on("data", (chunk: Buffer) => {
           // Transport draining must not mutate a settled response or its usage.
           if (responseState.responseResolutionStarted) return;
@@ -467,7 +483,7 @@ export function sendBufferedUpstreamRequest(
             if (responseTransform) responseTransform.stream.pipe(options.res);
             providerStateGate.on("end", () => {
               if (providerStateGate.failure) responseTransform?.stream.destroy();
-              else { writeHeaders(); destination.end(); }
+              else if (writeHeaders()) destination.end();
             });
             response.pipe(providerStateGate);
           } else if (responseTransform) {
@@ -885,11 +901,16 @@ export function summarizeAnthropicStreamFailure(result: BufferedUpstreamResult):
 }
 
 function isRetryableEmptyStreamUpstreamError(result: BufferedUpstreamResult): boolean {
-  if (result.status < 500) {
+  if (result.status < 500 || result.responseBodyTruncated) {
     return false;
   }
 
-  const text = decodeBodyText(result.responseBody).toLowerCase();
+  // Headerless relays can still send gzip or zstd; declared codings must decode successfully.
+  const decoded = result.responseHeaders["content-encoding"] === undefined
+    ? decodeBodyText(result.responseBody)
+    : decodeResponseText(result.responseBody, result.responseHeaders);
+  if (!decoded) return false;
+  const text = decoded.toLowerCase();
   return (
     text.includes("upstream_stream_error") ||
     text.includes("stream disconnected before valid content") ||

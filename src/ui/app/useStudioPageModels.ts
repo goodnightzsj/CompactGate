@@ -51,6 +51,7 @@ export function useStudioPageModels({
     applyWrittenConfig,
     applyProfileConfig,
     commitConfig,
+    trackDraftWrite,
     notifyServerRecovered,
     pageError,
     retryBootstrap,
@@ -100,6 +101,7 @@ export function useStudioPageModels({
     draftRevision,
     formRevision,
     commitConfig,
+    trackDraftWrite,
     formBaseline,
     applyWrittenConfig,
     applyProfileConfig,
@@ -130,6 +132,7 @@ export function useStudioPageModels({
   return {
     pageOutlet: {
       currentPage,
+      historyPollingPaused: logFeed.historyPollingPaused,
       healthMode,
       pageError: displayedPageError,
       onRetry: pageError || !configActions.exportError ? retryBootstrap : () => { void configActions.retryExport(); },
@@ -161,6 +164,7 @@ export function useStudioPageModels({
       },
       routesPage: {
         config,
+        listen: health?.listen ?? null,
         currentModel: config?.primary.model_override ?? form.primaryModelOverride,
         compactModel: savedCompactModel,
         compactMode: config?.compact.upstream_mode ?? form.upstreamMode,

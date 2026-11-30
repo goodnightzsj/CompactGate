@@ -131,6 +131,35 @@ describe("strict persisted config", () => {
 });
 
 describe("strict config import", () => {
+  it("rejects lossy preset imports, and exports and restores a full kind unchanged", async () => {
+    const store = await ConfigStore.load(path.join(await makeConfigDir(), "synthetic.json"));
+    const entries = Array.from({ length: 25 }, (_, i) => ({ kind: "codex_primary", id: String(i),
+      base_url: `https://preset-${i}.invalid/v1`, api_key: `synthetic-${i}` }));
+    try {
+      for (const route_url_presets of [entries, [entries[0], { ...entries[1], base_url: entries[0].base_url + "/" }]]) {
+        const revision = store.revision;
+        await expect(store.importConfig({ route_url_presets })).rejects.toThrow(/URL preset/);
+        expect(store.revision).toBe(revision);
+        expect(store.get().route_url_presets).toEqual([]);
+        expect(await store.listBackups()).toEqual([]);
+      }
+      const valid = [...entries.slice(0, 24), { ...entries[0], kind: "claude_primary" }];
+      const saved = await store.importConfig({ route_url_presets: valid });
+      expect(saved.route_url_presets).toHaveLength(25);
+      expect(await store.importConfig(saved)).toEqual(saved);
+      const restarted = await ConfigStore.load(store.getConfigPath());
+      try { expect(restarted.get().route_url_presets).toEqual(saved.route_url_presets); }
+      finally { restarted.oauth.close(); }
+      const [backup] = await store.listBackups();
+      await writeFile(path.join(path.dirname(store.getConfigPath()), backup!.id), JSON.stringify({ route_url_presets: entries }));
+      await expect(store.restoreBackup(backup!.id)).rejects.toThrow(/24 URL presets/);
+      expect(store.get()).toEqual(saved);
+      const { route_url_presets: automatic } = await store.patch({ primary: { base_url: "https://automatic.invalid/v1" } });
+      expect(automatic?.filter(p => p.kind === "codex_primary")).toHaveLength(24);
+      expect(automatic?.some(p => p.base_url === "https://automatic.invalid/v1")).toBe(true);
+    } finally { store.oauth.close(); }
+  });
+
   it.each(invalidImports)("rejects malformed containers without mutating any saved state: %j", async (input) => {
     const file = path.join(await makeConfigDir(), "synthetic.json");
     const store = await ConfigStore.load(file);

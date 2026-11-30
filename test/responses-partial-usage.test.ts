@@ -1,9 +1,17 @@
 import { describe, expect, it } from "vitest";
+import { normalizeUsageRecord } from "../src/server/usage-record.js";
 import { sseDataFrames } from "../src/server/sse-frames.js";
 import { createResponsesToAnthropicStream } from "../src/server/protocol-stream.js";
 import { captureBody, postJson, startApp, startUpstream, waitForLogEntry } from "./helpers/server-test-utils.js";
 
 describe("partial Responses usage through Messages", () => {
+  it("does not report missing parents or double count their known components", () => {
+    const parts = { input_tokens_details: { cached_tokens: 12 }, output_tokens_details: { reasoning_tokens: 4 } };
+    expect(normalizeUsageRecord(parts)).toMatchObject({ inputTokens: null, outputTokens: null, totalTokens: 16 });
+    expect(normalizeUsageRecord({ ...parts, output_tokens: 8 }).totalTokens).toBe(20);
+    expect(normalizeUsageRecord({ ...parts, output_tokens: 8, input_tokens: 20 }).totalTokens).toBe(28);
+  });
+
   it.each(["missing", "zero", "known"])("retains final failed usage after a %s starting count", async prefix => {
     const upstream = await startUpstream(async (req, res) => {
       await captureBody(req);

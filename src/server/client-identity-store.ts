@@ -1,4 +1,5 @@
 import fs from "node:fs/promises";
+import { randomUUID } from "node:crypto";
 import { validateHeaderValue } from "node:http";
 import path from "node:path";
 import type {
@@ -18,6 +19,7 @@ import {
 import { stripUserAgentVariants, swapUserAgentVersion } from "./client-identity.js";
 import { isRecord, readTrimmedString } from "./http-utils.js";
 import { requestJson } from "./upstream-json-client.js";
+import { MAX_FILENAME_BYTES, resolveConfigSidecarPath } from "./config-file-repository.js";
 
 const CLIENT_IDENTITY_KINDS: ClientIdentityKind[] = ["codex", "claude"];
 
@@ -78,6 +80,7 @@ export class ClientIdentityStore {
   private writing: Promise<void> = Promise.resolve();
 
   private refreshing = false;
+  private readonly versionRefreshes = new Map<ClientIdentityKind, Promise<void>>();
 
   private loading: Promise<void> | null = null;
 
@@ -387,9 +390,20 @@ export class ClientIdentityStore {
     }
   }
 
-  private async refreshVersionTracked(kind: ClientIdentityKind, force: boolean): Promise<void> {
+  private refreshVersionTracked(kind: ClientIdentityKind, force: boolean): Promise<void> {
+    // A forced refresh gets its own attempt after any pending scheduled result is committed.
+    const previous = this.versionRefreshes.get(kind);
+    const run = () => this.runVersionRefresh(kind, force);
+    const operation = previous ? previous.then(run, run) : run();
+    this.versionRefreshes.set(kind, operation);
+    return operation.finally(() => {
+      if (this.versionRefreshes.get(kind) === operation) this.versionRefreshes.delete(kind);
+    });
+  }
+
+  private async runVersionRefresh(kind: ClientIdentityKind, force: boolean): Promise<void> {
     const source = this.state[kind].version_tracked;
-    if (source.manual || (!force && !this.isRefreshDue(source))) {
+    if (this.closed || source.manual || (!force && !this.isRefreshDue(source))) {
       return;
     }
 
@@ -520,8 +534,7 @@ function reportBackgroundIdentityError(error: unknown): void {
 }
 
 export function resolveClientIdentityStatePath(configPath: string): string {
-  const base = path.basename(configPath, path.extname(configPath));
-  return path.resolve(path.dirname(configPath), `${base}-client-identity.json`);
+  return resolveConfigSidecarPath(configPath, "client-identity.json");
 }
 
 /**
@@ -545,7 +558,9 @@ async function fetchLatestRegistryVersion(kind: ClientIdentityKind): Promise<str
 }
 
 async function writeJsonAtomically(filePath: string, state: ClientIdentityState): Promise<void> {
-  const temporaryPath = `${filePath}.${process.pid}.tmp`;
+  const name = `${path.basename(filePath)}.${process.pid}.tmp`;
+  const temporaryPath = path.join(path.dirname(filePath), Buffer.byteLength(name) <= MAX_FILENAME_BYTES
+    ? name : `.compactgate-identity.${randomUUID()}.tmp`);
   const handle = await fs.open(temporaryPath, "w");
   try {
     await handle.writeFile(`${JSON.stringify(state, null, 2)}\n`);
@@ -569,6 +584,7 @@ function applyManualPatch(
   if (value === null) {
     return withSource(state, kind, source, {
       ...state[kind][source],
+      user_agent: state[kind][source].user_agent || (source === "version_tracked" ? factoryClientUserAgent(kind) : ""),
       manual: false
     });
   }
@@ -707,7 +723,7 @@ function normalizeUaState(value: unknown, fallbackUserAgent: string): ClientIden
     throw new Error("Stored user-agent must be a valid HTTP header value of at most 512 characters.");
   }
   return {
-    user_agent: userAgent.trim(),
+    user_agent: userAgent.trim() || (value.manual === true ? "" : fallbackUserAgent),
     manual: value.manual === true,
     updated_at: readTrimmedString(value.updated_at),
     last_success_date: readTrimmedString(value.last_success_date),

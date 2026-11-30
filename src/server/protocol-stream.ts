@@ -1,14 +1,10 @@
-import { Duplex, PassThrough, Transform, type TransformCallback } from "node:stream";
+import { Duplex, Transform, type TransformCallback } from "node:stream";
 import { randomUUID } from "node:crypto";
 import type { IncomingHttpHeaders } from "node:http";
-import {
-  createBrotliDecompress,
-  createGunzip,
-  createInflate,
-  createZstdDecompress
-} from "node:zlib";
+import { contentDecoder } from "./content-coding.js";
 import {
   anthropicErrorToOpenAi,
+  anthropicIncompleteDetails,
   anthropicMessageToResponses,
   anthropicMessageToResponsesCompaction,
   anthropicUsageToResponses,
@@ -19,6 +15,7 @@ import {
   encodeCompactGateCompactionSummary,
   encodeCompactGateState,
   openAiErrorToAnthropic,
+  openAiMessageFailure,
   openAiInputTokensToAnthropic,
   openAiReasoningToAnthropic,
   openAiResponseToAnthropic,
@@ -28,12 +25,12 @@ import {
 } from "./protocol-conversion.js";
 import { isRecord, parseJsonRecord } from "./http-utils.js";
 import type { UpstreamResponseTransform } from "./upstream-client.js";
-import { MAX_COMPLETE_UPSTREAM_RESPONSE_BYTES, UpstreamResponseLimitError } from "./upstream-response-buffer.js";
+import { DEFAULT_MAX_BUFFERED_UPSTREAM_RESPONSE_BYTES, MAX_COMPLETE_UPSTREAM_RESPONSE_BYTES, UpstreamResponseLimitError } from "./upstream-response-buffer.js";
 import { createSseFrameDecoder, SSE_LINE_ENDING } from "./sse-frames.js";
 import { mergeUsage } from "./usage-merge.js";
 import { normalizeUsageRecord } from "./usage-record.js";
+import { responseFailureSummary } from "./usage-error.js";
 import type { TokenUsageMetrics } from "./usage-types.js";
-import { ZstdFrameChecker } from "./zstd-frames.js";
 
 interface StreamBlock {
   itemId: string;
@@ -55,10 +52,15 @@ interface AnthropicStreamBlock {
   stopped: boolean;
   text: string;
   arguments: string;
+  encryptedContent?: string;
   callId?: string;
   name?: string;
   customTool?: boolean;
   inputEmitted?: boolean;
+  emittedArgumentsLength?: number;
+  refusal?: boolean;
+  summaryParts?: Map<number, { text: string; sent: number; done: boolean }>;
+  summaryCursor?: number;
 }
 
 interface ChatStreamToolCall {
@@ -173,7 +175,7 @@ export function createAnthropicToResponsesStream(): Transform {
           outputIndex: nextOutputIndex++,
           type: "thinking",
           arguments: "",
-          text: typeof block.thinking === "string" ? block.thinking : "",
+          text: "",
           signature: typeof block.signature === "string" ? block.signature : ""
         };
         blocks.set(event.index, state);
@@ -189,6 +191,7 @@ export function createAnthropicToResponsesStream(): Transform {
           summary_index: 0,
           part: { type: "summary_text", text: "" }
         });
+        if (typeof block.thinking === "string" && block.thinking) emitThinking(transform, state, block.thinking);
       } else if (block.type === "redacted_thinking" && typeof block.data === "string") {
         // No summary to stream — the payload is opaque and arrives whole on the
         // start event. It still needs an output item, because Anthropic expects the
@@ -257,14 +260,7 @@ export function createAnthropicToResponsesStream(): Transform {
         event.delta.type === "thinking_delta" &&
         typeof event.delta.thinking === "string"
       ) {
-        state.text += event.delta.thinking;
-        emit(transform, "response.reasoning_summary_text.delta", {
-          type: "response.reasoning_summary_text.delta",
-          item_id: state.itemId,
-          output_index: state.outputIndex,
-          summary_index: 0,
-          delta: event.delta.thinking
-        });
+        emitThinking(transform, state, event.delta.thinking);
       } else if (
         state.type === "thinking" &&
         event.delta.type === "signature_delta" &&
@@ -412,14 +408,19 @@ export function createAnthropicToResponsesStream(): Transform {
 
     if (event.type === "message_stop") {
       completed = true;
-      const incomplete = stopReason === "max_tokens";
-      emit(transform, incomplete ? "response.incomplete" : "response.completed", {
-        type: incomplete ? "response.incomplete" : "response.completed",
-        response: responseEnvelope(incomplete ? "incomplete" : "completed", incomplete
-          ? { incomplete_details: { reason: "max_output_tokens" } }
-          : {})
+      const incomplete = anthropicIncompleteDetails(stopReason);
+      const status = incomplete ? "incomplete" : "completed";
+      emit(transform, `response.${status}`, {
+        type: `response.${status}`,
+        response: responseEnvelope(status, incomplete ? { incomplete_details: incomplete } : {})
       });
     }
+  }
+
+  function emitThinking(transform: Transform, state: StreamBlock, delta: string) {
+    state.text += delta;
+    emit(transform, "response.reasoning_summary_text.delta", { type: "response.reasoning_summary_text.delta",
+      item_id: state.itemId, output_index: state.outputIndex, summary_index: 0, delta });
   }
 
   function responseEnvelope(
@@ -466,7 +467,7 @@ export function createAnthropicToResponsesCompactionStream(): Transform {
   let responseId = `resp_${randomUUID()}`;
   let model: string | null = null;
   const usage: Record<string, number> = {};
-  let summary: string | null = null;
+  const summaries = new Map<number, string>();
   let outputItem: Record<string, unknown> | null = null;
   let completed = false;
   const emit = createSequencedEmitter();
@@ -512,9 +513,7 @@ export function createAnthropicToResponsesCompactionStream(): Transform {
       isRecord(event.content_block) &&
       event.content_block.type === "compaction"
     ) {
-      if (typeof event.content_block.content === "string" && event.content_block.content.trim()) {
-        summary = event.content_block.content;
-      }
+      summaries.set(readIndex(event.index), typeof event.content_block.content === "string" ? event.content_block.content : "");
       return;
     }
 
@@ -527,7 +526,8 @@ export function createAnthropicToResponsesCompactionStream(): Transform {
     ) {
       // Append verbatim: a delta carrying only whitespace still holds a word or
       // paragraph boundary, and trimming it away glues the summary together.
-      summary = (summary ?? "") + event.delta.content;
+      const index = readIndex(event.index);
+      summaries.set(index, (summaries.get(index) ?? "") + event.delta.content);
       return;
     }
 
@@ -550,7 +550,12 @@ export function createAnthropicToResponsesCompactionStream(): Transform {
     }
 
     completed = true;
-    if (!summary?.trim()) {
+    let summary: string | undefined;
+    let lastIndex = -1;
+    for (const [index, text] of summaries) {
+      if (index > lastIndex && text.trim()) { lastIndex = index; summary = text; }
+    }
+    if (!summary) {
       emit(transform, "response.failed", {
         type: "response.failed",
         response: responseEnvelope("failed", {
@@ -625,6 +630,8 @@ export function createResponsesToAnthropicStream(): Transform {
   let messageStarted = false;
   let completed = false;
   let nextBlockIndex = 0;
+  let highestStartedOutputIndex = -1;
+  let pendingReasoning: AnthropicStreamBlock | null = null;
   let sawToolUse = false;
   const blocks = new Map<string, AnthropicStreamBlock>();
 
@@ -670,30 +677,26 @@ export function createResponsesToAnthropicStream(): Transform {
       return;
     }
 
-    if (event.type === "response.content_part.added" && isRecord(event.part)) {
+    if ((event.type === "response.content_part.added" || event.type === "response.content_part.done") && isRecord(event.part)) {
       if (event.part.type === "output_text" || event.part.type === "refusal") {
-        const block = ensureTextBlock(transform, readIndex(event.output_index), readIndex(event.content_index));
+        const block = ensureTextBlock(transform, readIndex(event.output_index), readIndex(event.content_index), event.part.type === "refusal");
         const text = event.part.type === "refusal" ? event.part.refusal : event.part.text;
-        if (typeof text === "string" && text.length > 0) {
-          emitTextDelta(transform, block, text);
-        }
+        if (event.type === "response.content_part.done") finishTextBlock(transform, block, text);
+        else if (typeof text === "string" && text) reconcileText(transform, block, text);
       }
       return;
     }
 
     if ((event.type === "response.output_text.delta" || event.type === "response.refusal.delta") && typeof event.delta === "string") {
-      const block = ensureTextBlock(transform, readIndex(event.output_index), readIndex(event.content_index));
+      const block = ensureTextBlock(transform, readIndex(event.output_index), readIndex(event.content_index), event.type === "response.refusal.delta");
       emitTextDelta(transform, block, event.delta);
       return;
     }
 
     if (event.type === "response.output_text.done" || event.type === "response.refusal.done") {
-      const block = ensureTextBlock(transform, readIndex(event.output_index), readIndex(event.content_index));
+      const block = ensureTextBlock(transform, readIndex(event.output_index), readIndex(event.content_index), event.type === "response.refusal.done");
       const text = event.type === "response.refusal.done" ? event.refusal : event.text;
-      if (block.text.length === 0 && typeof text === "string" && text.length > 0) {
-        emitTextDelta(transform, block, text);
-      }
-      stopBlock(transform, block);
+      finishTextBlock(transform, block, text);
       return;
     }
 
@@ -703,46 +706,28 @@ export function createResponsesToAnthropicStream(): Transform {
         event.type === "response.reasoning.delta") &&
       typeof event.delta === "string"
     ) {
-      const block = ensureReasoningBlock(transform, readIndex(event.output_index));
-      block.text += event.delta;
-      emit(transform, "content_block_delta", {
-        type: "content_block_delta",
-        index: block.blockIndex,
-        delta: { type: "thinking_delta", thinking: event.delta }
-      });
+      summaryPart(transform, readIndex(event.output_index), readIndex(event.summary_index), event.delta, "delta");
+      return;
+    }
+
+    if (event.type === "response.reasoning_summary_text.done" || event.type === "response.reasoning_summary_part.done" ||
+      event.type === "response.reasoning_summary_part.added") {
+      const text = isRecord(event.part) ? event.part.text : event.text;
+      if (typeof text === "string") summaryPart(transform, readIndex(event.output_index), readIndex(event.summary_index),
+        text, event.type.endsWith(".done") ? "done" : "snapshot");
       return;
     }
 
     if (event.type === "response.function_call_arguments.delta" && typeof event.delta === "string") {
       const block = ensureToolBlock(transform, readIndex(event.output_index), event);
       block.arguments += event.delta;
-      if (block.started) {
-        emit(transform, "content_block_delta", {
-          type: "content_block_delta",
-          index: block.blockIndex,
-          delta: { type: "input_json_delta", partial_json: event.delta }
-        });
-      }
+      emitFunctionArguments(transform, block);
       return;
     }
 
     if (event.type === "response.function_call_arguments.done") {
       const block = ensureToolBlock(transform, readIndex(event.output_index), event);
-      if (block.arguments.length === 0 && typeof event.arguments === "string" && event.arguments.length > 0) {
-        block.arguments = event.arguments;
-        // Same guard as the `.delta` branch above. A block that never started
-        // has no index yet, and emitting for it put `index: -1` on the wire:
-        // an upstream that omits `output_index` on this frame resolves to slot
-        // 0, which is a different, unstarted block whenever the real call sat
-        // at a later output index.
-        if (block.started) {
-          emit(transform, "content_block_delta", {
-            type: "content_block_delta",
-            index: block.blockIndex,
-            delta: { type: "input_json_delta", partial_json: event.arguments }
-          });
-        }
-      }
+      emitFunctionArguments(transform, block, event.arguments);
       stopBlock(transform, block);
       return;
     }
@@ -758,10 +743,7 @@ export function createResponsesToAnthropicStream(): Transform {
 
     if (event.type === "response.custom_tool_call_input.done") {
       const block = ensureToolBlock(transform, readIndex(event.output_index), event, true);
-      if (typeof event.input === "string" && event.input.length > 0) {
-        block.arguments = event.input;
-      }
-      emitToolInput(transform, block, block.arguments);
+      emitCustomToolInput(transform, block, event.input);
       stopBlock(transform, block);
       return;
     }
@@ -773,9 +755,10 @@ export function createResponsesToAnthropicStream(): Transform {
 
     if (event.type === "response.completed" || event.type === "response.incomplete") {
       const response = isRecord(event.response) ? event.response : {};
-      if (response.error != null || response.status === "failed") {
+      const failure = openAiMessageFailure(response, 502);
+      if (failure) {
         completed = true;
-        emit(transform, "error", openAiErrorToAnthropic(response, 502));
+        emit(transform, "error", failure);
       } else finishMessage(transform, response);
       return;
     }
@@ -880,6 +863,7 @@ export function createResponsesToAnthropicStream(): Transform {
   ): void {
     block.started = true;
     block.blockIndex = nextBlockIndex++;
+    highestStartedOutputIndex = Math.max(highestStartedOutputIndex, block.outputIndex);
     emit(transform, "content_block_start", {
       type: "content_block_start",
       index: block.blockIndex,
@@ -887,8 +871,9 @@ export function createResponsesToAnthropicStream(): Transform {
     });
   }
 
-  function ensureTextBlock(transform: Transform, outputIndex: number, contentIndex: number): AnthropicStreamBlock {
+  function ensureTextBlock(transform: Transform, outputIndex: number, contentIndex: number, refusal = false): AnthropicStreamBlock {
     const block = ensureBlock(outputIndex, contentIndex, "text");
+    if (refusal) block.refusal = true;
     ensureMessageStart(transform, null);
     if (!block.started) {
       startBlock(transform, block, { type: "text", text: "" });
@@ -897,12 +882,30 @@ export function createResponsesToAnthropicStream(): Transform {
   }
 
   function emitTextDelta(transform: Transform, block: AnthropicStreamBlock, text: string): void {
+    if (!text) return;
+    if (block.stopped) return failText(transform);
     block.text += text;
     emit(transform, "content_block_delta", {
       type: "content_block_delta",
       index: block.blockIndex,
       delta: { type: "text_delta", text }
     });
+  }
+
+  function failText(transform: Transform): void {
+    completed = true;
+    emit(transform, "error", { type: "error", error: { type: "api_error",
+      message: "OpenAI text cannot be reconciled with the text already delivered." } });
+  }
+
+  function reconcileText(transform: Transform, block: AnthropicStreamBlock, snapshot: string): void {
+    if (!snapshot.startsWith(block.text)) return failText(transform);
+    emitTextDelta(transform, block, snapshot.slice(block.text.length));
+  }
+
+  function finishTextBlock(transform: Transform, block: AnthropicStreamBlock, snapshot: unknown): void {
+    if (typeof snapshot === "string") reconcileText(transform, block, snapshot);
+    if (!completed) stopBlock(transform, block);
   }
 
   function ensureToolBlock(
@@ -930,14 +933,23 @@ export function createResponsesToAnthropicStream(): Transform {
         name: block.name,
         input: {}
       });
+      if (!block.customTool) emitFunctionArguments(transform, block);
     }
     return block;
   }
 
-  function emitToolInput(transform: Transform, block: AnthropicStreamBlock, raw: string): void {
-    if (!block.started || block.inputEmitted || (raw.length === 0 && !block.customTool)) {
-      return;
-    }
+  function emitFunctionArguments(transform: Transform, block: AnthropicStreamBlock, snapshot?: unknown): void {
+    if (typeof snapshot === "string" && snapshot.startsWith(block.arguments)) block.arguments = snapshot;
+    if (!block.started || block.stopped || block.arguments.length === (block.emittedArgumentsLength ?? 0)) return;
+    const partial_json = block.arguments.slice(block.emittedArgumentsLength ?? 0);
+    block.emittedArgumentsLength = block.arguments.length;
+    emit(transform, "content_block_delta", { type: "content_block_delta", index: block.blockIndex,
+      delta: { type: "input_json_delta", partial_json } });
+  }
+
+  function emitCustomToolInput(transform: Transform, block: AnthropicStreamBlock, snapshot: unknown): void {
+    if (typeof snapshot === "string") block.arguments = snapshot;
+    if (!block.started || block.inputEmitted) return;
     block.inputEmitted = true;
     emit(transform, "content_block_delta", {
       type: "content_block_delta",
@@ -948,7 +960,7 @@ export function createResponsesToAnthropicStream(): Transform {
         // Anthropic's tool_use.input is always an object — so the text goes under
         // a single key, the same shape the request direction produces for the
         // matching input item.
-        partial_json: block.customTool ? JSON.stringify({ input: raw }) : raw
+        partial_json: JSON.stringify({ input: block.arguments })
       }
     });
   }
@@ -962,30 +974,52 @@ export function createResponsesToAnthropicStream(): Transform {
     return block;
   }
 
+  function summaryPart(transform: Transform, outputIndex: number, index: number, value: string,
+    kind: "delta" | "snapshot" | "done"): void {
+    const block = ensureBlock(outputIndex, -1, "reasoning");
+    const parts = block.summaryParts ??= new Map();
+    const part = parts.get(index) ?? { text: "", sent: 0, done: false };
+    if (kind !== "delta" && !value.startsWith(part.text) ||
+      (part.done || block.stopped) && (kind === "delta" ? Boolean(value) : value !== part.text)) return failText(transform);
+    part.text = kind === "delta" ? part.text + value : value;
+    part.done ||= kind === "done";
+    parts.set(index, part);
+    // Later parts cannot be sent until the preceding part's final length is known.
+    let cursor = block.summaryCursor ?? 0;
+    for (let ready = parts.get(cursor); ready; ready = parts.get(++cursor)) {
+      const thinking = ready.text.slice(ready.sent);
+      if (thinking) {
+        ensureReasoningBlock(transform, outputIndex);
+        emit(transform, "content_block_delta", { type: "content_block_delta", index: block.blockIndex,
+          delta: { type: "thinking_delta", thinking } });
+        block.text += thinking;
+        ready.sent = ready.text.length;
+      }
+      if (!ready.done) break;
+    }
+    block.summaryCursor = cursor;
+  }
+
   function finishOutputItem(
     transform: Transform,
     outputIndex: number,
-    item: Record<string, unknown>
-  ): void {
+    item: Record<string, unknown>,
+    terminal = false
+  ): boolean {
     if (item.type === "message") {
       const content = Array.isArray(item.content) ? item.content : [];
+      let hasContent = false;
       for (let contentIndex = 0; contentIndex < content.length; contentIndex += 1) {
         const part = content[contentIndex];
         if (!isRecord(part) || (part.type !== "output_text" && part.type !== "refusal")) {
           continue;
         }
-        const text = typeof part.text === "string"
-          ? part.text
-          : typeof part.refusal === "string"
-            ? part.refusal
-            : "";
-        const block = ensureTextBlock(transform, outputIndex, contentIndex);
-        if (block.text.length === 0 && text.length > 0) {
-          emitTextDelta(transform, block, text);
-        }
-        stopBlock(transform, block);
+        hasContent = true;
+        const block = ensureTextBlock(transform, outputIndex, contentIndex, part.type === "refusal");
+        finishTextBlock(transform, block, part.type === "refusal" ? part.refusal : part.text);
+        if (completed) break;
       }
-      return;
+      return hasContent;
     }
     if (item.type === "function_call" || item.type === "custom_tool_call") {
       const customTool = item.type === "custom_tool_call";
@@ -996,54 +1030,65 @@ export function createResponsesToAnthropicStream(): Transform {
       // A custom tool names its payload `input`, a function names it `arguments`.
       // Refusing the item instead killed the whole stream, while the request
       // direction has always translated the matching input item.
-      const raw = customTool ? item.input : item.arguments;
-      if (block.arguments.length === 0 && typeof raw === "string" && raw.length > 0) {
-        block.arguments = raw;
-        emitToolInput(transform, block, raw);
-      } else if (customTool) {
-        // Its fragments were buffered rather than forwarded, so the input still
-        // has to go out — once, whichever closing event arrives first.
-        emitToolInput(transform, block, block.arguments);
-      }
+      if (customTool) emitCustomToolInput(transform, block, item.input);
+      else emitFunctionArguments(transform, block, item.arguments);
       stopBlock(transform, block);
-      return;
+      return true;
     }
     if (item.type === "reasoning") {
       const block = ensureBlock(outputIndex, -1, "reasoning");
-      if (block.stopped) return;
-      const anthropic = openAiReasoningToAnthropic(item);
-      if (!anthropic) {
-        return;
-      }
-      if (anthropic.type === "redacted_thinking") {
-        ensureMessageStart(transform, null);
-        if (!block.started) {
-          startBlock(transform, block, anthropic);
+      const state = item.encrypted_content;
+      if (typeof state === "string" && state) {
+        if (((block.stopped || block.encryptedContent !== undefined) && state !== block.encryptedContent) ||
+          (!block.started && outputIndex < highestStartedOutputIndex)) {
+          completed = true;
+          emit(transform, "error", { type: "error", error: { type: "api_error",
+            message: "OpenAI reasoning state cannot be reconciled with the blocks already delivered." } });
+          return false;
         }
-        stopBlock(transform, block);
-        return;
+        block.encryptedContent = state;
       }
-      ensureReasoningBlock(transform, outputIndex);
-      const thinking = typeof anthropic.thinking === "string" ? anthropic.thinking : "";
-      if (block.text.length === 0 && thinking.length > 0) {
-        block.text = thinking;
-        emit(transform, "content_block_delta", {
-          type: "content_block_delta",
-          index: block.blockIndex,
-          delta: { type: "thinking_delta", thinking }
-        });
+      const summary = item.summary;
+      if (Array.isArray(summary)) {
+        if (block.summaryParts && [...block.summaryParts.keys()].some(index => index >= summary.length)) {
+          failText(transform);
+          return false;
+        }
+        for (const [index, part] of summary.entries()) {
+          summaryPart(transform, outputIndex, index, isRecord(part) && typeof part.text === "string" ? part.text : "", "done");
+          if (completed) return false;
+        }
+      } else if (block.summaryParts) {
+        for (let i = 0; i < block.summaryParts.size; i++) {
+          const part = block.summaryParts.get(i);
+          if (!part) { failText(transform); return false; }
+          summaryPart(transform, outputIndex, i, part.text, "done");
+        }
       }
-      if (typeof anthropic.signature === "string") {
-        emit(transform, "content_block_delta", {
-          type: "content_block_delta",
-          index: block.blockIndex,
-          delta: { type: "signature_delta", signature: anthropic.signature }
-        });
+      if (block.stopped) return block.started;
+      if (!terminal && block.text && !block.encryptedContent && block.blockIndex === nextBlockIndex - 1) {
+        // A final response can supply opaque state after the public summary is done.
+        pendingReasoning = block;
+        return true;
       }
-      stopBlock(transform, block);
-      return;
+      return closeReasoning(transform, block);
     }
     throw new ProtocolConversionError(`Unsupported OpenAI stream output item type: ${String(item.type)}.`, 502);
+  }
+
+  function closeReasoning(transform: Transform, block: AnthropicStreamBlock): boolean {
+    if (pendingReasoning === block) pendingReasoning = null;
+    const anthropic = openAiReasoningToAnthropic({ encrypted_content: block.encryptedContent, summary: [{ text: block.text }] });
+    if (!anthropic) return false;
+    if (anthropic.type === "redacted_thinking") {
+      ensureMessageStart(transform, null);
+      startBlock(transform, block, anthropic);
+    } else {
+      emit(transform, "content_block_delta", { type: "content_block_delta", index: block.blockIndex,
+        delta: { type: "signature_delta", signature: anthropic.signature } });
+    }
+    stopBlock(transform, block);
+    return true;
   }
 
   function stopBlock(transform: Transform, block: AnthropicStreamBlock): void {
@@ -1064,13 +1109,28 @@ export function createResponsesToAnthropicStream(): Transform {
     updateResponse(response);
     ensureMessageStart(transform, response);
     const output = Array.isArray(response.output) ? response.output : [];
+    let hasContent = false;
     for (let outputIndex = 0; outputIndex < output.length; outputIndex += 1) {
       if (isRecord(output[outputIndex])) {
-        finishOutputItem(transform, outputIndex, output[outputIndex]);
+        if (finishOutputItem(transform, outputIndex, output[outputIndex], true)) hasContent = true;
+        if (completed) return;
       }
     }
+    if (!hasContent && typeof response.output_text === "string" && response.output_text) {
+      // output_text is the concatenation of text parts in output order, excluding refusals.
+      const parts = [...blocks.values()].filter(b => b.type === "text" && !b.refusal)
+        .sort((a, b) => a.outputIndex - b.outputIndex || a.contentIndex - b.contentIndex);
+      const prefix = parts.slice(0, -1).map(b => b.text).join("");
+      if (!response.output_text.startsWith(prefix)) return failText(transform);
+      const last = parts.at(-1) ?? ensureTextBlock(transform, -1, 0);
+      reconcileText(transform, last, response.output_text.slice(prefix.length));
+      if (completed) return;
+    }
     for (const block of blocks.values()) {
-      stopBlock(transform, block);
+      if (block.type === "reasoning" && block.summaryParts && !block.stopped) {
+        finishOutputItem(transform, block.outputIndex, { type: "reasoning" }, true);
+        if (completed) return;
+      } else stopBlock(transform, block);
     }
     // Refusal and truncation outrank tools, even when the final output omits them.
     const upstreamStopReason = openAiStopReason(response);
@@ -1087,6 +1147,10 @@ export function createResponsesToAnthropicStream(): Transform {
   }
 
   function emit(transform: Transform, event: string, payload: unknown): void {
+    if (pendingReasoning && event.startsWith("content_block_") && isRecord(payload) && payload.index !== pendingReasoning.blockIndex) {
+      // Do not delay or interleave the following text/tool block to wait for state.
+      closeReasoning(transform, pendingReasoning);
+    }
     transform.push(`event: ${event}\ndata: ${JSON.stringify(payload)}\n\n`);
   }
 }
@@ -1169,13 +1233,11 @@ export function createChatToResponsesStream(): Transform {
     if (!event) {
       return;
     }
-    if (isRecord(event.error)) {
+    if (event.error != null) {
       fail(
         transform,
-        typeof event.error.message === "string"
-          ? event.error.message
-          : "OpenAI Chat upstream returned a streaming error.",
-        event.error
+        responseFailureSummary(event) ?? "OpenAI Chat upstream returned a streaming error.",
+        isRecord(event.error) ? event.error : null
       );
       return;
     }
@@ -1226,18 +1288,23 @@ export function createChatToResponsesStream(): Transform {
         }
         const index = toolCallSlot(item);
         lastToolCallSlot = index;
-        const call = ensureToolCall(transform, index, item);
+        const call = ensureToolCall(index, item);
         if (item.type !== undefined && item.type !== "function") {
           throw new ProtocolConversionError("Only OpenAI Chat function tool calls can be translated.", 502);
         }
         const fn = isRecord(item.function) ? item.function : null;
-        if (typeof fn?.name === "string" && fn.name.length > 0) {
-          call.name = !call.name || call.name === fn.name ? fn.name : `${call.name}${fn.name}`;
+        if (typeof fn?.name === "string" && fn.name.length > 0 && call.name !== fn.name) {
+          if (call.started) {
+            fail(transform, "OpenAI Chat tool name changed after its arguments started.");
+            return;
+          }
+          call.name += fn.name;
         }
         if (typeof fn?.arguments === "string" && fn.arguments.length > 0) {
           call.arguments += fn.arguments;
         }
-        startToolCallIfReady(transform, call);
+        // Both target protocols publish the name only once. It may span Chat deltas before the arguments begin.
+        if (call.arguments.length > 0) startToolCallIfReady(transform, call);
         if (call.started && call.arguments.length > call.emittedArgumentsLength) {
           const delta = call.arguments.slice(call.emittedArgumentsLength);
           emit(transform, "response.function_call_arguments.delta", {
@@ -1303,7 +1370,6 @@ export function createChatToResponsesStream(): Transform {
   }
 
   function ensureToolCall(
-    transform: Transform,
     index: number,
     item: Record<string, unknown>
   ): ChatStreamToolCall {
@@ -1314,19 +1380,17 @@ export function createChatToResponsesStream(): Transform {
       }
       return existing;
     }
-    const fn = isRecord(item.function) ? item.function : null;
     const call: ChatStreamToolCall = {
       outputIndex: nextOutputIndex++,
       itemId: `fc_${randomUUID()}`,
       callId: typeof item.id === "string" ? item.id : "",
-      name: typeof fn?.name === "string" ? fn.name : "",
+      name: "",
       arguments: "",
       emittedArgumentsLength: 0,
       started: false,
       done: false
     };
     toolCalls.set(index, call);
-    startToolCallIfReady(transform, call);
     return call;
   }
 
@@ -1593,70 +1657,28 @@ export function createAnthropicPassthroughResponseTransform(
     // Non-stream bodies have no terminator to repair, so they stay byte-for-byte.
     return null;
   }
-  const decoding = responseDecompressor(headers);
-  const decompressor = decoding?.stream;
   const repair = createAnthropicTerminatorRepairStream();
+  const decoding = contentDecoder(headerText(headers["content-encoding"]), repair);
   const responseHeaders = { ...headers };
   delete responseHeaders["content-length"];
-  if (decompressor) {
+  if (decoding) {
     // The appended terminator is plain text and a compressed body cannot be
     // extended by concatenating a second compressed member, so the stream is
     // decompressed here and forwarded uncompressed. The upstream request keeps
     // its original accept-encoding, so only the loopback hop loses compression.
     delete responseHeaders["content-encoding"];
   }
-  if (!decompressor) return { stream: repair, responseHeaders, streamProtocol: "anthropic" };
-
-  const input = new PassThrough();
-  if (decoding?.frames) {
-    const frames = decoding.frames;
-    input.on("data", (chunk: Buffer) => frames.write(chunk));
-    decompressor.once("end", () => {
-      if (!frames.complete()) repair.destroy(new Error("Incomplete zstd response frame."));
-    });
-  }
-  input.pipe(decompressor, { end: false });
-  decompressor.pipe(repair);
-  const stream = Duplex.from({ writable: input, readable: repair });
-  let cancelled = false;
-  input.once("end", () => {
-    if (!cancelled) { decompressor.end(); return; }
-    // Queue behind every accepted byte so a pending CRC error still fails the stream.
-    decompressor.write(Buffer.alloc(0), error => {
-      if (error) { stream.destroy(error); return; }
-      decompressor.unpipe(repair);
-      decompressor.destroy();
-      repair.end();
-    });
-  });
-  decompressor.on("error", error => stream.destroy(error));
-  stream.once("close", () => decompressor.destroy());
-  return {
-    stream, responseHeaders, streamProtocol: "anthropic",
-    cancelAfterTerminal() { cancelled = true; stream.end(); }
-  };
+  return decoding ? { stream: decoding.stream, responseHeaders, streamProtocol: "anthropic", cancelAfterTerminal: decoding.cancel }
+    : { stream: repair, responseHeaders, streamProtocol: "anthropic" };
 }
 
-function responseDecompressor(headers: IncomingHttpHeaders): { stream: Transform; frames?: ZstdFrameChecker } | null {
-  const encoding = headerText(headers["content-encoding"]).trim().toLowerCase();
-  if (encoding.includes("br")) {
-    return { stream: createBrotliDecompress() };
-  }
-  if (encoding.includes("gzip")) {
-    return { stream: createGunzip() };
-  }
-  if (encoding.includes("deflate")) {
-    return { stream: createInflate() };
-  }
-  if (encoding.includes("zstd")) {
-    return { stream: createZstdDecompress(), frames: new ZstdFrameChecker() };
-  }
-  return null;
-}
+const MAX_REPAIR_OPEN_BLOCKS = 1024;
 
 function createAnthropicTerminatorRepairStream(): Transform {
   const openBlocks = new Set<number>();
-  const openToolBlocks = new Set<number>();
+  const toolInputs = new Map<number, { json: string; bytes: number }>();
+  let bufferedToolBytes = 0;
+  let repairable = true;
   let sawMessageStart = false;
   let sawError = false;
   let sawTool = false;
@@ -1665,6 +1687,12 @@ function createAnthropicTerminatorRepairStream(): Transform {
   let sawMessageStop = false;
   let sawMessageDelta = false;
   let usage: Record<string, unknown> | null = null;
+
+  function giveUpRepair(): void {
+    repairable = false;
+    openBlocks.clear();
+    toolInputs.clear();
+  }
 
   const observeFrame = (frame: string): void => {
     const data = frame
@@ -1679,37 +1707,50 @@ function createAnthropicTerminatorRepairStream(): Transform {
     if (!event || typeof event.type !== "string") {
       return;
     }
-    if (event.type === "content_block_start" && typeof event.index === "number") {
+    if (event.type === "error") { sawError = true; return; }
+    if (event.type === "message_stop") { sawMessageStop = true; return; }
+    if (!repairable || sawMessageStop || sawError) return;
+    if (event.type === "content_block_start") {
+      // The original bytes still pass through when incomplete or excessive state rules out a synthetic success.
+      if (typeof event.index !== "number" || openBlocks.has(event.index) || openBlocks.size >= MAX_REPAIR_OPEN_BLOCKS) return giveUpRepair();
       openBlocks.add(event.index);
       if (isRecord(event.content_block) && event.content_block.type === "text" &&
         typeof event.content_block.text === "string" && event.content_block.text.length > 0) sawText = true;
       if (isRecord(event.content_block) &&
         (event.content_block.type === "tool_use" || event.content_block.type === "server_tool_use")) {
-        openToolBlocks.add(event.index);
+        if (!isRecord(event.content_block.input)) return giveUpRepair();
+        toolInputs.set(event.index, { json: "", bytes: 0 });
         sawTool = true;
       }
       return;
     }
     if (event.type === "content_block_delta" && isRecord(event.delta)) {
       if (event.delta.type === "text_delta" && typeof event.delta.text === "string" && event.delta.text.length > 0) sawText = true;
-      if (event.delta.type === "input_json_delta" && typeof event.index === "number") {
-        sawTool = true;
-        openToolBlocks.add(event.index);
+      if (event.delta.type === "input_json_delta") {
+        const tool = typeof event.index === "number" ? toolInputs.get(event.index) : undefined;
+        const part = event.delta.partial_json;
+        if (!tool || typeof part !== "string") return giveUpRepair();
+        const bytes = Buffer.byteLength(part);
+        bufferedToolBytes += bytes;
+        if (bufferedToolBytes > DEFAULT_MAX_BUFFERED_UPSTREAM_RESPONSE_BYTES) return giveUpRepair();
+        tool.bytes += bytes;
+        tool.json += part;
       }
       return;
     }
     if (event.type === "content_block_stop" && typeof event.index === "number") {
       openBlocks.delete(event.index);
-      openToolBlocks.delete(event.index);
+      const tool = toolInputs.get(event.index);
+      if (tool) {
+        if (tool.json && !readSseEventRecord(tool.json)) return giveUpRepair();
+        bufferedToolBytes -= tool.bytes;
+        toolInputs.delete(event.index);
+      }
       return;
     }
     if (event.type === "message_start" && isRecord(event.message)) {
       sawMessageStart = true;
       if (isRecord(event.message.usage)) usage = event.message.usage;
-      return;
-    }
-    if (event.type === "error") {
-      sawError = true;
       return;
     }
     if (event.type === "message_delta") {
@@ -1719,9 +1760,6 @@ function createAnthropicTerminatorRepairStream(): Transform {
         usage = event.usage;
       }
       return;
-    }
-    if (event.type === "message_stop") {
-      sawMessageStop = true;
     }
   };
 
@@ -1744,7 +1782,8 @@ function createAnthropicTerminatorRepairStream(): Transform {
         callback();
         return;
       }
-      if (!sawMessageStart || openToolBlocks.size > 0 || (!stopReason && (sawTool || !sawText))) {
+      if (!repairable || !sawMessageStart || toolInputs.size > 0 || (stopReason === "tool_use" && !sawTool) ||
+        (!stopReason && (sawTool || !sawText))) {
         callback(null, separator + sseFrame("error", { type: "error", error: {
           type: "api_error", message: "Upstream stream ended before a complete message or tool turn."
         } }));

@@ -148,6 +148,22 @@ it("ignores a late pending response after the log reports a present capture", as
   expect(view.host.textContent).not.toContain("抓包仍在写入");
 });
 
+it("keeps the loaded capture copy but removes the server download when its file is purged", async () => {
+  const stage = { headers: {}, body: { byte_length: 7, captured_byte_length: 7, truncated: false, text: "fixture" } };
+  vi.stubGlobal("fetch", vi.fn(async () => Response.json({ incoming_request: stage, upstream_request: stage,
+    upstream_response: { ...stage, status: 200 }, client_response: null })));
+  const entry = { request_id: "synthetic-pruned", capture_status: "present" as const, body_status: "none" as const };
+  const view = await mount(<LogCaptureViewer entry={entry} />);
+  await act(async () => view.host.querySelector<HTMLButtonElement>("button")!.click());
+  expect(view.host.querySelector("a[download]")).not.toBeNull();
+  await view.render(<LogCaptureViewer entry={{ ...entry, capture_status: "purged" }} />);
+  expect(view.host.querySelector("a[download]")).toBeNull();
+  expect(view.host.textContent).toContain("已清理");
+  expect(view.host.textContent).toContain("已加载的副本");
+  expect(view.host.querySelector('[role="tabpanel"]')?.textContent).toContain("fixture");
+  expect(fetch).toHaveBeenCalledTimes(1);
+});
+
 it.each([false, true])("preserves newer identity snapshots while a write is pending, writeFailed=%s", async failed => {
   const store = await ConfigStore.load(path.join(await makeConfigDir(), "compactgate.json"));
   const config = store.toPublicConfig();

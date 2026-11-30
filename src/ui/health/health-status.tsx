@@ -4,7 +4,7 @@ import { oauthStatusLabel } from "../config/useOAuthAccounts.js";
 
 export function credentialSourceLabel(source?: CredentialSource | null): string {
   if (source === "config") {
-    return "直填密钥";
+    return "配置文件（直填或密钥池）";
   }
 
   if (source === "env") {
@@ -27,7 +27,7 @@ export function activeCredentialLabel(
   }
 
   if (upstream.api_key_source === "config") {
-    return upstream.active_credential_scope === scope ? "已保存直连密钥" : "复用主路由直连密钥";
+    return upstream.active_credential_scope === scope ? "已保存的配置密钥" : "复用主路由的配置密钥";
   }
 
   if (upstream.api_key_source === "oauth") {
@@ -57,8 +57,8 @@ export function credentialFlagCopy(
 
   if (upstream.api_key_source === "config") {
     return upstream.active_credential_scope === scope
-      ? "当前由已保存的直连密钥注入 Authorization。"
-      : "当前复用主路由里保存的直连密钥。";
+      ? "当前使用此路由配置的密钥。"
+      : "当前使用主路由配置的密钥。";
   }
 
   return upstream.active_credential_scope === scope

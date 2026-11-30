@@ -84,7 +84,7 @@ function BootstrapHarness({ recoveryConfig }: { recoveryConfig?: PublicConfig })
     }}>snapshot</button>}
     {recoveryConfig && <>
       <button onClick={() => { state.setConfig(recoveryConfig); state.setForm(formFromConfig(recoveryConfig)); }}>import</button>
-      <button onClick={() => state.commitConfig(recoveryConfig, state.draftRevision)}>save</button>
+      <button onClick={() => state.commitConfig(recoveryConfig, state.draftRevision, state.form)}>save</button>
       <button onClick={() => state.applyProfileConfig(recoveryConfig, "codex")}>apply profile</button>
     </>}
     <button onClick={() => state.notifyServerRecovered()}>poll recovered</button>

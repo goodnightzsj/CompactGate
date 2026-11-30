@@ -6,6 +6,24 @@ import {
 } from "./primary-failover-limits.js";
 
 const DEFAULT_MAX_MODEL_COOLDOWN_ENTRIES = 512;
+const UNBLOCK_JITTER_MS = 2_000;
+
+export function firstRecoveringCandidate<T extends { order: number }>(
+  candidates: T[], blockedUntil: (candidate: T) => number, now: number, random: () => number
+): T {
+  let best = candidates[0];
+  let earliest = Infinity;
+  for (const candidate of candidates) {
+    const until = blockedUntil(candidate);
+    // Spread cooling traffic, but never send it there ahead of an already usable reserve.
+    const rank = until > now ? until + Math.round(random() * UNBLOCK_JITTER_MS) : until;
+    if (rank < earliest || rank === earliest && candidate.order < best.order) {
+      best = candidate;
+      earliest = rank;
+    }
+  }
+  return best;
+}
 
 export interface ProfileHealth {
   version: number;

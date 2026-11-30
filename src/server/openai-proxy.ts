@@ -1,5 +1,6 @@
 import type { IncomingHttpHeaders, IncomingMessage, ServerResponse } from "node:http";
 import { randomUUID } from "node:crypto";
+import { profileIdHeader } from "./profile-id-header.js";
 import type {
   CompactGateConfig,
   ProviderStatePortabilityLog,
@@ -861,7 +862,7 @@ async function syncScheduledPrimaryProfile({
     throw error;
   } finally {
     if (committed) studioEvents.broadcastSnapshot(
-      createStudioSnapshot(configStore, logger, codexVersionMonitor, clientIdentity)
+      createStudioSnapshot(configStore, studioEvents.listen, logger, codexVersionMonitor, clientIdentity)
     );
   }
 }
@@ -1269,7 +1270,7 @@ function requestProfileResponseHeaders(
 ): Record<string, string> {
   return requestProfile
     ? {
-        "x-compactgate-profile": requestProfile.profileId,
+        ...Object.fromEntries([profileIdHeader(requestProfile.profileId)]),
         "x-compactgate-profile-source": requestProfile.source
       }
     : {};

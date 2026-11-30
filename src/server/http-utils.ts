@@ -17,7 +17,7 @@ const HOP_BY_HOP_HEADERS = new Set([
   "transfer-encoding",
   "upgrade"
 ]);
-const INTERNAL_REQUEST_HEADERS = new Set(["x-compactgate-profile"]);
+const INTERNAL_REQUEST_HEADERS = new Set(["x-compactgate-profile", "x-compactgate-profile-encoded"]);
 
 function hopByHopHeaders(headers: IncomingHttpHeaders): Set<string> {
   const names = new Set(HOP_BY_HOP_HEADERS);

@@ -73,6 +73,7 @@ describe("Studio config ownership", () => {
       value: (form) => ({ ...form, codexPrimaryBaseUrl: "http://submitted.local/v1" })
     });
     const submittedRevision = state.draftRevision;
+    const submittedForm = state.form;
     state = reduceStudioConfigState(state, {
       type: "set_form",
       value: (form) => ({ ...form, codexPrimaryBaseUrl: "http://new-edit.local/v1" })
@@ -81,7 +82,7 @@ describe("Studio config ownership", () => {
     state = reduceStudioConfigState(state, {
       type: "commit_config",
       config: saved,
-      submittedRevision
+      submittedRevision, submittedForm
     });
 
     expect(state.form.codexPrimaryBaseUrl).toBe("http://new-edit.local/v1");
@@ -219,6 +220,7 @@ describe("Studio config ownership", () => {
       value: (form) => ({ ...form, codexPrimaryBaseUrl: "http://submitted.local/v1" })
     });
     const submittedRevision = state.draftRevision;
+    const submittedForm = state.form;
     state = reduceStudioConfigState(state, {
       type: "set_form",
       value: (form) => ({ ...form, codexPrimaryBaseUrl: "http://new-edit.local/v1" })
@@ -227,7 +229,7 @@ describe("Studio config ownership", () => {
     state = reduceStudioConfigState(state, {
       type: "commit_config",
       config: saved,
-      submittedRevision
+      submittedRevision, submittedForm
     });
 
     // Our patch landed, so the edits made while it was in flight now sit on top
@@ -252,10 +254,16 @@ describe("Studio config ownership", () => {
     const applied = structuredClone(current);
     applied.revision = "r-applied-profile";
     applied.primary.model_override = "applied-model";
+    const submittedForm = state.form;
+    applied.primary.connection_revision = "new-owner";
+    state = reduceStudioConfigState(state, { type: "set_form", value: { ...state.form, codexPrimaryApiKey: "synthetic-new", modelOverride: "later" } });
     if (snapshotFirst) state = reduceStudioConfigState(state, { type: "remote_config", config: applied });
-    state = reduceStudioConfigState(state, { type: "apply_profile", config: applied, scope: "codex", baselineConfig: current, baselineRevision: current.revision });
+    state = reduceStudioConfigState(state, { type: "apply_profile", submittedForm, config: applied, scope: "codex", baselineConfig: current, baselineRevision: current.revision });
 
     expect(state.form.primaryModelOverride).toBe("applied-model");
+    expect(state.form.modelOverride).toBe("later");
+    expect(state.form.codexPrimaryApiKey).toBe("synthetic-new");
+    expect(state.form.importConnectionConflict).toBe(true);
     expect(state.form.claudePrimaryBaseUrl).toBe("https://kept-draft.example");
     expect(state.form.loggingKeepRecent).toBe(999);
     expect(state.formRevision).toBe(applied.revision);

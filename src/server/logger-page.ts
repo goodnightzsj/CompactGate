@@ -24,7 +24,9 @@ function readPageSnapshot(db: DatabaseSync, options: LogPageOptions): RequestLog
   const offset = Number.isSafeInteger(options.offset)
     ? Math.max(0, Math.floor(options.offset))
     : 0;
-  const logs = readLogRows(db, options, limit, offset);
+  const anchored = options.beforeSequence !== undefined;
+  const rows = readLogRows(db, options, anchored ? limit + 1 : limit, offset);
+  const logs = anchored ? rows.slice(0, limit) : rows;
   const filtered = options.search?.trim() || options.drilldown ? readFilteredFacets(db, options) : null;
   const total = filtered ? filtered.total : readFacetTotal(db, options);
   const allTotal = readFacetTotal(db, {});
@@ -33,12 +35,13 @@ function readPageSnapshot(db: DatabaseSync, options: LogPageOptions): RequestLog
 
   return {
     logs,
+    next_before_sequence: logs.at(-1)?.sequence ?? null,
     latest_sequence: Number(db.prepare("SELECT COALESCE(MAX(id), 0) AS sequence FROM request_logs").get()!.sequence),
     limit,
     offset,
     total,
     all_total: allTotal,
-    has_more: offset + logs.length < total,
+    has_more: anchored ? rows.length > limit : offset + logs.length < total,
     counts,
     provider_counts: providerCountsFromRouteCounts(counts),
     status_counts: statusCounts,
@@ -95,18 +98,20 @@ export function readLogRows(db: DatabaseSync,
   offset: number
 ): RequestLogEntry[] {
   const where = buildWhereClause(options);
+  // The cursor restricts rows only; all facet counts still describe the full filter.
+  const cursor = options.beforeSequence === undefined ? "" : `${where.sql ? "AND" : "WHERE"} id < ?`;
   return (
     db
       .prepare(
         `
           SELECT ${RECENT_LOG_FIELDS}
           FROM request_logs
-          ${where.sql}
+          ${where.sql} ${cursor}
           ORDER BY id DESC
           LIMIT ? OFFSET ?
         `
       )
-      .all(...where.params, limit, offset) as Array<Record<string, unknown>>
+      .all(...where.params, ...(options.beforeSequence === undefined ? [] : [options.beforeSequence]), limit, offset) as Array<Record<string, unknown>>
   ).map(rowToLogEntry);
 }
 

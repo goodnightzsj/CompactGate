@@ -1,6 +1,7 @@
 import { expect, it } from "vitest";
 import { resolveRouteCredential } from "../src/server/credentials.js";
-import { applyDraftToConfigExport, formFromConfig, formToPatch } from "../src/ui/config/config-form-state.js";
+import { applyDraftToConfigExport } from "./helpers/draft-config-export.js";
+import { formFromConfig, formToPatch } from "../src/ui/config/config-form-state.js";
 import { startApp, startUpstream, writeJsonResponse } from "./helpers/server-test-utils.js";
 
 it.each(["codex", "claude"] as const)("isolates %s compact pools across a preset export and import", async scope => {

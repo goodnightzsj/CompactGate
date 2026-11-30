@@ -37,6 +37,9 @@ describe("RequestLogger stats", () => {
       const options = { from: iso(startMs), to: iso(toMs) };
       const legacy = logger.stats({ ...options, view: "usage" });
       expect(legacy).not.toHaveProperty("daily_trend");
+      const overview = logger.stats({ from: iso(startMs - 86_400_000), to: iso(nextMs - 1), calendar_tz, includeOverview: true }).overview;
+      expect(overview?.today.from).toBe(iso(startMs));
+      expect(overview?.today.summary.total_tokens).toBe(23);
       const nextDate = iso(Date.parse(date) + 86_400_000).slice(0, 10);
       const lastDate = iso(Date.parse(date) + 2 * 86_400_000).slice(0, 10);
       const usage = await logger.statsAsync({ ...options, calendar_tz, view: "usage" });
@@ -53,6 +56,17 @@ describe("RequestLogger stats", () => {
       expect(csvRows.reduce((total, row) => total + Number(row[1]), 0)).toBe(usage.summary.requests);
       expect(csvRows.reduce((total, row) => total + Number(row.at(-1)), 0)).toBe(usage.summary.total_tokens);
       expect(groupTrend(usage, "hour")).toEqual(groupTrend(legacy, "hour"));
+    } finally { await logger.close(); }
+  });
+
+  it("counts provable historical components even when a stored total is zero", async () => {
+    const dir = await mkdtemp(path.join(os.tmpdir(), "compactgate-components-"));
+    cleanup.push(() => rm(dir, { recursive: true, force: true }));
+    const logger = new RequestLogger(10, path.join(dir, "logs.sqlite"));
+    try {
+      logger.add(logEntry({ time: "2026-08-07T01:00:00.000Z", cached_input_tokens: 12, reasoning_tokens: 4, total_tokens: 0 }));
+      const { summary } = logger.stats({ from: "2026-08-07T00:00:00.000Z", to: "2026-08-07T02:00:00.000Z" });
+      expect(summary.total_tokens).toBe(16);
     } finally { await logger.close(); }
   });
 

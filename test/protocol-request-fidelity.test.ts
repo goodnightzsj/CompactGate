@@ -4,6 +4,7 @@ import { CompactionBridgeStore } from "../src/server/compaction-bridge.js";
 import { PrimaryFailoverState } from "../src/server/primary-failover.js";
 import { buildPrimaryOpenAiProxyPlan } from "../src/server/openai-proxy-plan.js";
 import { anthropicRequestToResponses, responsesRequestToAnthropic, responsesRequestToChat } from "../src/server/protocol-conversion.js";
+import { postJson, startApp, startUpstream, writeJsonResponse } from "./helpers/server-test-utils.js";
 
 const bytes = (value: unknown) => Buffer.from(JSON.stringify(value));
 function plan(body: unknown, protocol: "anthropic_messages" | "openai_chat" = "anthropic_messages") {
@@ -18,6 +19,26 @@ function plan(body: unknown, protocol: "anthropic_messages" | "openai_chat" = "a
 }
 
 describe("Responses request fidelity in translated plans", () => {
+  it("rejects files in Chat tool results before sending either client's request upstream", async () => {
+    let hits = 0;
+    const upstream = await startUpstream((_req, res) => { hits++; writeJsonResponse(res, { error: "unexpected outbound request" }, 400); });
+    const route = { base_url: upstream.url, upstream_protocol: "openai_chat" };
+    const app = await startApp(upstream.url, undefined, { primary: route, claude: { primary: route } });
+    for (const type of ["function_call_output", "custom_tool_call_output"]) {
+      const result = await postJson(app.url, "/v1/responses", { model: "fixture", input: [{ type, call_id: "tool-1",
+        output: [{ type: "input_text", text: "see attached" }, { type: "input_file", filename: "test.pdf", file_data: "data:application/pdf;base64,JVBERg==" }] }] });
+      expect(result.status).toBe(422);
+      expect(await result.text()).toContain("input_file");
+    }
+    const result = await postJson(app.url, "/anthropic/v1/messages", { model: "fixture", max_tokens: 32,
+      messages: [{ role: "user", content: [{ type: "tool_result", tool_use_id: "tool-1", content: [
+        { type: "document", source: { type: "url", url: "https://example.test/test.pdf" } }
+      ] }] }] });
+    expect(result.status).toBe(422);
+    expect(await result.text()).toContain("input_file");
+    expect(hits).toBe(0);
+  });
+
   it("keeps the structured output schema in the Anthropic plan", () => {
     const schema = { type: "object", properties: { answer: { type: "string" } }, required: ["answer"], additionalProperties: false };
     const translated = plan({ model: "fixture", input: "answer", text: { verbosity: "low", format: { type: "json_schema", name: "answer", strict: true, schema } } });

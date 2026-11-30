@@ -5,8 +5,12 @@ import {
 } from "../src/server/protocol-conversion.js";
 import {
   CompactionBridgeStore,
-  synthesizeAssistantMessage
+  synthesizeAssistantMessage,
+  UnresolvedCompactionStateError
 } from "../src/server/compaction-bridge.js";
+import { DEFAULT_CONFIG } from "../src/server/config-defaults.js";
+import { PrimaryFailoverState } from "../src/server/primary-failover.js";
+import { buildPrimaryOpenAiProxyPlan } from "../src/server/openai-proxy-plan.js";
 
 describe("compaction continuity matrix", () => {
   it("never treats retained output messages as a summary of opaque compaction", () => {
@@ -64,6 +68,7 @@ describe("compaction continuity matrix", () => {
   // structure test — which means `-` and `_`, the base64url alphabet's two
   // non-alphanumeric members, must not count as prose punctuation.
   it.each([
+    ["compact JWS", Buffer.from('{"alg":"HS256"}').toString("base64url") + ".c3ludGhldGlj.c2lnbmF0dXJl"],
     ["base64url with a dash", "eyJhIjoxfQ-abcdefghijklmnop_qrst"],
     ["base64url with underscores", "AAAA-BBBB_CCCC-DDDD_EEEE-FFFF"],
     ["hyphens only", "aGVsbG8-d29ybGQ-dGhpcy1pcw"]
@@ -72,6 +77,7 @@ describe("compaction continuity matrix", () => {
   });
 
   it.each([
+    ["dotted name", "project.module.saved_deployment_profile"],
     ["english prose", "Refactored the parser: split tokenizer from the AST walker."],
     ["chinese prose", "用户要求把密钥池的轮换修好，并补了一个回归测试。"],
     ["hyphenated prose", "Fixed the retry loop - the deadline is now shared."]
@@ -81,5 +87,35 @@ describe("compaction continuity matrix", () => {
       role: "assistant",
       content: [{ type: "output_text", text: summary }]
     });
+  });
+
+  const prose = "The parser now handles empty inputs and the next step is to verify that all scheduled tasks still complete after restart";
+  const encoded = Buffer.from("a synthetic opaque payload for transport ".repeat(3)).toString("base64");
+  const jose = Buffer.from('{"alg":"HS256"}').toString("base64url") + ".c3ludGhldGlj.c2lnbmF0dXJl";
+  const fixtures = [
+    { name: "unpunctuated prose", state: prose, summary: prose },
+    { name: "signed explicit summary", state: encodeCompactGateCompactionSummary(encoded), summary: encoded },
+    ...[["unbroken encoding", encoded], ["wrapped encoding", encoded.match(/.{1,48}/g)!.join("\r\n")],
+      ["space-separated encoding", encoded.match(/.{1,8}/g)!.join(" ")], ["folded JOSE", jose.replace(".", ".\n")],
+      ["ambiguous lowercase blocks", "abcdefghijkl mnopqrstuv wxzyabcd ".repeat(4).trim()]]
+      .map(([name, state]) => ({ name, state, summary: null }))
+  ];
+  it.each(fixtures.flatMap(fixture => (["openai_responses", "openai_chat", "anthropic_messages"] as const)
+    .map(protocol => ({ ...fixture, protocol }))))("bridges $name through $protocol only when readable", ({ state, summary, protocol }) => {
+    const config = structuredClone(DEFAULT_CONFIG);
+    config.primary.upstream_protocol = protocol;
+    const input = [{ type: "compaction", encrypted_content: state }, { type: "message", role: "user", content: "Continue" }];
+    const plan = () => buildPrimaryOpenAiProxyPlan({ config, endpoint: "/responses", url: new URL("http://fixture.invalid/v1/responses"),
+      headers: {}, rawBody: Buffer.from(JSON.stringify({ model: "synthetic", input })),
+      compactionBridge: new CompactionBridgeStore(), primaryFailover: new PrimaryFailoverState() });
+    if (summary === null && protocol !== "openai_responses") {
+      expect(plan).toThrow(UnresolvedCompactionStateError);
+    } else {
+      const result = plan();
+      const { input: actual } = JSON.parse((result.responsesRequestBody ?? result.upstreamBody).toString());
+      expect(actual).toEqual(summary === null ? input : [{ type: "message", role: "assistant",
+        content: [{ type: "output_text", text: summary }] }, input[1]]);
+      expect(result.recoveredContextFidelity).toBe(summary === null ? undefined : "summary");
+    }
   });
 });

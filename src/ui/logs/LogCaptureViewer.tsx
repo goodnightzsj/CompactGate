@@ -69,7 +69,7 @@ function CaptureViewer({ entry }: { entry: CaptureEntry }) {
       ?? container.current;
     destination?.focus();
   }, [viewState]);
-  const effectiveStatus = capture
+  const effectiveStatus = capture && entry.capture_status !== "purged"
     ? "present"
     : viewState === "pending"
       ? "pending"
@@ -176,13 +176,13 @@ function CaptureViewer({ entry }: { entry: CaptureEntry }) {
                 </button>
               ))}
             </div>
-            <a
+            {effectiveStatus === "purged" ? <span role="status">原始文件已清理，当前显示已加载的副本。</span> : <a
               className="ghost-button log-capture-download"
               href={captureDownloadUrl(entry.request_id)}
               download={`compactgate-capture-${entry.request_id}.json`}
             >
               下载 JSON
-            </a>
+            </a>}
           </div>
           <div className="log-capture-panel" id={`${panelId}-payload`} role="tabpanel" aria-labelledby={`${panelId}-tab-${activeStage}`} tabIndex={0}>
             {activeDiff && <CaptureDiffPanel diff={activeDiff} />}

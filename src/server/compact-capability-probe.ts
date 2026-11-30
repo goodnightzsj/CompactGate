@@ -6,6 +6,7 @@ import type { ClientIdentityStore } from "./client-identity-store.js";
 import { countCompactResponseItems } from "./compact-response-normalizer.js";
 import { ConfigError } from "./config.js";
 import {
+  isRecord,
   parseJsonRecord,
   readHeaderString,
   summaryForError
@@ -88,6 +89,7 @@ export async function probeCompactCapability(input: {
     );
     if (input.res.destroyed) throw new ConfigError("Client disconnected during OAuth preparation.", 499);
     plan.requestHeaders["accept-encoding"] = "identity";
+    let sourceTerminalFailure: string | null = null;
     const source = await sendBufferedUpstreamRequest({
       req: input.req,
       res: input.res,
@@ -102,6 +104,15 @@ export async function probeCompactCapability(input: {
       writeResponse: false,
       maxBufferedResponseBytes: MAX_PROBE_RESPONSE_BYTES,
       maxObservedStreamEventBytes: MAX_PROBE_RESPONSE_BYTES,
+      onOpenAiSourceEvent(name, event) {
+        if (name === "response.cancelled" || event?.type === "response.cancelled") {
+          sourceTerminalFailure ??= probeCompletionFailure("cancelled");
+        } else if (name === "response.completed" || event?.type === "response.completed" ||
+          (provider === "openai-codex" && (name === "response.done" || event?.type === "response.done"))) {
+          const response = isRecord(event?.response) ? event.response : event;
+          sourceTerminalFailure ??= probeCompletionFailure(response?.status);
+        }
+      },
       streamProtocol: protocol === "anthropic_messages" ? "anthropic" : "openai"
     });
     const result = (provider === "openai-codex" || protocol === "anthropic_messages") && probeTransportFailure(source) === null
@@ -115,7 +126,7 @@ export async function probeCompactCapability(input: {
       protocol: "openai_responses",
       result,
       compactionItemCount,
-    });
+    }) ?? sourceTerminalFailure;
 
     return {
       supported: failureReason === null,
@@ -217,6 +228,13 @@ function probeTransportFailure(result: BufferedUpstreamResult): string | null {
   return null;
 }
 
+function probeCompletionFailure(status: unknown): string | null {
+  if (status === undefined || status === "completed") return null;
+  return typeof status === "string" && ["failed", "incomplete", "cancelled", "queued", "in_progress"].includes(status)
+    ? `Capability probe ended with response.${status}.`
+    : "Capability probe returned an unknown completion status.";
+}
+
 function probeFailureReason(input: {
   protocol: UpstreamProtocol;
   result: BufferedUpstreamResult;
@@ -232,6 +250,10 @@ function probeFailureReason(input: {
     const parsed = parseJsonRecord(Buffer.from(decodeResponseText(result.responseBody, result.responseHeaders) ?? ""));
     if (parsed?.error != null || parsed?.status === "failed" || parsed?.status === "incomplete") {
       return `Capability probe ended with ${parsed.status === "incomplete" ? "response.incomplete" : "response.failed"}.`;
+    }
+    if (input.protocol === "openai_responses") {
+      const failure = probeCompletionFailure(parsed?.status);
+      if (failure) return failure;
     }
   }
   if (input.compactionItemCount === 0) {

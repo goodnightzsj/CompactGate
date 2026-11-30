@@ -1,7 +1,8 @@
 import path from "node:path";
 import { expect, it } from "vitest";
 import { ConfigStore } from "../src/server/config.js";
-import { applyDraftToConfigExport, formFromConfig, formToPatch } from "../src/ui/config/config-form-state.js";
+import { applyDraftToConfigExport } from "./helpers/draft-config-export.js";
+import { formFromConfig, formToPatch } from "../src/ui/config/config-form-state.js";
 import { makeConfigDir } from "./helpers/config-test-utils.js";
 
 const kinds = ["codex_primary", "codex_compact", "claude_primary", "claude_compact"] as const;
@@ -25,7 +26,7 @@ it.each(kinds.flatMap(kind => (["clear", "replace"] as const).map(edit => ({ kin
         ...(edit === "clear" ? { [`clear${prefix[0].toUpperCase()}${prefix.slice(1)}ApiKey`]: true }
           : { [`${prefix}ApiKey`]: desiredKey })
       };
-      const exported = applyDraftToConfigExport(store.get(), form, baseline);
+      const exported = applyDraftToConfigExport(store.get(), form);
       expect(exported.route_url_presets!.find(preset => preset.id === selected.id)!.api_key).toBe(desiredKey);
       await store.patch(JSON.parse(JSON.stringify(formToPatch(form))));
       const currentRoute = () => scope === "codex" ? store.get()[route] : store.get().claude[route];
@@ -67,7 +68,7 @@ it("accepts a public alias for the same-value edit in both export and save", asy
     const id = baseline.route_url_presets[0].id;
     expect(id).toMatch(/^preset-/);
     const form = { ...formFromConfig(baseline), codexPrimaryCredentialPresetId: id, clearCodexPrimaryApiKey: true };
-    expect(applyDraftToConfigExport(store.get(), form, baseline).route_url_presets![0].api_key).toBe("");
+    expect(applyDraftToConfigExport(store.get(), form).route_url_presets![0].api_key).toBe("");
     await store.patch(formToPatch(form));
     expect(store.get().route_url_presets!.find(preset => preset.kind === "codex_primary")!.api_key).toBe("");
   } finally { store.oauth.close(); }

@@ -7,6 +7,7 @@ import os from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { setTimeout as delay } from "node:timers/promises";
+import { startServer, stopServer, waitForShutdown } from "./isolated-preview-lifecycle.mjs";
 
 const projectRoot = path.resolve(import.meta.dirname, "..");
 const keepAlive = process.argv.includes("--keep-alive");
@@ -30,7 +31,8 @@ try {
     claude: { version_tracked_user_agent: "claude-cli/0.0.0" } });
   identity.close();
   await identity.flush();
-  child = startServer(tempConfigPath, tempLogDbPath);
+  child = startServer(path.join(buildDir, "dist/server/main.js"), runtimeDir, tempConfigPath, tempLogDbPath, keepAlive);
+  const shutdown = keepAlive ? waitForShutdown(child) : null;
   await waitForHealth(`http://${listen}`);
   const summary = await validateRuntime(`http://${listen}`, copiedProfile);
 
@@ -44,9 +46,7 @@ try {
   };
   console.log(JSON.stringify(result, null, 2));
 
-  if (keepAlive) {
-    await waitForShutdown();
-  }
+  if (shutdown) process.exitCode = await shutdown;
 } finally {
   try {
     if (child) await stopServer(child);
@@ -100,38 +100,6 @@ function buildIsolatedConfig(defaults, nextListen) {
   };
 
   return { config, copiedProfile };
-}
-
-function startServer(configPath, logDbPath) {
-  const mainPath = path.join(buildDir, "dist", "server", "main.js");
-  const nextChild = spawn(process.execPath, [mainPath], {
-    cwd: runtimeDir,
-    env: {
-      PATH: "",
-      TMPDIR: runtimeDir,
-      COMPACTGATE_CONFIG: configPath,
-      COMPACTGATE_LOG_DB: logDbPath,
-      NODE_ENV: "production"
-    },
-    stdio: ["ignore", "pipe", "pipe"]
-  });
-
-  let stderr = "";
-  nextChild.stderr.on("data", (chunk) => {
-    stderr += chunk.toString("utf8");
-  });
-  nextChild.once("exit", (code, signal) => {
-    if (code !== 0 && code !== null) {
-      console.error(`Isolated CompactGate exited with code ${code}.`);
-      if (stderr.trim()) {
-        console.error(stderr.trim());
-      }
-    } else if (signal && signal !== "SIGTERM") {
-      console.error(`Isolated CompactGate exited with signal ${signal}.`);
-    }
-  });
-
-  return nextChild;
 }
 
 async function waitForHealth(baseUrl) {
@@ -299,33 +267,5 @@ function findFreePort() {
         resolve(address.port);
       });
     });
-  });
-}
-
-async function stopServer(serverProcess) {
-  if (serverProcess.exitCode !== null || serverProcess.signalCode !== null) {
-    return;
-  }
-
-  const exited = new Promise((resolve) => serverProcess.once("exit", (code, signal) => resolve({ code, signal })));
-  serverProcess.kill("SIGTERM");
-  const deadline = setTimeout(() => serverProcess.kill("SIGKILL"), 12_000);
-  try {
-    const { code, signal } = await exited;
-    if (code !== 0) throw new Error(`Isolated server shutdown failed (${code ?? signal}).`);
-  } finally { clearTimeout(deadline); }
-}
-
-function waitForShutdown() {
-  return new Promise((resolve) => {
-    const interval = setInterval(() => {
-      // Keep the parent process alive while the isolated server is used by browser checks.
-    }, 60_000);
-    const done = () => {
-      clearInterval(interval);
-      resolve();
-    };
-    process.once("SIGINT", done);
-    process.once("SIGTERM", done);
   });
 }

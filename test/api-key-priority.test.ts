@@ -7,8 +7,8 @@ import { PrimaryFailoverState } from "../src/server/primary-failover.js";
 import { candidateSignatures, codexPrimaryCandidates } from "../src/server/primary-failover-candidates.js";
 import { ClaudeKeyPoolState } from "../src/server/claude-key-pool.js";
 import type { CompactGateConfig, PrimaryKeyStrategy } from "../src/shared/types.js";
-import {
-  applyDraftToConfigExport, changedConfigAreas, formAfterScopedProfileChange,
+import { applyDraftToConfigExport } from "./helpers/draft-config-export.js";
+import { changedConfigAreas, formAfterScopedProfileChange,
   formFromConfig, formToPatch, isFormDirty
 } from "../src/ui/config/config-form-state.js";
 import { INITIAL_STUDIO_CONFIG_STATE, reduceStudioConfigState } from "../src/ui/config/studio-config-state.js";

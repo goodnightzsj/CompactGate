@@ -42,6 +42,22 @@ describe("CompactGate HTTP basics", () => {
     expect(body.logger.database_path).toContain("compactgate-logs.sqlite");
   });
 
+  it("keeps the bound endpoint in HTTP and live snapshots when the next startup address changes", async () => {
+    const app = await startApp();
+    const listen = new URL(app.url).host;
+    const nextListen = "127.0.0.1:1234";
+    const sse = await openSseStream(`${app.url}/api/events`);
+    expect(await sse.waitForEvent("snapshot")).toMatchObject({ health: { listen } });
+    const saved = await fetch(`${app.url}/api/config`, {
+      method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ listen: nextListen })
+    });
+    expect(saved.status).toBe(200);
+    expect(await saved.json()).toMatchObject({ listen: nextListen });
+    expect(await sse.waitForEvent("snapshot")).toMatchObject({ config: { listen: nextListen }, health: { listen } });
+    expect(await (await fetch(`${app.url}/api/health`)).json()).toMatchObject({ listen });
+    await sse.close();
+  });
+
   it("returns 426 for Responses WebSocket upgrades so Codex falls back to HTTP", async () => {
     const app = await startApp();
     const target = new URL(app.url);
@@ -362,7 +378,7 @@ describe("CompactGate HTTP basics", () => {
       const assetResponse = await fetch(`${app.url}/assets/app.js`);
       expect(assetResponse.status).toBe(200);
       expect(assetResponse.headers.get("cache-control")).toBe(
-        "public, max-age=31536000, immutable"
+        "no-cache"
       );
       expect(await assetResponse.text()).toBe("console.log('ok');");
 

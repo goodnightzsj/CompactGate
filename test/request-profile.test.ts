@@ -1,4 +1,7 @@
 import { describe, expect, it } from "vitest";
+import { validateHeaderValue } from "node:http";
+import { profileIdHeader } from "../src/server/profile-id-header.js";
+import { buildUpstreamHeaders } from "../src/server/http-utils.js";
 import { DEFAULT_CONFIG } from "../src/server/config.js";
 import {
   isLoopbackAddress,
@@ -46,6 +49,18 @@ function configWithProfile(scope: "codex" | "claude"): CompactGateConfig {
 }
 
 describe("request-scoped profiles", () => {
+  it("round trips Unicode IDs without changing ASCII IDs or forwarding selection upstream", () => {
+    const base = configWithProfile("claude");
+    const id = "本地-🌙";
+    base.profile_scopes!.claude!.profiles![0].id = id;
+    const wire = profileIdHeader(id);
+    validateHeaderValue(...wire);
+    const headers = Object.fromEntries([wire]);
+    expect(profileIdHeader(wire[1])).toEqual(["x-compactgate-profile", wire[1]]);
+    expect(resolveRequestScopedProfile(base, "claude", headers, "::1")?.profileId).toBe(id);
+    expect(() => resolveRequestScopedProfile(base, "claude", headers, "192.0.2.1")).toThrow("loopback");
+    expect(buildUpstreamHeaders(headers, null)).not.toHaveProperty(wire[0]);
+  });
   it("recognizes IPv4 and IPv6 loopback addresses", () => {
     expect(isLoopbackAddress("127.0.0.1")).toBe(true);
     expect(isLoopbackAddress("127.12.0.9")).toBe(true);

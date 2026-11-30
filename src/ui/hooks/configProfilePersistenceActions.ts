@@ -1,5 +1,5 @@
 import type { Dispatch, SetStateAction } from "react";
-import type { ConfigProfileScope, PublicConfig } from "../../shared/types.js";
+import type { ConfigProfileScope, PublicConfig, PublicConfigProfile } from "../../shared/types.js";
 import {
   formAfterScopedProfileChange,
   formToProfilePatch
@@ -14,6 +14,7 @@ export function createConfigProfilePersistenceActions({
   form,
   formRevision,
   setConfig,
+  trackDraftWrite,
   applyProfileConfig,
   refreshHealthAfterWrite,
   setSaveError,
@@ -24,12 +25,29 @@ export function createConfigProfilePersistenceActions({
   form: ConfigFormState;
   formRevision: string | null;
   setConfig: (config: PublicConfig, form?: SetStateAction<ConfigFormState>) => Promise<void>;
+  trackDraftWrite: <T>(write: () => Promise<T>) => Promise<T>;
   applyProfileConfig: (config: PublicConfig, scope: ConfigProfileScope) => Promise<void>;
   refreshHealthAfterWrite: () => Promise<void>;
   setSaveError: Dispatch<SetStateAction<string | null>>;
   setSaveState: Dispatch<SetStateAction<SaveState>>;
   scopedProfileAccessors: (scope: ConfigProfileScope) => ScopedProfileAccessors;
 }) {
+  function writeProfile(scope: ConfigProfileScope, method: "POST" | "PATCH", fields: { name?: string; profile_id?: string },
+    findSaved: (profiles: PublicConfigProfile[]) => PublicConfigProfile | undefined) {
+    return trackDraftWrite(async () => {
+      if (!config || !formRevision) throw new Error("配置尚未加载，请重试加载后再保存档案。");
+      const result = await api<PublicConfig>("/api/config/profiles", {
+        method, body: JSON.stringify({ ...fields, scope, revision: formRevision, config: formToProfilePatch(form, scope) })
+      });
+      const { profiles, active_profile_id: activeId } = profileScopeState(result, scope);
+      const profile = findSaved(profiles);
+      const active = Boolean(activeId && activeId === (fields.profile_id ?? profile?.id));
+      // The write has landed. Rebuild only its active scope before the independent health probe.
+      await setConfig(result, active ? current => formAfterScopedProfileChange(current, result, scope, form) : undefined);
+      return { profile, activeId, active };
+    });
+  }
+
   async function saveConfigProfile(
     scope: ConfigProfileScope = "codex",
     nameOverride?: string
@@ -47,34 +65,8 @@ export function createConfigProfilePersistenceActions({
     accessors.setError(null);
 
     try {
-      if (!config || !formRevision) throw new Error("配置尚未加载，请重试加载后再保存档案。");
-      const nextConfig = await api<PublicConfig>("/api/config/profiles", {
-        method: "POST",
-        body: JSON.stringify({
-          scope,
-          name: trimmedName,
-          // Carries a form draft, so it needs the same lost-update guard as
-          // PATCH /api/config. `applySelectedProfile` deliberately omits it:
-          // it sends no draft, only a profile id.
-          revision: formRevision,
-          config: formToProfilePatch(form, scope)
-        })
-      });
-      const nextScope = profileScopeState(nextConfig, scope);
-      const savedProfile = [...nextScope.profiles]
-        .reverse()
-        .find((profile) => profile.name === trimmedName);
-      const savedProfileIsActive = Boolean(
-        savedProfile?.id && savedProfile.id === nextScope.active_profile_id
-      );
-
-      // The write already landed on the server, so commit it before touching
-      // anything that can fail. Letting a health-probe error fall to the catch
-      // block used to leave the UI showing the pre-save profile while the file
-      // on disk had already changed.
-      // Rebuild only the saved scope; other draft fields never reached the server.
-      await setConfig(nextConfig, savedProfileIsActive
-        ? (current) => formAfterScopedProfileChange(current, nextConfig, scope, form) : undefined);
+      const { profile: savedProfile, active: savedProfileIsActive, activeId } = await writeProfile(
+        scope, "POST", { name: trimmedName }, profiles => [...profiles].reverse().find(profile => profile.name === trimmedName));
       if (savedProfileIsActive) {
         setSaveError(null);
         setSaveState("saved");
@@ -83,7 +75,7 @@ export function createConfigProfilePersistenceActions({
           1600
         );
       }
-      accessors.commitSavedName(submittedName, savedProfile?.id ?? nextScope.active_profile_id ?? "", savedProfile?.name ?? trimmedName);
+      accessors.commitSavedName(submittedName, savedProfile?.id ?? activeId ?? "", savedProfile?.name ?? trimmedName);
       accessors.setState("saved");
       window.setTimeout(
         () => accessors.setState((current) => current === "saved" ? "idle" : current),
@@ -111,14 +103,12 @@ export function createConfigProfilePersistenceActions({
     accessors.setError(null);
 
     try {
-      const nextConfig = await api<PublicConfig>("/api/config/profiles/apply", {
-        method: "POST",
-        body: JSON.stringify({
-          scope,
-          profile_id: targetProfileId
-        })
+      await trackDraftWrite(async () => {
+        const nextConfig = await api<PublicConfig>("/api/config/profiles/apply", {
+          method: "POST", body: JSON.stringify({ scope, profile_id: targetProfileId })
+        });
+        await applyProfileConfig(nextConfig, scope);
       });
-      await applyProfileConfig(nextConfig, scope);
       // The click already selected the target; keep later selection and rename edits.
       setSaveError(null);
       setSaveState("saved");
@@ -162,22 +152,9 @@ export function createConfigProfilePersistenceActions({
     accessors.setError(null);
 
     try {
-      if (!config || !formRevision) throw new Error("配置尚未加载，请重试加载后再保存档案。");
-      const nextConfig = await api<PublicConfig>("/api/config/profiles", {
-        method: "PATCH",
-        body: JSON.stringify({
-          scope,
-          profile_id: targetProfileId,
-          revision: formRevision,
-          ...(trimmedName ? { name: trimmedName } : {}),
-          config: formToProfilePatch(form, scope)
-        })
-      });
-      const nextScope = profileScopeState(nextConfig, scope);
-      const profileIsActive = targetProfileId === nextScope.active_profile_id;
-
-      await setConfig(nextConfig, profileIsActive
-        ? (current) => formAfterScopedProfileChange(current, nextConfig, scope, form) : undefined);
+      const { profile, active: profileIsActive } = await writeProfile(scope, "PATCH",
+        { profile_id: targetProfileId, ...(trimmedName ? { name: trimmedName } : {}) },
+        profiles => profiles.find(profile => profile.id === targetProfileId));
       if (profileIsActive) {
         setSaveError(null);
         setSaveState("saved");
@@ -186,8 +163,7 @@ export function createConfigProfilePersistenceActions({
           1600
         );
       }
-      accessors.commitSavedName(submittedName, targetProfileId,
-        nextScope.profiles.find((profile) => profile.id === targetProfileId)?.name ?? trimmedName);
+      accessors.commitSavedName(submittedName, targetProfileId, profile?.name ?? trimmedName);
       accessors.setState("updated");
       window.setTimeout(
         () => accessors.setState((current) => current === "updated" ? "idle" : current),

@@ -18,7 +18,7 @@ export function RouteRulesGrid({
   activeCompactionMode,
   activeRouteSource
 }: {
-  listen: string;
+  listen: string | null;
   primaryHost: string;
   compactHost: string;
   claudePrimaryHost: string;
@@ -45,7 +45,7 @@ export function RouteRulesGrid({
           <span className="route-chip codex">Codex 通道</span>
           <h3>OpenAI 兼容入口</h3>
         </div>
-        <p>请求目标：<code>http://{listen}/v1</code></p>
+        <p>请求目标：<code>{listen ? `http://${listen}/v1` : "等待监听地址"}</code></p>
 
         <div className="route-mapping">
           <div className={`route-mapping-row ${activeRemoteV1 ? "is-active" : ""}`}>
@@ -99,7 +99,7 @@ export function RouteRulesGrid({
           <span className="route-chip claude">Claude 通道</span>
           <h3>Anthropic 兼容入口</h3>
         </div>
-        <p>请求目标：<code>http://{listen}/anthropic</code></p>
+        <p>请求目标：<code>{listen ? `http://${listen}/anthropic` : "等待监听地址"}</code></p>
 
         <div className="route-mapping">
           <div className={`route-mapping-row ${activeRoute === "claude" ? "is-active" : ""}`}>

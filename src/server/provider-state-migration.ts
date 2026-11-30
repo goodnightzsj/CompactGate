@@ -133,6 +133,11 @@ export async function runProviderStateMigration(
     if (resourceRepair) {
       const repaired = stripCompactionItemIds(compiled.body, resourceRepair === "all" ? undefined : resourceRepair);
       if (repaired.removedIds) {
+        if (attempts.length === 0 && compactionCount === 1 && repaired.removedIds === 1) {
+          const target = parseJsonRecord(compiled.body)?.input;
+          const seal = Array.isArray(target) ? target.find(item => isRecord(item) && item.type === "compaction" && typeof item.id === "string")?.encrypted_content : null;
+          if (typeof seal === "string") pendingIdProbe = hashProviderStateBody(Buffer.from(seal));
+        }
         compiled.body = repaired.body;
         compiled.bodyHash = hashProviderStateBody(repaired.body);
         compiled.metrics.providerItemIdsRemoved += repaired.removedIds;
@@ -184,11 +189,14 @@ export async function runProviderStateMigration(
     const justProbed = pendingIdProbe;
     pendingIdProbe = undefined;
     // Losing the locator permits restoring the just-probed window, not cleaning other seals.
-    if (requestLocal && responseFailure?.kind === "encrypted_content" && !responseFailure.ciphertextHint &&
+    if ((justProbed || requestLocal) && responseFailure?.kind === "encrypted_content" && !responseFailure.ciphertextHint &&
       !responseFailure.encryptedContentHash && responseFailure.itemId === null && responseFailure.inputIndex === null) {
+      requestLocal = true;
       if (!justProbed) return finish(true);
       requiredCheckpointSeal = justProbed;
       requireMaterial = true;
+      if (strategy !== "error_400") priorStrategy = strategy;
+      strategy = "error_400";
       continue;
     }
 

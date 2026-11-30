@@ -353,6 +353,29 @@ describe("client identity store", () => {
     expect(reloaded.userAgentFor("claude")).toBe("claude-cli/2.0.0");
   });
 
+  it.each(["codex", "claude"] as const)("restores an empty %s version-tracked template only in automatic mode", async kind => {
+    const statePath = path.join(await temporaryDir(), "identity.json");
+    const options = { statePath, fetchLatestVersion: async () => "8.5.2" };
+    const store = new ClientIdentityStore(options);
+    openStores.push(store);
+    await store.update({ [kind]: { version_tracked_user_agent: "" } });
+    expect(store.userAgentFor(kind)).toBeNull();
+    await store.update({ [kind]: { version_tracked_user_agent: null } });
+    expect(store.userAgentFor(kind)).toBe(factoryClientUserAgent(kind));
+    await store.refreshNow(kind);
+    const expected = swapUserAgentVersion(factoryClientUserAgent(kind), "8.5.2");
+    expect(store.userAgentFor(kind)).toBe(expected);
+    store.close();
+    // Older versions persisted an empty template when the operator clicked restore.
+    const saved = JSON.parse(await readFile(statePath, "utf8"));
+    saved[kind].version_tracked.user_agent = "";
+    await writeFile(statePath, JSON.stringify(saved));
+    const restarted = new ClientIdentityStore(options);
+    openStores.push(restarted);
+    await restarted.load();
+    expect(restarted.userAgentFor(kind)).toBe(expected);
+  });
+
   it.each(["null", '{"enabled":"false"}', '{"codex":{"preferred":"other"}}',
     '{"codex":{"extracted":{"manual":true,"user_agent":"bad\\u007f"}}}'])
   ("rejects malformed stored settings without replacing them: %s", async (raw) => {
@@ -368,6 +391,24 @@ describe("client identity store", () => {
     const store = new ClientIdentityStore({ statePath: await temporaryDir() });
     openStores.push(store);
     await expect(store.load()).rejects.toMatchObject({ cause: { code: "EISDIR" } });
+  });
+
+  it("applies a successful operator refresh after a concurrent background miss", async () => {
+    const backgroundVersion = deferred<string | null>(), operatorVersion = deferred<string | null>();
+    const fetchCodex = vi.fn().mockReturnValueOnce(backgroundVersion.promise).mockReturnValueOnce(operatorVersion.promise);
+    const statePath = path.join(await temporaryDir(), "identity.json");
+    const next = new ClientIdentityStore({statePath, fetchLatestVersion: kind => kind === "codex" ? fetchCodex() : Promise.resolve("1.0.0")});
+    openStores.push(next);
+    await next.load();
+    const background = next.refreshDue();
+    const operator = next.refreshNow("codex");
+    await new Promise<void>(resolve => setImmediate(resolve));
+    backgroundVersion.resolve(null);
+    await background;
+    operatorVersion.resolve("2.0.0");
+    expect((await operator).codex).toMatchObject({remote_version:"2.0.0", version_tracked:{last_error:null}});
+    expect(JSON.parse(await readFile(statePath, "utf8")).codex.remote_version).toBe("2.0.0");
+    expect(fetchCodex).toHaveBeenCalledTimes(2);
   });
 
   it("does not let an in-flight registry response overwrite a newer manual edit", async () => {

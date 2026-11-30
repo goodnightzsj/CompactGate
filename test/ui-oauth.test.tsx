@@ -4,8 +4,8 @@ import { afterEach, describe, expect, it } from "vitest";
 import { ConfigStore } from "../src/server/config.js";
 import { OAuthProfilesPanel } from "../src/ui/config/OAuthProfilesPanel.js";
 import { RouteConfigPanel } from "../src/ui/config/RouteConfigPanel.js";
-import {
-  applyDraftToConfigExport, changedConfigAreas, formAfterScopedProfileChange,
+import { applyDraftToConfigExport } from "./helpers/draft-config-export.js";
+import { changedConfigAreas, formAfterScopedProfileChange,
   formFromConfig, formToPatch, formWithOAuthAccount, isFormDirty
 } from "../src/ui/config/config-form-state.js";
 import { INITIAL_STUDIO_CONFIG_STATE, reduceStudioConfigState } from "../src/ui/config/studio-config-state.js";

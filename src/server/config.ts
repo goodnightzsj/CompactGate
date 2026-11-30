@@ -39,6 +39,7 @@ import {
   mergeRouteUrlPresets,
   publicRouteUrlPresetId,
   routeUrlEntriesFromRuntime,
+  type ConfigMergeMode,
   withRecordedRouteUrlPresets
 } from "./config-route-presets.js";
 import {
@@ -62,6 +63,7 @@ export class ConfigRevisionError extends ConfigError {
 
 export class ConfigStore {
   private current: CompactGateConfig;
+  private legacyPresetSource?: Buffer;
 
   private lastSavedAt: string | null = null;
 
@@ -88,11 +90,13 @@ export class ConfigStore {
 
   static async load(configPath: string, oauthOptions: OAuthStoreOptions = {}): Promise<ConfigStore> {
     const loaded = await readConfigFile(configPath);
-    const config = loaded.missing ? DEFAULT_CONFIG : mergeConfig(DEFAULT_CONFIG, loaded.value, true);
+    const config = loaded.missing ? DEFAULT_CONFIG : mergeConfig(DEFAULT_CONFIG, loaded.value, "load");
 
     validateConfig(config);
     const store = new ConfigStore(loaded.resolvedPath, config, await OAuthStore.load(loaded.resolvedPath, oauthOptions));
     store.validateOAuthBindings(config);
+    if (isRecord(loaded.value) && Array.isArray(loaded.value.route_url_presets)
+      && loaded.value.route_url_presets.length > (config.route_url_presets?.length ?? 0)) store.legacyPresetSource = loaded.raw;
     return store;
   }
 
@@ -115,11 +119,17 @@ export class ConfigStore {
       throw new ConfigError("Config patch must be a JSON object.");
     }
 
-    return this.mutate(() => {
-      const merged = mergeConfig(this.current, applyRouteUrlCredentialPresetBindings(this.current, patch));
-      const next = syncActiveProfilesFromRuntime(merged, this.current);
-      return withRecordedRouteUrlPresets(next, routeUrlEntriesFromRuntime(next), routeUrlEntriesFromRuntime(this.current), patch);
-    }, patch.revision, onCommit);
+    return this.mutate(() => buildPatchedConfig(this.current, patch), patch.revision, onCommit);
+  }
+
+  previewPatch(patch: unknown, revision: unknown): CompactGateConfig {
+    if (typeof revision !== "string") throw new ConfigError("Draft export requires the saved config revision.");
+    this.assertRevisionCurrent(revision);
+    if (!isRecord(patch)) throw new ConfigError("Config patch must be a JSON object.");
+    const candidate = buildPatchedConfig(this.current, patch);
+    validateConfig(candidate);
+    this.validateOAuthBindings(candidate);
+    return candidate;
   }
 
   async importConfig(value: unknown, onCommit?: ConfigCommitEffect): Promise<CompactGateConfig> {
@@ -127,7 +137,7 @@ export class ConfigStore {
       throw new ConfigError("Imported config must be a JSON object.");
     }
 
-    return this.mutate(() => mergeConfig(DEFAULT_CONFIG, value, true), undefined, onCommit);
+    return this.mutate(() => mergeConfig(DEFAULT_CONFIG, value, "replace"), undefined, onCommit);
   }
 
   async saveProfile(
@@ -136,10 +146,7 @@ export class ConfigStore {
     patch: unknown,
     revision?: unknown
   ): Promise<CompactGateConfig> {
-    return this.mutate(() =>
-      saveConfigProfile(this.current, scope, name, applyRouteUrlCredentialPresetBindings(this.current, patch)),
-      revision
-    );
+    return this.mutate(() => saveConfigProfile(this.current, scope, name, patch), revision);
   }
 
   async updateProfile(
@@ -149,26 +156,18 @@ export class ConfigStore {
     patch: unknown,
     revision?: unknown
   ): Promise<CompactGateConfig> {
-    return this.mutate(() =>
-      updateConfigProfile(
-        this.current,
-        scope,
-        profileId,
-        name,
-        applyRouteUrlCredentialPresetBindings(this.current, patch)
-      ),
-      revision
-    );
+    return this.mutate(() => updateConfigProfile(this.current, scope, profileId, name, patch), revision);
   }
 
   async duplicateProfile(
     scope: ConfigProfileScope,
     profileId: string,
     name?: string,
-    targetScope?: ConfigProfileScope
+    targetScope?: ConfigProfileScope,
+    revision?: unknown
   ): Promise<CompactGateConfig> {
     return this.mutate(() =>
-      duplicateConfigProfile(this.current, scope, profileId, name, targetScope ?? scope));
+      duplicateConfigProfile(this.current, scope, profileId, name, targetScope ?? scope), revision);
   }
 
   async saveOAuthProfile(
@@ -234,7 +233,7 @@ export class ConfigStore {
         throw error;
       }
 
-      const next = mergeConfig(DEFAULT_CONFIG, value, true);
+      const next = mergeConfig(DEFAULT_CONFIG, value, "replace");
       validateConfig(next);
       this.validateOAuthBindings(next);
       return this.persist(next, onCommit);
@@ -310,13 +309,15 @@ export class ConfigStore {
     let savedAt: string;
     let commitError: FileCommitError | undefined;
     try {
-      savedAt = await writeConfigFile(this.configPath, next);
+      savedAt = await writeConfigFile(this.configPath, next, this.legacyPresetSource
+        ? { source: this.legacyPresetSource, effective: this.current } : undefined);
     } catch (error) {
       if (!(error instanceof FileCommitError) || error.filePath !== this.configPath) throw error;
       commitError = error;
       savedAt = new Date().toISOString();
     }
     const previous = this.current;
+    this.legacyPresetSource = undefined;
     this.current = next;
     this.lastSavedAt = savedAt;
     this.revisionCounter += 1;
@@ -325,6 +326,12 @@ export class ConfigStore {
     if (commitError) throw commitError;
     return this.get();
   }
+}
+
+export function buildPatchedConfig(current: CompactGateConfig, patch: Record<string, unknown>): CompactGateConfig {
+  const merged = mergeConfig(current, applyRouteUrlCredentialPresetBindings(current, patch));
+  const next = syncActiveProfilesFromRuntime(merged, current);
+  return withRecordedRouteUrlPresets(next, routeUrlEntriesFromRuntime(next), routeUrlEntriesFromRuntime(current), patch);
 }
 
 export function validateConfig(config: CompactGateConfig): void {
@@ -417,9 +424,10 @@ function validateRouteUrlPreset(preset: RouteUrlPreset): void {
   }
 }
 
-function mergeConfig(base: CompactGateConfig, patch: unknown, strict = false): CompactGateConfig {
+function mergeConfig(base: CompactGateConfig, patch: unknown, mode: ConfigMergeMode = "patch"): CompactGateConfig {
   if (!isRecord(patch)) throw new ConfigError("Config must be a JSON object.");
   const patchRecord = patch;
+  const strict = mode !== "patch";
   if (strict) validateImportedConfigContainers(patchRecord);
   const runtime = mergeRuntimeConfig(base, patchRecord);
   const profileScopes = mergeProfileScopes(base, patchRecord, strict);
@@ -428,6 +436,6 @@ function mergeConfig(base: CompactGateConfig, patch: unknown, strict = false): C
     ...runtime,
     active_profile_id: profileScopes.codex?.active_profile_id ?? null,
     profile_scopes: profileScopes,
-    route_url_presets: mergeRouteUrlPresets(base.route_url_presets, patchRecord.route_url_presets, strict)
+    route_url_presets: mergeRouteUrlPresets(base.route_url_presets, patchRecord.route_url_presets, mode)
   };
 }

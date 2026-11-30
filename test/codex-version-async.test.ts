@@ -1,4 +1,4 @@
-import { chmod, copyFile } from "node:fs/promises";
+import { chmod, copyFile, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
 import { CodexVersionMonitor } from "../src/server/codex-version.js";
@@ -67,6 +67,26 @@ it.each(["timeout", "close"])("ends a real slow probe on %s without publishing a
   expect(monitor.snapshot()).toMatchObject({ local_source: "unavailable", local_client: null });
   if (action === "close") expect(monitor.snapshot().last_checked_at).toBeNull();
   else expect(monitor.snapshot().last_checked_at).toEqual(expect.any(String));
+});
+
+it.skipIf(process.platform === "win32")("ends the actual version child even if it handles SIGTERM", async () => {
+  const command = path.join(await makeConfigDir(), "fixture-probe");
+  await writeFile(command, `#!${process.execPath}
+const fs = require('node:fs');
+process.on('SIGTERM', () => { fs.writeFileSync(__filename + '.term', 'ignored'); });
+fs.writeFileSync(__filename + '.ready', String(process.pid));
+setTimeout(() => process.exit(0), 1500);
+`, { mode: 0o700 });
+  const monitor = new CodexVersionMonitor({ command, probeTimeoutMs: 5000 });
+  monitors.push(monitor);
+  const pending = monitor.refreshLocalVersion();
+  let pid = 0;
+  await vi.waitFor(async () => { pid = Number(await readFile(command + ".ready", "utf8")); expect(pid).toBeGreaterThan(0); });
+  await monitor.close();
+  await pending;
+  await expect(readFile(command + ".term")).rejects.toMatchObject({ code: "ENOENT" });
+  expect(() => process.kill(pid, 0)).toThrowError(expect.objectContaining({ code: "ESRCH" }));
+  expect(monitor.snapshot().last_checked_at).toBeNull();
 });
 
 it("coalesces periodic probes and ignores a cancelled result after restart", async () => {

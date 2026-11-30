@@ -3,6 +3,7 @@ import { createServer } from "node:http";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { ConfigStore, parseListenAddress } from "../src/server/config.js";
+import { tcpListenAddress } from "../src/server/health.js";
 import { makeConfigDir } from "./helpers/config-test-utils.js";
 
 describe("ConfigStore", () => {
@@ -155,6 +156,7 @@ describe("ConfigStore", () => {
     try {
       const bound = server.address();
       if (!bound || typeof bound === "string") throw new Error("Expected IPv6 listener");
+      expect(tcpListenAddress(server)).toBe(`[::1]:${bound.port}`);
       expect(await (await fetch(`http://[::1]:${bound.port}/`)).text()).toBe("ready");
     } finally {
       await new Promise<void>(resolve => server.close(() => resolve()));

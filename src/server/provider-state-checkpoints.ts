@@ -15,8 +15,8 @@ export function recoveryPlanKey(scope: string, body: Buffer): string {
   const parsed = parseJsonRecord(body);
   const state = Array.isArray(parsed?.input) ? parsed.input.filter(item => isRecord(item) &&
     (hasEncryptedProviderState(item) || ["reasoning", "agent_message", "compaction", "item_reference"].includes(String(item.type)))) : [];
-  // Older successful rules may have widened a masked rejection to unrelated seals.
-  return recoveryHash("seal-target-v2", scope, JSON.stringify([state, parsed?.previous_response_id, parsed?.previousResponseId]));
+  // An older successful rule may have cleaned other seals after a probe lost its locator.
+  return recoveryHash("seal-target-v3", scope, JSON.stringify([state, parsed?.previous_response_id, parsed?.previousResponseId]));
 }
 
 export function restoreProviderCheckpoint(
@@ -50,7 +50,8 @@ export function restoreProviderCheckpoint(
     let tailStart: number;
     if (checkpoint.prefixHash !== null) {
       if (index !== 0) {
-        const prefixHash = recoveryHash(JSON.stringify(inputItems.slice(0, index)));
+        const prefix = inputItems.slice(0, index);
+        const prefixHash = checkpoint.prefixHashFormat === "sorted-keys-v1" ? sortedPrefixHash(prefix) : recoveryHash(JSON.stringify(prefix));
         // Only recorded ID removals are equivalent, and references anywhere in the replay forbid them.
         const canReplayWithoutIds = parsed.store === false && !hasStoredProviderStateReferences(parsed);
         if (prefixHash !== checkpoint.prefixHash &&
@@ -128,8 +129,8 @@ export function rememberProviderCheckpoint(input: {
         window: input.mode === "remote_v1" ? output : [compaction],
         history: portable.items,
         fidelity: lowerFidelity(requestFidelity, portable.fidelity),
-        prefixHash: input.mode === "remote_v2" ? recoveryHash(JSON.stringify(observedPrefix)) : null,
-        ...(input.mode === "remote_v2" ? { replayPrefixHashes: replayPrefixHashes(observedPrefix) } : {})
+        ...(input.mode === "remote_v2" ? { prefixHashFormat: "sorted-keys-v1", prefixHash: sortedPrefixHash(observedPrefix),
+          replayPrefixHashes: replayPrefixHashes(observedPrefix) } : { prefixHash: null })
       }, input.retentionHours);
     }
     if (input.mode === "remote_v2") {
@@ -148,12 +149,17 @@ export function rememberProviderCheckpoint(input: {
   }
 }
 
+function sortedPrefixHash(prefix: unknown[]): string {
+  return recoveryHash(JSON.stringify(prefix, (_key, value: unknown) => isRecord(value)
+    ? Object.fromEntries(Object.keys(value).sort().map(key => [key, value[key]])) : value));
+}
+
 function replayPrefixHashes(prefix: unknown[]): string[] {
   const body = Buffer.from(JSON.stringify({ store: false, input: prefix }));
   const hostCleaned = stripResponsesInputItemIds(body);
   const variants = [hostCleaned, stripCompactionItemIds(body).body, stripCompactionItemIds(hostCleaned).body];
   return [...new Set(variants.filter(variant => !variant.equals(body))
-    .map(variant => recoveryHash(JSON.stringify(JSON.parse(variant.toString()).input))))];
+    .map(variant => sortedPrefixHash(JSON.parse(variant.toString()).input)))];
 }
 
 export function completedResponseOutput(result: BufferedUpstreamResult, allowDoneEvent = false): unknown[] | null {

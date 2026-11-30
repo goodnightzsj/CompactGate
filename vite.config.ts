@@ -1,9 +1,10 @@
 /// <reference types="vitest/config" />
 import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
+import { studioPublish } from "./src/build/studio-publish.js";
 
 export default defineConfig({
-  plugins: [react()],
+  plugins: [react(), studioPublish()],
   root: ".",
   build: {
     outDir: "dist/public",

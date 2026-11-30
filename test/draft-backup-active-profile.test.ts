@@ -1,5 +1,6 @@
 import { expect, it } from "vitest";
-import { applyDraftToConfigExport, formFromConfig } from "../src/ui/config/config-form-state.js";
+import { applyDraftToConfigExport } from "./helpers/draft-config-export.js";
+import { formFromConfig } from "../src/ui/config/config-form-state.js";
 import { captureBody, postJson, startApp, startUpstream, writeJsonResponse } from "./helpers/server-test-utils.js";
 
 it.each(["codex", "claude"] as const)("restores the actual %s request target from a draft backup", async scope => {

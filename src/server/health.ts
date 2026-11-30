@@ -14,9 +14,17 @@ import type { ClientIdentityStore } from "./client-identity-store.js";
 import { isValidBaseUrl } from "./config-internals.js";
 import type { OAuthStore } from "./oauth-store.js";
 import { publicRouteUrl } from "../shared/route-url.js";
+import type { Server } from "node:net";
+
+export function tcpListenAddress(server: Server): string | null {
+  const bound = server.address();
+  if (!bound || typeof bound === "string") return null;
+  return `${bound.family === "IPv6" ? `[${bound.address}]` : bound.address}:${bound.port}`;
+}
 
 export function healthForConfig(
   config: CompactGateConfig,
+  listen: string | null,
   logger: RequestLogger,
   codexVersionMonitor: CodexVersionMonitor,
   clientIdentity: ClientIdentityStore,
@@ -50,7 +58,7 @@ export function healthForConfig(
   return {
     status: "ok",
     time: new Date().toISOString(),
-    listen: config.listen,
+    listen,
     logger: logger.getPersistenceHealth(),
     codex: codexVersionMonitor.snapshot(
       logger.recentLogs({ route: "compact", limit: CODEX_PROTOCOL_LOG_LIMIT })

@@ -18,6 +18,7 @@ const ConfigPage = lazy(() => import("../config/ConfigPage.js").then((page) => (
 export type StudioPageOutletProps = {
   configPage: Omit<ComponentProps<typeof ConfigPage>, "displayScope" | "onDisplayScopeChange">;
   currentPage: StudioPage;
+  historyPollingPaused: boolean;
   dashboardPage: Omit<ComponentProps<typeof DashboardPage>, "onNavigate">;
   healthMode: boolean;
   healthPage: Omit<ComponentProps<typeof HealthPage>, "onConfigure">;
@@ -33,6 +34,7 @@ export type StudioPageOutletProps = {
 export function StudioPageOutlet({
   configPage,
   currentPage,
+  historyPollingPaused,
   dashboardPage,
   healthMode,
   healthPage,
@@ -81,6 +83,15 @@ export function StudioPageOutlet({
       {currentPage === "routes" && <RoutesPage {...routesPage} />}
 
       {currentPage === "config" && <ConfigPage {...configPage} displayScope={configScope} onDisplayScopeChange={setConfigScope} />}
+
+      {(currentPage === "logs" || currentPage === "samples") && historyPollingPaused && (
+        <div className="panel" role="status">
+          浏览较早日志时已暂停轮询。
+          <button type="button" className="btn btn-sm" disabled={logsPage.isLoadingLogs} onClick={logsPage.onRetryLogs}>
+            返回最新日志
+          </button>
+        </div>
+      )}
 
       {currentPage === "logs" && <LogsPage {...logsPage} onOpenSamples={() => onNavigate("samples")} />}
 

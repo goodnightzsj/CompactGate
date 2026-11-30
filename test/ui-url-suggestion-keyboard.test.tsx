@@ -29,7 +29,7 @@ it.each(["ArrowDown", "ArrowUp"])("keeps keyboard suggestions visible from %s wi
     return this.classList.contains("route-url-suggestions") ? 228 : 0;
   });
   vi.spyOn(Element.prototype, "clientTop", "get").mockReturnValue(1);
-  const suggestions = Array.from({ length: 8 }, (_, index) => ({
+  const suggestions = Array.from({ length: 24 }, (_, index) => ({
     baseUrl: `https://preset-${index}.invalid/v1`, credentialPresetId: `preset-${index}`,
     apiKeyEnv: "", storedApiKey: false, apiKeyConfigured: false,
     host: `preset-${index}.invalid`, label: `Preset ${index}`, updatedAt: "2026-11-29T00:00:00Z"
@@ -62,9 +62,9 @@ it.each(["ArrowDown", "ArrowUp"])("keeps keyboard suggestions visible from %s wi
     expect(option.getBoundingClientRect().bottom).toBeLessThanOrEqual(top + menu.clientHeight);
   }
   await press(firstKey);
-  expectVisible(firstKey === "ArrowUp" ? 7 : 0);
+  expectVisible(firstKey === "ArrowUp" ? 23 : 0);
   if (firstKey === "ArrowDown") {
-    for (let index = 1; index < 8; index += 1) {
+    for (let index = 1; index < suggestions.length; index += 1) {
       await press("ArrowDown");
       expectVisible(index);
     }
@@ -79,12 +79,12 @@ it.each(["ArrowDown", "ArrowUp"])("keeps keyboard suggestions visible from %s wi
   await press("ArrowDown");
   expectVisible(0);
   await press("ArrowUp");
-  expectVisible(7);
+  expectVisible(23);
   await press("Escape");
   expect(document.querySelector(".route-url-suggestions")).toBeNull();
   await press("ArrowUp");
-  expectVisible(7);
+  expectVisible(23);
   await press("Enter");
-  expect(selected).toHaveBeenCalledExactlyOnceWith(suggestions[7]);
+  expect(selected).toHaveBeenCalledExactlyOnceWith(suggestions[23]);
   expect(document.querySelector(".route-url-suggestions")).toBeNull();
 });

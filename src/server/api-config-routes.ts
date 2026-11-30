@@ -87,6 +87,12 @@ export async function handleConfigApi(
     return true;
   }
 
+  if (req.method === "POST" && url.pathname === "/api/config/export") {
+    const draft = await readJsonBody(req, { required: true });
+    sendJson(res, 200, configStore.previewPatch(draft, url.searchParams.get("revision")));
+    return true;
+  }
+
   if (req.method === "GET" && url.pathname === "/api/config/backups") {
     sendJson(res, 200, { backups: await configStore.listBackups() });
     return true;
@@ -180,7 +186,8 @@ export async function handleConfigApi(
       readProfileScope(body, url),
       readProfileId(body, "duplicate"),
       typeof body.name === "string" ? body.name : undefined,
-      readOptionalProfileScope(body.target_scope)
+      readOptionalProfileScope(body.target_scope),
+      body.revision
     ));
     sendJson(res, 200, configStore.toPublicConfig());
     return true;
@@ -236,7 +243,7 @@ function broadcastConfigSnapshot(
       logging.capture_dir_max_bytes
     );
   }
-  studioEvents.broadcastSnapshot(createStudioSnapshot(configStore, logger, codexVersionMonitor, clientIdentity));
+  studioEvents.broadcastSnapshot(createStudioSnapshot(configStore, studioEvents.listen, logger, codexVersionMonitor, clientIdentity));
 }
 
 function requireRecordBody(body: unknown, message: string): Record<string, unknown> {

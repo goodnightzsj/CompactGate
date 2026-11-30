@@ -18,6 +18,7 @@ export interface PrimaryRouteRequestContext {
   model?: string | null;
   modelRoute?: "primary" | "compact";
   previousResponseId?: string | null;
+  remoteConversationId?: string | null;
   sessionKey?: string | null;
   compactionStateKey?: string | null;
 }

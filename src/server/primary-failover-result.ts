@@ -1,12 +1,13 @@
 import type { IncomingHttpHeaders } from "node:http";
-import { decodeBodyText, isRecord, readTrimmedString } from "./http-utils.js";
-import { responseResourceId } from "./primary-failover-context.js";
+import { isRecord, looksLikeZstd, readTrimmedString } from "./http-utils.js";
+import { conversationResourceId, responseResourceId } from "./primary-failover-context.js";
 import type {
   PrimaryResultCategory,
   PrimaryRouteRequestContext,
   PrimaryRouteResult
 } from "./primary-failover-types.js";
 import { sseDataFrames } from "./sse-frames.js";
+import { decodeResponseText, parseJsonRecord } from "./usage-utils.js";
 
 const RATE_LIMIT_FALLBACK_MS = 60 * 1000;
 const RATE_LIMIT_MAX_MS = 10 * 60 * 1000;
@@ -30,8 +31,9 @@ export function classifyPrimaryRouteResult(
     return "success";
   }
 
-  if (isModelIncompatibleFailure(result.status, summary)) {
-    return "model_incompatible";
+  if (result.status === 400 || result.status === 404) {
+    const requestFailure = classifyModelFailure(result, summary);
+    if (requestFailure) return requestFailure;
   }
 
   if (result.status === 400 || result.status === 422) {
@@ -50,7 +52,7 @@ export function classifyPrimaryRouteResult(
     return "quota";
   }
 
-  if (result.status === 404 && responseResourceId(context.endpoint ?? null, context.method ?? "POST")) {
+  if (result.status === 404 && (responseResourceId(context.endpoint ?? null, context.method ?? "POST") || conversationResourceId(context))) {
     return "request_shape";
   }
 
@@ -126,7 +128,11 @@ export function readResponseId(result: PrimaryRouteResult): string | null {
     return null;
   }
 
-  const text = decodeBodyText(body);
+  const headers = result.responseHeaders;
+  // Some older relays omit the zstd header; response IDs were already recognized from its frame magic.
+  const text = decodeResponseText(body, !headers?.["content-encoding"] && looksLikeZstd(body)
+    ? { ...headers, "content-encoding": "zstd" } : headers);
+  if (text === null) return null;
   const contentType = readHeader(result.responseHeaders?.["content-type"])?.toLowerCase() ?? "";
   if (contentType.includes("text/event-stream")) {
     return readSseResponseId(text);
@@ -219,20 +225,19 @@ function isQuotaFailureSummary(summary: string): boolean {
   ].some((pattern) => summary.includes(pattern));
 }
 
-function isModelIncompatibleFailure(status: number, summary: string): boolean {
-  if (status !== 404 && status !== 400) {
-    return false;
-  }
-
-  return (
-    summary.includes("model") &&
-    (
-      summary.includes("not found") ||
-      summary.includes("does not exist") ||
-      summary.includes("unavailable") ||
-      summary.includes("unsupported")
-    )
-  );
+function classifyModelFailure(result: PrimaryRouteResult, summary: string): "request_shape" | "model_incompatible" | null {
+  const body = result.responseBody && parseJsonRecord(result.responseBody, result.responseHeaders);
+  const error = isRecord(body?.error) ? body.error : body;
+  const code = readTrimmedString(error?.code)?.toLowerCase();
+  const param = readTrimmedString(error?.param)?.toLowerCase();
+  if (param && param !== "model" || code && /^(?:unsupported|unknown|invalid|missing|required)_parameter$/.test(code)) return "request_shape";
+  if (code && /^(?:model_(?:not_found|not_supported|unavailable|unsupported)|(?:unknown|unsupported)_model)$/.test(code)) return "model_incompatible";
+  // A parameter may be unsupported *with* a model; only a verdict about the model cools it.
+  const message = summary.replace(/^upstream returned http (?:400|404):\s*/, "");
+  if (/^(?:(?:the|this|requested) )?model (?:parameters?|arguments?|options?|fields?|features?)\b/.test(message)) return "request_shape";
+  return /^(?:(?:the|this|requested) )?model(?:\s+['"`]?[\w./:-]+['"`]?)?\s+(?:(?:is|was)\s+)?(?:not found|does not exist|unavailable|unsupported|not supported)\b/.test(message) ||
+    /^(?:unknown|unsupported) model(?:$|\s*[:.(]|\s+['"`]|\s+(?:for|on) (?:this|the) endpoint\b)/.test(message)
+    ? "model_incompatible" : null;
 }
 
 function readHeader(value: IncomingHttpHeaders[string]): string | null {

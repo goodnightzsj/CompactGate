@@ -96,6 +96,7 @@ function LogsHarness() {
     <output>{JSON.stringify({ ids: feed.logPage.logs.map((entry) => entry.request_id), total: feed.logPage.total,
       loading: feed.isLoadingLogs, more: feed.isLoadingMoreLogs, stale: feed.hasStaleLogs, error: feed.logError })}</output>
     <button onClick={() => void feed.loadMoreLogs()}>more</button>
+    {feed.historyPollingPaused && <button onClick={feed.retryLogs}>latest</button>}
     <button onClick={() => feed.setRouteFilter("compact")}>compact</button>
     <button onClick={() => feed.setRouteFilter("primary")}>primary</button>
     <button onClick={() => feed.setSearchFilter(previous => `${previous}x`)}>type next</button>
@@ -521,6 +522,32 @@ describe("real React lifecycle races", () => {
     await act(async () => vi.advanceTimersByTime(1000));
     expect(pending).toHaveLength(1);
     expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it.each(["no-sse", "interrupted"])("does not cancel or collapse older pages on a regular %s poll", async mode => {
+    if (mode === "no-sse") vi.stubGlobal("EventSource", undefined);
+    const older = deferredResponse();
+    let historySignal: AbortSignal | null | undefined;
+    let newHead = false;
+    const fetcher = vi.fn(async (url: string, init?: RequestInit) => {
+      const offset = new URL(url, "http://fixture.invalid").searchParams.get("offset");
+      if (offset === "2") { historySignal = init?.signal; return older.promise; }
+      return Response.json(logPage(newHead ? ["6", "5"] : ["4", "3"], 6));
+    });
+    vi.stubGlobal("fetch", fetcher);
+    const view = await mount(<LogsHarness />);
+    const stream = TestEventSource.instances.at(-1);
+    if (stream) await act(async () => stream.emit("error"));
+    await click(view.container, "more");
+    await act(async () => vi.advanceTimersByTime(2500));
+    expect(historySignal?.aborted).toBe(false);
+    await act(async () => older.json(logPage(["2", "1"], 6)));
+    newHead = true;
+    await act(async () => vi.advanceTimersByTime(5000));
+    expect(renderedState(view.container).ids).toEqual(["4", "3", "2", "1"]);
+    if (stream) await act(async () => stream.emit("open"));
+    else await click(view.container, "latest");
+    expect(renderedState(view.container).ids).toEqual(["6", "5"]);
   });
 
   it.each(["success", "error"] as const)("refreshes filtered logs after reconnect while the old poll settles with %s", async outcome => {

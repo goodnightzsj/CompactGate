@@ -2,7 +2,7 @@
 set -euo pipefail
 
 SCRIPT_PATH="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/$(basename "${BASH_SOURCE[0]}")"
-PROJECT_DIR="${PROJECT_DIR:-$(cd "$(dirname "$SCRIPT_PATH")/.." && pwd)}"
+PROJECT_DIR="$(cd "${PROJECT_DIR:-$(dirname "$SCRIPT_PATH")/..}" && pwd)"
 NODE_BIN="${NODE_BIN:-node}"
 CONFIG_PATH="${COMPACTGATE_CONFIG:-$PROJECT_DIR/compactgate.json}"
 HOST="127.0.0.1"
@@ -31,13 +31,23 @@ install_agent() {
     exit 1
   fi
 
-  local node_bin plist_launcher plist_node
+  local node_bin plist_launcher plist_program plist_node plist_entry plist_cwd domain
   node_bin="$(command -v "$NODE_BIN" || true)"
   # ProgramArguments is [launcher, node, main.js]: the launcher is the execv shim
   # that exists so BTM names this service "compactgate" instead of "node", so the
   # node path to check lives at index 1, not 0.
   plist_launcher="$(plutil -extract ProgramArguments.0 raw "$LAUNCH_PLIST")"
+  plist_program="$(plutil -extract Program raw "$LAUNCH_PLIST" 2>/dev/null)" || plist_program="$plist_launcher"
   plist_node="$(plutil -extract ProgramArguments.1 raw "$LAUNCH_PLIST")"
+  plist_entry="$(plutil -extract ProgramArguments.2 raw "$LAUNCH_PLIST")"
+  plist_cwd="$(plutil -extract WorkingDirectory raw "$LAUNCH_PLIST")"
+  if [[ "$(plutil -extract Label raw "$LAUNCH_PLIST")" != "$LAUNCH_LABEL" ||
+        "$plist_program" != /* || ! "$plist_program" -ef "$plist_launcher" ||
+        "$plist_entry" != /* || ! "$plist_entry" -ef "$PROJECT_DIR/dist/server/main.js" ||
+        "$plist_cwd" != /* || ! "$plist_cwd" -ef "$PROJECT_DIR" ]]; then
+    echo "[$(timestamp)] LaunchAgent label, program, entry or working directory does not match this checkout: $LAUNCH_PLIST" >&2
+    exit 1
+  fi
   if [[ ! -x "$plist_launcher" ]]; then
     echo "[$(timestamp)] Launcher missing or not executable: $plist_launcher" >&2
     echo "Rebuild it with: npm run build:launcher" >&2
@@ -51,10 +61,27 @@ install_agent() {
 
   # `launchctl bootstrap` exits non-zero when the service is already bootstrapped,
   # which is the normal case on a restart.
-  launchctl bootstrap "gui/$(id -u)" "$LAUNCH_PLIST" 2>/dev/null || true
+  domain="gui/$(id -u)"
+  launchctl bootstrap "$domain" "$LAUNCH_PLIST" 2>/dev/null || true
+  # An already loaded job keeps its old arguments even after the plist is edited.
+  # Unrecognized launchctl output must not authorize a destructive kickstart.
+  if ! launchctl print "$domain/$LAUNCH_LABEL" | awk \
+    -v program="$plist_program" -v launcher="$plist_launcher" -v node="$plist_node" -v entry="$plist_entry" -v cwd="$plist_cwd" '
+    { sub(/^[[:space:]]+/, "") }
+    $0 == "arguments = {" { inargs=1; next }
+    inargs && $0 == "}" { inargs=0; next }
+    inargs { arg[++n]=$0; next }
+    $0 == "program = " program { executable=1 }
+    $0 == "working directory = " cwd { dir=1 }
+    END { exit !(executable && dir && n == 3 && arg[1] == launcher && arg[2] == node && arg[3] == entry) }
+  '; then
+    echo "[$(timestamp)] Cannot verify that the loaded $LAUNCH_LABEL job runs this checkout. Check its loaded arguments and working directory before restarting." >&2
+    exit 1
+  fi
 }
 
 build_dist() {
+  cd "$PROJECT_DIR"
   local tsc_bin="$PROJECT_DIR/node_modules/.bin/tsc"
   local vite_bin="$PROJECT_DIR/node_modules/.bin/vite"
 

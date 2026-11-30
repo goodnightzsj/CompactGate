@@ -91,7 +91,7 @@ describe("provider-state compatibility error family", () => {
     const log = await waitForLogEntry(app.url, e => e.request_id === response.headers.get("x-compactgate-request-id"));
     expect(log.provider_state_portability?.attempts).toMatchObject([{ error_family: "provider_state_compatibility", error_evidence: "candidate", error_code: null }]);
   });
-  it.each(["masked", "generic"].flatMap(mode => ["absent", "covering", "expires", ...(mode === "masked" ? ["older-only"] : [])]
+  it.each(["masked", "generic", "exact", "cached"].flatMap(mode => ["absent", "covering", "expires", ...(["masked", "exact"].includes(mode) ? ["older-only"] : [])]
     .map(checkpoint => ({ mode, checkpoint }))))("loses the locator after a $mode probe: $checkpoint checkpoint", async ({ mode, checkpoint }) => {
     const target = item("HgA=", "cmp");
     const prefix = checkpoint === "older-only" ? [item("OLD1", "older")] : [];
@@ -100,18 +100,23 @@ describe("provider-state compatibility error family", () => {
     const restored = body(checkpoint === "older-only" ? [history, target] : [history]);
     const last = encode(envelope("The encrypted content could not be verified."));
     const later = encode({ error: { code: "invalid_encrypted_content", param: "input[1].encrypted_content" } });
+    const first = mode === "exact" ? { error: { code: "invalid_encrypted_content", param: `input[${prefix.length}].encrypted_content` } }
+      : mode === "generic" ? generic : explicit("HgA=");
     const covers = checkpoint === "covering" || checkpoint === "expires";
     const sent: unknown[] = [];
+    const cached = mode === "cached";
+    const restoredAttempt = cached ? 2 : 3;
     const recovery = await runProviderStateMigration({ canonicalBody: encode(original), targetStateDomain: "fixture",
       canReplay: () => true, startGenericRecovery: () => "profile_switch_failure",
-      recoverCompaction: () => checkpoint === "absent" || checkpoint === "expires" && sent.length >= 3
+      cachedPolicy: cached ? { base: "original", failure: null, stripCompactionIds: true, priorEncryptedFailures: [], rejectedCompaction: false, unavailable: false } : null,
+      recoverCompaction: () => checkpoint === "absent" || checkpoint === "expires" && sent.length >= restoredAttempt
         ? null : { body: encode(restored), fidelity: "exact" },
-      send: async bytes => { sent.push(JSON.parse(bytes.toString())); return { status: sent.length === 3 && checkpoint !== "expires" ? 200 : 400,
-        responseBody: sent.length === 1 ? encode(mode === "generic" ? generic : explicit("HgA="))
-          : sent.length === 2 ? last : checkpoint === "expires" ? later : encode({ output: [] }),
+      send: async bytes => { sent.push(JSON.parse(bytes.toString())); return { status: sent.length === restoredAttempt && checkpoint !== "expires" ? 200 : 400,
+        responseBody: sent.length === 1 && !cached ? encode(first)
+          : sent.length === restoredAttempt - 1 ? last : checkpoint === "expires" ? later : encode({ output: [] }),
         responseHeaders: {}, responseBodyTruncated: false, streamSummary: null, firstTokenMs: null,
         errorSummary: null, clientDisconnectPhase: "none" }; } });
-    expect(sent).toEqual([original, body([...prefix, { type: target.type, encrypted_content: target.encrypted_content }]),
+    expect(sent).toEqual([...(cached ? [] : [original]), body([...prefix, { type: target.type, encrypted_content: target.encrypted_content }]),
       ...(covers ? [restored] : [])]);
     if (covers) expect(recovery.attempts.at(-1)?.compiled.fidelity).toBe("exact");
     if (checkpoint !== "covering") expect(recovery.result.responseBody).toEqual(checkpoint === "expires" ? later : last);

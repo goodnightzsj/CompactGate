@@ -65,7 +65,7 @@ export async function handleRuntimeApi(
         ? await clientIdentity.refreshNow(readIdentityKind(body.kind))
         : await clientIdentity.update(readClientIdentityPatch(body));
       studioEvents.broadcastSnapshot(
-        createStudioSnapshot(configStore, logger, codexVersionMonitor, clientIdentity)
+        createStudioSnapshot(configStore, studioEvents.listen, logger, codexVersionMonitor, clientIdentity)
       );
       sendJson(res, 200, status);
     } catch (error) {
@@ -171,7 +171,7 @@ export async function handleRuntimeApi(
   }
 
   if (req.method === "GET" && url.pathname === "/api/health") {
-    sendJson(res, 200, healthForConfig(configStore.get(), logger, codexVersionMonitor, clientIdentity, configStore.oauth));
+    sendJson(res, 200, healthForConfig(configStore.get(), studioEvents.listen, logger, codexVersionMonitor, clientIdentity, configStore.oauth));
     return true;
   }
 
@@ -250,7 +250,7 @@ export async function handleRuntimeApi(
   }
 
   if (req.method === "GET" && url.pathname === "/api/events") {
-    studioEvents.subscribe(req, res, createStudioSnapshot(configStore, logger, codexVersionMonitor, clientIdentity));
+    studioEvents.subscribe(req, res, createStudioSnapshot(configStore, studioEvents.listen, logger, codexVersionMonitor, clientIdentity));
     return true;
   }
 
@@ -480,7 +480,12 @@ function readLogPageQuery(url: URL, configStore: ConfigStore) {
   const requestedLimit = parsePositiveInteger(url.searchParams.get("limit"), keepRecent);
   const limit = Math.min(requestedLimit, keepRecent);
   const offset = parseNonNegativeInteger(url.searchParams.get("offset"), 0);
-  return { route, status, host, search, drilldown, limit, offset };
+  const cursor = url.searchParams.get("before_sequence");
+  const beforeSequence = cursor === null ? undefined : parseNonNegativeInteger(cursor, 0);
+  if (beforeSequence === 0 || (beforeSequence !== undefined && offset !== 0)) {
+    throw new ConfigError("Log before_sequence must be a positive safe integer and cannot be combined with a nonzero offset.");
+  }
+  return { route, status, host, search, drilldown, limit, offset, beforeSequence };
 }
 
 function readLogStatsRange(url: URL): Pick<LogStatsOptions, "from" | "to" | "calendar_tz"> {

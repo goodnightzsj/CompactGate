@@ -1,6 +1,7 @@
-import { spawn, type ChildProcess } from "node:child_process";
-import { validateHeaderValue } from "node:http";
+import { spawn, spawnSync, type ChildProcess } from "node:child_process";
+import { profileIdHeader } from "./profile-id-header.js";
 import { constants } from "node:os";
+import { isatty } from "node:tty";
 
 export type AgentKind = "codex" | "claude";
 
@@ -39,15 +40,13 @@ export function buildAgentLaunchPlan(
 export function buildCodexLaunch(options: AgentLaunchOptions = {}): AgentLaunchPlan {
   const serverUrl = normalizeServerUrl(options.serverUrl ?? process.env.COMPACTGATE_URL);
   const profileId = validateProfileId(options.profileId);
-  const profileHeader = profileId
-    ? `, http_headers = { "x-compactgate-profile" = ${tomlString(profileId)} }`
-    : "";
+  const header = profileId && profileIdHeader(profileId);
   const provider = [
     `name = ${tomlString("OpenAI")}`,
     `base_url = ${tomlString(joinGatewayPath(serverUrl, "v1"))}`,
     `wire_api = ${tomlString("responses")}`,
     "requires_openai_auth = false",
-    profileHeader.slice(2)
+    header && `http_headers = { ${tomlString(header[0])} = ${tomlString(header[1])} }`
   ].filter(Boolean).join(", ");
 
   return {
@@ -71,7 +70,7 @@ export function buildClaudeLaunch(options: AgentLaunchOptions = {}): AgentLaunch
     ANTHROPIC_AUTH_TOKEN: "compactgate-local"
   };
   if (profileId) {
-    settingsEnv.ANTHROPIC_CUSTOM_HEADERS = `x-compactgate-profile: ${profileId}`;
+    settingsEnv.ANTHROPIC_CUSTOM_HEADERS = profileIdHeader(profileId).join(": ");
   }
 
   const env = { ...options.env ?? process.env };
@@ -152,10 +151,10 @@ function normalizeServerUrl(value: string | undefined): string {
     throw new Error("CompactGate URL must be an absolute http or https URL.");
   }
   if ((parsed.protocol !== "http:" && parsed.protocol !== "https:") ||
-      parsed.username || parsed.password || parsed.search || parsed.hash) {
+      parsed.username || parsed.password || /[?#]/.test(parsed.href)) {
     throw new Error("CompactGate URL must be an http or https URL without credentials, query, or hash.");
   }
-  parsed.pathname = parsed.pathname.replace(/\/(?:v1|anthropic)\/?$/, "").replace(/\/+$/, "");
+  parsed.pathname = parsed.pathname.replace(/\/+$/, "").replace(/\/(?:v1|anthropic)$/, "");
   return parsed.toString().replace(/\/$/, "");
 }
 
@@ -174,9 +173,7 @@ function validateProfileId(value: string | undefined): string | undefined {
   if (!value || value !== value.trim() || value.length > 256) {
     throw new Error("CompactGate profile ID must be 1-256 characters without surrounding whitespace.");
   }
-  try {
-    validateHeaderValue("x-compactgate-profile", value);
-  } catch {
+  if (Array.from(value).some((char) => char.charCodeAt(0) < 32 || char.charCodeAt(0) === 127)) {
     throw new Error("CompactGate profile ID is not a valid HTTP header value.");
   }
   return value;
@@ -188,12 +185,14 @@ function waitForChild(child: ChildProcess): Promise<number> {
     const handlers = new Map<NodeJS.Signals, () => void>();
     for (const signal of signals) {
       const handler = () => {
-        if (child.exitCode === null) {
+        // The terminal already interrupts the entire foreground process group.
+        if (child.exitCode === null && !(signal === "SIGINT" && inTerminalForeground())) {
           child.kill(signal);
         }
       };
       handlers.set(signal, handler);
-      process.once(signal, handler);
+      if (signal === "SIGINT") process.on(signal, handler);
+      else process.once(signal, handler);
     }
     const cleanup = () => {
       for (const [forwardedSignal, handler] of handlers) {
@@ -209,4 +208,16 @@ function waitForChild(child: ChildProcess): Promise<number> {
       resolve(code ?? (signal ? 128 + constants.signals[signal] : 1));
     });
   });
+}
+
+function inTerminalForeground(): boolean {
+  if (process.platform !== "win32") {
+    // Jobs can move between foreground and background after spawn; stdio redirection does not change their group.
+    const result = spawnSync("/bin/ps", ["-p", String(process.pid), "-o", "pgid=,tpgid="],
+      { encoding: "utf8", timeout: 1_000 });
+    const groups = /^\s*([1-9]\d*)\s+(-?\d+)\s*$/.exec(result.stdout ?? "");
+    if (result.status === 0 && groups) return groups[1] === groups[2];
+    console.error("Could not determine the terminal foreground group; using inherited terminal descriptors for SIGINT.");
+  }
+  return isatty(0) || isatty(1) || isatty(2);
 }

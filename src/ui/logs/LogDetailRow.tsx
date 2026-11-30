@@ -162,7 +162,7 @@ export function LogDetailPanel({ entry, onCollapse }: {
           <DetailField label="总输入">{formatMetricNumber(totalInputTokens(entry))}</DetailField>
           <DetailField label="缓存输出">{formatMetricNumber(entry.cached_output_tokens)}</DetailField>
           <DetailField label="推理">{formatMetricNumber(entry.reasoning_tokens)}</DetailField>
-          <DetailField label="原始总量">{formatMetricNumber(entry.total_tokens)}</DetailField>
+          <DetailField label="原始总量">{formatMetricNumber(entry.stored_total_tokens === undefined ? entry.total_tokens : entry.stored_total_tokens)}</DetailField>
         </dl>
       </section>
 

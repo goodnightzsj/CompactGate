@@ -1,5 +1,6 @@
 import { validateHeaderName, validateHeaderValue } from "node:http";
 import { isIPv6 } from "node:net";
+import { hasNestedClaudeRoutes } from "../shared/claude-route-shape.js";
 import { isApiKeyPriority, MAX_API_KEY_PRIORITY } from "../shared/api-key-priority.js";
 import type {
   ClaudeModelMap,
@@ -602,9 +603,9 @@ function mergeClaudeConfig(
   const sceneMap = mergeClaudeSceneMap(base.scene_map, sceneMapPatch);
   const longContextBytes = readNumber(patch.long_context_bytes, base.long_context_bytes);
 
-  if (Object.keys(primaryPatch).length > 0 || Object.keys(compactPatch).length > 0) {
+  if (hasNestedClaudeRoutes(patch)) {
     const modelMap = mergeClaudeModelMap(base.model_map, modelMapPatch);
-    if (!hasModelMapPatch && typeof primaryPatch.model_override === "string") {
+    if (!Object.hasOwn(modelMapPatch, "default") && typeof primaryPatch.model_override === "string") {
       modelMap.default = primaryPatch.model_override.trim();
     }
     return {

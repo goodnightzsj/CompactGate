@@ -252,13 +252,19 @@ function normalizeInterval(value: number | undefined, fallback: number): number 
 }
 
 function probeCodexVersion(command: string, timeoutMs: number, signal: AbortSignal): Promise<string | null> {
+  if (signal.aborted) return Promise.resolve(null);
   return new Promise(resolve => {
     let output: string | null = null;
     const child = execFile(command, ["--version"], {
-      encoding: "utf8", timeout: timeoutMs, maxBuffer: 1024 * 1024, killSignal: "SIGKILL", signal
+      encoding: "utf8", timeout: timeoutMs, maxBuffer: 1024 * 1024, killSignal: "SIGKILL"
     }, (error, stdout, stderr) => { output = error ? null : `${stdout}\n${stderr}`; });
-    // An abort callback can precede process exit; shutdown waits for the child itself.
-    child.once("close", () => resolve(output));
+    // execFile's timeout uses killSignal; its AbortSignal path can still send SIGTERM.
+    const cancel = () => { child.kill("SIGKILL"); };
+    signal.addEventListener("abort", cancel, { once: true });
+    child.once("close", () => {
+      signal.removeEventListener("abort", cancel);
+      resolve(output);
+    });
     child.stdin?.end();
   });
 }

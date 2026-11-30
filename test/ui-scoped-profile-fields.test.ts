@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  formAfterConfigWrite,
   formAfterScopedProfileChange,
   formFromConfig,
   formToPatch,
@@ -52,6 +53,23 @@ const STALE_DRAFT = {
 };
 
 describe("scoped profile form fields", () => {
+  it.each(["save", "profile"] as const)("settles a submitted key without losing a newer pool or model edit on %s", operation => {
+    const original = formFromConfig(PUBLIC_ACTIVATED);
+    const sent = { ...original, clearCodexPrimaryApiKey: true,
+      codexPrimaryApiKeys: original.codexPrimaryApiKeys.map(row => ({ ...row, apiKey: "submitted-fixture" })) };
+    const edited = { ...sent, primaryModelOverride: "new-model", codexPrimaryApiKeys: [
+      { ...sent.codexPrimaryApiKeys[1], apiKey: "newer-fixture" },
+      { ...sent.codexPrimaryApiKeys[0], label: "new-label" }
+    ] };
+    const next = operation === "profile" ? formAfterScopedProfileChange(edited, PUBLIC_ACTIVATED, "codex", sent)
+      : formAfterConfigWrite(edited, sent, PUBLIC_ACTIVATED, "save");
+    expect(next.clearCodexPrimaryApiKey).toBe(false);
+    expect(next.primaryModelOverride).toBe("new-model");
+    expect(next.codexPrimaryApiKeys).toEqual([
+      { ...original.codexPrimaryApiKeys[1], apiKey: "newer-fixture" },
+      { ...original.codexPrimaryApiKeys[0], label: "new-label" }
+    ]);
+  });
   it("re-adopts the activated profile's key pool instead of keeping the old one", () => {
     const next = formAfterScopedProfileChange(STALE_DRAFT, PUBLIC_ACTIVATED, "codex");
 

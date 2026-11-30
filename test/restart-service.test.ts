@@ -4,6 +4,54 @@ import os from "node:os";
 import path from "node:path";
 import { expect, it } from "vitest";
 
+it("checks the current config after a deferred start delay without restarting a healthy job", () => {
+  const dir = mkdtempSync(path.join(os.tmpdir(), "compactgate-defer-config-"));
+  try {
+    const config = path.join(dir, "compactgate.json");
+    writeFileSync(config, JSON.stringify({ listen: "127.0.0.1:12301" }));
+    const script = [
+      'sleep() { if [[ "$1" == 7 ]]; then echo \'{"listen":"127.0.0.1:12302"}\' > "$COMPACTGATE_CONFIG"; else SECONDS=100; fi; }',
+      'lsof() { [[ "$*" == *":12302"* ]] && echo 42; }',
+      'curl() { [[ "$*" == *"127.0.0.1:12302/api/health"* ]]; }',
+      'launchctl() { if [[ "$1" == print ]]; then echo "pid = 42"; else echo "unexpected mutation $1" >> "$RUNTIME_DIR/calls"; fi; }',
+      'source "$1" --fire 7'
+    ].join("\n");
+    const result = spawnSync("/bin/bash", ["-c", script, "fixture", path.resolve("scripts/defer-start.sh")], {
+      env: { PATH: "/usr/bin:/bin", NODE_BIN: process.execPath, PROJECT_DIR: dir, RUNTIME_DIR: dir,
+        COMPACTGATE_CONFIG: config, HEALTHCHECK_RETRIES: "5" }, encoding: "utf8", timeout: 3000
+    });
+    expect(result.error).toBeUndefined();
+    expect(result.status).toBe(0);
+    expect(readFileSync(path.join(dir, "compactgate.defer-start.log"), "utf8")).toContain("healthy and listening on 127.0.0.1:12302");
+    expect(() => readFileSync(path.join(dir, "calls"))).toThrow(/ENOENT/);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+it.each([
+  ["delayed", 0], ["running", 1], ["denied", 1], ["unloaded", 0], ["inactive", 0], ["unreadable", 1], ["replaced", 1]
+] as const)("verifies the original job PID on stop: %s", (mode, status) => {
+  const dir = mkdtempSync(path.join(os.tmpdir(), "compactgate-stop-test-"));
+  try {
+    const script = [
+      'lsof() { return 1; }', // Saved next-start endpoint is vacant in every case.
+      'launchctl() { case "$1:$MODE" in',
+      '  print:unloaded) return 113 ;; print:unreadable|kill:denied) return 5 ;; print:inactive) echo "state = not running" ;;',
+      '  print:*) if [[ ! -f "$RUNTIME_DIR/drained" ]]; then echo "pid = 42"; elif [[ "$MODE" == replaced ]]; then echo "pid = 43"; fi ;;',
+      '  kill:*) touch "$RUNTIME_DIR/signalled" ;; esac; }',
+      'kill() { [[ "$1:$2" == "-0:42" && ! -f "$RUNTIME_DIR/drained" ]]; }',
+      'sleep() { if [[ "$MODE" == running ]]; then SECONDS=20; else touch "$RUNTIME_DIR/drained"; fi; }',
+      'source "$1"'
+    ].join("\n");
+    const result = spawnSync("/bin/bash", ["-c", script, "fixture", path.resolve("scripts/stop-service.sh")], {
+      cwd: dir, env: { PATH: "/usr/bin:/bin", NODE_BIN: process.execPath, PROJECT_DIR: dir, RUNTIME_DIR: dir, MODE: mode,
+        COMPACTGATE_STOP_AUTO_RESTART_SECONDS: "0", COMPACTGATE_LAUNCH_LABEL: "synthetic-job" }, encoding: "utf8", timeout: 3000
+    });
+    expect(result.error).toBeUndefined();
+    expect(result.status === 0, result.stdout + result.stderr).toBe(status === 0);
+    if (mode === "delayed") expect(result.stdout).toContain("PID 42");
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
 it.each([["42", "0", 0], ["41", "0", 1], ["42", "1", 1]] as const)(
   "checks an existing listener during deferred start (job %s, health %s)", (job, health, expectedStatus) => {
     const dir = mkdtempSync(path.join(os.tmpdir(), "compactgate-defer-test-"));
@@ -45,6 +93,10 @@ it.each(["tsconfig.json", "tsconfig.server.json", "build", "missing", ""])(
       const buildTool = `#!/bin/bash
 step="\${2:-$1}"
 echo "running $step"
+if [[ ! "$PWD" -ef "$STUB_PROJECT" ]]; then
+  echo "wrong checkout: $PWD" >&2
+  exit 31
+fi
 if [[ "$step" == "$STUB_FAIL" ]]; then
   echo "synthetic build failure: $step" >&2
   exit 23
@@ -58,11 +110,12 @@ fi
       // The inherited pipe stays open until the detached stub reports its arguments and exits.
       writeFileSync(path.join(bin, "setsid"), '#!/bin/bash\nprintf "%s\\n" "$@" >&3\n', { mode: 0o755 });
       const result = spawnSync("/bin/bash", [script], {
-        cwd: dir,
+        cwd: runtime,
         env: {
           PATH: `${bin}:/usr/bin:/bin`,
           NODE_BIN: process.execPath,
-          PROJECT_DIR: dir,
+          PROJECT_DIR: failedStep ? dir : "..",
+          STUB_PROJECT: dir,
           COMPACTGATE_CONFIG: path.join(dir, "missing-config.json"),
           RUNTIME_DIR: runtime,
           STUB_FAIL: failedStep

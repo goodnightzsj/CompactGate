@@ -1,9 +1,84 @@
-import { readFile, readdir, stat, utimes, writeFile } from "node:fs/promises";
+import { readFile, readdir, rename, stat, utimes, writeFile } from "node:fs/promises";
 import path from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { expect, it } from "vitest";
 import { ConfigStore, DEFAULT_CONFIG } from "../src/server/config.js";
 import { readConfigBackup, writeFileAtomically } from "../src/server/config-file-repository.js";
 import { makeConfigDir } from "./helpers/config-test-utils.js";
+import { ClientIdentityStore, resolveClientIdentityStatePath } from "../src/server/client-identity-store.js";
+import { RequestLogger, resolveLogDatabasePath } from "../src/server/logger.js";
+import { oauthTestProvider } from "./helpers/oauth-test-provider.js";
+
+it("writes, reopens and isolates all sidecars at their filename limits", async () => {
+  const dir = await makeConfigDir();
+  const issuer = oauthTestProvider("openrouter");
+  const files = [230, 240, 241, 250, 255, 255].map((length, i) => path.join(dir, "x".repeat(length - 6) + i + ".json"));
+  for (const file of files) {
+    const store = await ConfigStore.load(file, issuer);
+    let id: string;
+    try {
+      expect(store.oauth.list()).toHaveLength(0);
+      await store.patch({ logging: { keep_recent: 1 } });
+      id = await issuer.authorize(store.oauth);
+    } finally { store.oauth.close(); }
+    const reopened = await ConfigStore.load(file, issuer);
+    try { expect(reopened.oauth.list().map(account => account.id)).toEqual([id]); } finally { reopened.oauth.close(); }
+
+    const options = { statePath: resolveClientIdentityStatePath(file), fetchLatestVersion: async () => null };
+    const identity = new ClientIdentityStore(options);
+    await identity.load();
+    expect(identity.status().enabled).toBe(true);
+    await identity.update({ enabled: false });
+    identity.close();
+    const restored = new ClientIdentityStore(options);
+    await restored.load();
+    expect(restored.status().enabled).toBe(false);
+    restored.close();
+
+    const log = resolveLogDatabasePath(file);
+    const logger = new RequestLogger(1, log);
+    try {
+      expect(logger.findProviderStateBinding(["fixture"])).toBeNull();
+      expect(logger.rememberProviderStateBinding(["fixture"], { stateDomainId: file, profileId: "test", generation: 1 })).toBe(true);
+      for (const suffix of ["-wal", "-shm"]) expect((await stat(log + suffix)).isFile()).toBe(true);
+    } finally { await logger.close(); }
+    const reloaded = new RequestLogger(1, resolveLogDatabasePath(file));
+    try { expect(reloaded.findProviderStateBinding(["fixture"])?.stateDomainId).toBe(file); } finally { await reloaded.close(); }
+  }
+  expect((await readdir(dir)).filter(name => name.endsWith(".tmp"))).toEqual([]);
+});
+
+it("reuses an existing WAL database when only its initial rollback-journal name would overflow", async () => {
+  const dir = await makeConfigDir();
+  const stem = "w".repeat(239);
+  const legacyPath = path.join(dir, stem + "-logs.sqlite");
+  const temporary = path.join(dir, "seed.sqlite");
+  const seed = new DatabaseSync(temporary);
+  seed.exec("PRAGMA journal_mode=WAL; CREATE TABLE marker(id INTEGER); INSERT INTO marker VALUES (9)");
+  seed.close();
+  await rename(temporary, legacyPath);
+  const config = path.join(dir, stem + ".json");
+  expect(resolveLogDatabasePath(config)).toBe(legacyPath);
+  const logger = new RequestLogger(1, resolveLogDatabasePath(config));
+  await logger.close();
+  const check = new DatabaseSync(legacyPath, { readOnly: true });
+  try { expect(check.prepare("SELECT id FROM marker").get()?.id).toBe(9); } finally { check.close(); }
+});
+
+it("keeps an existing multibyte legacy identity if the filesystem supports its name", async () => {
+  const dir = await makeConfigDir();
+  const stem = "配".repeat(83);
+  const legacy = path.join(dir, stem + "-client-identity.json");
+  try { await writeFile(legacy, JSON.stringify({ enabled: false })); }
+  catch (error) { if ((error as NodeJS.ErrnoException).code === "ENAMETOOLONG") return; throw error; }
+  expect(resolveClientIdentityStatePath(path.join(dir, stem + ".json"))).toBe(legacy);
+  const store = new ClientIdentityStore({ statePath: legacy });
+  await store.load();
+  expect(store.status().enabled).toBe(false);
+  await store.update({ enabled: true });
+  store.close();
+  expect(JSON.parse(await readFile(legacy, "utf8")).enabled).toBe(true);
+});
 
 it.each(["synthetic.json", ...[180, 192, 193, 200, 240].map(bytes => `${"c".repeat(bytes - 5)}.json`), `${"配".repeat(78)}.json`])(
   "saves, rotates and restores a legal configuration named %s", async name => {

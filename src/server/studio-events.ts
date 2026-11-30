@@ -30,6 +30,9 @@ const STUDIO_WRITE_CHUNK_BYTES = 64 * 1024;
 const STUDIO_DRAIN_TIMEOUT_MS = 30_000;
 
 export class StudioEventBroadcaster {
+  /** Set by the server on bind; background snapshots may be built before then. */
+  listen: string | null = null;
+
   private readonly clients = new Set<StudioSseClient>();
 
   private readonly maxClients: number;
@@ -188,6 +191,7 @@ export class StudioEventBroadcaster {
 
 export function createStudioSnapshot(
   configStore: ConfigStore,
+  listen: string | null,
   logger: RequestLogger,
   codexVersionMonitor: CodexVersionMonitor,
   clientIdentity: ClientIdentityStore
@@ -199,7 +203,7 @@ export function createStudioSnapshot(
 
   return {
     config: configStore.toPublicConfig(),
-    health: healthForConfig(configStore.get(), logger, codexVersionMonitor, clientIdentity, configStore.oauth),
+    health: healthForConfig(configStore.get(), listen, logger, codexVersionMonitor, clientIdentity, configStore.oauth),
     logs: logPage.logs,
     log_page: logPage
   };

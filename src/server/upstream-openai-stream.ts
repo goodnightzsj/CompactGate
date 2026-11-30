@@ -1,11 +1,6 @@
 import type { IncomingHttpHeaders } from "node:http";
 import { StringDecoder } from "node:string_decoder";
-import {
-  createBrotliDecompress,
-  createGunzip,
-  createInflate,
-  createZstdDecompress
-} from "node:zlib";
+import { contentDecoder } from "./content-coding.js";
 import { extractResponseModelFromText } from "./response-model.js";
 import { normalizeMaxObservedStreamEventBytes } from "./upstream-response-buffer.js";
 import { mergeUsage } from "./usage-merge.js";
@@ -17,7 +12,6 @@ import type { GenerationSample } from "../shared/types.js";
 import { readGenerationSample } from "../shared/generation-metrics.js";
 import { SSE_LINE_ENDING } from "./sse-frames.js";
 import { responseFailureSummary } from "./usage-error.js";
-import { ZstdFrameChecker } from "./zstd-frames.js";
 
 export interface OpenAiStreamSummary {
   sawTerminalEvent: boolean;
@@ -85,20 +79,14 @@ function createProtocolStreamObserver(
     options.requestStartedAt,
     options.onEvent
   );
-  const contentEncoding = readHeader(headers["content-encoding"])?.toLowerCase() ?? "";
-  if (contentEncoding.includes("br")) {
-    return new CompressedOpenAiStreamObserver(observer, createBrotliDecompress());
+  const contentEncoding = String(headers["content-encoding"] ?? "");
+  try {
+    const decoder = contentDecoder(contentEncoding, undefined, () => observer.markDecodeError());
+    return decoder ? new CompressedOpenAiStreamObserver(observer, decoder) : observer;
+  } catch {
+    observer.markDecodeError();
+    return { observe() {}, snapshot: () => observer.snapshot(), finish: () => observer.finish() };
   }
-  if (contentEncoding.includes("gzip")) {
-    return new CompressedOpenAiStreamObserver(observer, createGunzip());
-  }
-  if (contentEncoding.includes("deflate")) {
-    return new CompressedOpenAiStreamObserver(observer, createInflate());
-  }
-  if (contentEncoding.includes("zstd")) {
-    return new CompressedOpenAiStreamObserver(observer, createZstdDecompress(), new ZstdFrameChecker());
-  }
-  return observer;
 }
 
 class OpenAiStreamObserver implements OpenAiStreamObserverHandle {
@@ -181,6 +169,7 @@ class OpenAiStreamObserver implements OpenAiStreamObserverHandle {
   }
 
   markDecodeError(): void {
+    if (this.summary.decodeError) return;
     this.summary.decodeError = true;
     this.summary.generationSample = null;
     this.generationInvalid = true;
@@ -375,10 +364,16 @@ class OpenAiStreamObserver implements OpenAiStreamObserverHandle {
     if (this.firstOutputAt === null && record && hasGenerationOutput(this.protocol, type, record)) {
       this.firstOutputAt = this.observedAt;
     }
-    // Start envelopes can report provisional output counts, not a completed measurement.
+    const choices = this.protocol === "openai" && !type?.startsWith("response.") && Array.isArray(record?.choices)
+      ? record.choices : null;
+    const chatUsageTail = choices?.every(choice => isRecord(choice) && readTrimmedString(choice.finish_reason) !== null);
+    // A usage-only chunk wasn't the tail if more choices generate output after it.
+    if (this.finalGenerationUsage && choices?.length && (!chatUsageTail || hasGenerationOutput(this.protocol, type, record!))) {
+      this.finalGenerationUsage = null;
+    }
     const finalUsageEvent = this.protocol === "anthropic"
       ? type === "message_delta" || type === "message_stop"
-      : type === "response.completed" || Array.isArray(record?.choices);
+      : type === "response.completed" || chatUsageTail;
     if (finalUsageEvent) {
       const usage = extractUsageFromJsonText(data);
       if (usage) this.finalGenerationUsage = mergeUsage(this.finalGenerationUsage, usage);
@@ -497,7 +492,7 @@ function hasGenerationOutput(protocol: StreamProtocol, type: string | null, reco
       (block.type === "tool_use" && nonEmpty(block.name))
     );
   }
-  if (["response.output_text.delta", "response.reasoning_summary_text.delta", "response.reasoning_text.delta",
+  if (["response.output_text.delta", "response.refusal.delta", "response.reasoning_summary_text.delta", "response.reasoning_text.delta",
     "response.reasoning.delta", "response.function_call_arguments.delta", "response.custom_tool_call_input.delta"].includes(type ?? "")) {
     return nonEmpty(record.delta);
   }
@@ -509,7 +504,7 @@ function hasGenerationOutput(protocol: StreamProtocol, type: string | null, reco
   return Array.isArray(record.choices) && record.choices.some((choice: unknown) => {
     if (!isRecord(choice) || !isRecord(choice.delta)) return false;
     const delta = choice.delta;
-    return nonEmpty(delta.content) || nonEmpty(delta.reasoning_content) ||
+    return nonEmpty(delta.content) || nonEmpty(delta.refusal) || nonEmpty(delta.reasoning_content) ||
       (Array.isArray(delta.tool_calls) && delta.tool_calls.some((call: unknown) =>
         isRecord(call) && isRecord(call.function) && (nonEmpty(call.function.name) || nonEmpty(call.function.arguments))));
   });
@@ -520,14 +515,13 @@ class CompressedOpenAiStreamObserver implements OpenAiStreamObserverHandle {
 
   constructor(
     private readonly observer: OpenAiStreamObserver,
-    private readonly decoder: ReturnType<typeof createGunzip>,
-    private readonly frames?: ZstdFrameChecker
+    private readonly decoding: NonNullable<ReturnType<typeof contentDecoder>>
   ) {
-    this.decoder.on("data", (chunk: Buffer) => this.observer.observe(chunk));
+    this.decoding.stream.on("data", (chunk: Buffer) => this.observer.observe(chunk));
     this.completion = new Promise((resolve) => {
-      this.decoder.once("end", resolve);
-      this.decoder.once("close", resolve);
-      this.decoder.once("error", () => {
+      this.decoding.stream.once("end", resolve);
+      this.decoding.stream.once("close", resolve);
+      this.decoding.stream.once("error", () => {
         this.observer.markDecodeError();
         resolve();
       });
@@ -535,8 +529,7 @@ class CompressedOpenAiStreamObserver implements OpenAiStreamObserverHandle {
   }
 
   observe(chunk: Buffer): void {
-    this.frames?.write(chunk);
-    this.decoder.write(chunk);
+    this.decoding.stream.write(chunk);
   }
 
   snapshot(): OpenAiStreamSummary {
@@ -544,19 +537,8 @@ class CompressedOpenAiStreamObserver implements OpenAiStreamObserverHandle {
   }
 
   async finish(reason: "eof" | "cancel" = "eof"): Promise<OpenAiStreamSummary> {
-    if (reason === "cancel") {
-      // Process already received bytes (and their errors) without inventing a compressed EOF.
-      if (!this.decoder.destroyed) {
-        await Promise.race([
-          this.completion,
-          new Promise<void>(resolve => this.decoder.write(Buffer.alloc(0), () => resolve()))
-        ]);
-      }
-      this.decoder.destroy();
-    } else {
-      if (this.frames && !this.frames.complete()) this.observer.markDecodeError();
-      this.decoder.end();
-    }
+    if (reason === "cancel") this.decoding.cancel();
+    else this.decoding.stream.end();
     await this.completion;
     return this.observer.finish();
   }

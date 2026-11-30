@@ -1,8 +1,9 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
-import { createReadStream, existsSync, statSync } from "node:fs";
+import { createReadStream, existsSync, fstatSync, statSync } from "node:fs";
 import { once } from "node:events";
 import path from "node:path";
 import { pipeline } from "node:stream/promises";
+import { DatabaseSync } from "node:sqlite";
 import { sendJson } from "./http-utils.js";
 
 const STATIC_MIME_TYPES: Record<string, string> = {
@@ -66,6 +67,8 @@ export async function serveStatic(
 
   if (res.destroyed) return;
   const source = req.method === "HEAD" ? null : createReadStream(targetPath);
+  let openedFd: number | undefined;
+  source?.once("open", fd => { openedFd = fd; });
   const controller = new AbortController();
   // Aborting once(readable) removes its error listener before a pending fs.open completes.
   const sourceError = (error: Error) => {
@@ -90,7 +93,8 @@ export async function serveStatic(
       "content-type",
       STATIC_MIME_TYPES[path.extname(targetPath)] ?? "application/octet-stream"
     );
-    res.setHeader("content-length", String(stat.size));
+    // Publishing can replace the pathname between stat and open.
+    res.setHeader("content-length", String(openedFd === undefined ? stat.size : fstatSync(openedFd).size));
     res.setHeader("cache-control", cacheControlForTarget(targetPath, fallbackPath));
 
     if (!source) {
@@ -136,7 +140,20 @@ function cacheControlForTarget(targetPath: string, fallbackPath: string): string
     return "no-cache";
   }
 
-  return targetPath.includes(`${path.sep}assets${path.sep}`)
-    ? "public, max-age=31536000, immutable"
-    : "no-cache";
+  const publicDir = path.dirname(fallbackPath), name = path.relative(publicDir, targetPath);
+  if (!name.startsWith("assets" + path.sep)) return "no-cache";
+  const ledger = publicDir + ".releases.sqlite";
+  // Legacy or standalone output contains no proof that a name is immutable.
+  if (!existsSync(ledger)) return "no-cache";
+  let db: DatabaseSync | undefined;
+  try {
+    db = new DatabaseSync(ledger, { readOnly: true });
+    if (db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='immutable_asset'").get()
+      && db.prepare("SELECT 1 FROM immutable_asset WHERE name=?").get(name)) return "public, max-age=31536000, immutable";
+  } catch (error) {
+    // A concurrent publish can hold the ledger exclusively. Revalidation is always safe.
+    const code = (error as { errcode?: number }).errcode;
+    if (code !== 5 && code !== 6) console.warn("Could not verify Studio asset cache policy:", error);
+  } finally { db?.close(); }
+  return "no-cache";
 }

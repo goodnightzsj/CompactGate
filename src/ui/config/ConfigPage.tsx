@@ -203,8 +203,10 @@ export function ConfigPage({
                 onReorderProfiles={actions.reorderProfiles}
                 onDuplicateProfile={actions.duplicateSelectedProfile}
                 onCreateProfileForOtherScope={(profile) => {
+                  if (!config) return;
                   setCrossScopeDraft({
                     sourceProfile: profile,
+                    revision: config.revision,
                     targetScope: profile.scope === "codex" ? "claude" : "codex"
                   });
                 }}
@@ -298,7 +300,7 @@ export function ConfigPage({
             const ok = await actions.duplicateSelectedProfile(
               crossScopeDraft.sourceProfile.scope,
               crossScopeDraft.sourceProfile.id,
-              { targetScope: scope, name }
+              { targetScope: scope, name, revision: crossScopeDraft.revision }
             );
             if (ok) {
               setCrossScopeDraft(null);
@@ -313,6 +315,7 @@ export function ConfigPage({
 
 type CrossScopeProfileDraft = {
   sourceProfile: PublicConfig["profiles"][number];
+  revision: string;
   targetScope: ConfigProfileScope;
 };
 

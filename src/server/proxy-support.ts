@@ -17,7 +17,9 @@ import type {
   StreamOutcome
 } from "../shared/types.js";
 import type { TokenUsageMetrics } from "./usage.js";
-import { decodeBodyText, readHeaderString } from "./http-utils.js";
+import { looksLikeGzip, looksLikeZstd, readHeaderString } from "./http-utils.js";
+import { decodeEncodedBody } from "./usage-utils.js";
+import { MAX_COMPLETE_UPSTREAM_RESPONSE_BYTES } from "./upstream-response-buffer.js";
 import { extractResponseModelFromBodies } from "./response-model.js";
 import { effectiveResponseModel } from "./response-model.js";
 import { parseCodexClientUserAgent } from "./codex-version.js";
@@ -26,9 +28,7 @@ import { redactRouteUrl } from "../shared/route-url.js";
 export { emptyUsageMetrics } from "./usage.js";
 
 /**
- * Matches the capture writer's per-body cap. `decodeBodyText` stays unbounded
- * because the normalizer and the failover evidence matchers need the whole text,
- * so the bound belongs here, at the point the text becomes a stored row.
+ * Bound the text retained in each SQLite column separately from the decoder's byte limit.
  */
 const MAX_PERSISTED_BODY_CHARS = 8 * 1024 * 1024;
 
@@ -39,8 +39,13 @@ const MAX_PERSISTED_BODY_CHARS = 8 * 1024 * 1024;
  * to VACUUM the whole file back down. The marker keeps a truncated row honest
  * rather than looking like a body that legitimately ended there.
  */
-function persistedBodyText(body: Buffer, truncated = false): string {
-  const text = decodeBodyText(body);
+function persistedBodyText(body: Buffer, headers: IncomingHttpHeaders = {}, truncated = false): string {
+  const encodingHeader = headers["content-encoding"] ??
+    Object.entries(headers).find(([key]) => key.toLowerCase() === "content-encoding")?.[1];
+  const encoding = readHeaderString(encodingHeader)?.toLowerCase() ??
+    (looksLikeGzip(body) ? "gzip" : looksLikeZstd(body) ? "zstd" : "identity");
+  const bytes = body.length ? decodeEncodedBody(body, encoding, MAX_COMPLETE_UPSTREAM_RESPONSE_BYTES) : body;
+  const text = bytes?.toString("utf8") ?? "[CompactGate] diagnostic body could not be decoded within the storage limit.";
   if (truncated) return `${text.slice(0, MAX_PERSISTED_BODY_CHARS)}\n[CompactGate] diagnostic body truncated before persistence.`;
   if (text.length <= MAX_PERSISTED_BODY_CHARS) {
     return text;
@@ -72,6 +77,7 @@ export function addLog(
     requestSummary: string | null;
     incomingRequestBody: Buffer;
     upstreamRequestBody: Buffer;
+    upstreamRequestHeaders?: IncomingHttpHeaders;
     upstreamResponseBody: Buffer;
     upstreamResponseHeaders?: IncomingHttpHeaders;
     clientResponseBody: Buffer | null;
@@ -124,10 +130,10 @@ export function addLog(
     request_type: input.requestType,
     reasoning_effort: input.reasoningEffort,
     request_summary: input.requestSummary,
-    incoming_request_body: input.persistBody ? persistedBodyText(input.incomingRequestBody) : null,
-    upstream_request_body: input.persistBody ? persistedBodyText(input.upstreamRequestBody) : null,
-    upstream_response_body: input.persistBody ? persistedBodyText(input.upstreamResponseBody, input.upstreamResponseTruncated) : null,
-    client_response_body: input.persistBody && input.clientResponseBody ? persistedBodyText(input.clientResponseBody, input.clientResponseBodyTruncated) : null,
+    incoming_request_body: input.persistBody ? persistedBodyText(input.incomingRequestBody, input.req.headers) : null,
+    upstream_request_body: input.persistBody ? persistedBodyText(input.upstreamRequestBody, input.upstreamRequestHeaders) : null,
+    upstream_response_body: input.persistBody ? persistedBodyText(input.upstreamResponseBody, input.upstreamResponseHeaders, input.upstreamResponseTruncated) : null,
+    client_response_body: input.persistBody && input.clientResponseBody ? persistedBodyText(input.clientResponseBody, input.clientResponseHeaders ?? {}, input.clientResponseBodyTruncated) : null,
     body_status: input.persistBody ? "present" : "none",
     compact_response_normalized: input.compactResponseNormalized,
     compact_response_normalize_reason: input.compactResponseNormalizeReason,

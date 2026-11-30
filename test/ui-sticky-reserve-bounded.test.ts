@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
+import { applyDraftToConfigExport } from "./helpers/draft-config-export.js";
 import {
-  applyDraftToConfigExport,
   emptyForm,
   formToPatch
 } from "../src/ui/config/config-form-state.js";

@@ -2,6 +2,7 @@ import type { IncomingMessage } from "node:http";
 import { mkdtemp, rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
+import { brotliCompressSync, deflateSync, gzipSync } from "node:zlib";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { DebugCaptureWriter } from "../src/server/debug-capture.js";
 import { RequestLogger } from "../src/server/logger.js";
@@ -13,6 +14,7 @@ import {
 import { StudioEventBroadcaster } from "../src/server/studio-events.js";
 import { emptyUsageMetrics } from "../src/server/proxy-support.js";
 import { CodexVersionMonitor } from "../src/server/codex-version.js";
+import { readLatestLogBodyFields } from "./helpers/server-test-logs.js";
 
 const cleanup: Array<() => Promise<void>> = [];
 
@@ -65,6 +67,31 @@ describe("applyUpstreamFailureToTransaction", () => {
 });
 
 describe("finalizeOpenAiProxyTransaction", () => {
+  it.each([false, true])("persists readable SQLite text using each stage's own encoding (truncated=%s)", async truncated => {
+    const dir = await mkdtemp(path.join(os.tmpdir(), "compactgate-encoding-"));
+    cleanup.push(() => rm(dir, { recursive: true, force: true }));
+    const databasePath = path.join(dir, "logs.sqlite");
+    const logger = new RequestLogger(10, databasePath);
+    try {
+      await finalizeOpenAiProxyTransaction({
+        ...createOpenAiProxyTransactionState(), logger, studioEvents: new StudioEventBroadcaster(),
+        captureWriter: { isEnabled: () => false } as unknown as DebugCaptureWriter,
+        req: { method: "POST", headers: { "content-encoding": "br" } } as IncomingMessage,
+        url: new URL("http://synthetic.test/v1/responses"), upstream: new URL("http://upstream.test/v1/messages"),
+        route: "primary", startedAt: performance.now(), startedAtIso: new Date().toISOString(), requestId: "encoded",
+        keyName: null, persistBody: true, rawBody: brotliCompressSync(Buffer.from('{"stage":"incoming"}')),
+        requestHeaders: { "Content-Encoding": "deflate" }, upstreamBody: deflateSync('{"stage":"outgoing"}'),
+        responseHeaders: { "content-encoding": "gzip, br" }, upstreamResponseTruncated: truncated,
+        responseBody: truncated ? Buffer.from([0xff]) : brotliCompressSync(gzipSync('{"stage":"upstream"}')),
+        clientResponseHeaders: {}, clientResponseBody: Buffer.from('{"stage":"client"}')
+      });
+      expect(readLatestLogBodyFields(databasePath)).toEqual({
+        incoming_request_body: '{"stage":"incoming"}', upstream_request_body: '{"stage":"outgoing"}',
+        upstream_response_body: truncated ? expect.stringMatching(/could not be decoded[\s\S]*truncated/i) : '{"stage":"upstream"}',
+        client_response_body: '{"stage":"client"}'
+      });
+    } finally { logger.close(); }
+  });
   it("attaches the current protocol status to compact log inserts", async () => {
     const dir = await mkdtemp(path.join(os.tmpdir(), "compactgate-finalize-"));
     cleanup.push(() => rm(dir, { recursive: true, force: true }));

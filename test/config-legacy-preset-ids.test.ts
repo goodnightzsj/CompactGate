@@ -1,6 +1,7 @@
 import { hash } from "node:crypto";
 import { expect, it } from "vitest";
-import { applyDraftToConfigExport, formFromConfig, formToPatch } from "../src/ui/config/config-form-state.js";
+import { applyDraftToConfigExport } from "./helpers/draft-config-export.js";
+import { formFromConfig, formToPatch } from "../src/ui/config/config-form-state.js";
 import { startApp } from "./helpers/server-test-utils.js";
 
 const secret = "r18-legacy-secret";
@@ -47,12 +48,15 @@ it.each(["codexPrimary", "codexCompact", "claudePrimary", "claudeCompact"] as co
       const selected = baseline.route_url_presets.find(preset => preset.api_key_env === `SYNTHETIC_${index}`)!;
       const form = { ...formFromConfig(baseline), [`${prefix}BaseUrl`]: selected.base_url,
         [`${prefix}CredentialPresetId`]: selected.id };
-      const exported = applyDraftToConfigExport(app.config.get(baseline.revision), form, baseline);
+      const exported = applyDraftToConfigExport(app.config.get(baseline.revision), form);
       const routes = prefix.startsWith("claude") ? exported.claude : exported;
       expect(prefix.endsWith("Primary") ? routes.primary : routes.compact).toMatchObject({
         base_url: index ? second : first, api_key: `synthetic-${index}`, api_key_env: `SYNTHETIC_${index}`
       });
-      expect(exported.route_url_presets).toEqual(app.config.get().route_url_presets);
+      // Saving the draft also records the other live routes; the imported presets retain their own IDs and credentials.
+      for (const {id, base_url, api_key, api_key_env} of app.config.get().route_url_presets!) {
+        expect(exported.route_url_presets!.find(preset => preset.id === id)).toMatchObject({base_url, api_key, api_key_env});
+      }
       if (index === 1) {
         await app.config.patch(formToPatch(form));
         const saved = prefix.startsWith("claude") ? app.config.get().claude : app.config.get();

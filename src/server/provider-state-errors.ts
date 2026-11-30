@@ -33,7 +33,7 @@ const ENCRYPTED_FAILURE = new RegExp([
   "^",
   String.raw`(?:the )?encrypted content(?: for item ([\w.-]{1,256})| ([A-Za-z0-9_+/.=-]{1,65536}))? `,
   ENCRYPTED_FAILURE_PREDICATE, String.raw`[.!]?`,
-  String.raw`(?: (?:reason|cause): (?:the )?encrypted content `,
+  String.raw`(?: (?:reason|cause): (?:encrypted content hydration failed: )?(?:the )?encrypted content `,
   ENCRYPTED_FAILURE_PREDICATE, String.raw`[.!]?)?$`
 ].join(""), "i");
 

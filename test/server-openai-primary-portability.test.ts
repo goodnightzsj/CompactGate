@@ -188,7 +188,7 @@ describe("primary provider-state error recovery", () => {
     expect(requests[0].body).toBe(body);
   });
 
-  it("preserves compaction and tool pairs when agent hydration fails after a profile switch", async () => {
+  it("preserves unrelated reasoning, compaction and tool pairs when the error names the agent after a profile switch", async () => {
     const requests: CapturedRequest[] = [];
     const setup = await setupProfileSwitch(
       res => writeJson(res, { id: "resp_old", output: [] }),
@@ -216,7 +216,7 @@ describe("primary provider-state error recovery", () => {
     expect(requests).toHaveLength(2);
     expect(requests[0].body).toBe(body);
     expect(JSON.parse(requests[1].body).input).toEqual([
-      original.input[2],
+      ...original.input.slice(0, 3),
       { ...encryptedAgentMessage, content: [encryptedAgentMessage.content[0]] }, ...original.input.slice(4)
     ]);
     expect(requests[1].headers["x-codex-beta-features"]).toBe("remote_compaction_v2");
@@ -225,7 +225,7 @@ describe("primary provider-state error recovery", () => {
       source_profile_id: setup.oldProfileId, target_profile_id: setup.nextProfileId,
       target_state_free_success: false,
       attempts: [{ strategy: "original" }, { strategy: "error_400", fidelity: "degraded",
-        migration_counts: { encryptedAgentMessageBlocksRemoved: 1, encryptedReasoningFieldsRemoved: 2, compactionItemsRemoved: 0 }
+        migration_counts: { encryptedAgentMessageBlocksRemoved: 1, encryptedReasoningFieldsRemoved: 0, compactionItemsRemoved: 0 }
       }]
     });
   });

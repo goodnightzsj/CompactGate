@@ -32,6 +32,43 @@ function deferred() {
   return { promise, resolve };
 }
 
+it("does not repeat a settled credential change for a newly selected preset", async () => {
+  vi.useFakeTimers();
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  const store = await ConfigStore.load(path.join(await makeConfigDir(), "synthetic.json"));
+  const b = "https://b.invalid/v1";
+  await store.patch({ primary: { base_url: b, api_key: "synthetic-b" } });
+  await store.patch({ primary: { base_url: "https://a.invalid/v1", api_key: "synthetic-a" } });
+  const bPreset = store.toPublicConfig().route_url_presets.find(p => p.kind === "codex_primary" && p.base_url === b)!;
+  const write = deferred();
+  let first = true;
+  vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
+    if (url === "/api/health") return Response.json({ time: "synthetic" });
+    if (init?.method === "PATCH") {
+      await store.patch(JSON.parse(String(init.body)));
+      if (first) { first = false; return write.promise; }
+    }
+    return Response.json(store.toPublicConfig());
+  });
+  root = createRoot(document.createElement("div"));
+  await act(async () => root!.render(<Harness />));
+  await act(async () => state.setForm(f => ({ ...f, clearCodexPrimaryApiKey: true })));
+  const event = { preventDefault() {} } as FormEvent;
+  let pending!: Promise<void>;
+  await act(async () => { pending = actions.saveConfig(event); });
+  await act(async () => state.setForm(f => ({ ...f, loggingKeepRecent: 211 })));
+  // Wait for the store commit, not merely the React render starting the request.
+  await vi.waitFor(() => expect(store.toPublicConfig().primary.stored_api_key).toBe(false));
+  await act(async () => { write.resolve(Response.json(store.toPublicConfig())); await pending; });
+  await act(async () => state.setForm(f => ({ ...f, codexPrimaryBaseUrl: b, codexPrimaryCredentialPresetId: bPreset.id })));
+  await act(async () => actions.saveConfig(event));
+  const saved = store.toPublicConfig();
+  expect(saved.primary.base_url).toBe(b);
+  expect(saved.primary.stored_api_key).toBe(true);
+  expect(saved.route_url_presets.find(p => p.id === bPreset.id)?.stored_api_key).toBe(true);
+  expect(saved.logging.keep_recent).toBe(211);
+});
+
 async function setup() {
   vi.useFakeTimers();
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
@@ -59,8 +96,51 @@ async function setup() {
   root = createRoot(host);
   await act(async () => root!.render(<StrictMode><Harness /></StrictMode>));
   reloading = true;
-  return { original, ours, newer, ids, write, read, fetchMock };
+  return { original, ours, newer, ids, write, read, fetchMock, store };
 }
+
+it.each(["echo-first", "response-first", "foreign-refusal", "failed"] as const)(
+  "preserves a subsequent edit back to the original value: %s", async order => {
+    const { original, ours, newer, write } = await setup();
+    const originalModel = original.primary.model_override;
+    await act(async () => state.setForm(f => ({ ...f, primaryModelOverride: "saved", loggingKeepRecent: 250 })));
+    let pending!: Promise<void>;
+    await act(async () => { pending = actions.saveConfig({ preventDefault() {} } as FormEvent); });
+    await act(async () => state.setForm(f => ({ ...f, primaryModelOverride: originalModel, loggingKeepRecent: original.logging.keep_recent })));
+    if (order === "echo-first") await act(async () => state.applyRemoteConfig(ours));
+    if (order === "foreign-refusal") await act(async () => state.applyRemoteConfig(newer));
+    const rejected = order === "foreign-refusal" || order === "failed";
+    await act(async () => {
+      write.resolve(rejected ? Response.json({ error: "superseded revision" }, { status: 409 }) : Response.json(ours));
+      await pending;
+    });
+    if (order === "response-first") await act(async () => state.applyRemoteConfig(ours));
+    expect(state.form.primaryModelOverride).toBe(originalModel);
+    expect(state.formRevision).toBe(rejected ? original.revision : ours.revision);
+    expect(state.config?.revision).toBe(order === "foreign-refusal" ? newer.revision : rejected ? original.revision : ours.revision);
+    if (order === "failed") {
+      await act(async () => state.applyRemoteConfig(newer));
+      expect(state.form.primaryModelOverride).toBe(newer.primary.model_override);
+    }
+  });
+
+it("keeps a second pending write protected after the first is refused", async () => {
+  const { original, ours, fetchMock } = await setup();
+  const first = deferred();
+  const second = deferred();
+  fetchMock.mockReturnValueOnce(first.promise).mockReturnValueOnce(second.promise);
+  await act(async () => state.setForm(f => ({ ...f, primaryModelOverride: "saved", loggingKeepRecent: 250 })));
+  const event = { preventDefault() {} } as FormEvent;
+  let one!: Promise<void>, two!: Promise<void>;
+  await act(async () => { one = actions.saveConfig(event); two = actions.saveConfig(event); });
+  await act(async () => state.setForm(f => ({ ...f, primaryModelOverride: original.primary.model_override, loggingKeepRecent: original.logging.keep_recent })));
+  await act(async () => { first.resolve(Response.json({ error: "superseded revision" }, { status: 409 })); await one; });
+  await act(async () => state.applyRemoteConfig(ours));
+  expect(state.form.primaryModelOverride).toBe(original.primary.model_override);
+  await act(async () => { second.resolve(Response.json(ours)); await two; });
+  expect(state.config?.revision).toBe(ours.revision);
+  expect(state.form.primaryModelOverride).toBe(original.primary.model_override);
+});
 
 for (const scope of ["codex", "claude"] as const) {
   it.each(["write", "reconcile", "deleted"] as const)(
@@ -154,6 +234,69 @@ it.each(["save", "import", "profile-save", "profile-update", "apply", "duplicate
     expect(state.form.loggingKeepRecent).toBe(999);
     expect(state.formRevision).toBe(draftRevision);
     expect(state.config?.revision).not.toBe(original.revision);
+  }
+);
+
+it.each([false, true])("saves edits after applying a profile only if the newer full snapshot was adopted, dirty=%s", async dirty => {
+  const { original, newer, ids, store, write, fetchMock } = await setup();
+  if (dirty) await act(async () => state.setForm(f => ({ ...f, loggingKeepRecent: 210 })));
+  let pending!: Promise<void>;
+  await act(async () => { pending = actions.applySelectedProfile("codex", ids[1]); });
+  // A second tab changed the shared logging setting before the profile switch landed.
+  await act(async () => state.applyRemoteConfig(newer));
+  await store.applyProfile("codex", ids[1]);
+  const result = store.toPublicConfig();
+  await act(async () => state.applyRemoteConfig(result));
+  expect(state.form.loggingKeepRecent).toBe(dirty ? 210 : newer.logging.keep_recent);
+  await act(async () => state.setForm(f => ({ ...f, loggingKeepRecent: 350 })));
+  await act(async () => { write.resolve(Response.json(result)); await pending; });
+  expect(state.formBaseline?.revision).toBe(dirty ? original.revision : result.revision);
+  fetchMock.mockImplementation(async (_url, init) => {
+    try { await store.patch(JSON.parse(String(init?.body))); return Response.json(store.toPublicConfig()); }
+    catch (error) { return Response.json({ error: String(error) }, { status: 409 }); }
+  });
+  await act(async () => actions.saveConfig({ preventDefault() {} } as FormEvent));
+  expect(actions.saveConflict).toBe(dirty);
+  expect(store.toPublicConfig().logging.keep_recent).toBe(dirty ? newer.logging.keep_recent : 350);
+});
+
+it("still discards the old scoped draft when an apply echo advanced only its metadata baseline", async () => {
+  const { original, ids, write } = await setup();
+  await act(async () => state.setForm(f => ({ ...f, primaryModelOverride: "old-scoped-draft", loggingKeepRecent: 211 })));
+  let pending!: Promise<void>;
+  await act(async () => { pending = actions.applySelectedProfile("codex", ids[1]); });
+  const result = { ...original, revision: "opaque-identical-routes", profile_scopes: {
+    ...original.profile_scopes, codex: { ...original.profile_scopes.codex, active_profile_id: ids[1] }
+  } };
+  await act(async () => state.applyRemoteConfig(result));
+  expect(state.form.primaryModelOverride).toBe("old-scoped-draft");
+  await act(async () => { write.resolve(Response.json(result)); await pending; });
+  expect(state.form.primaryModelOverride).toBe(result.primary.model_override);
+  expect(state.form.loggingKeepRecent).toBe(211);
+});
+
+it.each(["adopted", "dirty", "metadata-only"] as const)(
+  "reconciles the import receipt against the draft actually shown: %s", async stage => {
+    const { original, ours, write } = await setup();
+    const result = stage === "metadata-only" ? { ...original, revision: ours.revision } : {
+      ...ours, primary: { ...ours.primary, base_url: "https://imported.invalid/v1", connection_revision: "new-owner" }
+    };
+    if (stage !== "adopted") await act(async () => state.setForm(f => ({ ...f, primaryModelOverride: "discard-pre-import" })));
+    let pending!: Promise<void>;
+    await act(async () => { pending = actions.importConfig({}); });
+    await act(async () => state.applyRemoteConfig(result));
+    if (stage === "adopted") expect(state.form.primaryModelOverride).toBe("saved");
+    else expect(state.form.primaryModelOverride).toBe("discard-pre-import");
+    const model = stage === "adopted" ? original.primary.model_override : "new-after-click";
+    await act(async () => state.setForm(f => ({
+      ...f, ...(stage !== "metadata-only" ? { primaryModelOverride: model, codexPrimaryBaseUrl: "https://draft.invalid/v1" } : {}),
+      loggingKeepRecent: 205
+    })));
+    await act(async () => { write.resolve(Response.json(result)); await pending; });
+    expect(state.form.primaryModelOverride).toBe(stage === "metadata-only" ? original.primary.model_override : model);
+    expect(state.form.loggingKeepRecent).toBe(205);
+    expect(state.form.importConnectionConflict).toBe(stage === "dirty");
+    expect(state.formRevision).toBe(result.revision);
   }
 );
 

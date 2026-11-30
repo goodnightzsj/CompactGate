@@ -43,6 +43,19 @@ function toolInput(body: string): unknown {
 }
 
 describe("custom tool input fidelity", () => {
+  it.each(["input", "item", "response"])("uses the full %s snapshot over buffered fragments", async closing => {
+    for (const input of ["Rename the heading", ""]) {
+      const source = [
+        { type: "response.output_item.added", output_index: 0, item: customItem("") },
+        { type: "response.custom_tool_call_input.delta", output_index: 0, delta: "Rename" },
+        ...(closing === "input" ? [{ type: "response.custom_tool_call_input.done", output_index: 0, input }] : []),
+        ...(closing === "response" ? [] : [{ type: "response.output_item.done", output_index: 0, item: customItem(input) }]),
+        { type: "response.completed", response: customResponse(input) }
+      ].map(frame).join("");
+      expect(toolInput(await collect(createResponsesToAnthropicStream(), source))).toEqual({ input });
+    }
+  });
+
   it.each(["", "nonempty", " "])("keeps the JSON and SSE input identical for %j", async input => {
     const json = JSON.parse(openAiResponseToAnthropic(Buffer.from(JSON.stringify(customResponse(input))), 200).toString());
     expect(json.content[0].input).toEqual({ input });

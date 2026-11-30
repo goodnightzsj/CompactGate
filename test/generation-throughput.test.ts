@@ -67,6 +67,23 @@ describe("source-stream generation measurements", () => {
     expect((await observer.finish()).generationSample).toBeNull();
   });
 
+  it.each(["chat", "responses"])("starts a %s refusal sample at the first non-empty text delta", async protocol => {
+    const at = clock();
+    const observer = createOpenAiStreamObserver({ "content-type": "text/event-stream" }, { requestStartedAt: 1000 })!;
+    const refusal = (text: string) => frame(protocol === "chat" ? { choices: [{ delta: { refusal: text } }] }
+      : { type: "response.refusal.delta", delta: text });
+    at(1100);
+    observer.observe(refusal(""));
+    at(1300);
+    observer.observe(refusal("Synthetic refusal."));
+    at(2300);
+    if (protocol === "chat") {
+      observer.observe(frame({ choices: [{ delta: {}, finish_reason: "stop" }], usage: { completion_tokens: 10 } }));
+      observer.observe(Buffer.from("data: [DONE]\n\n"));
+    } else observer.observe(frame({ type: "response.completed", response: { status: "completed", usage: { output_tokens: 10 } } }));
+    expect((await observer.finish()).generationSample).toEqual({ first_output_ms: 300, duration_ms: 1000, output_tokens: 10 });
+  });
+
   it("validates stored samples and derives rates without confusing unknown with zero", () => {
     const sample = { first_output_ms: 100, duration_ms: 1000, output_tokens: 200 };
     expect(generationTokensPerSecond(sample)).toBe(200);

@@ -345,11 +345,12 @@ export interface PublicUpstreamConfig extends PublicCredentialState {
   proxy_authenticated: boolean;
   upstream_protocol: UpstreamProtocol;
   model_override: string;
-  /** Masked key-pool entries; absent when the route has no pool. */
+  /** Masked key-pool entries; null when the route has no pool. */
   api_keys: PublicApiKeyEntry[] | null;
 }
 
 export interface PublicCompactConfig extends PublicCredentialState {
+  api_keys: PublicApiKeyEntry[] | null;
   connection_revision: string;
   base_url: string;
   host: string;
@@ -497,6 +498,8 @@ export interface RequestLogEntry {
   additive_cached_input_tokens: boolean;
   additive_cached_output_tokens: boolean;
   total_tokens: number | null;
+  /** Present when the original stored total differs from the effective total of the row. */
+  stored_total_tokens?: number | null;
   upstream_host: string;
   user_agent: string | null;
   /**
@@ -639,6 +642,8 @@ export interface LogDrilldownFilter {
 export interface RequestLogPage {
   /** Highest persisted insert ID in this snapshot, across all filters. */
   latest_sequence?: number;
+  /** Exclusive cursor for the next older page. Older servers only support offsets. */
+  next_before_sequence?: number | null;
   logs: RequestLogEntry[];
   limit: number;
   offset: number;
@@ -813,7 +818,8 @@ export interface ClientIdentityStatus extends ClientIdentityState {
 export interface HealthResponse {
   status: "ok";
   time: string;
-  listen: string;
+  /** Actual bound TCP endpoint; null if no TCP listener is available. */
+  listen: string | null;
   logger: LogPersistenceHealth;
   codex: CodexVersionStatus;
   client_identity: ClientIdentityStatus;

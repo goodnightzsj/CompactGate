@@ -35,6 +35,17 @@ function finalResponse(wire: string) {
 }
 
 describe("canonical Anthropic thinking usage", () => {
+  it.each([["whole", ""], ["pre", "fix"], ["", "later"]])("streams the initial public summary exactly once: %s + %s", async (start, delta) => {
+    const stream = createAnthropicToResponsesStream();
+    stream.end([{ type: "content_block_start", index: 0, content_block: { type: "thinking", thinking: start } },
+      ...(delta ? [{ type: "content_block_delta", index: 0, delta: { type: "thinking_delta", thinking: delta } }] : []),
+      { type: "content_block_stop", index: 0 }, { type: "message_stop" }].map(frame).join(""));
+    let wire = "";
+    for await (const chunk of stream) wire += chunk;
+    const events = sseDataFrames(wire).map(value => JSON.parse(value));
+    expect(events.filter(e => e.type === "response.reasoning_summary_text.delta").map(e => e.delta)).toEqual([start, delta].filter(Boolean));
+    expect(finalResponse(wire).output[0].summary[0].text).toBe(start + delta);
+  });
   it("normalizes native usage and preserves the legacy conversion", () => {
     expect(extractUsageFromJsonText(JSON.stringify(message(false, 26))))
       .toMatchObject({ reasoningTokens: 26, outputTokens: 36, totalTokens: 47 });

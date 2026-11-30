@@ -10,12 +10,18 @@ export function primaryRouteRequestContextFromBody(
   modelRoute: "primary" | "compact" = "primary",
   method: string = "POST"
 ): PrimaryRouteRequestContext {
+  const resourceId = conversationResourceId({ endpoint, method });
+  // Operating on an old remote resource does not move the caller's current session.
+  if (resourceId) return { endpoint, method, remoteConversationId: resourceId };
   const parsed = parseJsonRecord(rawBody);
   const model = typeof parsed?.model === "string" ? parsed.model : null;
   const previousResponseId =
     responseResourceId(endpoint, method) ??
     readTrimmedString(parsed?.previous_response_id) ??
     readTrimmedString(parsed?.previousResponseId);
+  const conversation = parsed?.conversation;
+  const remoteConversationId = method === "POST" && endpointFromPath(endpoint ?? "") === "/responses"
+    ? readTrimmedString(isRecord(conversation) ? conversation.id : conversation) : null;
 
   return {
     endpoint,
@@ -23,9 +29,22 @@ export function primaryRouteRequestContextFromBody(
     model,
     ...(modelRoute === "compact" ? { modelRoute } : {}),
     previousResponseId,
+    ...(remoteConversationId ? { remoteConversationId } : {}),
     sessionKey: readSessionKey(parsed, headers),
     compactionStateKey: readCompactionStateKey(parsed)
   };
+}
+
+export function createsRemoteConversation(context: PrimaryRouteRequestContext): boolean {
+  return (context.method ?? "POST") === "POST" && endpointFromPath(context.endpoint ?? "") === "/conversations";
+}
+
+export function conversationResourceId({ endpoint, method = "POST" }: PrimaryRouteRequestContext): string | null {
+  const match = /^\/conversations\/([^/]+)(?:\/(items)(?:\/([^/]+))?)?$/.exec(endpointFromPath(endpoint ?? ""));
+  if (!match) return null;
+  const [, id, items, item] = match;
+  if (!(method === "GET" || (method === "POST" && !item) || (method === "DELETE" && (!items || item)))) return null;
+  return decodedResourceId(id);
 }
 
 export function responseResourceId(endpoint: string | null, method: string): string | null {
@@ -35,11 +54,15 @@ export function responseResourceId(endpoint: string | null, method: string): str
   const supported = method === "GET" && action !== "cancel" ||
     method === "DELETE" && !action || method === "POST" && action === "cancel";
   if (!supported) return null;
+  const id = decodedResourceId(encodedId);
+  return id === "compact" || id === "input_tokens" ? null : id;
+}
+
+function decodedResourceId(encodedId: string): string | null {
   try {
-    const id = decodeURIComponent(encodedId);
-    return id === "compact" || id === "input_tokens" ? null : readTrimmedString(id);
+    return readTrimmedString(decodeURIComponent(encodedId));
   } catch {
-    // Malformed paths still reach the upstream; they cannot identify a saved response.
+    // Malformed paths still reach the upstream; they cannot identify a saved resource.
     return null;
   }
 }
@@ -53,6 +76,7 @@ export function normalizeRequestContext(
     model: context.model ?? null,
     modelRoute: context.modelRoute ?? "primary",
     previousResponseId: context.previousResponseId ?? null,
+    remoteConversationId: context.remoteConversationId ?? null,
     sessionKey: context.sessionKey ?? null,
     compactionStateKey: context.compactionStateKey ?? null
   };

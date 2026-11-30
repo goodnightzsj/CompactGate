@@ -1,4 +1,5 @@
 import { createHmac, hash, randomBytes } from "node:crypto";
+import { hasNestedClaudeRoutes } from "../shared/claude-route-shape.js";
 import { explicitRouteCredentialPatch, normalizeRouteUrl, publicRouteUrl, sameRouteUrlCredentials } from "../shared/route-url.js";
 import type {
   CompactGateConfig,
@@ -28,6 +29,7 @@ const ROUTE_URL_PRESET_KINDS: RouteUrlPresetKind[] = [
 ];
 const MAX_ROUTE_URL_PRESETS_PER_KIND = 24;
 const routeUrlIdentityKey = randomBytes(32);
+export type ConfigMergeMode = "load" | "replace" | "patch";
 
 export function routeUrlIdentity(value: string): string {
   return createHmac("sha256", routeUrlIdentityKey).update(normalizeRouteUrl(value)).digest("base64url");
@@ -162,17 +164,22 @@ export function withRecordedRouteUrlPresets(
     const existing = presets.find((preset) => routeUrlPresetKey(preset.kind, preset.base_url) === key);
     if (existing) {
       existing.base_url = baseUrl;
-      // An unchanged runtime must not overwrite an explicitly edited preset.
-      if (!previousEntries?.some(previous => previous.kind === kind && sameRouteUrlCredentials(previous, entry))) {
+      const previous = previousEntries?.find(route => route.kind === kind);
+      const routes = kind.startsWith("claude_") ? readChild(readChild(patch).claude) : readChild(patch);
+      const profileDraft = previousEntries === undefined && patch !== undefined;
+      const routePatch = profileDraft && kind.startsWith("claude_") && !hasNestedClaudeRoutes(routes) ? routes
+        : readChild(routes[kind.endsWith("_primary") ? "primary" : "compact"]);
+      const presetId = readString(routePatch.credential_preset_id, "");
+      const selected = Boolean(presetId && findRouteUrlPreset(presets, kind, presetId) === existing);
+      // A profile draft snapshots the whole scope, but only its explicit credential edits belong in an existing preset.
+      // Typing another saved URL also does not select it or authorize copying the old connection's secret into its history.
+      if (profileDraft || (previous && normalizeRouteUrl(previous.base_url) !== normalizeRouteUrl(baseUrl) && !selected)) {
+        Object.assign(existing, explicitRouteCredentialPatch(entry, routePatch));
+      } else if (!previous || !sameRouteUrlCredentials(previous, entry)) {
         existing.api_key = apiKey;
         existing.api_key_env = apiKeyEnv;
-      } else {
-        const routes = kind.startsWith("claude_") ? readChild(readChild(patch).claude) : readChild(patch);
-        const routePatch = readChild(routes[kind.endsWith("_primary") ? "primary" : "compact"]);
-        const presetId = readString(routePatch.credential_preset_id, "");
-        if (presetId && findRouteUrlPreset(presets, kind, presetId) === existing) {
-          Object.assign(existing, explicitRouteCredentialPatch(entry, routePatch));
-        }
+      } else if (selected) {
+        Object.assign(existing, explicitRouteCredentialPatch(entry, routePatch));
       }
       existing.host = safeHost(baseUrl);
       existing.updated_at = now;
@@ -209,7 +216,7 @@ export function withRecordedRouteUrlPresets(
 export function mergeRouteUrlPresets(
   baseValue: RouteUrlPreset[] | undefined,
   patchValue: unknown,
-  strict = false
+  mode: ConfigMergeMode
 ): RouteUrlPreset[] {
   const source = Array.isArray(patchValue) ? patchValue : baseValue ?? [];
   // Only when the patch supplies the list: an omitted credential then means
@@ -221,8 +228,9 @@ export function mergeRouteUrlPresets(
   const baseline = Array.isArray(patchValue) ? baseValue ?? [] : null;
   return normalizeRouteUrlPresets(
     source
-      .map((value) => readRouteUrlPreset(value, baseline, strict))
-      .filter((preset): preset is RouteUrlPreset => preset !== null)
+      .map((value) => readRouteUrlPreset(value, baseline, mode !== "patch"))
+      .filter((preset): preset is RouteUrlPreset => preset !== null),
+    mode
   );
 }
 
@@ -262,6 +270,10 @@ function applyCredentialPresetToRoutePatch(
   kind: RouteUrlPresetKind,
   patch: RouteConfigWithCredentialPreset
 ): Record<string, unknown> {
+  const routes = kind.startsWith("claude_") ? config.claude : config;
+  const current = kind.endsWith("_primary") ? routes.primary : routes.compact;
+  // The public representation of an absent pool is null; only [] clears an existing pool.
+  if (patch.api_keys === null && !current.api_keys?.length) patch = { ...patch, api_keys: undefined };
   const presetId = readString(patch.credential_preset_id, "");
   if (!presetId) {
     return patch as Record<string, unknown>;
@@ -277,8 +289,6 @@ function applyCredentialPresetToRoutePatch(
     throw new ConfigError(`${kind}.credential_preset_id must match the selected base_url.`);
   }
 
-  const routes = kind.startsWith("claude_") ? config.claude : config;
-  const current = kind.endsWith("_primary") ? routes.primary : routes.compact;
   const changesTarget = normalizeRouteUrl(current.base_url) !== normalizeRouteUrl(preset.base_url);
 
   return {
@@ -359,31 +369,33 @@ function rejectRouteUrlPreset(message: string, strict: boolean): null {
   return null;
 }
 
-function sortRouteUrlPresets(presets: RouteUrlPreset[]): RouteUrlPreset[] {
-  return presets.map((preset, index) => ({ preset, index })).sort((left, right) => {
-    const kindDelta = ROUTE_URL_PRESET_KINDS.indexOf(left.preset.kind) - ROUTE_URL_PRESET_KINDS.indexOf(right.preset.kind);
-    if (kindDelta !== 0) {
-      return kindDelta;
-    }
-    return right.preset.updated_at.localeCompare(left.preset.updated_at) ||
-      right.index - left.index ||
-      left.preset.base_url.localeCompare(right.preset.base_url);
-  }).map(({ preset }) => preset);
+function comparePresetDates(left: string, right: string): number {
+  const a = Date.parse(left);
+  const b = Date.parse(right);
+  // Legacy unparseable labels stay in their original spelling, below all dated entries.
+  if (Number.isNaN(a)) return Number.isNaN(b) ? right.localeCompare(left) : 1;
+  return Number.isNaN(b) ? -1 : b - a;
 }
 
-function normalizeRouteUrlPresets(presets: RouteUrlPreset[]): RouteUrlPreset[] {
+function normalizeRouteUrlPresets(presets: RouteUrlPreset[], mode: ConfigMergeMode = "patch"): RouteUrlPreset[] {
   const countsByKind = new Map<RouteUrlPresetKind, number>();
   const seen = new Set<string>();
   const normalized: RouteUrlPreset[] = [];
 
-  for (const preset of sortRouteUrlPresets(presets)) {
+  // On equal timestamps automatic recording prefers the last entry; imports retain file order.
+  if (mode === "patch") presets.reverse();
+  presets.sort((a, b) => ROUTE_URL_PRESET_KINDS.indexOf(a.kind) - ROUTE_URL_PRESET_KINDS.indexOf(b.kind) ||
+    comparePresetDates(a.updated_at, b.updated_at));
+  for (const preset of presets) {
     const key = routeUrlPresetKey(preset.kind, preset.base_url);
     if (seen.has(key)) {
+      if (mode === "replace") throw new ConfigError(`${preset.kind} URL presets must have unique URLs.`);
       continue;
     }
 
     const count = countsByKind.get(preset.kind) ?? 0;
     if (count >= MAX_ROUTE_URL_PRESETS_PER_KIND) {
+      if (mode === "replace") throw new ConfigError(`${preset.kind} must contain at most ${MAX_ROUTE_URL_PRESETS_PER_KIND} URL presets.`);
       continue;
     }
 
@@ -392,6 +404,9 @@ function normalizeRouteUrlPresets(presets: RouteUrlPreset[]): RouteUrlPreset[] {
     normalized.push(preset);
   }
 
+  // Lossless snapshots round-trip in file order. Legacy lists needing eviction used
+  // the last listed item on timestamp ties; the stable sort above preserved those ties.
+  if (mode === "load" && normalized.length !== presets.length) return normalizeRouteUrlPresets(presets, "patch");
   return normalized;
 }
 

@@ -36,7 +36,7 @@ const requestBody = (stream = false) => ({
 const betaHeaders = { "x-codex-beta-features": "remote_compaction_v2" };
 
 describe.each(["agentrouter.org", "api.anyrouter.top", "relay.example", "127.0.0.1"])("%s encrypted compaction recovery without retention", host => {
-  it.each([false, true])("continues through an item error and a subsequent unlocated rejection and caches only success (stream=%s)", async stream => {
+  it.each([false, true])("returns an unlocated rejection after a targeted probe without losing other history or caching (stream=%s)", async stream => {
     const sent: CapturedRequest[] = [];
     const repeat = { type: "message", role: "user", content: "Keep both occurrences." };
     const body = { model: "synthetic-model", store: false, stream, input: [
@@ -50,18 +50,15 @@ describe.each(["agentrouter.org", "api.anyrouter.top", "relay.example", "127.0.0
       { type: "custom_tool_call_output", call_id: "call_check", output: "confirmed" },
       { type: "message", role: "user", content: "Continue with the confirmed region." }
     ] };
-    const expected = { ...body, input: [...body.input.slice(0, 3),
-      { type: "compaction", encrypted_content: compaction.encrypted_content },
-      { ...encryptedAgentMessage, content: [encryptedAgentMessage.content[0]] }, ...body.input.slice(6)
-    ] };
+    const rejection = (located: boolean) => ({ error: { type: "invalid_request_error", code: null, param: "",
+      message: `OpenAI Responses bad request: The encrypted content${located ? " for item cmp_synthetic" : ""} could not be verified. Reason: Encrypted content could not be decrypted or parsed. [hub-] [trace_id=synthetic]`
+    } });
     const upstream = await startUpstream(async (req, res) => {
       sent.push(await captureRequest(req));
-      if (sent.length <= 2) {
+      const input = JSON.parse(sent.at(-1)!.body).input;
+      if (input.some((item: { type: string }) => item.type === "reasoning")) {
         res.writeHead(400, { "content-type": "application/json", "content-encoding": "gzip" });
-        res.end(gzipSync(JSON.stringify({ error: { type: "invalid_request_error", code: null, param: "",
-          message: `OpenAI Responses bad request: The encrypted content${sent.length === 1
-            ? " for item cmp_synthetic" : ""} could not be verified. Reason: Encrypted content could not be decrypted or parsed. [hub-] [trace_id=synthetic]`
-        } })));
+        res.end(gzipSync(JSON.stringify(rejection(input.some((item: { id?: string }) => item.id === compaction.id)))));
         return;
       }
       const response = { id: "resp_recovered", status: "completed", output: [{ type: "message", role: "assistant",
@@ -75,26 +72,26 @@ describe.each(["agentrouter.org", "api.anyrouter.top", "relay.example", "127.0.0
     });
     const headers = { ...betaHeaders, "x-compactgate-session": "encrypted-recovery-session" };
     const response = await postJson(app.url, "/v1/responses", body, headers);
-    expect(response.status).toBe(200);
-    expect(await response.text()).toContain("eu-west-2");
-    expect(sent).toHaveLength(3);
-    expect(JSON.parse(sent[2].body)).toEqual(expected);
+    expect(response.status).toBe(400);
+    expect(await response.json()).toEqual(rejection(false));
+    expect(response.headers.get("x-compactgate-state-recovery")).toBe("unavailable");
+    expect(sent).toHaveLength(2);
     const idOnly = JSON.parse(sent[0].body);
     delete idOnly.input[3].id;
     expect(JSON.parse(sent[1].body)).toEqual(idOnly);
     const log = await waitForLogEntry(app.url, entry => entry.request_id === response.headers.get("x-compactgate-request-id"));
     expect(log.provider_state_portability).toMatchObject({ trigger: "explicit_400", attempts: [
       { status: 400, error_code: "invalid_encrypted_content" },
-      { status: 400, fidelity: "exact" },
-      { status: 200, fidelity: "degraded", migration_counts: { compactionItemsRemoved: 0, compactionItemsReplaced: 0,
-        encryptedReasoningFieldsRemoved: 1, encryptedAgentMessageBlocksRemoved: 1 } }
+      { status: 400, fidelity: "exact", migration_counts: { providerItemIdsRemoved: 1, compactionItemsRemoved: 0,
+        encryptedReasoningFieldsRemoved: 0, encryptedAgentMessageBlocksRemoved: 0 } }
     ] });
     const next = await postJson(app.url, "/v1/responses", body, headers);
-    expect(next.status).toBe(200);
-    expect(next.headers.get("x-compactgate-state-recovery")).toBe("cached");
-    await next.text();
+    expect(next.status).toBe(400);
+    expect(next.headers.get("x-compactgate-state-recovery")).toBe("unavailable");
+    expect(await next.json()).toEqual(rejection(false));
     expect(sent).toHaveLength(4);
-    expect(JSON.parse(sent[3].body)).toEqual(expected);
+    expect(sent[2].body).toBe(sent[0].body);
+    expect(sent[3].body).toBe(sent[1].body);
     for (const request of sent) {
       expect(request.headers.host).toBe(sent[0].headers.host);
       expect(request.headers.authorization).toBe("Bearer synthetic-key");

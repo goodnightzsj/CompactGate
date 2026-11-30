@@ -1,16 +1,12 @@
 import type {
-  CompactGateConfig,
   ConfigProfileScope,
   PublicConfig,
-  RouteUrlPresetKind,
-  UpstreamConfig
+  RouteUrlPresetKind
 } from "../../shared/types.js";
 import { emptyClaudeModelMap, normalizeClaudeModelMap } from "./model-map.js";
-import type { ConfigFormState } from "./types.js";
+import type { ConfigFormState, FormKeyPoolEntry } from "./types.js";
 import type { OAuthAccountView } from "../../shared/oauth.js";
 import { isApiKeyPriority, MAX_API_KEY_PRIORITY } from "../../shared/api-key-priority.js";
-import { extractScopedProfileConfig, sameScopedProfileRuntime } from "../../shared/config-profile.js";
-import { explicitRouteCredentialPatch, normalizeRouteUrl, publicRouteUrl, restoreRouteUrl, sameRouteUrlCredentials } from "../../shared/route-url.js";
 
 const MEBIBYTE = 1024 * 1024;
 const GIBIBYTE = 1024 * 1024 * 1024;
@@ -26,10 +22,15 @@ const IMPORT_INDEPENDENT_FIELDS: ReadonlyArray<keyof ConfigFormState> = [
 
 export const IMPORT_CONNECTION_CONFLICT_MESSAGE = "配置已更新，但连接编辑仍基于旧凭据。输入已保留；请先采用已保存连接，再重新编辑连接。模型和日志编辑会保留。";
 
-export function formAfterConfigConflict(draft: ConfigFormState, baseline: PublicConfig, config: PublicConfig): ConfigFormState {
-  const original = formFromConfig(baseline);
-  const saved = formFromConfig(config);
-  const next = formAfterConfigImport(draft, original, config);
+export function formAfterConfigConflict(draft: ConfigFormState, baseline: PublicConfig, config: PublicConfig,
+  accepted?: { submitted: ConfigFormState; result: PublicConfig; scope?: ConfigProfileScope }
+): ConfigFormState {
+  // After our override, replay only edits since the click. Hidden-owner conflicts
+  // still compare the original baseline to the foreign revision we overrode.
+  const original = accepted?.submitted ?? formFromConfig(baseline);
+  const result = accepted?.result ?? config;
+  const saved = formFromConfig(result);
+  const next = formAfterConfigWrite(draft, original, result, "save");
   const routes = [
     ["codexPrimary", baseline.primary, config.primary],
     ["codexCompact", baseline.compact, config.compact],
@@ -37,6 +38,7 @@ export function formAfterConfigConflict(draft: ConfigFormState, baseline: Public
     ["claudeCompact", baseline.claude.compact, config.claude.compact]
   ] as const;
   next.importConnectionConflict = draft.importConnectionConflict || routes.some(([prefix, before, after]) => {
+    if (accepted?.scope && !prefix.startsWith(accepted.scope)) return false;
     if (before.connection_revision === after.connection_revision &&
       before.base_url === after.base_url && before.upstream_protocol === after.upstream_protocol) return false;
     return (Object.keys(saved) as Array<keyof ConfigFormState>).some(field =>
@@ -60,6 +62,12 @@ export function formAfterConfigImport(
   submittedDraft: ConfigFormState,
   config: PublicConfig
 ): ConfigFormState {
+  return formAfterConfigWrite(draft, submittedDraft, config, "import");
+}
+
+export function formAfterConfigWrite(
+  draft: ConfigFormState, submittedDraft: ConfigFormState, config: PublicConfig, kind: "save" | "import"
+): ConfigFormState {
   const saved = formFromConfig(config);
   const next: Record<string, unknown> = { ...saved };
   for (const field of Object.keys(saved) as Array<keyof ConfigFormState>) {
@@ -70,14 +78,40 @@ export function formAfterConfigImport(
       ) };
       continue;
     }
+    if (kind === "save" && (field === "codexPrimaryApiKeys" || field === "claudePrimaryApiKeys")) {
+      next[field] = replayPoolEdits(draft[field], submittedDraft[field], saved[field]);
+      continue;
+    }
     next[field] = draft[field];
     // Even an unchanged URL can now own a different secret, invisible to the
     // browser. Keep such edits readable but never silently rebase their keys.
-    if (!IMPORT_INDEPENDENT_FIELDS.includes(field) && JSON.stringify(draft[field]) !== JSON.stringify(saved[field])) {
+    if (kind === "import" && !IMPORT_INDEPENDENT_FIELDS.includes(field) && JSON.stringify(draft[field]) !== JSON.stringify(saved[field])) {
       next.importConnectionConflict = true;
     }
   }
   return next as ConfigFormState;
+}
+
+function replayPoolEdits(draft: FormKeyPoolEntry[], original: FormKeyPoolEntry[], saved: FormKeyPoolEntry[]): FormKeyPoolEntry[] {
+  const before = new Map(original.map(row => [row.id, row]));
+  const after = new Map(saved.map(row => [row.id, row]));
+  const edits = new Map(draft.map(row => [row.id, row]));
+  const shared = (id: string) => before.has(id) && after.has(id) && edits.has(id);
+  const sharedOrder = (rows: FormKeyPoolEntry[]) => rows.map(row => row.id).filter(shared);
+  // Only an explicit reorder overrides the saved order of surviving rows.
+  const reordered = JSON.stringify(sharedOrder(draft)) !== JSON.stringify(sharedOrder(original));
+  const savedOrder = sharedOrder(saved);
+  let index = 0;
+  return draft.map(entry => {
+    const row = !reordered && shared(entry.id) ? edits.get(savedOrder[index++])! : entry;
+    const base = before.get(row.id);
+    const current = after.get(row.id);
+    if (!base || !current) return row;
+    return { ...current, apiKey: row.apiKey === base.apiKey ? current.apiKey : row.apiKey,
+      label: row.label === base.label ? current.label : row.label,
+      enabled: row.enabled === base.enabled ? current.enabled : row.enabled,
+      priority: row.priority === base.priority ? current.priority : row.priority };
+  });
 }
 
 export function adoptImportedConnections(draft: ConfigFormState, config: PublicConfig): ConfigFormState {
@@ -157,23 +191,21 @@ const SCOPED_PROFILE_FORM_FIELDS: Record<ConfigProfileScope, ReadonlyArray<keyof
 /**
  * Adopt the server's answer for the slice a profile save just persisted while
  * leaving every other draft field alone. Rebuilding the whole form from the
- * response would silently revert edits that save never carried. A save's captured
- * draft also protects newer edits in that slice. Keep the slice together so route
- * fields cannot be mixed with another draft's credentials. Applying a saved
- * profile deliberately replaces the slice and needs no captured draft.
+ * response would silently revert edits that save never carried. Applying a saved
+ * profile deliberately replaces its slice; saving it replays only subsequent edits.
  */
 export function formAfterScopedProfileChange(
   draft: ConfigFormState,
   config: PublicConfig,
   scope: ConfigProfileScope,
-  submittedDraft: ConfigFormState = draft
+  submittedDraft: ConfigFormState = draft,
+  baseline?: PublicConfig
 ): ConfigFormState {
   const fields = SCOPED_PROFILE_FORM_FIELDS[scope];
-  if (fields.some((field) => JSON.stringify(draft[field]) !== JSON.stringify(submittedDraft[field]))) {
-    return draft;
-  }
-  const saved = formFromConfig(config);
-  const next: Record<string, unknown> = { ...draft };
+  const saved = submittedDraft === draft ? formFromConfig(config) : baseline
+    ? formAfterConfigConflict(draft, baseline, config, { submitted: submittedDraft, result: config, scope })
+    : formAfterConfigWrite(draft, submittedDraft, config, "save");
+  const next: Record<string, unknown> = { ...draft, importConnectionConflict: draft.importConnectionConflict || saved.importConnectionConflict };
   for (const field of fields) {
     next[field] = saved[field];
   }
@@ -437,207 +469,6 @@ export function changedConfigAreas(config: PublicConfig, form: ConfigFormState):
   return areas;
 }
 
-export function applyDraftToConfigExport(
-  config: CompactGateConfig,
-  form: ConfigFormState,
-  baseline?: PublicConfig
-): CompactGateConfig {
-  assertImportResolved(form);
-  for (const [prefix, stored, kind] of [
-    ["codexPrimary", config.primary, "codex_primary"],
-    ["codexCompact", config.compact, "codex_compact"],
-    ["claudePrimary", config.claude.primary, "claude_primary"],
-    ["claudeCompact", config.claude.compact, "claude_compact"]
-  ] as const) {
-    const presetId = form[`${prefix}CredentialPresetId`];
-    let preset = config.route_url_presets?.find(entry => entry.kind === kind && entry.id === presetId);
-    if (presetId && !preset && baseline) {
-      // The revision-pinned public and full snapshots preserve the same preset order.
-      const index = baseline.route_url_presets.findIndex(entry => entry.kind === kind && entry.id === presetId);
-      const candidate = config.route_url_presets?.[index];
-      if (candidate?.kind === kind && publicRouteUrl(candidate.base_url) === baseline.route_url_presets[index].base_url) {
-        preset = candidate;
-      }
-    }
-    if (presetId && !preset) throw new Error("所选地址预设已不存在，请重新选择连接。");
-    const baseUrl = restoreRouteUrl(form[`${prefix}BaseUrl`], preset?.base_url ?? stored.base_url);
-    if (baseUrl === null || preset && normalizeRouteUrl(baseUrl) !== normalizeRouteUrl(preset.base_url)) {
-      throw new Error("地址含有其他连接的隐藏凭据，请填写完整地址或重新选择已保存连接。");
-    }
-    form = { ...form, [`${prefix}BaseUrl`]: baseUrl, [`${prefix}CredentialPresetId`]: preset?.id ?? "" };
-  }
-  const claudeModelMap = normalizeClaudeModelMap(form.claudeModelMap);
-  const next: CompactGateConfig = {
-    listen: config.listen,
-    primary: {
-      ...config.primary,
-      ...oauthCredentialDraft(form.codexPrimaryOAuthAccountId),
-      base_url: form.codexPrimaryBaseUrl,
-      upstream_protocol: form.codexPrimaryUpstreamProtocol,
-      model_override: form.primaryModelOverride,
-      reasoning_effort: form.primaryReasoningEffort,
-      state_domain_id: form.primaryStateDomainId,
-      key_strategy: form.codexPrimaryKeyStrategy,
-      api_key_priority: apiKeyPriority(form.codexPrimaryApiKeyPriority, "Codex 直填密钥"),
-      rotation_opt_out: form.codexPrimaryRotationOptOut,
-      // The export needs a concrete number, so a blank or out-of-range box falls
-      // back to what is stored rather than being omitted.
-      sticky_reserve_seconds: boundedStickyReserve(form.codexPrimaryStickyReserveSeconds)
-        ?? config.primary.sticky_reserve_seconds,
-      api_keys: form.codexPrimaryApiKeys.filter(entry => entry.apiKey.trim() ||
-        canInheritKeyPool(config.primary.base_url, form.codexPrimaryBaseUrl, form.codexPrimaryCredentialPresetId)).map((entry) => {
-        // The export baseline is the full plaintext config, so an untouched
-        // entry keeps its stored secret here — unlike the patch path, which has
-        // to inherit by id on the server.
-        const stored = config.primary.api_keys?.find((candidate) => candidate.id === entry.id);
-        return {
-          id: entry.id,
-          label: entry.label,
-          api_key: entry.apiKey.trim().length > 0 ? entry.apiKey.trim() : stored?.api_key ?? "",
-          enabled: entry.enabled,
-          priority: apiKeyPriority(entry.priority, `Codex 密钥 ${entry.label || entry.id}`)
-        };
-      })
-    },
-    compact: {
-      ...config.compact,
-      api_keys: canInheritKeyPool(config.compact.base_url, form.codexCompactBaseUrl, form.codexCompactCredentialPresetId) ? config.compact.api_keys : [],
-      ...oauthCredentialDraft(form.codexCompactOAuthAccountId),
-      base_url: form.codexCompactBaseUrl,
-      upstream_protocol: form.codexCompactUpstreamProtocol,
-      upstream_mode: form.upstreamMode,
-      model_mode: form.modelMode,
-      model_template: form.modelTemplate,
-      model_override: form.modelOverride
-    },
-    claude: {
-      primary: {
-        ...config.claude.primary,
-        ...oauthCredentialDraft(form.claudePrimaryOAuthAccountId),
-        base_url: form.claudePrimaryBaseUrl,
-        upstream_protocol: form.claudePrimaryUpstreamProtocol,
-        model_override: claudeModelMap.default,
-        key_strategy: form.claudePrimaryKeyStrategy,
-        api_key_priority: apiKeyPriority(form.claudePrimaryApiKeyPriority, "Claude 直填密钥"),
-        rotation_opt_out: form.claudePrimaryRotationOptOut,
-        sticky_reserve_seconds: boundedStickyReserve(form.claudePrimaryStickyReserveSeconds)
-          ?? config.claude.primary.sticky_reserve_seconds,
-        api_keys: form.claudePrimaryApiKeys.filter(entry => entry.apiKey.trim() ||
-          canInheritKeyPool(config.claude.primary.base_url, form.claudePrimaryBaseUrl, form.claudePrimaryCredentialPresetId)).map((entry) => {
-          const stored = config.claude.primary.api_keys?.find((candidate) => candidate.id === entry.id);
-          return {
-            id: entry.id,
-            label: entry.label,
-            api_key: entry.apiKey.trim().length > 0 ? entry.apiKey.trim() : stored?.api_key ?? "",
-            enabled: entry.enabled,
-            priority: apiKeyPriority(entry.priority, `Claude 密钥 ${entry.label || entry.id}`)
-          };
-        })
-      },
-      compact: {
-        ...config.claude.compact,
-        api_keys: canInheritKeyPool(config.claude.compact.base_url, form.claudeCompactBaseUrl, form.claudeCompactCredentialPresetId) ? config.claude.compact.api_keys : [],
-        ...oauthCredentialDraft(form.claudeCompactOAuthAccountId),
-        base_url: form.claudeCompactBaseUrl,
-        upstream_protocol: form.claudeCompactUpstreamProtocol,
-        upstream_mode: form.claudeCompactUpstreamMode,
-        model_override: form.claudeCompactModelOverride
-      },
-      model_map: claudeModelMap,
-      scene_map: JSON.parse(JSON.stringify(config.claude.scene_map)),
-      long_context_bytes: config.claude.long_context_bytes
-    },
-    timeouts: { ...config.timeouts },
-    logging: {
-      redact_body: config.logging.redact_body,
-      persist_body: form.loggingPersistBody,
-      // Falls back to the saved value where the patch path omits the key: an
-      // export is a complete config, and writing the blank box through as 0 or
-      // 1 byte produced a file CompactGate's own import then rejects.
-      keep_recent: boundedKeepRecent(form.loggingKeepRecent) ?? config.logging.keep_recent,
-      capture_dir: normalizedCaptureDir(form.loggingCaptureDir),
-      capture_body_max_bytes: bytesFromUnit(form.loggingCaptureBodyMaxMiB, MEBIBYTE)
-        ?? config.logging.capture_body_max_bytes,
-      capture_dir_max_bytes: bytesFromUnit(form.loggingCaptureDirMaxGiB, GIBIBYTE)
-        ?? config.logging.capture_dir_max_bytes,
-      max_database_bytes: bytesFromUnit(form.loggingMaxDatabaseMiB, MEBIBYTE)
-        ?? config.logging.max_database_bytes
-    },
-    primary_failover: {
-      ...config.primary_failover,
-      auto_schedule: form.autoSchedulePrimaryFailover,
-      state_portability: form.primaryStatePortability
-    },
-    profiles: config.profiles,
-    active_profile_id: config.active_profile_id,
-    profile_scopes: { ...config.profile_scopes },
-    route_url_presets: config.route_url_presets
-  };
-
-  applyApiKeyDraft(
-    next.primary,
-    form.codexPrimaryApiKey,
-    form.clearCodexPrimaryApiKey,
-    config.route_url_presets,
-    form.codexPrimaryCredentialPresetId,
-    "codex_primary"
-  );
-  applyApiKeyDraft(
-    next.compact,
-    form.codexCompactApiKey,
-    form.clearCodexCompactApiKey,
-    config.route_url_presets,
-    form.codexCompactCredentialPresetId,
-    "codex_compact"
-  );
-  applyApiKeyDraft(
-    next.claude.primary,
-    form.claudePrimaryApiKey,
-    form.clearClaudePrimaryApiKey,
-    config.route_url_presets,
-    form.claudePrimaryCredentialPresetId,
-    "claude_primary"
-  );
-  applyApiKeyDraft(
-    next.claude.compact,
-    form.claudeCompactApiKey,
-    form.clearClaudeCompactApiKey,
-    config.route_url_presets,
-    form.claudeCompactCredentialPresetId,
-    "claude_compact"
-  );
-
-  const patch = formToPatch(form);
-  next.route_url_presets = next.route_url_presets?.map(preset => {
-    const routes = preset.kind.startsWith("claude_") ? next.claude : next;
-    const route = preset.kind.endsWith("_primary") ? routes.primary : routes.compact;
-    const previousRoutes = preset.kind.startsWith("claude_") ? config.claude : config;
-    const previous = preset.kind.endsWith("_primary") ? previousRoutes.primary : previousRoutes.compact;
-    const wasManual = !previous.oauth_account_id && !(preset.kind.endsWith("_compact") &&
-      previousRoutes.compact.upstream_mode === "primary" && previousRoutes.primary.oauth_account_id);
-    if (route.oauth_account_id ||
-      preset.kind.endsWith("_compact") && routes.compact.upstream_mode === "primary" && routes.primary.oauth_account_id ||
-      normalizeRouteUrl(preset.base_url) !== normalizeRouteUrl(route.base_url)) return preset;
-    if (wasManual && sameRouteUrlCredentials(previous, route)) {
-      const patchRoutes = preset.kind.startsWith("claude_") ? patch.claude : patch;
-      const routePatch = preset.kind.endsWith("_primary") ? patchRoutes.primary : patchRoutes.compact;
-      return routePatch.credential_preset_id === preset.id
-        ? { ...preset, ...explicitRouteCredentialPatch(route, routePatch) } : preset;
-    }
-    return { ...preset, api_key: route.api_key, api_key_env: route.api_key_env };
-  });
-
-  for (const scope of ["codex", "claude"] as const) {
-    const state = next.profile_scopes?.[scope];
-    if (!state?.active_profile_id || sameScopedProfileRuntime(config, next, scope)) continue;
-    next.profile_scopes![scope] = { ...state, profiles: state.profiles?.map(profile =>
-      profile.id === state.active_profile_id ? { ...profile, config: extractScopedProfileConfig(next, scope) } : profile) };
-  }
-  if (next.profiles && next.profile_scopes?.codex) next.profiles = next.profile_scopes.codex.profiles;
-
-  return next;
-}
-
 export function renderLinkedModel(model: string, template: string): string {
   return template.replaceAll("{model}", model || "model");
 }
@@ -758,30 +589,6 @@ export function formWithOAuthAccount(form: ConfigFormState, kind: RouteUrlPreset
 function credentialPresetPatch(value: string): { credential_preset_id?: string } {
   const presetId = value.trim();
   return presetId.length > 0 ? { credential_preset_id: presetId } : {};
-}
-
-function canInheritKeyPool(savedBaseUrl: string, draftBaseUrl: string, credentialPresetId: string): boolean {
-  return !credentialPresetId || normalizeRouteUrl(savedBaseUrl) === normalizeRouteUrl(draftBaseUrl);
-}
-
-function applyApiKeyDraft(
-  target: UpstreamConfig,
-  value: string,
-  shouldClear: boolean,
-  presets: CompactGateConfig["route_url_presets"],
-  credentialPresetId: string,
-  kind: RouteUrlPresetKind
-): void {
-  if (target.oauth_account_id) return;
-  const preset = (presets ?? []).find((candidate) =>
-    candidate.id === credentialPresetId && candidate.kind === kind && normalizeRouteUrl(candidate.base_url) === normalizeRouteUrl(target.base_url)
-  );
-  if (preset) {
-    target.api_key = preset.api_key;
-    target.api_key_env = preset.api_key_env;
-  }
-  // Explicit key edits override only that field, just as in the config PATCH.
-  Object.assign(target, apiKeyPatch(value, shouldClear));
 }
 
 function normalizedApiKey(value: string): string {

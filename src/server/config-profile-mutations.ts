@@ -21,6 +21,7 @@ import {
   withProfileScope
 } from "./config-profile-scope.js";
 import {
+  applyRouteUrlCredentialPresetBindings,
   routeUrlEntriesFromProfileRuntime,
   withRecordedRouteUrlPresets
 } from "./config-route-presets.js";
@@ -49,7 +50,7 @@ export function saveProfile(
     // never returned. Overwriting means "make this profile equal my draft", and
     // the draft's blank key field means "the credential in effect for that
     // route" — which is the runtime's.
-    const profileConfig = extractScopedProfileConfig(mergeRuntimeConfig(current, patch), scope);
+    const profileConfig = extractScopedProfileConfig(mergeRuntimeConfig(current, applyRouteUrlCredentialPresetBindings(current, patch)), scope);
     validateProfileConfig(profileConfig, scope);
 
     const scopeState = getProfileScopeState(current, scope);
@@ -81,7 +82,7 @@ export function saveProfile(
             ...mergeRuntimeForProfileScope(nextConfig, profileConfig, scope)
           }
         : nextConfig;
-    return recordProfileRouteUrls(savedConfig, profileConfig, scope);
+    return recordProfileRouteUrls(savedConfig, profileConfig, scope, patch);
 }
 
 export function updateProfile(
@@ -120,7 +121,7 @@ export function updateProfile(
     // profile being renamed.
     const profileConfig = patch === undefined
       ? cloneProfileConfig(profile.config)
-      : extractScopedProfileConfig(mergeRuntimeConfig(current, patch), scope);
+      : extractScopedProfileConfig(mergeRuntimeConfig(current, applyRouteUrlCredentialPresetBindings(current, patch)), scope);
     validateProfileConfig(profileConfig, scope);
     const nextConfig = withProfileScope(current, scope, {
       profiles: existingProfiles.map((item) =>
@@ -142,7 +143,7 @@ export function updateProfile(
             ...mergeRuntimeForProfileScope(nextConfig, profileConfig, scope)
           }
         : nextConfig;
-    return patch === undefined ? updatedConfig : recordProfileRouteUrls(updatedConfig, profileConfig, scope);
+    return patch === undefined ? updatedConfig : recordProfileRouteUrls(updatedConfig, profileConfig, scope, patch);
 }
 
 /**
@@ -358,11 +359,14 @@ function requireProfile(
 function recordProfileRouteUrls(
   config: CompactGateConfig,
   profileConfig: SavedConfigProfileConfig,
-  scope: ConfigProfileScope
+  scope: ConfigProfileScope,
+  draft?: Record<string, unknown>
 ): CompactGateConfig {
     return withRecordedRouteUrlPresets(
       config,
-      routeUrlEntriesFromProfileRuntime(profileConfigToRuntime(profileConfig), scope)
+      routeUrlEntriesFromProfileRuntime(profileConfigToRuntime(profileConfig), scope),
+      undefined,
+      draft
     );
 }
 

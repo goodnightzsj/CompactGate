@@ -5,8 +5,8 @@ import { factoryClientUserAgent } from "./config-defaults.js";
 import { isRecord, parseJsonRecord } from "./http-utils.js";
 import { COPILOT_HEADERS, OAuthProviderError } from "./oauth-providers.js";
 import type { OAuthStore } from "./oauth-store.js";
-import { requestJson, UpstreamStatusError } from "./upstream-json-client.js";
-import { extractModelIds, type UpstreamModelsResponse } from "./upstream-models.js";
+import { UpstreamStatusError } from "./upstream-json-client.js";
+import { catalogPageReader, extractModelIds, readAnthropicCatalog, type UpstreamModelsResponse } from "./upstream-models.js";
 import { waitForRequestPreparation, type RequestPreparationBudget } from "./request-preparation.js";
 
 interface OAuthRequest {
@@ -142,16 +142,20 @@ export async function fetchOAuthModels(
       upstream, upstreamBody: Buffer.alloc(0),
       requestHeaders: { accept: "application/json", ...(userAgent ? { "user-agent": userAgent } : {}), ...route.extra_headers }
     };
-    await prepareOAuthRequest(route, oauth, request, "GET", budget);
     if (account.provider === "openai-codex") {
       // Same local identity baseline used by ordinary model discovery.
       const version = /\/(\d+\.\d+\.\d+)/.exec(userAgent || factoryClientUserAgent("codex"))?.[1];
       if (version) upstream.searchParams.set("client_version", version);
     }
-    const remaining = budget.startedAt + budget.timeoutMs - performance.now();
-    if (remaining <= 0) throw new Error(budget.timeoutMessage);
-    const body = await requestJson(upstream, request.requestHeaders, remaining, { proxyUrl: route.proxy_url });
-    const models = oauthModelIds(account.provider, body);
+    const fetchPage = catalogPageReader(request.requestHeaders, route.proxy_url, budget.startedAt + budget.timeoutMs);
+    const readPage = async (url: URL) => {
+      await prepareOAuthRequest(route, oauth, { ...request, upstream: url }, "GET", budget);
+      return fetchPage(url);
+    };
+    const body = await readPage(upstream);
+    const models = account.provider === "kimi-code"
+      ? await readAnthropicCatalog(upstream, body, readPage, page => oauthModelIds("kimi-code", page))
+      : oauthModelIds(account.provider, body);
     return { models, upstream_host: upstreamHost, error: models.length ? null : "厂商未返回当前连接可用的模型，请检查账号权限或手动填写模型 ID。" };
   } catch (error) {
     return { models: [], upstream_host: upstreamHost, error: error instanceof ConfigError ? error.message

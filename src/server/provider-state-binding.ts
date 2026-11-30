@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { conversationResourceId, createsRemoteConversation } from "./primary-failover-context.js";
 import type { PrimaryRouteRequestContext } from "./primary-failover.js";
 
 export interface ProviderStateBinding {
@@ -12,11 +13,14 @@ export function providerStateBindingIdentityHashes(
   context: PrimaryRouteRequestContext,
   responseId?: string | null
 ): string[] {
+  const conversationId = conversationResourceId(context);
+  if (conversationId) return [hashProviderStateIdentity("remote_conversation", conversationId)];
   const identities: Array<[string, string | null | undefined]> = [
     ["continuation", context.previousResponseId],
+    ["remote_conversation", context.remoteConversationId],
     ["compaction", context.compactionStateKey],
     ["session", context.sessionKey],
-    ["continuation", responseId]
+    [createsRemoteConversation(context) ? "remote_conversation" : "continuation", responseId]
   ];
   const hashes = identities.flatMap(([kind, value]) => {
     const normalized = value?.trim();

@@ -50,6 +50,19 @@ describe("stale config patches", () => {
     });
   });
 
+  it("accepts a public snapshot with absent pools without clearing another route's pool", async () => {
+    const store = await ConfigStore.load(path.join(await makeConfigDir(), "compactgate.json"));
+    const pool = [{ id: "a", label: "local", api_key: "synthetic", enabled: true }];
+    await store.patch({ primary: { api_keys: pool } });
+    const snapshot = store.toPublicConfig();
+    expect(snapshot.compact.api_keys).toBeNull();
+    const next = await store.patch({ ...snapshot, logging: { ...snapshot.logging, keep_recent: 123 } });
+    expect(next.logging.keep_recent).toBe(123);
+    expect(next.primary.api_keys?.[0].api_key).toBe("synthetic");
+    await expect(store.patch({ primary: { api_keys: null } })).rejects.toThrow("must be an array");
+    expect((await store.patch({ primary: { api_keys: [] } })).primary.api_keys).toBeUndefined();
+  });
+
   it("accepts a patch that carries the current revision", async () => {
     const dir = await makeConfigDir();
     const store = await ConfigStore.load(path.join(dir, "compactgate.json"));

@@ -19,6 +19,7 @@ export interface ProviderStateCheckpoint {
   history: unknown[];
   fidelity: ProviderStateFidelity;
   prefixHash: string | null;
+  prefixHashFormat?: "sorted-keys-v1";
   replayPrefixHashes?: string[];
 }
 
@@ -97,6 +98,7 @@ export class ProviderStateRecoveryStore {
     const snapshot = parseStoredJson(row.snapshot, "checkpoint");
     if (!isRecord(snapshot) || !Array.isArray(snapshot.window) || !Array.isArray(snapshot.history) ||
       !["exact", "summary", "degraded"].includes(String(snapshot.fidelity)) || !nullableHash(snapshot.prefixHash) ||
+      snapshot.prefixHashFormat !== undefined && snapshot.prefixHashFormat !== "sorted-keys-v1" ||
       snapshot.replayPrefixHashes !== undefined && (!Array.isArray(snapshot.replayPrefixHashes) ||
         snapshot.replayPrefixHashes.length > 3 || !snapshot.replayPrefixHashes.every(hash => typeof hash === "string" && nullableHash(hash)))) {
       throw new Error("Invalid persisted provider-state checkpoint.");

@@ -81,7 +81,7 @@ export function createConfigProfileCollectionActions({
   async function duplicateSelectedProfile(
     scope: ConfigProfileScope = "codex",
     profileId?: string,
-    options: { targetScope?: ConfigProfileScope; name?: string } = {}
+    options: { targetScope?: ConfigProfileScope; name?: string; revision?: string } = {}
   ): Promise<boolean> {
     const targetScope = options.targetScope ?? scope;
     const sourceAccessors = scopedProfileAccessors(scope);
@@ -124,6 +124,7 @@ export function createConfigProfileCollectionActions({
           scope,
           profile_id: sourceProfileId,
           name: copyName,
+          revision: options.revision,
           ...(targetScope === scope ? {} : { target_scope: targetScope })
         })
       });
@@ -145,7 +146,10 @@ export function createConfigProfileCollectionActions({
       return true;
     } catch (error) {
       accessors.setState("error");
-      accessors.setError(errorSummary(error));
+      const summary = errorSummary(error);
+      accessors.setError(/superseded revision/i.test(summary)
+        ? "配置已更新。请关闭对话框，重新查看源档案后再确认复制。"
+        : summary);
       return false;
     }
   }

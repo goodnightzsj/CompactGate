@@ -94,7 +94,7 @@ export function ConfigImportExportPanel({
           {importSubmission?.status === "error" && <div className="error-banner" role="alert">导入 {importSubmission.fileName} 失败：{importSubmission.error}</div>}
           {importSubmission?.status === "success" && (
             <div className="inline-success" role="status">
-              {importSubmission.fileName} 导入完成，当前运行时配置已经刷新。
+              {importSubmission.fileName} 导入完成；监听地址在下次启动时生效。
             </div>
           )}
         </div>
@@ -144,7 +144,7 @@ export function ConfigImportExportPanel({
 
 function importSummaryItems(summary: ConfigImportSummary): ImportSummaryItem[] {
   return [
-    { label: "监听地址", value: summary.listen },
+    { label: "下次启动监听地址", value: summary.listen },
     { label: "Codex 主路由", value: summary.codexPrimaryHost },
     { label: "Codex 压缩路由", value: summary.codexCompactHost },
     { label: "Claude 主路由", value: summary.claudePrimaryHost },

@@ -3,8 +3,28 @@ import { describe, expect, it } from "vitest";
 import { DashboardStatsGrid } from "../src/ui/dashboard/DashboardStatsGrid.js";
 import { DashboardPage } from "../src/ui/dashboard/DashboardPage.js";
 import { HealthPage } from "../src/ui/health/HealthPage.js";
+import { startApp } from "./helpers/server-test-utils.js";
+import type { HealthResponse } from "../src/shared/types.js";
 
 describe("unavailable studio snapshots", () => {
+  it("only advertises dashboard endpoints from health, never from the next startup configuration", async () => {
+    const app = await startApp();
+    const config = app.config.toPublicConfig();
+    const health = await (await fetch(`${app.url}/api/health`)).json() as HealthResponse;
+    const listen = new URL(app.url).host;
+    for (const live of [{ ...health, listen }, null]) {
+      const markup = renderToStaticMarkup(<DashboardPage config={config} health={live} logs={[]} logCounts={null}
+        logError={null} saveState="idle" hasPendingChanges={false} onRetryLogs={() => undefined}
+        onExport={() => undefined} onNavigate={() => undefined} />);
+      expect(markup).not.toContain(`http://${config.listen}/`);
+      if (live) {
+        expect(markup).toContain(`http://${listen}/v1`);
+        expect(markup).toContain(`http://${listen}/anthropic`);
+      } else {
+        expect(markup).not.toContain("复制 OpenAI 端点");
+      }
+    }
+  });
   it("does not claim a default configuration or offer export before config loads", () => {
     const markup = renderToStaticMarkup(<DashboardPage config={null} health={null} logs={[]} logCounts={null}
       logError={null} saveState="idle" hasPendingChanges={false} onRetryLogs={() => undefined}

@@ -8,6 +8,7 @@ import type { OAuthStore } from "./oauth-store.js";
 import { fetchOAuthModels } from "./oauth-transport.js";
 import {
   fetchUpstreamModels,
+  OPENAI_MODEL_CATALOG_HEADERS,
   type UpstreamModelsResponse
 } from "./upstream-models.js";
 
@@ -25,11 +26,6 @@ export type OpenAiModelsResponse = UpstreamModelsResponse;
  * keeps the probe on the same value real traffic carries. The literal below is
  * only the last resort for callers without a store.
  */
-const CODEX_CLIENT_IDENTITY: Record<string, string> = {
-  accept: "application/json",
-  originator: "codex_cli_rs"
-};
-
 export async function fetchOpenAiModels(
   config: CompactGateConfig,
   clientIdentity?: ClientIdentityStore,
@@ -45,11 +41,12 @@ export async function fetchOpenAiModels(
   const buildHeaders = anthropic ? buildAnthropicUpstreamHeaders : buildUpstreamHeaders;
   return fetchUpstreamModels({
     baseUrl: config.primary.base_url,
+    protocol: config.primary.upstream_protocol,
     // Identity rides in as the request baseline, which `extra_headers` overwrites,
     // so an operator can still correct any of it per route.
     headers: buildHeaders(
       {
-        ...(anthropic ? { accept: "application/json", "anthropic-version": "2023-06-01" } : CODEX_CLIENT_IDENTITY),
+        ...(anthropic ? { accept: "application/json", "anthropic-version": "2023-06-01" } : OPENAI_MODEL_CATALOG_HEADERS),
         ...(userAgent ? { "user-agent": userAgent } : {})
       },
       credential.apiKey,

@@ -1,7 +1,8 @@
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { describe, expect, it, vi } from "vitest";
-import type { LogStatsSnapshot } from "../src/shared/types.js";
+import type { LogStatsSnapshot, RequestLogPage } from "../src/shared/types.js";
+import { fetchMoreLogPage, fetchPendingLogPage } from "../src/ui/hooks/useLogFeed.js";
 import { RequestLogger } from "../src/server/logger.js";
 import { LogStatsBusyError } from "../src/server/log-stats-reader.js";
 import {
@@ -10,6 +11,63 @@ import {
 } from "./helpers/server-test-utils.js";
 
 describe("log stats API", () => {
+  it("continues polling-mode history at the last persisted sequence despite unseen head inserts", async () => {
+    const app = await startApp();
+    const db = new DatabaseSync(path.join(app.dir, "compactgate-logs.sqlite"));
+    const originalFetch = globalThis.fetch;
+    const redirect = vi.spyOn(globalThis, "fetch").mockImplementation((input, init) =>
+      originalFetch(typeof input === "string" && input.startsWith("/") ? app.url + input : input, init));
+    try {
+      const insert = db.prepare(`INSERT INTO request_logs
+        (time, route, method, path, status, duration_ms, upstream_host, request_id)
+        VALUES (?, ?, 'POST', '/v1/responses', 200, 1, 'fixture.invalid', ?)`);
+      const add = (i: number, route = "primary") => insert.run(
+        new Date(Date.UTC(2026, 0, 15 - i)).toISOString(), route, "fixture-" + i);
+      for (let i = 1; i <= 6; i++) add(i);
+      const pending: Parameters<typeof fetchMoreLogPage>[0] = {
+        controller: new AbortController(), generation: 1, snapshot: null, liveEvents: [],
+        query: { route: "primary", status: "normal", host: "fixture.invalid", search: "fixture-", limit: 2 }
+      };
+      const initial = await fetchPendingLogPage(pending, () => true);
+      const expanded = await fetchMoreLogPage(pending, initial, () => true);
+      const sequences = (page: RequestLogPage) => page.logs.map(row => row.sequence);
+      expect(sequences(expanded)).toEqual([6, 5, 4, 3]);
+      for (let i = 7; i <= 9; i++) add(i);
+      add(10, "compact");
+      const older = await fetchMoreLogPage(pending, expanded, () => true);
+      expect(sequences(older)).toEqual([6, 5, 4, 3, 2, 1]);
+      expect(older).toMatchObject({ has_more: false, total: 9, all_total: 10, latest_sequence: 10,
+        counts: { all: 10, primary: 9, compact: 1 }, status_counts: { all: 9, normal: 9 } });
+      const legacy = await originalFetch(app.url + "/api/logs/recent?route=primary&limit=2&offset=4");
+      const page = await legacy.json() as RequestLogPage;
+      expect(sequences(page)).toEqual([5, 4]);
+      expect(page).toMatchObject({ offset: 4, total: 9, has_more: true });
+      for (const params of ["before_sequence=0", "before_sequence=1.5", "before_sequence=9007199254740992", "before_sequence=3&offset=1"]) {
+        const invalid = await originalFetch(app.url + "/api/logs/recent?" + params);
+        expect(invalid.status).toBe(400);
+        await invalid.arrayBuffer();
+      }
+    } finally { redirect.mockRestore(); db.close(); }
+  });
+
+  it("uses the selected window's actual duration for per-minute rates", async () => {
+    const app = await startApp();
+    const from = "2026-08-07T00:00:00.000Z";
+    const db = new DatabaseSync(path.join(app.dir, "compactgate-logs.sqlite"));
+    try {
+      db.prepare(`INSERT INTO request_logs (time, route, method, path, status, duration_ms, upstream_host, request_id, total_tokens)
+        VALUES (?, 'primary', 'POST', '/v1/responses', 200, 1, 'synthetic.invalid', 'one-request', 12)`).run(from);
+    } finally { db.close(); }
+    for (const view of ["", "&view=usage"]) {
+      for (const [seconds, rpm, tpm] of [[15, 4, 48], [60, 1, 12], [120, 0.5, 6]]) {
+        const to = new Date(Date.parse(from) + seconds * 1000).toISOString();
+        const res = await fetch(`${app.url}/api/logs/stats?${new URLSearchParams({ from, to })}${view}`);
+        expect(res.status).toBe(200);
+        expect.soft((await res.json()).summary).toMatchObject({ requests: 1, total_tokens: 12, average_rpm: rpm, average_tpm: tpm });
+      }
+    }
+  });
+
   it("validates calendar dates without rejecting leap years or timezone offsets", async () => {
     const app = await startApp();
     for (const endpoint of ["stats", "recent"]) {

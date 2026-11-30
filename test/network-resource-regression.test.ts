@@ -291,10 +291,26 @@ describe("static file stream ownership", () => {
       const response = await fetch(`${url}/assets/app.js`, { method });
       expect(response.status).toBe(200);
       expect(response.headers.get("content-length")).toBe("5");
-      expect(response.headers.get("cache-control")).toBe("public, max-age=31536000, immutable");
+      expect(response.headers.get("cache-control")).toBe("no-cache");
       expect(await response.text()).toBe(method === "HEAD" ? "" : "hello");
     }
     expect(errors).toEqual([]);
+  });
+
+  it("uses the length of the HTML file actually opened across an atomic publish", async () => {
+    const { dir, url } = await staticFixture();
+    const target = path.join(dir, "dist/public/index.html");
+    await writeFile(target, "old");
+    await writeFile(target + ".new", "longer new entry");
+    const open = fs.createReadStream;
+    vi.spyOn(fs, "createReadStream").mockImplementationOnce((...args) => {
+      fs.renameSync(target + ".new", target);
+      return open(...args);
+    });
+    syncBuiltinESMExports();
+    const response = await fetch(url + "/config/routes");
+    expect(response.headers.get("content-length")).toBe(String(Buffer.byteLength("longer new entry")));
+    expect(await response.text()).toBe("longer new entry");
   });
 
   it("finishes an empty static file without waiting for a data event", async () => {

@@ -67,19 +67,6 @@ list_listener_pids() {
   esac
 }
 
-wait_for_port_to_close() {
-  local deadline=$((SECONDS + 10))
-
-  while [[ $SECONDS -lt $deadline ]]; do
-    if [[ -z "$(list_listener_pids)" ]]; then
-      return 0
-    fi
-    sleep 0.2
-  done
-
-  return 1
-}
-
 # HEALTHCHECK_RETRIES is the existing total seconds budget; poll every half second.
 wait_for_server() {
   local retries="${HEALTHCHECK_RETRIES:-60}"

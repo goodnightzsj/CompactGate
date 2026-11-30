@@ -541,6 +541,30 @@ describe("PrimaryFailoverState", () => {
     expect(state.preview(config, { model: "gpt-available" }).profileId).toBe("codex-a");
   });
 
+  it.each([
+    ["unsupported_parameter", "temperature", "Unsupported parameter: temperature is not supported with this model.", false],
+    ["unsupported_parameter", null, "Unsupported model parameter.", false],
+    ["invalid_request_error", "tools", "This model is unavailable for the requested tool.", false],
+    ["", null, "Unsupported parameter: temperature is not supported with this model.", false],
+    ["", null, "Model parameter is unsupported.", false],
+    ["", null, "Unsupported model parameter: temperature.", false],
+    ["", null, "Unsupported model for this endpoint.", true],
+    ["", null, "Unknown model `gpt-missing`.", true],
+    ["model_not_found", "model", "This selection is not in the catalog.", true],
+    ["", null, "The model `gpt-missing` does not exist or you do not have access to it.", true]
+  ] as const)("keeps only confirmed model errors on the model cooldown: %s %s %s", (code, param, message, modelFailure) => {
+    const config = configWithCodexProfiles([
+      codexProfile("codex-a", "A", "http://127.0.0.1:9101/v1"), codexProfile("codex-b", "B", "http://127.0.0.1:9102/v1")
+    ]);
+    const { state, advance } = createState();
+    const result = { status: 400, errorSummary: `Upstream returned HTTP 400: ${message}`,
+      ...(code ? { responseBody: Buffer.from(JSON.stringify({ error: { code, param, message } })) } : {}) };
+    expect(classifyPrimaryRouteResult(result)).toBe(modelFailure ? "model_incompatible" : "request_shape");
+    for (let i = 0; i < 11; i++) state.recordResult(selectAndReserve(state, config, { model: "gpt-missing" }), result);
+    advance(60 * 60_000);
+    expect(state.preview(config, { model: "gpt-missing", sessionKey: "other-session" }).profileId).toBe(modelFailure ? "codex-b" : "codex-a");
+  });
+
   it("never disables on 429 — repeated quotas cool, then the key is reused", () => {
     const config = configWithCodexProfiles([
       codexProfile("codex-a", "Codex A", "http://127.0.0.1:9101/v1"),

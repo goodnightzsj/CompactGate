@@ -17,7 +17,8 @@ const tail = [message, message,
   { type: "custom_tool_call_output", call_id: "call_b", output: "visible result" }];
 const error = (target = "gAAA...1pU=") => ({ error: { type: "invalid_request_error", code: null, param: "",
   message: `OpenAI Responses bad request: The encrypted content${target ? " " + target : ""} could not be verified. Reason: Encrypted content could not be decrypted or parsed. [trace_id=synthetic]` } });
-const requestIdError = { error: { ...error().error,
+const reasoningError = { error: { code: "invalid_encrypted_content", param: "input[1].encrypted_content" } };
+const requestIdError = { error: { ...error().error, param: "input[0].encrypted_content",
   message: "The encrypted content gAAA...1pU= could not be verified. Reason: Encrypted content could not be decrypted or parsed. (request id: fixture) [trace_id=synthetic]" } };
 const encode = (body: unknown) => Buffer.from(JSON.stringify(body));
 const failure = classifyProviderStateFailure(400, encode(error()))!;
@@ -95,15 +96,14 @@ describe("explicitly rejected compaction lossy continuation", () => {
     const recovered = await runProviderStateMigration({ canonicalBody: canonical, targetStateDomain: "synthetic",
       canReplay: () => true, startGenericRecovery: () => { throw new Error("No generic recovery expected"); },
       send: async body => { sent.push(body); return sent.length === 1 ? result(400, error("for item cmp_drop"))
-        : sent.length < 4 ? result(400, sent.length === 2 ? error("") : error()) : last; }
+        : sent.length < 4 ? result(400, sent.length === 2 ? reasoningError : requestIdError) : last; }
     });
     expect(sent).toHaveLength(4);
     expect(sent[0]).toEqual(canonical);
     expect(recovered.result).toBe(last);
     expect(recovered.attempts[3].compiled).toMatchObject({ fidelity: "degraded", metrics: { compactionItemsRemoved: 1,
-      encryptedReasoningFieldsRemoved: 1, encryptedAgentMessageBlocksRemoved: 1, orphanToolItemsRemoved: 0 } });
-    expect(JSON.parse(sent[3].toString()).input).toEqual([
-      { ...encryptedAgentMessage, content: [encryptedAgentMessage.content[0]] }, ...tail]);
+      encryptedReasoningFieldsRemoved: 1, encryptedAgentMessageBlocksRemoved: 0, orphanToolItemsRemoved: 0 } });
+    expect(JSON.parse(sent[3].toString()).input).toEqual([encryptedAgentMessage, ...tail]);
     if (status !== 200) return;
     const cachedSent: Buffer[] = [];
     const cached = await runProviderStateMigration({ canonicalBody: canonical, targetStateDomain: "synthetic", cachedPolicy: recovered.policy,
@@ -136,7 +136,7 @@ describe("explicitly rejected compaction lossy continuation", () => {
         writeJsonResponse(res, error("for item cmp_drop"), 400); return;
       }
       if (items.some(item => item.type === "compaction")) {
-        writeJsonResponse(res, requests.length === 3 ? requestIdError : error(""), 400); return;
+        writeJsonResponse(res, requests.length === 3 ? requestIdError : reasoningError, 400); return;
       }
       const response = { id: "resp_synthetic", status: "completed", output: [{ type: "message", role: "assistant",
         content: [{ type: "output_text", text: "Continued using the visible context." }] }] };
@@ -153,8 +153,7 @@ describe("explicitly rejected compaction lossy continuation", () => {
     expect(response.headers.get("x-compactgate-state-recovery")).toBe("recovered");
     expect(await response.text()).toContain("Continued using the visible context.");
     expect(requests).toHaveLength(4);
-    expect(requests[3].input).toEqual([
-      { ...encryptedAgentMessage, content: [encryptedAgentMessage.content[0]] }, ...tail]);
+    expect(requests[3].input).toEqual([encryptedAgentMessage, ...tail]);
     const log = await waitForLogEntry(app.url, entry => entry.status === 200 && entry.provider_state_portability?.trigger === "explicit_400");
     expect(log.provider_state_portability?.attempts[2]?.error_code).toBe("invalid_encrypted_content");
     expect(log.provider_state_portability?.attempts[3]).toMatchObject({ fidelity: "degraded", migration_counts: { compactionItemsRemoved: 1 } });

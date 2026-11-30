@@ -16,6 +16,30 @@ const routes = [
 ];
 
 describe("converted usage retains source knowledge", () => {
+  it.each([false, true].flatMap(stream => [
+    { stream, usage: { total_tokens: 91 }, fresh: null, output: null },
+    { stream, usage: { input_tokens: 5, total_tokens: 91 }, fresh: 5, output: null },
+    { stream, usage: { input_tokens: 5, output_tokens: 3, total_tokens: 91, input_tokens_details: { cached_tokens: 2 } }, fresh: 3, output: 3 }
+  ]))("retains a reported total and only observed components through Messages: $usage stream=$stream", async ({ stream, usage, fresh, output }) => {
+    const upstream = await startUpstream(async (req, res) => {
+      await captureBody(req);
+      res.writeHead(200, { "content-type": stream ? "text/event-stream" : "application/json" });
+      const source = { id: "resp_synthetic", model: "synthetic", status: "completed", output: [], usage };
+      res.end(stream ? "data: " + JSON.stringify({ type: "response.completed", response: source }) + "\n\n" : JSON.stringify(source));
+    });
+    const app = await startApp(upstream.url, undefined, {
+      claude: { primary: { base_url: upstream.url, upstream_protocol: "openai_responses", api_key_env: "" } }
+    });
+    const response = await postJson(app.url, "/anthropic/v1/messages", {
+      model: "synthetic", stream, max_tokens: 50, messages: [{ role: "user", content: "hi" }]
+    });
+    expect(response.status).toBe(200);
+    expect(await response.text()).not.toContain('"total_tokens"');
+    const entry = await waitForLogEntry(app.url, row => row.request_id === response.headers.get("x-compactgate-request-id"));
+    expect(entry).toMatchObject({ input_tokens: fresh, output_tokens: output, total_tokens: 91, stream_outcome: "success" });
+    const stats = await fetch(app.url + "/api/logs/stats?view=usage").then(result => result.json());
+    expect(stats.summary).toMatchObject({ total_tokens: 91, usage_observed_requests: 1 });
+  });
   it.each(["codex", "claude"].flatMap(scope => [false, true].map(stream => ({ scope, stream }))))
     ("retains Codex failed usage through $scope stream=$stream", async ({ scope, stream }) => {
     const issuer = oauthTestProvider("openai-codex");

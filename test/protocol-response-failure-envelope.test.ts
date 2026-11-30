@@ -11,7 +11,8 @@ const variants = [
   { name: "failed plus error", status: "failed", error: failure, failed: true },
   { name: "failed without error", status: "failed", error: null, failed: true },
   { name: "string error", status: "completed", error: "Synthetic provider failure.", failed: true },
-  { name: "ordinary success", status: "completed", error: null, failed: false }
+  { name: "ordinary success", status: "completed", error: null, failed: false },
+  ...["cancelled", "queued", "in_progress"].map(status => ({ name: status, status, error: null, failed: true }))
 ];
 function responseBody(variant: typeof variants[number]) {
   return { id: "resp_synthetic", object: "response", model: "synthetic", status: variant.status,
@@ -34,7 +35,7 @@ describe("Responses failure envelope at Anthropic boundary", () => {
   it.each(variants)("JSON preserves $name", variant => {
     const client = JSON.parse(openAiResponseToAnthropic(Buffer.from(JSON.stringify(responseBody(variant))), 200).toString());
     expect(client.type).toBe(variant.failed ? "error" : "message");
-    if (variant.failed) expect(client.error.message).toContain(variant.error ? "Synthetic provider failure" : "failed");
+    if (variant.failed) expect(client.error.message).toContain(variant.error ? "Synthetic provider failure" : variant.status);
   });
   it.each(variants)("SSE preserves $name", async variant => {
     const transform = createResponsesToAnthropicStream();

@@ -78,7 +78,8 @@ export function countCompactResponseItems(
   responseBody: Buffer,
   responseHeaders: IncomingHttpHeaders
 ): number {
-  return inspectCompactResponse(responseBody, responseHeaders)?.outputItems.filter(isCompactionItem).length ?? 0;
+  return inspectCompactResponse(responseBody, responseHeaders)?.outputItems
+    .filter(item => isCompactionItem(item) && item.encrypted_content.trim().length > 0).length ?? 0;
 }
 
 function inspectCompactResponse(

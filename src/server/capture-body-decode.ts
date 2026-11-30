@@ -1,5 +1,4 @@
-import zlib from "node:zlib";
-import { completeZstdFrames } from "./zstd-frames.js";
+import { decodeContentBody } from "./content-coding.js";
 import type {
   CapturePayload,
   CaptureRecord,
@@ -47,69 +46,14 @@ function decodeBodyBytes(bytes: Buffer, encoding: string): string {
     return "";
   }
 
-  const strategies = decompressors(encoding);
-  for (const [index, decompress] of strategies.entries()) {
-    try {
-      const out = decompress(bytes);
-      // Node's zstd decoder can accept incomplete frames without throwing.
-      if (out.byteLength > 0 || index === 0 && (encoding !== "zstd" || completeZstdFrames(bytes))) {
-        return out.toString("utf8");
-      }
-    } catch (error) {
-      if (error instanceof Error && "code" in error && error.code === "ERR_BUFFER_TOO_LARGE") {
-        return `[compactgate] ${encoding} 正文解压后超过 ${MAX_DECODED_CAPTURE_BYTES} 字节上限；原始字节仍可下载。`;
-      }
-      // Fall through to the next strategy.
+  try {
+    return decodeContentBody(bytes, encoding, MAX_DECODED_CAPTURE_BYTES, true).toString("utf8");
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ERR_BUFFER_TOO_LARGE") {
+      return `[compactgate] ${encoding} 正文解压后超过 ${MAX_DECODED_CAPTURE_BYTES} 字节上限；原始字节仍可下载。`;
     }
-  }
-
-  if (strategies.length > 0) {
-    // The body declares an encoding and nothing could decompress it — normally a
-    // capture cut off before the first flush point. UTF-8 decoding compressed
-    // bytes is exactly what produced the mojibake the viewer used to show, and it
-    // reads as if it were the response.
     return `[compactgate] ${encoding} 正文无法解压，可能在首个刷新点之前就被截断（已抓取 ${bytes.byteLength} 字节）。`;
   }
-
-  return bytes.toString("utf8");
-}
-
-/**
- * The strict pass first, then a flushing pass: a capture of an aborted stream
- * holds a truncated compressed body, which only decodes partially.
- */
-function decompressors(encoding: string): Array<(input: Buffer) => Buffer> {
-  if (encoding === "zstd") {
-    return [(input) => zlib.zstdDecompressSync(input, { maxOutputLength: MAX_DECODED_CAPTURE_BYTES })];
-  }
-  if (encoding.includes("br")) {
-    return [
-      (input) => zlib.brotliDecompressSync(input, { maxOutputLength: MAX_DECODED_CAPTURE_BYTES }),
-      (input) => zlib.brotliDecompressSync(input, {
-        maxOutputLength: MAX_DECODED_CAPTURE_BYTES,
-        finishFlush: zlib.constants.BROTLI_OPERATION_FLUSH
-      })
-    ];
-  }
-  if (encoding.includes("gzip")) {
-    return [
-      (input) => zlib.gunzipSync(input, { maxOutputLength: MAX_DECODED_CAPTURE_BYTES }),
-      (input) => zlib.gunzipSync(input, {
-        maxOutputLength: MAX_DECODED_CAPTURE_BYTES,
-        finishFlush: zlib.constants.Z_SYNC_FLUSH
-      })
-    ];
-  }
-  if (encoding.includes("deflate")) {
-    return [
-      (input) => zlib.inflateSync(input, { maxOutputLength: MAX_DECODED_CAPTURE_BYTES }),
-      (input) => zlib.inflateSync(input, {
-        maxOutputLength: MAX_DECODED_CAPTURE_BYTES,
-        finishFlush: zlib.constants.Z_SYNC_FLUSH
-      })
-    ];
-  }
-  return [];
 }
 
 function readContentEncoding(

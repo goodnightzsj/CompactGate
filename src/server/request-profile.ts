@@ -8,7 +8,8 @@ import { applyProfile } from "./config-profile-mutations.js";
 import { getProfileScopeState } from "./config-profile-scope.js";
 import { readHeaderString } from "./http-utils.js";
 
-export const REQUEST_PROFILE_HEADER = "x-compactgate-profile";
+import { ENCODED_PROFILE_HEADER, profileIdHeader, REQUEST_PROFILE_HEADER } from "./profile-id-header.js";
+export { REQUEST_PROFILE_HEADER };
 
 export interface RequestScopedProfile {
   config: CompactGateConfig;
@@ -24,21 +25,25 @@ export function resolveRequestScopedProfile(
   remoteAddress: string | undefined
 ): RequestScopedProfile | null {
   const profileId = readHeaderString(headers[REQUEST_PROFILE_HEADER]);
-  if (!profileId) {
+  const encoded = readHeaderString(headers[ENCODED_PROFILE_HEADER]);
+  if (!profileId && !encoded) {
     return null;
   }
   if (!isLoopbackAddress(remoteAddress)) {
     throw new ConfigError("x-compactgate-profile is accepted only from loopback clients.");
   }
 
-  const profile = getProfileScopeState(config, scope).profiles.find(
-    (candidate) => candidate.id === profileId
-  );
+  if (profileId && encoded) throw new ConfigError("Specify only one profile header.");
+  const profile = getProfileScopeState(config, scope).profiles.find(({ id }) => {
+    if (profileId) return id === profileId;
+    const [name, value] = profileIdHeader(id);
+    return name === ENCODED_PROFILE_HEADER && value === encoded;
+  });
   if (!profile) {
-    throw new ConfigError(`Profile not found: ${profileId}.`);
+    throw new ConfigError(`Profile not found: ${profileId ?? encoded}.`);
   }
 
-  const selected = applyProfile(config, scope, profileId);
+  const selected = applyProfile(config, scope, profile.id);
   return {
     config: scope === "codex"
       ? {
@@ -49,7 +54,7 @@ export function resolveRequestScopedProfile(
           }
         }
       : selected,
-    profileId,
+    profileId: profile.id,
     profileName: profile.name,
     source: "explicit"
   };

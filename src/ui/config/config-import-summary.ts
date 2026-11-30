@@ -1,6 +1,7 @@
 import type { ConfigProfileScope } from "../../shared/types.js";
 import { isRecord } from "../../shared/records.js";
 import { legacyProfileScope } from "../../shared/config-profile.js";
+import { hasNestedClaudeRoutes } from "../../shared/claude-route-shape.js";
 
 export type ImportState = "idle" | "reading" | "ready" | "error";
 
@@ -31,11 +32,13 @@ export type ImportCandidate = {
 
 export function summarizeConfigImport(config: Record<string, unknown>): ConfigImportSummary {
   const logging = readRecord(config.logging);
+  const claude = readRecord(config.claude) ?? {};
+  const compactRoute = readNestedString(config, ["compact", "upstream_mode"])?.trim() === "primary" ? "primary" : "compact";
   return {
     listen: typeof config.listen === "string" && config.listen.trim() ? config.listen.trim() : "默认或未声明",
     codexPrimaryHost: hostLabel(readNestedString(config, ["primary", "base_url"])),
-    codexCompactHost: hostLabel(readNestedString(config, ["compact", "base_url"])),
-    claudePrimaryHost: hostLabel(readNestedString(config, ["claude", "primary", "base_url"])),
+    codexCompactHost: hostLabel(readNestedString(config, [compactRoute, "base_url"])),
+    claudePrimaryHost: hostLabel(readNestedString(hasNestedClaudeRoutes(claude) ? claude.primary : claude, ["base_url"])),
     codexProfileCount: countProfiles(config, "codex"),
     claudeProfileCount: countProfiles(config, "claude"),
     presetCount: Array.isArray(config.route_url_presets) ? config.route_url_presets.length : 0,

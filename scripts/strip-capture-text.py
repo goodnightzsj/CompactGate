@@ -12,6 +12,8 @@ Without --apply it reports what would change and writes nothing.
 --limit accepts a non-negative count; 0 scans no files.
 """
 import argparse
+import base64
+import binascii
 import json
 import os
 import sys
@@ -21,20 +23,27 @@ BODY_SECTIONS = ("incoming_request", "upstream_request", "upstream_response", "c
 
 
 def strip_record(record):
-    """Remove body.text in place. Returns how many fields were dropped."""
+    """Remove verified duplicates only; return dropped count and retained section names."""
     dropped = 0
+    retained = []
     for name in BODY_SECTIONS:
         section = record.get(name)
         if not isinstance(section, dict):
             continue
         body = section.get("body")
         if isinstance(body, dict) and "text" in body:
-            if not isinstance(body.get("base64"), str):
-                # No recoverable copy: leave this one alone.
+            encoded = body.get("base64")
+            try:
+                raw = base64.b64decode(encoded, validate=True) if isinstance(encoded, str) else None
+            except (ValueError, binascii.Error):
+                raw = None
+            if (raw is None or base64.b64encode(raw).decode("ascii") != encoded
+                    or raw.decode("utf8", errors="replace") != body["text"]):
+                retained.append(name)
                 continue
             del body["text"]
             dropped += 1
-    return dropped
+    return dropped, retained
 
 
 def main():
@@ -54,7 +63,7 @@ def main():
     if args.limit is not None:
         names = names[:args.limit]
 
-    seen = changed = skipped = failed = 0
+    seen = changed = skipped = failed = unverified = 0
     bytes_before = bytes_after = 0
     for index, name in enumerate(names, 1):
         path = os.path.join(capture_dir, name)
@@ -68,20 +77,25 @@ def main():
             print(f"  skip (unreadable): {name}: {error}", flush=True)
             continue
 
-        if not isinstance(record, dict) or strip_record(record) == 0:
-            skipped += 1
+        dropped, retained = strip_record(record) if isinstance(record, dict) else (0, [])
+        if retained:
+            unverified += len(retained)
+            print(f"  retained unverified text: {name}: {', '.join(retained)}", flush=True)
+        if not dropped:
+            if not retained:
+                skipped += 1
             continue
 
-        payload = json.dumps(record, separators=(",", ":"), ensure_ascii=False)
+        payload = json.dumps(record, separators=(",", ":"), ensure_ascii=False).encode("utf8", errors="backslashreplace")
         bytes_before += stat.st_size
-        bytes_after += len(payload.encode("utf8"))
+        bytes_after += len(payload)
         changed += 1
 
         if apply_changes:
             tmp = None
             try:
                 # Create privately; the replacement must retain the source permissions.
-                with tempfile.NamedTemporaryFile(mode="w", encoding="utf8", dir=capture_dir,
+                with tempfile.NamedTemporaryFile(mode="wb", dir=capture_dir,
                                                  prefix=".compactgate-strip-", delete=False) as handle:
                     tmp = handle.name
                     handle.write(payload)
@@ -101,7 +115,7 @@ def main():
             print(f"  {index}/{len(names)} scanned, {changed} rewritten", flush=True)
 
     saved = bytes_before - bytes_after
-    print(f"\nscanned {seen} | rewritten {changed} | already clean {skipped} | unreadable {failed}")
+    print(f"\nscanned {seen} | rewritten {changed} | already clean {skipped} | unreadable {failed} | unverified fields retained {unverified}")
     print(f"bytes before {bytes_before:,} -> after {bytes_after:,} | reclaimed {saved:,}"
           f" ({saved / 1e9:.2f} GB)")
     if not apply_changes:

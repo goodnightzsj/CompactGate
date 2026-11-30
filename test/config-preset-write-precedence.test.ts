@@ -1,5 +1,6 @@
 import { expect, it } from "vitest";
-import { applyDraftToConfigExport, formFromConfig } from "../src/ui/config/config-form-state.js";
+import { applyDraftToConfigExport } from "./helpers/draft-config-export.js";
+import { formFromConfig } from "../src/ui/config/config-form-state.js";
 import { fetchJson, startApp, startUpstream, writeJsonResponse } from "./helpers/server-test-utils.js";
 
 it.each(["codex", "claude"] as const)("preserves the %s saved URL credential on an unrelated log edit and draft export", async scope => {
@@ -64,3 +65,15 @@ it.each(["codex_primary", "codex_compact", "claude_primary", "claude_compact"] a
     expect(next).toMatchObject({ api_key: "runtime-edit", api_key_env: "RUNTIME_ENV", usage_count: before.usage_count + 1 });
   }
 );
+
+it("typing a saved URL neither selects its key nor overwrites the preset with the previous connection's key", async () => {
+  const app = await startApp();
+  const base_url = "https://typed.synthetic.invalid/v1";
+  await app.config.patch({ primary: { base_url, api_key: "target-key", api_key_env: "TARGET_ENV" } });
+  await app.config.patch({ primary: { base_url: "https://other.synthetic.invalid/v1", api_key: "other-key", api_key_env: "OTHER_ENV" } });
+  const next = await app.config.patch({ primary: { base_url } });
+  expect(next.primary.api_key).toBe("other-key");
+  const preset = next.route_url_presets!.find(row => row.kind === "codex_primary" && row.base_url === base_url)!;
+  expect(preset).toMatchObject({ api_key: "target-key", api_key_env: "TARGET_ENV" });
+  expect((await app.config.patch({ primary: { credential_preset_id: preset.id } })).primary.api_key).toBe("target-key");
+});

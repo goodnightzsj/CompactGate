@@ -2,7 +2,8 @@ import path from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
 import { ConfigStore } from "../src/server/config.js";
 import { resolveUpstreamCredential } from "../src/server/credentials.js";
-import { applyDraftToConfigExport, formFromConfig, formToPatch } from "../src/ui/config/config-form-state.js";
+import { applyDraftToConfigExport } from "./helpers/draft-config-export.js";
+import { formFromConfig, formToPatch } from "../src/ui/config/config-form-state.js";
 import { makeConfigDir } from "./helpers/config-test-utils.js";
 import { startApp, startUpstream, writeJsonResponse } from "./helpers/server-test-utils.js";
 

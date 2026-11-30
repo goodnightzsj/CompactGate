@@ -4,6 +4,7 @@ import type { PageMode } from "../app-types.js";
 import {
   INITIAL_STUDIO_CONFIG_STATE,
   reduceStudioConfigState,
+  type ConfigWriteForm,
   type StudioConfigWrite
 } from "../config/studio-config-state.js";
 import { api, errorSummary } from "../shared/api.js";
@@ -88,7 +89,7 @@ export function useStudioBootstrap(pageMode: PageMode) {
     dispatchConfig({ type: "config_write_result", config: current, baselineConfig,
       ...(current.revision === config.revision ? { write } : {}) });
   }, [configState.config]);
-  const setConfig = useCallback((value: PublicConfig, form?: React.SetStateAction<typeof configState.form>) =>
+  const setConfig = useCallback((value: PublicConfig, form?: ConfigWriteForm) =>
     applyConfigWrite(value, { type: "set_config", value, form }), [applyConfigWrite]);
   const setForm = useCallback<React.Dispatch<React.SetStateAction<typeof configState.form>>>(
     (value) => dispatchConfig({ type: "set_form", value }),
@@ -102,10 +103,17 @@ export function useStudioBootstrap(pageMode: PageMode) {
   const applyWrittenConfig = useCallback((config: PublicConfig) =>
     applyConfigWrite(config, { type: "remote_config", config }), [applyConfigWrite]);
   const applyProfileConfig = useCallback((config: PublicConfig, scope: ConfigProfileScope) =>
-    applyConfigWrite(config, { type: "apply_profile", config, scope, baselineConfig: configState.config, baselineRevision: configState.formRevision }),
-  [applyConfigWrite, configState.config, configState.formRevision]);
-  const commitConfig = useCallback((config: PublicConfig, submittedRevision: number) =>
-    applyConfigWrite(config, { type: "commit_config", config, submittedRevision }), [applyConfigWrite]);
+    applyConfigWrite(config, { type: "apply_profile", config, scope, submittedForm: configState.form,
+      baselineConfig: configState.config, baselineRevision: configState.formRevision }),
+  [applyConfigWrite, configState.config, configState.form, configState.formRevision]);
+  const commitConfig = useCallback((config: PublicConfig, submittedRevision: number, submittedForm: typeof configState.form) =>
+    applyConfigWrite(config, { type: "commit_config", config, submittedRevision, submittedForm }), [applyConfigWrite]);
+  const trackDraftWrite = useCallback(async <T,>(write: () => Promise<T>) => {
+    const id = Symbol();
+    dispatchConfig({ type: "draft_write", id, pending: true });
+    try { return await write(); }
+    finally { dispatchConfig({ type: "draft_write", id, pending: false }); }
+  }, []);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -167,6 +175,7 @@ export function useStudioBootstrap(pageMode: PageMode) {
     applyWrittenConfig,
     applyProfileConfig,
     commitConfig,
+    trackDraftWrite,
     notifyServerRecovered,
     pageError: configState.pageError,
     setPageError,

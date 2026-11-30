@@ -11,6 +11,7 @@ import { useNarrowViewport } from "../src/ui/logs/useNarrowViewport.js";
 import {
   ALL_HOSTS_FILTER,
   mergeLiveLogPage,
+  mergeSnapshotLogPage,
   replayLiveLogEvents
 } from "../src/ui/logs/log-utils.js";
 import {
@@ -103,23 +104,38 @@ describe("live log page updates", () => {
   });
   it.each([false, true])("preserves a continuous window when an insert crosses pagination (already counted=%s)", async (alreadyCounted) => {
     const row = (id: number) => requestLog(String(id), { sequence: id });
-    const baseline = { ...emptyPage(2), logs: [row(4), row(3)], latest_sequence: 4, total: 4, all_total: 4, has_more: true };
+    const baseline = { ...emptyPage(2), logs: [row(4), row(3)], latest_sequence: 4, next_before_sequence: 3,
+      total: 4, all_total: 4, has_more: true };
     const pending: Parameters<typeof fetchPendingLogPage>[0] = {
       controller: new AbortController(),
       generation: 1, query: { route: "all", status: "all", host: ALL_HOSTS_FILTER, search: "", limit: 2 },
       liveEvents: [], snapshot: null
     };
-    const fetcher = vi.spyOn(globalThis, "fetch").mockImplementationOnce(async () => {
+    const fetcher = vi.spyOn(globalThis, "fetch").mockImplementationOnce(async url => {
+      expect(new URL(String(url), "http://fixture.invalid").searchParams.get("before_sequence")).toBe("3");
       pending.liveEvents.push({ operation: "insert", entry: row(5) });
-      return new Response(JSON.stringify({ ...baseline, offset: 2,
-        logs: alreadyCounted ? [row(3), row(2)] : [row(2), row(1)],
+      return new Response(JSON.stringify({ ...baseline, offset: 0, next_before_sequence: 1, has_more: false, logs: [row(2), row(1)],
         latest_sequence: alreadyCounted ? 5 : 4, total: alreadyCounted ? 5 : 4, all_total: alreadyCounted ? 5 : 4 }));
     });
     try {
       const result = await fetchMoreLogPage(pending, baseline, () => true);
       expect(result.logs.map((entry) => entry.request_id)).toEqual(["5", "4", "3", "2"]);
-      expect(result).toMatchObject({ total: 5, all_total: 5, has_more: true, limit: 2, offset: 0 });
+      expect(result).toMatchObject({ total: 5, all_total: 5, has_more: true, limit: 2, offset: 0, next_before_sequence: 2 });
     } finally { fetcher.mockRestore(); }
+  });
+
+  it("keeps the exhausted older tail across a head snapshot and nonmatching SSE inserts", () => {
+    const row = (sequence: number) => requestLog(String(sequence), { sequence });
+    const history = { ...emptyPage(2), logs: [row(4), row(3), row(2), row(1)],
+      latest_sequence: 5, total: 5, all_total: 5, next_before_sequence: 1, has_more: false };
+    const head = { ...history, logs: [row(5), row(4)], latest_sequence: 5, total: 5, all_total: 5,
+      next_before_sequence: 4, has_more: true };
+    const merged = mergeSnapshotLogPage(history, head);
+    expect(merged).toMatchObject({ next_before_sequence: 1, has_more: false, total: 5 });
+    expect(mergeLiveLogPage(merged, row(6), "all", "all", "other.invalid", ""))
+      .toMatchObject({ next_before_sequence: 1, has_more: false, total: 5, all_total: 6 });
+    const disjoint = { ...head, logs: [row(8), row(7)], latest_sequence: 8, total: 8, all_total: 8, next_before_sequence: 7 };
+    expect(mergeSnapshotLogPage(history, disjoint)).toEqual(disjoint);
   });
 
   it("does not double-count an invisible insert already in a filtered snapshot", () => {

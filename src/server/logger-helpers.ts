@@ -19,6 +19,7 @@ import { parseCodexClientUserAgent } from "./codex-version.js";
 import { readNumber as readNullableNumber } from "./usage-utils.js";
 import { isRecord } from "../shared/records.js";
 import { readGenerationSample } from "../shared/generation-metrics.js";
+import { effectiveLogTotal } from "../shared/usage-total.js";
 
 export { readNullableNumber };
 
@@ -30,6 +31,7 @@ export interface LogPageOptions {
   drilldown?: LogDrilldownFilter;
   limit: number;
   offset: number;
+  beforeSequence?: number;
 }
 
 /** Columns searched by the log search box, with SQL-side LIKE fragments. */
@@ -157,7 +159,7 @@ export function rowToLogEntry(row: Record<string, unknown>): RequestLogEntry {
   const responseModelSource = readResponseModelSource(row.response_model_source);
   const userAgent = readNullableString(row.user_agent);
   const keyName = readNullableString(row.key_name);
-  return {
+  const entry: RequestLogEntry = {
     sequence: readNullableNumber(row.id) ?? undefined,
     time: String(row.time),
     completed_at: readCompletedAt(row.completed_at, row.time),
@@ -222,6 +224,14 @@ export function rowToLogEntry(row: Record<string, unknown>): RequestLogEntry {
     capture_path: readNullableString(row.capture_path),
     capture_status: readCaptureStatus(row.capture_status)
   };
+  // A malformed stored counter remains invalid; only absent or valid historical totals are projected.
+  if (row.total_tokens != null && entry.total_tokens === null) return entry;
+  const total = effectiveLogTotal(entry);
+  if (total !== entry.total_tokens) {
+    entry.stored_total_tokens = entry.total_tokens;
+    entry.total_tokens = total;
+  }
+  return entry;
 }
 
 export function stripLogEntryBodies(entry: RequestLogEntry): RequestLogEntry {

@@ -17,14 +17,15 @@ export function profileScopeState(config: PublicConfig, scope: ConfigProfileScop
 }
 
 export function profileItemId(scope: ConfigProfileScope, profileId: string): string {
-  return `profile-${scope}-${encodeURIComponent(profileId)}`;
+  // JSON escapes lone surrogates and literal backslashes distinctly before URI encoding.
+  return `profile-${scope}-${encodeURIComponent(JSON.stringify(profileId).slice(1, -1))}`;
 }
 
 export function profileSummary(profile: PublicConfig["profiles"][number]): string[] {
   const secretCopy =
     profile.stored_api_key_count > 0
       ? `含 ${profile.stored_api_key_count} 个直填密钥`
-      : "仅保存 URL 和环境变量引用";
+      : "无直填密钥";
 
   if (profile.scope === "claude") {
     const primaryModel = profile.claude_primary_model_override?.trim();

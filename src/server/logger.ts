@@ -1,5 +1,6 @@
 import { existsSync, mkdirSync, statSync } from "node:fs";
 import path from "node:path";
+import { resolveConfigSidecarPath } from "./config-file-repository.js";
 import { DatabaseSync, type StatementSync } from "node:sqlite";
 import type {
   LogBodyPurgeResult,
@@ -80,8 +81,7 @@ const RESPONSE_MODEL_SOURCE_CASE_SQL = `CASE
 END`;
 
 export function resolveLogDatabasePath(configPath: string): string {
-  const configBaseName = path.basename(configPath, path.extname(configPath));
-  return path.resolve(path.dirname(configPath), `${configBaseName}-logs.sqlite`);
+  return resolveConfigSidecarPath(configPath, "logs.sqlite");
 }
 
 export class RequestLogger extends EventTarget {

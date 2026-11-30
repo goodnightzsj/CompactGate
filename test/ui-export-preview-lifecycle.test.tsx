@@ -49,6 +49,29 @@ async function mountModels() {
   return () => models;
 }
 
+it("posts the revision-pinned draft and preserves edits when the read-only export fails", async () => {
+  const store = await ConfigStore.load(path.join(await makeConfigDir(), "fixture.json"));
+  const config = store.toPublicConfig();
+  let draft: RequestInit | undefined;
+  vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
+    if (url === "/api/config") return Response.json(config);
+    if (url === "/api/health") return Response.json({time:"healthy"});
+    if (url.startsWith("/api/logs/recent?")) return Response.json(emptyLogPage(200));
+    if (url === "/api/config/export?revision=" + encodeURIComponent(config.revision)) {
+      draft = init;
+      return Response.json({error:"superseded revision"}, {status:409});
+    }
+    throw new Error("Unexpected request: " + url);
+  });
+  const models = await mountModels();
+  await act(async () => models().pageOutlet.configPage.onFormChange(form => ({...form, primaryModelOverride:"synthetic-preview"})));
+  await act(async () => models().pageOutlet.configPage.actions.exportConfig());
+  expect(draft?.method).toBe("POST");
+  expect(JSON.parse(String(draft?.body)).primary.model_override).toBe("synthetic-preview");
+  expect(models().pageOutlet.configPage.form.primaryModelOverride).toBe("synthetic-preview");
+  expect(models().pageOutlet.configPage.actions.exportError).toContain("未导出混合版本");
+});
+
 it.each(["bootstrap", "health"].flatMap(source => [false, true].map(failedFirst => ({ source, failedFirst }))))(
   "successful export cannot recover unresolved $source failure, earlier download failed=$failedFirst", async ({ source, failedFirst }) => {
   const store = await ConfigStore.load(path.join(await makeConfigDir(), "compactgate.json"));

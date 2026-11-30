@@ -8,6 +8,7 @@ import type {
   UpstreamProtocol
 } from "../shared/types.js";
 import { endpointFromPath, isRecord, parseJsonRecord } from "./http-utils.js";
+import { serializeModelRewrite } from "./model-rewrite-json.js";
 import {
   buildClaudeUpstreamUrl,
   resolveClaudeMappedModel,
@@ -194,7 +195,7 @@ export function rewritePrimaryBody(
   return {
     sourceModel,
     targetModel,
-    body: bodyRewritten ? Buffer.from(JSON.stringify(parsed)) : rawBody,
+    body: bodyRewritten ? serializeModelRewrite(rawBody, parsed) : rawBody,
     bodyRewritten,
     streamRemoved: false
   };
@@ -218,7 +219,7 @@ export function rewriteCompactBody(rawBody: Buffer, config: CompactGateConfig): 
   return {
     sourceModel,
     targetModel,
-    body: Buffer.from(JSON.stringify(parsed)),
+    body: sourceModel !== targetModel ? serializeModelRewrite(rawBody, parsed) : rawBody,
     bodyRewritten: sourceModel !== targetModel,
     streamRemoved: false
   };

@@ -17,6 +17,7 @@ import { logStatusKind } from "../logs/log-utils.js";
 
 export function RoutesPage({
   config,
+  listen,
   currentModel,
   compactModel,
   compactMode,
@@ -34,6 +35,7 @@ export function RoutesPage({
   previewPanel
 }: {
   config: PublicConfig | null;
+  listen: string | null;
   currentModel: string;
   compactModel: string;
   compactMode: "split" | "primary";
@@ -91,7 +93,7 @@ export function RoutesPage({
 
       <div className="routes-workspace" role="region" aria-label="路由规则与试算" tabIndex={0}>
       {config ? <RouteRulesGrid
-        listen={config.listen}
+        listen={listen}
         primaryHost={config.primary.host}
         compactHost={config.compact.host}
         claudePrimaryHost={config.claude.primary.host}

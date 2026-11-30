@@ -3,6 +3,7 @@ import path from "node:path";
 import { ConfigStore, parseListenAddress } from "./config.js";
 import { listConfigBackups } from "./config-file-repository.js";
 import { createCompactGateServer, createRequestLogger } from "./http.js";
+import { tcpListenAddress } from "./health.js";
 
 // The launchd label names the job, not the process. Without this the kernel
 // name stays "node" and the command line shows the nvm path and dist/server/main.js,
@@ -44,9 +45,10 @@ server.on("error", (error: NodeJS.ErrnoException) => {
 });
 
 server.listen(port, host, () => {
-  const config = configStore.get();
-  console.log(`CompactGate listening on http://${config.listen}`);
-  console.log(`OpenAI-compatible base URL: http://${config.listen}/v1`);
+  const listen = tcpListenAddress(server);
+  if (!listen) throw new Error("CompactGate expected a bound TCP listener.");
+  console.log(`CompactGate listening on http://${listen}`);
+  console.log(`OpenAI-compatible base URL: http://${listen}/v1`);
   console.log(`Log database: ${logger.getDatabasePath()}`);
 });
 

@@ -4,6 +4,8 @@ import {
   captureRecordWithDecodedBodies,
   decodeCaptureBody
 } from "../src/server/capture-body-decode.js";
+import { decodeResponseText } from "../src/server/usage-utils.js";
+import { createOpenAiStreamObserver } from "../src/server/upstream-openai-stream.js";
 import { serializeBody } from "../src/server/debug-capture.js";
 import type { CaptureRecord } from "../src/shared/types.js";
 
@@ -34,6 +36,17 @@ describe("capture bodies are stored as bytes and decoded on read", () => {
     const { text: _text, ...unchanged } = decoded;
     expect(unchanged).toEqual(stored);
     expect(stored.truncated).toBe(false);
+  });
+
+  it.each(["br, gzip", "gzip, br"])("decodes %s in captures, buffered bodies and live SSE observations", async encoding => {
+    const source = 'data: {"type":"response.completed","response":{"usage":{"total_tokens":97}}}\n\n';
+    const bytes = encoding.startsWith("br") ? gzipSync(brotliCompressSync(source)) : brotliCompressSync(gzipSync(source));
+    const headers = { "content-encoding": encoding, "content-type": "text/event-stream" };
+    expect(decodeCaptureBody(serializeBody(bytes), headers).text).toBe(source);
+    expect(decodeResponseText(bytes, headers)).toBe(source);
+    const observer = createOpenAiStreamObserver(headers)!;
+    observer.observe(bytes);
+    expect(await observer.finish()).toMatchObject({ sawCompletedEvent: true, decodeError: false, usage: { totalTokens: 97 } });
   });
 
   it("writes no text field to disk", () => {

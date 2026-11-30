@@ -116,6 +116,46 @@ describe("OAuth connection lifecycle", () => {
     expect(f.fetcher).toHaveBeenCalledTimes(3);
   });
 
+  it.each(["timeout", "503"])("retries only the device poll after a temporary %s", async fault => {
+    const f = await fixture();
+    const session = await f.start();
+    f.advance(5000);
+    if (fault === "timeout") f.fetcher.mockRejectedValueOnce(new TypeError("fetch failed", { cause: { code: "ETIMEDOUT" } }));
+    else f.fetcher.mockResolvedValueOnce(new Response("Unavailable", { status: 503 }));
+    const pending = await f.store.poll(session.id);
+    expect(pending).toMatchObject({ status: "pending", poll_after_ms: 10_000, expires_at: session.expires_at });
+    f.advance(9999);
+    await f.store.poll(session.id);
+    expect(f.fetcher).toHaveBeenCalledTimes(2);
+    f.advance(1);
+    f.fetcher.mockResolvedValueOnce(json(token()));
+    expect(await f.store.poll(session.id)).toMatchObject({ status: "connected" });
+  });
+
+  it.each(["cancelled", "expired", "denied", "invalid response", "code exchange"])("never retries a device flow after %s", async terminal => {
+    const f = await fixture(terminal === "code exchange" ? "openai-codex" : "qwen-code");
+    const session = await f.start();
+    f.advance(5000);
+    if (terminal === "code exchange") f.fetcher
+      .mockResolvedValueOnce(json({ authorization_code: "fixture", code_verifier: "fixture" }))
+      .mockRejectedValueOnce(new TypeError("fetch failed", { cause: { code: "ETIMEDOUT" } }));
+    else if (terminal === "denied") f.fetcher.mockResolvedValueOnce(json({ error: "access_denied" }, 400));
+    else if (terminal === "invalid response") f.fetcher.mockResolvedValueOnce(new Response("not-json"));
+    else f.fetcher.mockResolvedValueOnce(new Response("", { status: 503 }));
+    const result = await f.store.poll(session.id);
+    if (terminal === "cancelled" || terminal === "expired") {
+      expect(result.status).toBe("pending");
+      if (terminal === "cancelled") f.store.cancel(session.id);
+      else f.advance(900_000);
+    }
+    const calls = f.fetcher.mock.calls.length;
+    f.advance(20_000);
+    expect((await f.store.poll(session.id)).status).toBe(
+      terminal === "cancelled" || terminal === "expired" ? terminal : "error"
+    );
+    expect(f.fetcher).toHaveBeenCalledTimes(calls);
+  });
+
   it.each([30, 2])("honors slow_down interval %s without reducing the required backoff", async (interval) => {
     const f = await fixture("github-copilot");
     const started = await f.start();

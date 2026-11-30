@@ -5,6 +5,18 @@ import { HealthHeroSection } from "../src/ui/health/HealthHeroSection.js";
 import type { HealthRouteCredentialConfig } from "../src/ui/app-types.js";
 
 describe("health presentation", () => {
+  it.each(["primary", "compact"] as const)("does not call a pool-only credential a direct key on %s", scope => {
+    const markup = renderToStaticMarkup(<HealthEndpointCard title="fixture" route={scope} credentialScope={scope}
+      badgeLabel="Codex" summary="" onConfigure={() => undefined}
+      upstream={{ status: "configured", base_url: "https://fixture.example/v1", host: "fixture.example",
+        api_key_env: "", active_api_key_env: null, api_key_configured: true, api_key_source: "config",
+        stored_api_key: false, stored_api_key_tail: "", active_credential_scope: "primary" }} />);
+    expect(markup).toContain("<span>直填密钥</span><strong>未保存</strong>");
+    expect(markup).toContain("密钥池");
+    expect(markup).not.toContain("直连密钥");
+    expect(markup).toContain(scope === "primary" ? "已保存的配置密钥" : "复用主路由的配置密钥");
+  });
+
   it("labels the effective compact URL inherited from primary", () => {
     const upstream = {
       status: "configured", base_url: "https://dormant.example/v1", host: "dormant.example",
@@ -64,7 +76,7 @@ describe("health presentation", () => {
     const tag = markup.match(/<details[^>]*>/)?.[0] ?? "";
     if (configured) {
       expect(tag).not.toContain("open");
-      expect(markup).toContain("已保存直连密钥");
+      expect(markup).toContain("已保存的配置密钥");
     } else {
       expect(tag).toContain("open");
       expect(markup).toContain("缺密钥");

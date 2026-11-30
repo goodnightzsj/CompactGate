@@ -11,6 +11,7 @@ import {
   rateLimitCooldownMs
 } from "./primary-failover-result.js";
 import {
+  firstRecoveringCandidate,
   PrimaryProfileHealthStore,
   type ProfileHealth
 } from "./primary-failover-health.js";
@@ -40,11 +41,6 @@ const TOP_K_SCORE_WINDOW = 100;
 const ERROR_RATE_PENALTY = 60;
 /** Keep the top seven scores and all ties at the cutoff, so pool order cannot starve equal keys. */
 const TOP_K_CANDIDATES = 7;
-/** Jitter added to the soonest-to-unblock fallback. Without it, concurrent
- * requests that all find every candidate blocked wake in lockstep and stampede
- * whichever candidate recovers first — the thundering herd both sub2api and
- * CLIProxyAPI guard against explicitly. */
-const UNBLOCK_JITTER_MS = 2_000;
 
 interface ScoredCandidate {
   candidate: PrimaryCandidate;
@@ -461,19 +457,9 @@ export class PrimaryFailoverState {
         !this.isStickyOnly(candidate, now)
     );
     if (eligible.length === 0) {
-      // Nothing takes new sessions, so the request has to land somewhere
-      // regardless. Health scoring is the wrong tie-break here — it would
-      // happily pick a profile quarantined for half an hour over one that
-      // recovers in a second. Take the soonest to unblock instead, with jitter
-      // so concurrent requests do not all wake on the same deadline and
-      // stampede it. A sticky-only key has no deadline at all, so it sorts to
-      // the front naturally — flood-back prefers the key that is usable right
-      // now over one that recovers in an instant.
-      return [...selectionPool].sort((left, right) => {
-        const leftUntil = this.blockedUntilWithJitter(left, context, now);
-        const rightUntil = this.blockedUntilWithJitter(right, context, now);
-        return leftUntil === rightUntil ? left.order - right.order : leftUntil - rightUntil;
-      })[0] ?? candidates[0];
+      return firstRecoveringCandidate(selectionPool, candidate => this.health.blockedUntil(
+        candidate.id, deriveOpenAiModel(context.model, candidate, context.modelRoute), now
+      ), now, this.random);
     }
 
     // Priority is an admission tier, not a score bonus that load penalties can
@@ -501,15 +487,6 @@ export class PrimaryFailoverState {
     const topK = scored.filter((candidate) =>
       best.score - candidate.score <= TOP_K_SCORE_WINDOW && candidate.score >= cutoff);
     return topK.length <= 1 ? best.candidate : weightedChoice(topK, this.random);
-  }
-
-  private blockedUntilWithJitter(
-    candidate: PrimaryCandidate,
-    context: Required<PrimaryRouteRequestContext>,
-    now: number
-  ): number {
-    return this.health.blockedUntil(candidate.id, deriveOpenAiModel(context.model, candidate, context.modelRoute), now) +
-      Math.round(this.random() * UNBLOCK_JITTER_MS);
   }
 
   private scoreCandidate(candidate: PrimaryCandidate, now: number): number {

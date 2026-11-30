@@ -33,12 +33,6 @@ const ADDITIVE_INPUT = `(
   additive_cached_input_tokens = 1 OR
   (${CACHED_INPUT} IS NOT NULL AND ${INPUT} IS NOT NULL AND ${CACHED_INPUT} > ${INPUT})
 )`;
-const CACHED_INPUT_TOTAL = `COALESCE(
-  ${CACHED_INPUT},
-  CASE WHEN ${CACHE_READ} IS NOT NULL OR ${CACHE_CREATION} IS NOT NULL
-    THEN COALESCE(${CACHE_READ}, 0) + COALESCE(${CACHE_CREATION}, 0)
-  END
-)`;
 const CACHE_READ_TOTAL = `CASE
   WHEN ${CACHE_READ} IS NOT NULL THEN ${CACHE_READ}
   WHEN ${CACHED_INPUT} IS NULL THEN NULL
@@ -58,9 +52,9 @@ const USAGE_OBSERVED = `(
   ${REASONING} IS NOT NULL OR ${TOTAL} IS NOT NULL
 )`;
 const TOTAL_TOKEN_FLOOR = `(
-  COALESCE(${INPUT}, 0) + COALESCE(${OUTPUT}, 0) +
-  CASE WHEN ${ADDITIVE_INPUT} THEN COALESCE(${CACHED_INPUT_TOTAL}, 0) ELSE 0 END +
-  CASE WHEN additive_cached_output_tokens = 1 THEN COALESCE(${CACHED_OUTPUT}, 0) ELSE 0 END
+  MAX(COALESCE((${TOTAL_INPUT}), 0), COALESCE((${CACHE_READ_TOTAL}), 0) + COALESCE(${CACHE_CREATION}, 0)) +
+  MAX(COALESCE(${REASONING}, 0), COALESCE(${CACHED_OUTPUT}, 0), COALESCE(${OUTPUT}, 0) +
+    CASE WHEN additive_cached_output_tokens = 1 THEN COALESCE(${CACHED_OUTPUT}, 0) ELSE 0 END)
 )`;
 const EFFECTIVE_TOTAL = `CASE WHEN ${USAGE_OBSERVED}
   THEN MAX(COALESCE(${TOTAL}, 0), ${TOTAL_TOKEN_FLOOR})
@@ -86,9 +80,7 @@ const ANALYTICS_ROWS_SQL = `
       ${TOTAL_INPUT} AS input_tokens,
       ${OUTPUT} AS output_tokens,
       ${CACHE_READ_TOTAL} AS cache_read_tokens,
-      -- Reported for both dialects. Its own SUM is the only place it lands;
-      -- TOTAL_INPUT and TOTAL_TOKEN_FLOOR each re-derive the additive decision
-      -- from the raw columns, so surfacing it here cannot double count.
+      -- Writes are a breakdown in both dialects; only TOTAL_INPUT decides whether they are additive.
       ${CACHE_CREATION} AS cache_creation_tokens,
       ${REASONING} AS reasoning_tokens,
       ${EFFECTIVE_TOTAL} AS total_tokens
@@ -229,11 +221,11 @@ function readStatsSnapshot(db: DatabaseSync, options: LogStatsOptions): LogAnaly
       response_model: readString(row.key4),
       ...readMetric(row)
     })),
-    overview: options.includeOverview ? readOverview(db, options.to, generatedAt) : null
+    overview: options.includeOverview ? readOverview(db, options.to, generatedAt, options.calendar_tz) : null
   };
 }
 
-function calendarGroups(from: string, to: string, timeZone: string) {
+function calendarOffsets(start: number, end: number, timeZone: string) {
   const format = new Intl.DateTimeFormat("en-US", { timeZone, timeZoneName: "longOffset" });
   const offsetAt = (time: number) => {
     const name = format.formatToParts(time).find(part => part.type === "timeZoneName")!.value;
@@ -242,8 +234,6 @@ function calendarGroups(from: string, to: string, timeZone: string) {
     const [hours, minutes, seconds = 0] = offset.slice(1).split(":").map(Number);
     return (offset[0] === "-" ? -1 : 1) * (hours * 3600 + minutes * 60 + seconds);
   };
-  const start = Date.parse(from);
-  const end = Date.parse(to);
   const segments = [{ start, offset: offsetAt(start) }];
   // Find IANA offset changes once per query. SQLite groups the projected rows without an Intl call per log.
   for (let cursor = start; cursor < end - 1;) {
@@ -261,6 +251,12 @@ function calendarGroups(from: string, to: string, timeZone: string) {
     }
     cursor = sample;
   }
+  return segments;
+}
+
+function calendarGroups(from: string, to: string, timeZone: string) {
+  const end = Date.parse(to);
+  const segments = calendarOffsets(Date.parse(from), end, timeZone);
   const dates = new Set<string>();
   const params: string[] = [];
   for (const [index, segment] of segments.entries()) {
@@ -278,11 +274,24 @@ function calendarGroups(from: string, to: string, timeZone: string) {
 function readOverview(
   db: DatabaseSync,
   to: string,
-  generatedAt: string
+  generatedAt: string,
+  timeZone?: string
 ): NonNullable<LogStatsSnapshot["overview"]> {
   const end = new Date(to);
   const today = new Date(end);
-  today.setHours(0, 0, 0, 0);
+  if (timeZone) {
+    const stop = end.getTime() + 1;
+    const segments = calendarOffsets(stop - 2 * DAY_MS, stop, timeZone);
+    const midnight = Math.floor((end.getTime() + segments.at(-1)!.offset * 1000) / DAY_MS) * DAY_MS;
+    // Midnight can repeat or be skipped: take the first instant covered by the requested date.
+    for (const [i, segment] of segments.entries()) {
+      const candidate = Math.max(segment.start, midnight - segment.offset * 1000);
+      if (candidate < (segments[i + 1]?.start ?? stop) && candidate + segment.offset * 1000 < midnight + DAY_MS) {
+        today.setTime(candidate);
+        break;
+      }
+    }
+  } else today.setHours(0, 0, 0, 0);
   const generatedAtMs = Date.parse(generatedAt);
   return {
     recent: {
@@ -326,7 +335,7 @@ function readSummary(db: DatabaseSync, options: LogStatsOptions, metric?: LogSta
 function readUsageSummary(db: DatabaseSync, options: LogStatsOptions,
   summaryMetric = readSummaryMetric(db, options.from, options.to)
 ): LogUsageStatsSnapshot["summary"] {
-  const rangeMinutes = Math.max(1, (Date.parse(options.to) - Date.parse(options.from)) / 60_000);
+  const rangeMinutes = (Date.parse(options.to) - Date.parse(options.from)) / 60_000;
   return {
     ...summaryMetric,
     average_rpm: summaryMetric.requests / rangeMinutes,

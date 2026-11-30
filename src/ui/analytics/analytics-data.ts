@@ -60,7 +60,8 @@ export function fetchLogStats<View extends AnalyticsView = "full">(
   // Resolve relative ranges at request time, including timer/visibility refreshes.
   const { from, to, calendar_tz } = typeof range === "string" ? rangeForPreset(range) : range;
   const query = new URLSearchParams({ from, to });
-  if (calendar_tz) query.set("calendar_tz", calendar_tz);
+  const zone = calendar_tz ?? (includeOverview ? Intl.DateTimeFormat().resolvedOptions().timeZone : undefined);
+  if (zone) query.set("calendar_tz", zone);
   if (includeOverview) query.set("overview", "1");
   if (view === "usage") query.set("view", view);
   return api<AnalyticsSnapshot<View>>(`/api/logs/stats?${query.toString()}`, { signal });

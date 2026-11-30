@@ -6,7 +6,8 @@ import { afterEach, expect, it, vi } from "vitest";
 import { ConfigStore } from "../src/server/config.js";
 import { resolveRouteCredential } from "../src/server/credentials.js";
 import { RouteConfigPanel } from "../src/ui/config/RouteConfigPanel.js";
-import { applyDraftToConfigExport, formFromConfig, formToPatch } from "../src/ui/config/config-form-state.js";
+import { applyDraftToConfigExport } from "./helpers/draft-config-export.js";
+import { formFromConfig, formToPatch } from "../src/ui/config/config-form-state.js";
 import { makeConfigDir } from "./helpers/config-test-utils.js";
 
 afterEach(() => { vi.unstubAllGlobals(); vi.unstubAllEnvs(); });

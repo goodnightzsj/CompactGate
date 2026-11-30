@@ -55,9 +55,10 @@ describe("profile operations that do not submit a draft", () => {
         const baselineRevision = state.formRevision;
         actions = useConfigActions({
           ...state, linkedCompactModel: "synthetic",
-          commitConfig: async (config, submittedRevision) => dispatch({ type: "commit_config", config, submittedRevision }),
+          trackDraftWrite: write => write(),
+          commitConfig: async (config, submittedRevision, submittedForm) => dispatch({ type: "commit_config", config, submittedRevision, submittedForm }),
           applyWrittenConfig: async (config) => dispatch({ type: "remote_config", config }),
-          applyProfileConfig: async (config, scope) => dispatch({ type: "apply_profile", config, scope, baselineConfig, baselineRevision }),
+          applyProfileConfig: async (config, scope) => dispatch({ type: "apply_profile", submittedForm: state.form, config, scope, baselineConfig, baselineRevision }),
           setConfig: async (value, form) => dispatch({ type: "set_config", value, form }),
           setForm: (value) => dispatch({ type: "set_form", value }),
           refreshHealthAfterWrite: async () => {}
@@ -94,7 +95,8 @@ describe("config writes and their health follow-up", () => {
     let actions!: ReturnType<typeof useConfigActions>;
     function Harness() {
       actions = useConfigActions({ ...state, linkedCompactModel: "synthetic",
-        commitConfig: async (config, submittedRevision) => dispatch({ type: "commit_config", config, submittedRevision }),
+        trackDraftWrite: write => write(),
+        commitConfig: async (config, submittedRevision, submittedForm) => dispatch({ type: "commit_config", config, submittedRevision, submittedForm }),
         applyWrittenConfig: async (config) => dispatch({ type: "remote_config", config }),
         applyProfileConfig: async () => undefined,
         setConfig: async (value, form) => dispatch({ type: "set_config", value, form }),
@@ -139,7 +141,7 @@ describe("config writes and their health follow-up", () => {
   it.each(["save", "import"] as const)("keeps a successful %s when health fails", async (operation) => {
     const { actions, config, callbacks, fetchMock } = await setup(200, 503);
     await expect(run(actions, operation)).resolves.toBeUndefined();
-    if (operation === "save") expect(callbacks.commitConfig).toHaveBeenCalledWith(config, 3);
+    if (operation === "save") expect(callbacks.commitConfig).toHaveBeenCalledWith(config, 3, formFromConfig(config));
     else {
       expect(callbacks.setConfig).toHaveBeenCalledWith(config, expect.any(Function));
     }
@@ -211,7 +213,7 @@ async function setup(writeStatus: number, healthStatus: number, activeProfile = 
       applyHealthRefreshResult: error => callbacks.setPageError(error)
     });
     actions = useConfigActions({ config, form: formFromConfig(config), linkedCompactModel: "synthetic",
-      draftRevision: 3, formRevision: config.revision, formBaseline: config, ...callbacks,
+      draftRevision: 3, formRevision: config.revision, formBaseline: config, ...callbacks, trackDraftWrite: write => write(),
       refreshHealthAfterWrite: healthRefresh.refreshHealthAfterWrite });
     return null;
   }

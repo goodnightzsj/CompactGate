@@ -1,5 +1,6 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { randomUUID } from "node:crypto";
+import { profileIdHeader } from "./profile-id-header.js";
 import type { RouteKind } from "../shared/types.js";
 import { ConfigError, type ConfigStore } from "./config.js";
 import { prepareOAuthRequest } from "./oauth-transport.js";
@@ -246,7 +247,7 @@ export async function proxyClaudeRequest(
       "x-compactgate-claude-scene": routing.scene,
       ...(routing.profileId
         ? {
-            "x-compactgate-profile": routing.profileId,
+            ...Object.fromEntries([profileIdHeader(routing.profileId)]),
             "x-compactgate-profile-source": routing.profileSource
           }
         : {}),

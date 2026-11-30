@@ -33,9 +33,9 @@ export function HealthPage({
   const attentionRoutes = health ? routeStatuses.filter((item) => item.status.tone === "warn").length : 0;
   const failedRoutes = routeStatuses.filter((item) => item.status.tone === "bad").length;
   const totalRoutes = routeStatuses.length;
-  const listenUrl = health ? `http://${health.listen}` : "读取中...";
-  const openAiEndpoint = health ? `http://${health.listen}/v1` : "等待健康数据";
-  const claudeEndpoint = health ? `http://${health.listen}/anthropic` : "等待健康数据";
+  const listenUrl = health?.listen ? `http://${health.listen}` : "等待监听地址";
+  const openAiEndpoint = health?.listen ? `http://${health.listen}/v1` : "等待监听地址";
+  const claudeEndpoint = health?.listen ? `http://${health.listen}/anthropic` : "等待监听地址";
 
   return (
     <div className="health-page page-appear">

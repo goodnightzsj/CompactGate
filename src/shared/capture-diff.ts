@@ -1,5 +1,6 @@
 import type { CapturePayload, CaptureRecord, CaptureResponsePayload } from "./types.js";
 import { isRecord } from "./records.js";
+import { decimalKey, mapJsonNumbers } from "./json-number-tokens.js";
 
 export type CaptureDiffKind = "added" | "removed" | "changed";
 
@@ -63,21 +64,35 @@ function diffPayload(
     return unavailable("truncated");
   }
 
-  const beforeValue = parsePayload(before);
-  const afterValue = before.body.text === after.body.text ? beforeValue : parsePayload(after);
+  const numbers: string[] = [];
+  const numericIds = new Map<string, number>();
+  const numberId = (source: string): number => {
+    const key = decimalKey(source);
+    const known = numericIds.get(key);
+    if (known !== undefined) return known;
+    const id = numbers.push(source) - 1;
+    numericIds.set(key, id);
+    return id;
+  };
+  const beforeValue = parsePayload(before, numberId);
+  const afterValue = before.body.text === after.body.text ? beforeValue : parsePayload(after, numberId);
   if (beforeValue === undefined || afterValue === undefined) {
     return unavailable("invalid_json");
   }
 
   const result: CaptureDiffResult = { available: true, equivalent: true, reason: null, entries: [], truncated: false };
-  walkDiff(beforeValue, afterValue, "$", result, maxEntries, 0);
+  walkDiff(beforeValue, afterValue, "$", result, maxEntries, 0, numbers);
   return result;
 }
 
-function parsePayload(payload: CapturePayload | CaptureResponsePayload): unknown {
+function parsePayload(payload: CapturePayload | CaptureResponsePayload, numberId: (source: string) => number): unknown {
   try {
     // Absent only on a capture read straight off disk; the API decodes it first.
-    return JSON.parse(payload.body.text ?? "") as unknown;
+    const text = payload.body.text ?? "";
+    const valid: unknown = JSON.parse(text);
+    // Validate before substitution: e.g. the invalid token 01 must not become a valid numeric ID.
+    const indexed = mapJsonNumbers(text, numberId);
+    return indexed === text ? valid : JSON.parse(indexed) as unknown;
   } catch {
     return undefined;
   }
@@ -89,7 +104,8 @@ function walkDiff(
   path: string,
   result: CaptureDiffResult,
   maxEntries: number,
-  depth: number
+  depth: number,
+  numbers: string[]
 ): void {
   if (Object.is(before, after)) return;
   if (isContainer(before) && isContainer(after) && Array.isArray(before) === Array.isArray(after)) {
@@ -104,14 +120,14 @@ function walkDiff(
       }
     } else if (Array.isArray(before) && Array.isArray(after)) {
       for (let i = 0; i < Math.max(before.length, after.length); i++) {
-        walkDiff(before[i], after[i], `${path}[${i}]`, result, maxEntries, depth + 1);
+        walkDiff(before[i], after[i], `${path}[${i}]`, result, maxEntries, depth + 1, numbers);
         if (result.reason === "diff_limit") break;
       }
       return;
     } else {
       const keys = [...new Set([...Object.keys(before), ...Object.keys(after)])].sort();
       for (const key of keys) {
-        walkDiff(child(before, key), child(after, key), `${path}.${key}`, result, maxEntries, depth + 1);
+        walkDiff(child(before, key), child(after, key), `${path}.${key}`, result, maxEntries, depth + 1, numbers);
         if (result.reason === "diff_limit") break;
       }
       return;
@@ -127,8 +143,8 @@ function walkDiff(
   result.entries.push({
     path,
     kind: before === undefined ? "added" : after === undefined ? "removed" : "changed",
-    before: before === undefined ? null : preview(before),
-    after: after === undefined ? null : preview(after)
+    before: before === undefined ? null : preview(before, numbers),
+    after: after === undefined ? null : preview(after, numbers)
   });
 }
 
@@ -158,7 +174,7 @@ function isContainer(value: unknown): value is Record<string, unknown> | unknown
   return typeof value === "object" && value !== null;
 }
 
-function preview(value: unknown): string {
+function preview(value: unknown, numbers: string[]): string {
   let text = "";
   function write(item: unknown): void {
     if (text.length > DEFAULT_MAX_VALUE_CHARS) return;
@@ -183,6 +199,8 @@ function preview(value: unknown): string {
         write(item[key]);
       }
       text += "}";
+    } else if (typeof item === "number") {
+      text += numbers[item].slice(0, DEFAULT_MAX_VALUE_CHARS + 1);
     } else {
       text += JSON.stringify(typeof item === "string" ? item.slice(0, DEFAULT_MAX_VALUE_CHARS + 1) : item);
     }

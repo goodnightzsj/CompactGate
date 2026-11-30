@@ -4,9 +4,44 @@ import { afterEach, expect, it, vi } from "vitest";
 import { adoptImportedConnections, formAfterConfigConflict, formFromConfig, formToPatch } from "../src/ui/config/config-form-state.js";
 import { INITIAL_STUDIO_CONFIG_STATE, reduceStudioConfigState, type StudioConfigAction } from "../src/ui/config/studio-config-state.js";
 import { useConfigActions } from "../src/ui/hooks/useConfigActions.js";
+import { DEFAULT_CONFIG } from "../src/server/config-defaults.js";
+import { buildPublicConfig } from "../src/server/config-public.js";
 import { startApp, startUpstream, writeJsonResponse } from "./helpers/server-test-utils.js";
 
 afterEach(() => vi.unstubAllGlobals());
+
+it.each([false, true])("replays a connection edited during override only for its original owner, changed=%s", async ownerChanged => {
+  const fixture = structuredClone(DEFAULT_CONFIG);
+  const snapshot = (revision: string) => buildPublicConfig({ config: fixture, revision, configPath: "synthetic.json", lastSavedAt: null });
+  const before = snapshot("r1");
+  fixture.logging.keep_recent = 123;
+  if (ownerChanged) fixture.primary.api_key = "synthetic-remote";
+  const remote = snapshot("r2");
+  const submitted = { ...formFromConfig(before), primaryModelOverride: "model-draft" };
+  fixture.primary.model_override = submitted.primaryModelOverride;
+  const accepted = snapshot("r3");
+  let draft = submitted;
+  let actions!: ReturnType<typeof useConfigActions>;
+  let finish!: (response: Response) => void;
+  vi.stubGlobal("fetch", vi.fn(() => new Promise<Response>(resolve => { finish = resolve; })));
+  vi.stubGlobal("window", { setTimeout: vi.fn() });
+  function Harness() {
+    actions = useConfigActions({ config: remote, form: submitted, draftRevision: 1, formRevision: before.revision, formBaseline: before,
+      linkedCompactModel: "", applyWrittenConfig: async () => {}, applyProfileConfig: async () => {},
+      trackDraftWrite: write => write(), commitConfig: async () => {}, setForm: () => {}, refreshHealthAfterWrite: async () => {},
+      setConfig: async (_config, update) => { if (typeof update === "function") draft = update(draft); } });
+    return null;
+  }
+  renderToStaticMarkup(createElement(Harness));
+  const pending = actions.overrideSaveConflict({ preventDefault() {} } as FormEvent);
+  draft = { ...submitted, codexPrimaryBaseUrl: "https://new.example/v1" };
+  finish(Response.json(accepted));
+  await pending;
+  expect(draft.codexPrimaryBaseUrl).toBe("https://new.example/v1");
+  expect(draft.loggingKeepRecent).toBe(123);
+  if (ownerChanged) expect(() => formToPatch(draft)).toThrow(/旧凭据/);
+  else expect(formToPatch(draft).primary.base_url).toBe(draft.codexPrimaryBaseUrl);
+});
 
 it.each(["codex", "claude"] as const)("merges only edited fields after a %s profile conflict", async scope => {
   const received: string[] = [];
@@ -36,7 +71,8 @@ it.each(["codex", "claude"] as const)("merges only edited fields after a %s prof
   let actions!: ReturnType<typeof useConfigActions>;
   function Harness() {
     actions = useConfigActions({ ...state, linkedCompactModel: "synthetic",
-      commitConfig: async (config, submittedRevision) => dispatch({ type: "commit_config", config, submittedRevision }),
+      trackDraftWrite: write => write(),
+      commitConfig: async (config, submittedRevision, submittedForm) => dispatch({ type: "commit_config", config, submittedRevision, submittedForm }),
       applyWrittenConfig: async () => {}, applyProfileConfig: async () => {},
       setConfig: async (value, form) => dispatch({ type: "set_config", value, form }),
       setForm: value => dispatch({ type: "set_form", value }),
@@ -111,7 +147,7 @@ it("does not turn adopted remote fields into edits after a refused connection ov
   let actions!: ReturnType<typeof useConfigActions>;
   function Harness() {
     actions = useConfigActions({ ...state, linkedCompactModel: "synthetic",
-      commitConfig: async () => {}, applyWrittenConfig: async () => {}, applyProfileConfig: async () => {},
+      trackDraftWrite: write => write(), commitConfig: async () => {}, applyWrittenConfig: async () => {}, applyProfileConfig: async () => {},
       setConfig: async (value, form) => dispatch({ type: "set_config", value, form }),
       setForm: value => dispatch({ type: "set_form", value }),
       refreshHealthAfterWrite: async () => {} });
@@ -145,7 +181,7 @@ it.each([false, true])("keeps draft ownership through an override, accepted=%s",
   let actions!: ReturnType<typeof useConfigActions>;
   function Harness() {
     actions = useConfigActions({ ...state, linkedCompactModel: "synthetic",
-      commitConfig: async () => {}, applyWrittenConfig: async () => {}, applyProfileConfig: async () => {},
+      trackDraftWrite: write => write(), commitConfig: async () => {}, applyWrittenConfig: async () => {}, applyProfileConfig: async () => {},
       setConfig: async (value, form) => dispatch({ type: "set_config", value, form }),
       setForm: value => dispatch({ type: "set_form", value }),
       refreshHealthAfterWrite: async () => {} });

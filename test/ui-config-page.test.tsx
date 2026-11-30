@@ -4,6 +4,7 @@ import { describe, expect, it } from "vitest";
 import { ConfigStore } from "../src/server/config.js";
 import type { PublicConfig } from "../src/shared/types.js";
 import { ConfigPage, type ConfigDisplayScope } from "../src/ui/config/ConfigPage.js";
+import { profileItemId } from "../src/ui/config/profile-utils.js";
 import { emptyForm } from "../src/ui/config/config-form-state.js";
 import { CONFIG_TABS } from "../src/ui/config/config-tabs.js";
 import type { ConfigTab } from "../src/ui/config/types.js";
@@ -16,7 +17,7 @@ function Page({ tab, scope = "codex", config = null }: { tab: ConfigTab; scope?:
   const asyncNoop = async () => undefined;
   const actions = useConfigActions({
     config, form, linkedCompactModel: "", draftRevision: 0, formRevision: null, formBaseline: null,
-    commitConfig: asyncNoop, applyWrittenConfig: asyncNoop,
+    trackDraftWrite: write => write(), commitConfig: asyncNoop, applyWrittenConfig: asyncNoop,
     applyProfileConfig: asyncNoop, setConfig: asyncNoop, setForm: noop, refreshHealthAfterWrite: asyncNoop
   });
   return <ConfigPage config={config} actions={actions} form={form} configTab={tab}
@@ -25,6 +26,19 @@ function Page({ tab, scope = "codex", config = null }: { tab: ConfigTab; scope?:
 }
 
 describe("configuration page context", () => {
+  it("renders and uniquely locates every imported UTF-16 profile ID", async () => {
+    const store = await ConfigStore.load(path.join(await makeConfigDir(), "compactgate.json"));
+    const ids = ["\ud800", "\ud801", "\udc00", "\ufffd", "\\ud800", "\ud83d\ude00", "ordinary-id"];
+    try {
+      await store.importConfig({ profiles: ids.map((id, index) => ({ id, name: "Imported " + index, config: {} })) });
+      const markup = renderToStaticMarkup(<Page tab="profiles" config={store.toPublicConfig()} />);
+      const elements = ids.map(id => profileItemId("codex", id));
+      expect(new Set(elements).size).toBe(ids.length);
+      for (const element of elements) expect(markup).toContain('id="' + element + '"');
+      expect(elements.at(-1)).toBe("profile-codex-ordinary-id");
+    } finally { store.oauth.close(); }
+  });
+
   it.each(CONFIG_TABS)("keeps $id navigation and save scope intact", ({ id, title }) => {
     const markup = renderToStaticMarkup(<Page tab={id} />);
     const header = markup.split('class="config-layout"')[0];

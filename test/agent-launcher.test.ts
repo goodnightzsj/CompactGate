@@ -1,4 +1,4 @@
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { constants } from "node:os";
 import { describe, expect, it } from "vitest";
 import {
@@ -9,6 +9,38 @@ import {
 } from "../src/server/agent-launcher.js";
 
 describe("agent launcher", () => {
+  it.each(["?", "#", "?#", "?query", "#fragment"])("rejects a gateway URL with a %s delimiter", suffix => {
+    const options = { serverUrl: `http://gateway.invalid/v1${suffix}`, env: {} };
+    for (const build of [buildClaudeLaunch, buildCodexLaunch]) expect(() => build(options)).toThrow("without credentials, query, or hash");
+  });
+  it.each(["/v1///", "/anthropic//", "///"])("strips trailing slashes before recognizing the protocol suffix %s", suffix => {
+    const options = { serverUrl: `http://gateway.invalid/prefix%3F%23${suffix}`, env: {} };
+    expect(buildCodexLaunch(options).args[3]).toContain('base_url = "http://gateway.invalid/prefix%3F%23/v1"');
+    expect(JSON.parse(buildClaudeLaunch(options).args[1]).env.ANTHROPIC_BASE_URL).toBe("http://gateway.invalid/prefix%3F%23/anthropic");
+  });
+  it.skipIf(process.platform === "win32").each(["terminal", "pipe", "redirected", "background"])(
+    "delivers a %s interrupt once and keeps the child's exit code", (mode) => {
+      const agent = `
+        let count = 0;
+        process.on('SIGINT', () => {
+          console.log('INT', ++count);
+          if (count === 1) setTimeout(() => { console.log('DONE'); process.exit(37); }, 300);
+        });
+        console.log('READY');
+        setTimeout(() => process.exit(5), 8000);
+      `;
+      const wrapper = `
+        import { runAgentLauncher } from './src/server/agent-launcher.ts';
+        import { spawn } from 'node:child_process';
+        process.exitCode = await runAgentLauncher(['codex'], () =>
+          spawn(process.execPath, ['-e', process.argv[1]], { stdio: 'inherit', env: {} }));
+      `;
+      const result = spawnSync("python3", ["test/helpers/agent-signal-probe.py", process.execPath, mode, wrapper, agent],
+        { encoding: "utf8", timeout: 12_000 });
+      expect(result.error).toBeUndefined();
+      expect(result.status, result.stderr).toBe(37);
+      expect(result.stdout.match(/INT \d+/g)).toEqual(["INT 1"]);
+    });
   it.each(["SIGINT", "SIGTERM", "SIGKILL"] as const)("preserves a real child's %s exit status", async signal => {
     const listeners = process.listenerCount("SIGINT");
     const spawnFixture = (() => spawn(process.execPath, ["-e", `process.kill(process.pid, '${signal}')`],

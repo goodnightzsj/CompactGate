@@ -12,7 +12,7 @@ import {
 } from "../shared/oauth.js";
 import type { UpstreamConfig } from "../shared/types.js";
 import { ConfigError, isRecord } from "./config-internals.js";
-import { FileCommitError, readConfigFile, writeFileAtomically } from "./config-file-repository.js";
+import { FileCommitError, readConfigFile, resolveConfigSidecarPath, writeFileAtomically } from "./config-file-repository.js";
 import {
   assertTrustedApiUrl,
   beginOAuthFlow,
@@ -73,8 +73,7 @@ export class OAuthStore {
   }
 
   static async load(configPath: string, options: OAuthStoreOptions = {}): Promise<OAuthStore> {
-    const parsed = path.parse(path.resolve(configPath));
-    const store = new OAuthStore(path.join(parsed.dir, `${parsed.name}-oauth.json`), options);
+    const store = new OAuthStore(resolveConfigSidecarPath(configPath, "oauth.json"), options);
     let loaded;
     try { loaded = await readConfigFile(store.filePath); }
     catch { throw new ConfigError("OAuth credential store could not be read. Check its permissions and JSON format."); }

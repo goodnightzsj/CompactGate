@@ -1,4 +1,6 @@
-import type { TokenUsageMetrics } from "./usage-types.js";
+import { reportedTotal, type TokenUsageMetrics } from "./usage-types.js";
+import { effectiveUsageTotal, usageTotalFloor } from "../shared/usage-total.js";
+export { usageTotalFloor } from "../shared/usage-total.js";
 
 export function mergeUsage(
   previous: TokenUsageMetrics | null,
@@ -23,6 +25,8 @@ export function mergeUsage(
     ? sumNullableNumberList([cacheReadInputTokens, cacheCreationInputTokens]) ?? mergeCachedInputTokens(previous, next)
     : mergeCachedInputTokens(previous, next);
   const totalFloor = usageTotalFloor({
+    reasoningTokens,
+    cacheCreationInputTokens,
     inputTokens,
     outputTokens,
     cachedInputTokens,
@@ -30,7 +34,10 @@ export function mergeUsage(
     additiveCachedInputTokens,
     additiveCachedOutputTokens
   });
-  const explicitTotal = pickUsableTotal(next.totalTokens, previous.totalTokens, totalFloor);
+  const prior = readReportedTotal(previous);
+  const latest = mergeRequestScopedTokens(prior, readReportedTotal(next));
+  const explicitTotal = latest !== null && totalFloor !== null && latest < totalFloor && prior !== null && prior >= totalFloor
+    ? prior : latest;
 
   return {
     inputTokens,
@@ -40,7 +47,7 @@ export function mergeUsage(
     cacheReadInputTokens,
     cacheCreationInputTokens,
     reasoningTokens,
-    totalTokens: explicitTotal ?? totalFloor,
+    ...usageTotal(explicitTotal, totalFloor),
     additiveCachedInputTokens,
     additiveCachedOutputTokens
   };
@@ -122,43 +129,13 @@ function mergeCachedInputTokens(
     : next.cachedInputTokens;
 }
 
-function pickUsableTotal(
-  nextTotal: number | null,
-  previousTotal: number | null,
-  derivedTotal: number | null
-): number | null {
-  if (derivedTotal === null) {
-    return nextTotal ?? previousTotal;
-  }
-
-  if (nextTotal !== null && nextTotal >= derivedTotal) {
-    return nextTotal;
-  }
-
-  if (previousTotal !== null && previousTotal >= derivedTotal) {
-    return previousTotal;
-  }
-
-  return null;
+function readReportedTotal(usage: TokenUsageMetrics): number | null {
+  return usage[reportedTotal] === undefined ? usage.totalTokens : usage[reportedTotal];
 }
 
-export function usageTotalFloor(usage: Pick<
-  TokenUsageMetrics,
-  "inputTokens" | "outputTokens" | "cachedInputTokens" | "cachedOutputTokens" | "additiveCachedInputTokens" | "additiveCachedOutputTokens"
->): number | null {
-  if (
-    usage.inputTokens === null &&
-    usage.outputTokens === null &&
-    usage.cachedInputTokens === null &&
-    usage.cachedOutputTokens === null
-  ) {
-    return null;
-  }
-
-  return (usage.inputTokens ?? 0) +
-    (usage.outputTokens ?? 0) +
-    (usage.additiveCachedInputTokens ? usage.cachedInputTokens ?? 0 : 0) +
-    (usage.additiveCachedOutputTokens ? usage.cachedOutputTokens ?? 0 : 0);
+export function usageTotal(reported: number | null, floor: number | null) {
+  const totalTokens = effectiveUsageTotal(reported, floor);
+  return reported === totalTokens ? { totalTokens } : { totalTokens, [reportedTotal]: reported };
 }
 
 export function sumNullableNumberList(values: Array<number | null>): number | null {

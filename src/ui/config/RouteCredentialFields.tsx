@@ -136,8 +136,7 @@ export function RouteCredentialFields({
   const repositionFrameRef = useRef<number | null>(null);
   const blurCloseTimerRef = useRef<number | null>(null);
   const suggestionsId = useId();
-  const visibleSuggestions = routeUrlSuggestions.slice(0, 8);
-  const showSuggestions = urlSuggestionsOpen && visibleSuggestions.length > 0;
+  const showSuggestions = urlSuggestionsOpen && routeUrlSuggestions.length > 0;
   const activeSuggestionId =
     showSuggestions && activeSuggestionIndex >= 0
       ? `${suggestionsId}-option-${activeSuggestionIndex}`
@@ -154,9 +153,9 @@ export function RouteCredentialFields({
     }
 
     setActiveSuggestionIndex((previous) =>
-      previous >= visibleSuggestions.length ? visibleSuggestions.length - 1 : previous
+      previous >= routeUrlSuggestions.length ? routeUrlSuggestions.length - 1 : previous
     );
-  }, [showSuggestions, visibleSuggestions.length]);
+  }, [showSuggestions, routeUrlSuggestions.length]);
 
   useLayoutEffect(() => {
     const menu = suggestionsRef.current;
@@ -230,7 +229,7 @@ export function RouteCredentialFields({
         repositionFrameRef.current = null;
       }
     };
-  }, [showSuggestions, visibleSuggestions.length]);
+  }, [showSuggestions, routeUrlSuggestions.length]);
 
   // Unmount only — the effect above re-runs on its deps, so clearing the blur timer
   // there would cancel a close that is still legitimately pending.
@@ -339,7 +338,7 @@ export function RouteCredentialFields({
                 return;
               }
 
-              if (visibleSuggestions.length === 0) {
+              if (routeUrlSuggestions.length === 0) {
                 return;
               }
 
@@ -347,7 +346,7 @@ export function RouteCredentialFields({
                 event.preventDefault();
                 setUrlSuggestionsOpen(true);
                 setActiveSuggestionIndex((previous) =>
-                  previous < 0 ? 0 : (previous + 1) % visibleSuggestions.length
+                  previous < 0 ? 0 : (previous + 1) % routeUrlSuggestions.length
                 );
                 return;
               }
@@ -357,15 +356,15 @@ export function RouteCredentialFields({
                 setUrlSuggestionsOpen(true);
                 setActiveSuggestionIndex((previous) =>
                   previous < 0
-                    ? visibleSuggestions.length - 1
-                    : (previous - 1 + visibleSuggestions.length) % visibleSuggestions.length
+                    ? routeUrlSuggestions.length - 1
+                    : (previous - 1 + routeUrlSuggestions.length) % routeUrlSuggestions.length
                 );
                 return;
               }
 
               if (event.key === "Enter" && showSuggestions && activeSuggestionIndex >= 0) {
                 event.preventDefault();
-                selectSuggestion(visibleSuggestions[activeSuggestionIndex]);
+                selectSuggestion(routeUrlSuggestions[activeSuggestionIndex]);
               }
             }}
             spellCheck={false}
@@ -378,7 +377,7 @@ export function RouteCredentialFields({
               role="listbox"
               style={suggestionsStyle}
             >
-              {visibleSuggestions.map((suggestion, index) => (
+              {routeUrlSuggestions.map((suggestion, index) => (
                 <button
                   id={`${suggestionsId}-option-${index}`}
                   key={suggestion.credentialPresetId}

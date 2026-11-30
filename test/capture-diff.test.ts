@@ -49,6 +49,19 @@ function capture(overrides: Partial<CaptureRecord> = {}): CaptureRecord {
 }
 
 describe("capture structural diff", () => {
+  it("compares exact decimal values without confusing strings, numeric spelling, or invalid JSON", () => {
+    const raw = (text: string) => ({ ...payload(null), body: { ...payload(null).body, text } });
+    const diff = (a: string, b: string) => diffCapturePayloads(raw(a), raw(b));
+    const a = '[9007199254740993,0.1234567890123456789,1e400,1e-400,"1"]';
+    const b = '[9007199254740992,0.1234567890123456788,2e400,0,1]';
+    expect(diff(a, b).entries.map(e => [e.path, e.before, e.after])).toEqual([
+      ["$[0]", "9007199254740993", "9007199254740992"],
+      ["$[1]", "0.1234567890123456789", "0.1234567890123456788"],
+      ["$[2]", "1e400", "2e400"], ["$[3]", "1e-400", "0"], ["$[4]", '"1"', "1"]
+    ]);
+    expect(diff("[100e-2,0.10,1e400]", "[1,1e-1,10e399]").equivalent).toBe(true);
+    expect(diff("01", "1").reason).toBe("invalid_json");
+  });
   it("reports added, removed, and changed JSON paths", () => {
     const diff = captureRequestDiff(capture());
     expect(diff.available).toBe(true);

@@ -2,7 +2,8 @@ import path from "node:path";
 import { expect, it } from "vitest";
 import { ConfigStore } from "../src/server/config.js";
 import { buildUpstreamUrlWithMode } from "../src/server/upstream-url.js";
-import { applyDraftToConfigExport, formFromConfig, formToPatch } from "../src/ui/config/config-form-state.js";
+import { applyDraftToConfigExport } from "./helpers/draft-config-export.js";
+import { formFromConfig, formToPatch } from "../src/ui/config/config-form-state.js";
 import { routeUrlSuggestions } from "../src/ui/config/RouteConfigPanel.js";
 import { makeConfigDir } from "./helpers/config-test-utils.js";
 

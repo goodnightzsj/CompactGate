@@ -146,6 +146,17 @@ describe("cross-protocol compaction", () => {
     });
   });
 
+  it("selects the last nonempty block by index, not by delta arrival order", async () => {
+    const transform = createAnthropicToResponsesCompactionStream();
+    transform.end([[1, " new "], [2, "  "], [0, "old"]].map(([index, content]) => event("content_block_delta",
+      { type: "content_block_delta", index, delta: { type: "compaction_delta", content } })).join("") +
+      event("message_stop", { type: "message_stop" }));
+    let wire = "";
+    for await (const chunk of transform) wire += chunk;
+    const item = parseEvents(wire).find(e => e.type === "response.output_item.done")?.item as { encrypted_content: string };
+    expect(decodeCompactGateCompactionSummary(item.encrypted_content)).toBe(" new ");
+  });
+
   it("keeps whitespace-only compaction deltas so the summary is not glued together", async () => {
     const transform = createAnthropicToResponsesCompactionStream();
     const chunks: Buffer[] = [];

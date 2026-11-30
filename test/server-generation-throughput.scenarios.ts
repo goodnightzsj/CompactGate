@@ -56,6 +56,31 @@ function route(base_url: string, upstream_protocol: UpstreamProtocol) {
 
 describe("generation samples across proxy and persistence boundaries", () => {
   it.each([
+    ["opening", 1, null], ["output", 3, null], ["intermediate usage chunk", 5, null],
+    ["finish", 7, 7], ["usage tail", 9, 9], ["zero tail", 1, 0]
+  ] as const)("keeps Chat %s usage separate from final speed evidence", async (source, observed, measured) => {
+    const chunk = (choices: unknown[], count?: number) => `data: ${JSON.stringify({ choices,
+      ...(count !== undefined && { usage: { completion_tokens: count } }) })}\n\n`;
+    const upstream = await startClaudeUpstream(async (req, res) => {
+      await captureBody(req);
+      res.writeHead(200, { "content-type": "text/event-stream" });
+      res.end(chunk([{ index: 0, delta: { role: "assistant" } }], 1) +
+        chunk([{ index: 0, delta: { content: "first" } }], source === "output" ? 3 : undefined) +
+        (source === "intermediate usage chunk" ? chunk([], 5) : "") +
+        chunk([{ index: 0, delta: { content: "last" } }]) +
+        chunk([{ index: 0, delta: {}, finish_reason: "stop" }], source === "finish" ? 7 : undefined) +
+        (source === "usage tail" || source === "zero tail" ? chunk([], measured!) : "") + "data: [DONE]\n\n");
+    });
+    const app = await startApp(undefined, undefined, { primary: route(upstream.url, "openai_chat") });
+    const response = await postJson(app.url, "/v1/chat/completions", request);
+    expect(response.status).toBe(200);
+    await response.text();
+    const entry = await waitForLogEntry(app.url, row => row.request_id === response.headers.get("x-compactgate-request-id"));
+    expect(entry).toMatchObject({ stream_outcome: "success", output_tokens: observed,
+      generation_sample: measured === null ? null : { output_tokens: measured } });
+  });
+
+  it.each([
     ["/v1/responses", "openai_responses"],
     ["/v1/responses", "anthropic_messages"],
     ["/v1/responses", "openai_chat"],

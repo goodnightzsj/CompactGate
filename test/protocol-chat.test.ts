@@ -20,6 +20,22 @@ import {
 import { postClaudeMessage } from "./server-claude-core-helpers.js";
 
 describe("OpenAI Chat upstream conversion", () => {
+  it("keeps Remote V2 guidance at its original position before requesting a summary", () => {
+    const convert = (...input: unknown[]) => JSON.parse(responsesRemoteV2CompactionToChat(
+      Buffer.from(JSON.stringify({ model: "fixture", input, stream: true }))).toString()).messages;
+    const trigger = (content?: unknown) => ({ type: "compaction_trigger", content });
+    const first = { role: "user", content: "Older context" };
+    const last = { role: "assistant", content: "Latest context" };
+    const fallback = convert(trigger());
+    expect(fallback).toEqual([{ role: "user", content: expect.stringContaining("summary text only") }]);
+    expect(convert(first, trigger("Preserve A."), last, trigger([{ type: "input_text", text: "Preserve B." }]))).toEqual([
+      first, { role: "user", content: "Preserve A." }, last, { role: "user", content: "Preserve B." }, ...fallback
+    ]);
+    for (const empty of [undefined, null, [], "", " \t"]) expect(convert(trigger(empty))).toEqual(fallback);
+    expect(() => convert(trigger([{ type: "unrecognized_part" }]))).toThrow(/Unsupported Responses content/);
+    expect(() => convert(trigger({ invalid: true }))).toThrow(/compaction_trigger/);
+  });
+
   it("turns a Remote V2 trigger into an ordinary summary prompt and signs the response", () => {
     const converted = responsesRemoteV2CompactionToChat(Buffer.from(JSON.stringify({
       model: "gpt-5.5-chat",

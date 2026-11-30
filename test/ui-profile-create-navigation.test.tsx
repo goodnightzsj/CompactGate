@@ -10,6 +10,48 @@ import { useConfigActions } from "../src/ui/hooks/useConfigActions.js";
 import { useStudioBootstrap } from "../src/ui/hooks/useStudioBootstrap.js";
 import { makeConfigDir } from "./helpers/config-test-utils.js";
 
+it("confirms a cross-client copy against the revision whose addresses were shown", async () => {
+  const store = await ConfigStore.load(path.join(await makeConfigDir(), "compactgate.json"));
+  await store.saveProfile("codex", "Source", { primary: { base_url: "https://old.invalid" } });
+  const preview = store.toPublicConfig();
+  let submitted: unknown;
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
+    if (url === "/api/config") return Response.json(preview);
+    if (url === "/api/health" || url === "/api/oauth/accounts") return Response.json({ accounts: [] });
+    if (url !== "/api/config/profiles/duplicate") throw new Error(`Unexpected ${url}`);
+    submitted = JSON.parse(String(init?.body));
+    return Response.json({ error: "superseded revision" }, { status: 409 });
+  });
+  HTMLDialogElement.prototype.showModal = function () { this.open = true; };
+  HTMLDialogElement.prototype.close = function () { this.open = false; };
+  let state!: ReturnType<typeof useStudioBootstrap>;
+  function Harness() {
+    state = useStudioBootstrap("config");
+    const actions = useConfigActions({ ...state, linkedCompactModel: "", refreshHealthAfterWrite: async () => {} });
+    return <ConfigPage actions={actions} config={state.config} form={state.form} configTab="profiles" displayScope="all"
+      onDisplayScopeChange={() => {}} hasPendingChanges={false} linkedCompactModel="" onFormChange={state.setForm} onConfigTabChange={() => {}} />;
+  }
+  const host = document.createElement("div");
+  document.body.append(host);
+  const root = createRoot(host);
+  const button = (label: string) => [...host.querySelectorAll("button")].find(node => node.textContent === label)!;
+  try {
+    await act(async () => root.render(<Harness />));
+    await act(async () => button("创建为 Claude 档案").click());
+    await store.updateProfile("codex", preview.profiles[0].id, undefined, { primary: { base_url: "https://new.invalid" } });
+    await act(async () => state.applyRemoteConfig(store.toPublicConfig()));
+    expect(host.querySelector("dialog")?.textContent).toContain("https://old.invalid");
+    await act(async () => button("创建 Claude 档案").click());
+    expect(submitted).toMatchObject({ profile_id: preview.profiles[0].id, revision: preview.revision });
+    expect(host.querySelector("dialog")?.textContent).toContain("重新");
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+    store.oauth.close(); vi.unstubAllGlobals();
+  }
+});
+
 for (const scope of ["codex", "claude"] as const) {
   it.each(["none", "model", "page"] as const)(`preserves ${scope} new-profile intent after navigation=%s`, async navigate => {
     const store = await ConfigStore.load(path.join(await makeConfigDir(), "compactgate.json"));

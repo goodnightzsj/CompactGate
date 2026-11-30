@@ -1,4 +1,4 @@
-import { promises as fs } from "node:fs";
+import { lstatSync, promises as fs, realpathSync, statSync } from "node:fs";
 import { createHash, randomUUID } from "node:crypto";
 import path from "node:path";
 import type { CompactGateConfig } from "../shared/types.js";
@@ -6,7 +6,53 @@ import { ConfigError } from "./config-internals.js";
 
 const CONFIG_FILE_MODE = 0o600;
 const MAX_CONFIG_BACKUPS = 3;
-const MAX_FILENAME_BYTES = 255;
+export const MAX_FILENAME_BYTES = 255;
+
+function configFileSpelling(configPath: string): string {
+  const resolved = path.resolve(configPath);
+  try {
+    const actual = path.basename(realpathSync.native(resolved));
+    // Preserve explicit symlink ownership: atomic config writes replace the link, not its target.
+    if (actual !== path.basename(resolved) && !lstatSync(resolved).isSymbolicLink()) {
+      return path.join(path.dirname(resolved), actual);
+    }
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+  }
+  return resolved;
+}
+
+export function resolveConfigSidecarPath(configPath: string, suffix: "oauth.json" | "client-identity.json" | "logs.sqlite"): string {
+  const { dir, name, base, ext } = path.parse(configFileSpelling(configPath));
+  const filename = `${name}-${suffix}`;
+  const previous = path.join(dir, filename);
+  const qualified = () => path.join(dir, `.compactgate-${createHash("sha256").update(base).digest("hex")}.${suffix}`);
+  if (ext !== ".json") {
+    const destination = qualified();
+    // The legacy stem does not identify which extension owned this data. Never adopt or move it.
+    if (!sidecarStat(destination) && sidecarStat(previous)) {
+      process.emitWarning(`Ambiguous legacy state at ${previous}; using ${destination} for ${base}. The old state was not moved. Confirm ownership before migrating it offline.`);
+    }
+    return destination;
+  }
+  // A fresh SQLite database creates -journal before switching to the shorter -wal/-shm names.
+  const sqlite = suffix === "logs.sqlite";
+  if (Buffer.byteLength(filename) + (sqlite ? "-journal".length : 0) <= MAX_FILENAME_BYTES) return previous;
+  const old = sidecarStat(previous);
+  // Some filesystems accept longer UTF-8 names; an existing WAL database may also still fit.
+  if (old && (!sqlite || !old.isFile() || old.size > 0)) return previous;
+  return qualified();
+}
+
+function sidecarStat(file: string) {
+  try {
+    return statSync(file);
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    if (code !== "ENOENT" && code !== "ENAMETOOLONG") throw error;
+  }
+  return null;
+}
 
 export class FileCommitError extends ConfigError {
   constructor(readonly filePath: string, cause: unknown,
@@ -27,15 +73,22 @@ export interface LoadedConfigFile {
   resolvedPath: string;
   value: unknown;
   missing: boolean;
+  raw?: Buffer;
+}
+
+interface LegacyConfigBackup {
+  source: Buffer;
+  effective: CompactGateConfig;
 }
 
 export async function readConfigFile(configPath: string): Promise<LoadedConfigFile> {
-  const resolvedPath = path.resolve(configPath);
+  const resolvedPath = configFileSpelling(configPath);
   try {
-    const raw = await fs.readFile(resolvedPath, "utf8");
+    const raw = await fs.readFile(resolvedPath);
     return {
       resolvedPath,
-      value: JSON.parse(raw) as unknown,
+      value: JSON.parse(raw.toString("utf8")) as unknown,
+      raw,
       missing: false
     };
   } catch (error) {
@@ -54,14 +107,15 @@ export async function readConfigFile(configPath: string): Promise<LoadedConfigFi
 
 export async function writeConfigFile(
   configPath: string,
-  config: CompactGateConfig
+  config: CompactGateConfig,
+  legacy?: LegacyConfigBackup
 ): Promise<string> {
   const resolvedPath = path.resolve(configPath);
   const directory = path.dirname(resolvedPath);
   await fs.mkdir(directory, { recursive: true });
   let backupId: string | null;
   try {
-    backupId = await backupCurrentConfig(resolvedPath);
+    backupId = await backupCurrentConfig(resolvedPath, legacy);
   } catch (error) {
     if (error instanceof FileCommitError) {
       throw new Error("Config was not changed: durability of its backup could not be confirmed.", { cause: error });
@@ -152,12 +206,13 @@ export async function deleteConfigBackup(configPath: string, backupId: string): 
   await syncDirectory(path.dirname(resolvedPath));
 }
 
-async function backupCurrentConfig(configPath: string): Promise<string | null> {
+async function backupCurrentConfig(configPath: string, legacy?: LegacyConfigBackup): Promise<string | null> {
   let raw: Buffer;
   try {
     raw = await fs.readFile(configPath);
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === "ENOENT") {
+      if (legacy) throw new ConfigError("Legacy config changed on disk. Reload before saving.", 409);
       return null;
     }
     throw error;
@@ -165,7 +220,10 @@ async function backupCurrentConfig(configPath: string): Promise<string | null> {
 
   const timestamp = Date.now().toString().padStart(13, "0");
   const backupId = `${configBackupPrefix(configPath)}${timestamp}.${randomUUID()}.json`;
-  await writeFileAtomically(path.join(path.dirname(configPath), backupId), raw);
+  if (legacy && !legacy.source.equals(raw)) throw new ConfigError("Legacy config changed on disk. Reload before saving.", 409);
+  // Keep one atomic, directly restorable snapshot and the byte-exact legacy source for manual recovery.
+  const contents = legacy ? JSON.stringify({ ...legacy.effective, _compactgate_legacy_source_base64: raw.toString("base64") }) : raw;
+  await writeFileAtomically(path.join(path.dirname(configPath), backupId), contents);
   return backupId;
 }
 

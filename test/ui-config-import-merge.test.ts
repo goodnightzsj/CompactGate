@@ -1,7 +1,8 @@
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { ConfigStore } from "../src/server/config.js";
-import { adoptImportedConnections, applyDraftToConfigExport, formAfterConfigImport, formFromConfig, formToPatch } from "../src/ui/config/config-form-state.js";
+import { applyDraftToConfigExport } from "./helpers/draft-config-export.js";
+import { adoptImportedConnections,formAfterConfigImport, formFromConfig, formToPatch } from "../src/ui/config/config-form-state.js";
 import { INITIAL_STUDIO_CONFIG_STATE, reduceStudioConfigState } from "../src/ui/config/studio-config-state.js";
 import { makeConfigDir } from "./helpers/config-test-utils.js";
 

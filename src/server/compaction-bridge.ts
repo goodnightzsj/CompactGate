@@ -366,15 +366,24 @@ function hasNaturalTextStructure(text: string): boolean {
 
 function looksLikeEncodedBlob(text: string): boolean {
   const compact = text.replace(/\s+/g, "");
-  if (compact.length < 80) {
+  // Dots in compact JOSE envelopes separate encoded segments, not sentences.
+  const jose = /^([A-Za-z0-9_-]+)(?:\.[A-Za-z0-9_-]*){2}(?:(?:\.[A-Za-z0-9_-]*){2})?$/.exec(compact);
+  if (jose) {
+    try {
+      const header: unknown = JSON.parse(Buffer.from(jose[1], "base64url").toString("utf8"));
+      if (isRecord(header) && typeof header.alg === "string") return true;
+    } catch { /* A dotted name without a JOSE header may be readable text. */ }
+  }
+  if (compact.length < 80 || !/^[A-Za-z0-9+/_=-]+$/.test(compact)) {
     return false;
   }
 
-  if (!/^[A-Za-z0-9+/_=-]+$/.test(compact)) {
-    return false;
-  }
-
-  return !/[`:,.;!?()[\]{}#*，。；：、（）【】《》？！]/u.test(text);
+  // Line folds and groups of encoded characters are not evidence of prose.
+  if (!/[a-z][ \t]+[A-Za-z]/.test(text)) return true;
+  const words = text.split(/\s+/);
+  if (!words.every(word => /^(?:[A-Z]?[a-z]{1,24}|[A-Z]{1,5}|\d{1,4})$/.test(word))) return true;
+  const connectors = words.filter(word => /^(?:a|an|and|are|as|at|be|by|for|from|in|is|it|of|on|or|that|the|to|was|we|with)$/i.test(word));
+  return new Set(connectors.map(word => word.toLowerCase())).size < 2;
 }
 
 function isReadableSummaryCharacter(character: string): boolean {

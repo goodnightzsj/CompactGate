@@ -1,13 +1,7 @@
 import type { IncomingHttpHeaders } from "node:http";
-import {
-  brotliDecompressSync,
-  gunzipSync,
-  inflateSync,
-  zstdDecompressSync
-} from "node:zlib";
+import { decodeContentBody } from "./content-coding.js";
 import { isRecord, readTrimmedString } from "../shared/records.js";
 import { DEFAULT_MAX_BUFFERED_UPSTREAM_RESPONSE_BYTES, MAX_COMPLETE_UPSTREAM_RESPONSE_BYTES } from "./upstream-response-buffer.js";
-import { completeZstdFrames } from "./zstd-frames.js";
 export { isRecord, readTrimmedString };
 
 export function decodeResponseText(
@@ -22,8 +16,8 @@ export function decodeResponseText(
   return decoded.toString("utf8");
 }
 
-export function parseJsonRecord(buffer: Buffer): Record<string, unknown> | null {
-  const text = decodeResponseText(buffer);
+export function parseJsonRecord(buffer: Buffer, headers: IncomingHttpHeaders = {}): Record<string, unknown> | null {
+  const text = decodeResponseText(buffer, headers);
   if (text === null) {
     return null;
   }
@@ -81,9 +75,7 @@ export function readHeader(value: string | string[] | number | undefined): strin
 
 function tryDecodeResponse(buffer: Buffer, headers: IncomingHttpHeaders): Buffer | null {
   const contentEncoding = readHeader(headers["content-encoding"])?.toLowerCase() ?? "";
-  const encoding = contentEncoding.includes("br") ? "br"
-    : contentEncoding.includes("gzip") || looksLikeGzip(buffer) ? "gzip"
-    : contentEncoding.includes("deflate") ? "deflate" : contentEncoding.includes("zstd") ? "zstd" : "identity";
+  const encoding = (!contentEncoding || contentEncoding === "identity") && looksLikeGzip(buffer) ? "gzip" : contentEncoding;
   const maxBytes = readHeader(headers["content-type"])?.toLowerCase().includes("text/event-stream")
     ? DEFAULT_MAX_BUFFERED_UPSTREAM_RESPONSE_BYTES : MAX_COMPLETE_UPSTREAM_RESPONSE_BYTES;
   return decodeEncodedBody(buffer, encoding, maxBytes);
@@ -91,15 +83,7 @@ function tryDecodeResponse(buffer: Buffer, headers: IncomingHttpHeaders): Buffer
 
 export function decodeEncodedBody(buffer: Buffer, encoding: string, maxOutputLength: number): Buffer | null {
   try {
-    switch (encoding) {
-      case "identity": return buffer;
-      case "br": return brotliDecompressSync(buffer, { maxOutputLength });
-      case "x-gzip":
-      case "gzip": return gunzipSync(buffer, { maxOutputLength });
-      case "deflate": return inflateSync(buffer, { maxOutputLength });
-      case "zstd": return completeZstdFrames(buffer) ? zstdDecompressSync(buffer, { maxOutputLength }) : null;
-      default: return null;
-    }
+    return decodeContentBody(buffer, encoding, maxOutputLength);
   } catch {
     return null;
   }
