@@ -8,6 +8,7 @@ export interface ProviderStateTargetScope {
   targetStateDomain: string;
   model: string | null;
   endpoint: string | null;
+  resourceHash: string;
 }
 
 export const PROVIDER_STATE_TARGET_HEALTH_TTL_MS = 15 * 60 * 1000;
@@ -15,10 +16,12 @@ export const PROVIDER_STATE_LEGACY_FAILURE_TTL_MS = 10 * 60 * 1000;
 export const PROVIDER_STATE_LEGACY_FAILURE_THRESHOLD = 2;
 
 export function providerStateTargetHealthKey(scope: ProviderStateTargetScope): string {
-  return hashEvidenceKey("target_health", [
+  // Older evidence did not isolate effective resources or prove local history.
+  return hashEvidenceKey("target_health_v3", [
     scope.targetStateDomain,
     scope.model ?? "",
-    scope.endpoint ?? ""
+    scope.endpoint ?? "",
+    scope.resourceHash
   ]);
 }
 
@@ -35,11 +38,12 @@ export function providerStateLegacyFailureKey(
   conversationHash: string,
   result: BufferedUpstreamResult
 ): string {
-  return hashEvidenceKey("legacy_failure", [
+  return hashEvidenceKey("legacy_failure_v2", [
     conversationHash,
     scope.targetStateDomain,
     scope.model ?? "",
     scope.endpoint ?? "",
+    scope.resourceHash,
     String(result.status),
     providerStateErrorCode(result.status, result.responseBody, result.responseHeaders) ?? ""
   ]);

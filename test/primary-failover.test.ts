@@ -21,6 +21,46 @@ import type {
 import { compactUpstreamBaseUrl, deriveCompactModel } from "../src/server/routing.js";
 
 describe("PrimaryFailoverState", () => {
+  it.each([
+    { key: "sessionKey", ttl: 30 * 60_000 },
+    { key: "compactionStateKey", ttl: 2 * 60 * 60_000 }
+  ] as const)("refreshes its own $key after an unrelated concurrent success", ({ key, ttl }) => {
+    const profile = pooledProfile("pool", "Pool", ["k1", "k2"]);
+    if (!("primary" in profile.config)) throw new Error("Expected primary profile");
+    profile.config.primary.key_strategy = "fill_first";
+    const config = configWithCodexProfiles([profile]);
+    const { state, advance } = createState();
+    const context = { [key]: "same" };
+    state.recordResult(selectAndReserve(state, config, context), 200);
+    const old = selectAndReserve(state, config, context);
+    const fast = selectAndReserve(state, config, { sessionKey: "unrelated" });
+    expect(fast.candidateId).toBe(old.candidateId);
+    state.recordResult(fast, 200);
+    advance(1_000);
+    state.recordResult(old, 200);
+    advance(ttl - 500);
+    expect(state.boundProfileId(context)).toBe(old.candidateId);
+  });
+
+  it.each(["sessionKey", "compactionStateKey"] as const)("keeps newer %s affinity after a stale success", key => {
+    const profile = pooledProfile("pool", "Pool", ["k1", "k2"]);
+    if (!("primary" in profile.config)) throw new Error("Expected primary profile");
+    profile.config.primary.key_strategy = "fill_first";
+    const config = configWithCodexProfiles([profile]);
+    const { state, advance } = createState();
+    const context = { [key]: "same" };
+    const old = selectAndReserve(state, config, context);
+    expect(old.keyId).toBe("k1");
+    state.recordResult(selectAndReserve(state, config, {}), 429);
+    const next = selectAndReserve(state, config, context);
+    expect(next.keyId).toBe("k2");
+    state.recordResult(next, 200);
+    state.recordResult(old, { status: 200, errorSummary: null, responseId: "resp_old" });
+    advance(61_000);
+    expect(state.preview(config, context).keyId).toBe("k2");
+    expect(state.preview(config, { previousResponseId: "resp_old" }).keyId).toBe("k1");
+  });
+
   it("releases local results once without changing health or clearing quarantine", () => {
     const { state } = createState();
     const config = configWithCodexProfiles([pooledProfile("pool", "Pool", ["k1", "k2"])]);

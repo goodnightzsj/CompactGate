@@ -1,11 +1,12 @@
 import { promises as fs } from "node:fs";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import path from "node:path";
 import type { CompactGateConfig } from "../shared/types.js";
 import { ConfigError } from "./config-internals.js";
 
 const CONFIG_FILE_MODE = 0o600;
 const MAX_CONFIG_BACKUPS = 3;
+const MAX_FILENAME_BYTES = 255;
 
 export class FileCommitError extends ConfigError {
   constructor(readonly filePath: string, cause: unknown,
@@ -163,7 +164,7 @@ async function backupCurrentConfig(configPath: string): Promise<string | null> {
   }
 
   const timestamp = Date.now().toString().padStart(13, "0");
-  const backupId = `${path.basename(configPath)}.backup.${timestamp}.${randomUUID()}.json`;
+  const backupId = `${configBackupPrefix(configPath)}${timestamp}.${randomUUID()}.json`;
   await writeFileAtomically(path.join(path.dirname(configPath), backupId), raw);
   return backupId;
 }
@@ -177,7 +178,10 @@ async function pruneConfigBackups(configPath: string, keep: number): Promise<voi
 
 export async function writeFileAtomically(filePath: string, contents: string | Buffer): Promise<void> {
   const directory = path.dirname(filePath);
-  const temporaryPath = path.join(directory, `.${path.basename(filePath)}.${process.pid}.${randomUUID()}.tmp`);
+  const suffix = `.${process.pid}.${randomUUID()}.tmp`;
+  const temporaryName = `.${path.basename(filePath)}${suffix}`;
+  const temporaryPath = path.join(directory, Buffer.byteLength(temporaryName) <= MAX_FILENAME_BYTES
+    ? temporaryName : `.compactgate${suffix}`);
   const handle = await fs.open(temporaryPath, "wx", CONFIG_FILE_MODE);
   try {
     await handle.writeFile(contents);
@@ -214,12 +218,18 @@ function resolveConfigBackupPath(configPath: string, backupId: string): string {
   return path.join(path.dirname(resolvedPath), backupId);
 }
 
+function configBackupPrefix(configPath: string): string {
+  const name = path.basename(configPath);
+  // Reserve 63 bytes for .backup., the timestamp, UUID and .json suffix.
+  return Buffer.byteLength(name) + 63 <= MAX_FILENAME_BYTES ? `${name}.backup.`
+    : `.compactgate-backup-${createHash("sha256").update(name).digest("hex")}.`;
+}
+
 function isConfigBackupId(configPath: string, backupId: string): boolean {
   if (path.basename(backupId) !== backupId) {
     return false;
   }
-  const prefix = `${path.basename(configPath)}.backup.`;
-  return backupId.startsWith(prefix) &&
+  return [configBackupPrefix(configPath), `${path.basename(configPath)}.backup.`].some(prefix => backupId.startsWith(prefix) &&
     /^\d{13}\.[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\.json$/i
-      .test(backupId.slice(prefix.length));
+      .test(backupId.slice(prefix.length)));
 }

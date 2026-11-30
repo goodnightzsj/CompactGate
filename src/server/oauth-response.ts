@@ -11,7 +11,7 @@ import { responseFailureSummary } from "./usage-error.js";
 export function createCodexResponseTransform(
   status: number, headers: IncomingHttpHeaders, clientStream: boolean, anthropic = false
 ): UpstreamResponseTransform | null {
-  if (status >= 400 || !(readHeaderString(headers["content-type"]) ?? "").includes("text/event-stream")) return null;
+  if (status >= 400 || !(readHeaderString(headers["content-type"]) ?? "").toLowerCase().includes("text/event-stream")) return null;
   if (!["", "identity"].includes(readHeaderString(headers["content-encoding"]) ?? "")) {
     throw new Error("Codex ignored the identity encoding request.");
   }
@@ -86,7 +86,11 @@ export function createCodexResponseTransform(
       if (event.type === "response.done") event.type = "response.completed";
       if (event.type === "error") {
         event.type = "response.failed";
-        event.response = { status: "failed", error: event.error ?? { message: "Codex rejected the request." } };
+        event.response = { status: "failed", error: event.error ?? {
+          code: event.code,
+          message: typeof event.message === "string" ? event.message : "Codex rejected the request.",
+          param: event.param
+        } };
       }
       if (["response.completed", "response.incomplete", "response.failed"].includes(String(event.type))) {
         if (!isRecord(event.response)) throw new Error("Codex terminal event has no response object.");

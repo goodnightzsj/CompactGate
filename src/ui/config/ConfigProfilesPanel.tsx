@@ -5,6 +5,9 @@ import type { ProfileActionState } from "./types.js";
 export function ConfigProfilesPanel({
   config,
   profileName,
+  profileCreateMode,
+  claudeProfileCreateMode,
+  onCreateModeChange,
   selectedProfileId,
   profileState,
   profileError,
@@ -26,6 +29,9 @@ export function ConfigProfilesPanel({
 }: {
   config: PublicConfig | null;
   profileName: string;
+  profileCreateMode: boolean;
+  claudeProfileCreateMode: boolean;
+  onCreateModeChange: (scope: ConfigProfileScope, creating: boolean) => void;
   selectedProfileId: string;
   profileState: ProfileActionState;
   profileError: string | null;
@@ -55,6 +61,8 @@ export function ConfigProfilesPanel({
         emptyDescription="填写名称后保存当前 Codex 草稿，就会在这里出现可应用的档案卡片。"
         config={config}
         profileName={profileName}
+        createMode={profileCreateMode}
+        onCreateModeChange={onCreateModeChange}
         selectedProfileId={selectedProfileId}
         profileState={profileState}
         profileError={profileError}
@@ -77,6 +85,8 @@ export function ConfigProfilesPanel({
         emptyDescription="填写名称后保存当前 Claude 草稿，就会在这里出现可应用的档案卡片。"
         config={config}
         profileName={claudeProfileName}
+        createMode={claudeProfileCreateMode}
+        onCreateModeChange={onCreateModeChange}
         selectedProfileId={selectedClaudeProfileId}
         profileState={claudeProfileState}
         profileError={claudeProfileError}

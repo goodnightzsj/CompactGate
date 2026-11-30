@@ -1,5 +1,5 @@
 import { hash } from "node:crypto";
-import { extractScopedProfileConfig } from "../shared/config-profile.js";
+import { extractScopedProfileConfig, legacyProfileScope, sameScopedProfileRuntime } from "../shared/config-profile.js";
 export { extractScopedProfileConfig } from "../shared/config-profile.js";
 import type {
   ClaudeCompactConfig,
@@ -40,15 +40,14 @@ const EPOCH_ISO = new Date(0).toISOString();
  *
  * Only the fields that keep their meaning across a scope change travel: where the
  * upstream is (`base_url`, `proxy_url`, `extra_headers`), what gets you in
- * (`api_key` and the whole `api_keys` pool), and how the pool is consumed
+ * (`api_key`, `api_key_env` and the whole `api_keys` pool), and how the pool is consumed
  * (`key_strategy`, `rotation_opt_out`, `sticky_reserve_seconds`, `upstream_mode`).
  * A relay that serves one scope almost always serves the other on the same host
  * and the same key, which is the case this exists for.
  *
  * Everything else resets to the destination scope's default, each for its own
  * reason: `upstream_protocol` because carrying it forces a lossy translation
- * where a native passthrough was available; `api_key_env` because the two scopes
- * name different variables; `model_override` and `model_map` because a model name
+ * where a native passthrough was available; `model_override` and `model_map` because a model name
  * does not survive a change of provider family; and `reasoning_effort`,
  * `state_domain_id`, `model_mode`, `model_template`, `scene_map`,
  * `long_context_bytes` because they exist on one side only.
@@ -105,6 +104,7 @@ function carriedRouteFields(route: PrimaryUpstreamConfig | CompactConfig | Claud
   return {
     base_url: route.base_url,
     api_key: route.api_key,
+    api_key_env: route.api_key_env,
     ...(route.api_key_priority !== undefined ? { api_key_priority: route.api_key_priority } : {}),
     extra_headers: { ...route.extra_headers },
     proxy_url: route.proxy_url,
@@ -226,15 +226,6 @@ function migrateLegacyProfiles(
     codex: legacyScopeState(migrated.codex, activeProfileId),
     claude: legacyScopeState(migrated.claude, activeProfileId)
   };
-}
-
-function legacyProfileScope(value: unknown): ConfigProfileScope {
-  const config = readChild(readChild(value).config);
-  return Object.hasOwn(config, "claude") &&
-    !Object.hasOwn(config, "primary") &&
-    !Object.hasOwn(config, "compact")
-    ? "claude"
-    : "codex";
 }
 
 function legacyScopeState(
@@ -425,8 +416,7 @@ function syncActiveProfileScopeFromRuntime(
   // the target's stored base_url and api_key with the ones belonging to the
   // profile being left — the switch would destroy the credentials it was meant
   // to activate. Apply the target instead, the same direction `applyProfile`
-  // moves. While the pointer stays put the mirror is still right: a patch that
-  // only touches runtime fields *is* an edit of the active profile.
+  // moves. An unchanged pointer only mirrors actual edits of this scope's runtime.
   const target = scopeState.profiles.find((profile) => profile.id === activeProfileId);
   if (target && getProfileScopeState(previous, scope).active_profile_id !== activeProfileId) {
     return withProfileScope(
@@ -435,6 +425,8 @@ function syncActiveProfileScopeFromRuntime(
       { profiles: scopeState.profiles, active_profile_id: activeProfileId }
     );
   }
+
+  if (sameScopedProfileRuntime(config, previous, scope)) return config;
 
   const runtimeProfileConfig = extractScopedProfileConfig(config, scope);
   validateProfileConfig(runtimeProfileConfig, scope);

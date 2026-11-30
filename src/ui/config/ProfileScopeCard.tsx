@@ -22,6 +22,8 @@ export function ProfileScopeCard({
   emptyDescription,
   config,
   profileName,
+  createMode,
+  onCreateModeChange,
   selectedProfileId,
   profileState,
   profileError,
@@ -43,6 +45,8 @@ export function ProfileScopeCard({
   emptyDescription: string;
   config: PublicConfig | null;
   profileName: string;
+  createMode: boolean;
+  onCreateModeChange: (scope: ConfigProfileScope, creating: boolean) => void;
   selectedProfileId: string;
   profileState: ProfileActionState;
   profileError: string | null;
@@ -59,13 +63,11 @@ export function ProfileScopeCard({
 }) {
   const titleId = `${scope}-profile-card-title`;
   const nameInputRef = useRef<HTMLInputElement | null>(null);
-  const [createMode, setCreateMode] = useState(false);
   const [overwriteCandidate, setOverwriteCandidate] = useState<ProfileOverwriteCandidate | null>(null);
   // The rename path had no collision guard of its own, so it sent the PATCH and
   // surfaced the server's raw English "Profile name already exists."
   const [nameConflict, setNameConflict] = useState<string | null>(null);
   useEffect(() => {
-    setCreateMode(false);
     setNameConflict(null);
   }, [selectedProfileId]);
   useEffect(() => {
@@ -110,12 +112,12 @@ export function ProfileScopeCard({
 
   function handleToggleCreateMode() {
     if (createMode) {
-      setCreateMode(false);
+      onCreateModeChange(scope, false);
       onProfileNameChange(selectedProfile?.name ?? "");
       return;
     }
 
-    setCreateMode(true);
+    onCreateModeChange(scope, true);
     onProfileNameChange("");
     nameInputRef.current?.focus();
   }
@@ -127,7 +129,7 @@ export function ProfileScopeCard({
       : null;
     setNameConflict(null);
     if (!createMode && selectedProfile) {
-      if (named && named.id !== selectedProfile.id) {
+      if (selectedNameChanged && named && named.id !== selectedProfile.id) {
         setNameConflict(`已存在名为「${trimmedName}」的档案。请改用其他名称，或先选中那个档案再保存。`);
         return;
       }
@@ -147,16 +149,12 @@ export function ProfileScopeCard({
       return;
     }
 
-    const ok = await onSaveProfile(scope);
-    if (ok !== false && createMode) {
-      setCreateMode(false);
-    }
+    await onSaveProfile(scope);
   }
 
   async function handleOverwriteConfirm(candidate: ProfileOverwriteCandidate): Promise<boolean> {
     if (await candidate.confirm()) {
       setOverwriteCandidate(null);
-      setCreateMode(false);
       return true;
     }
     return false;
@@ -166,7 +164,6 @@ export function ProfileScopeCard({
     const ok = await onSaveProfile(scope, name);
     if (ok !== false) {
       setOverwriteCandidate(null);
-      setCreateMode(false);
       return true;
     }
     return false;

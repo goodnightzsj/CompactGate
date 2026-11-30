@@ -4,10 +4,15 @@ import { describe, expect, it } from "vitest";
 import { emptyForm } from "../src/ui/config/config-form-state.js";
 import { LoggingStoragePanel } from "../src/ui/config/LoggingStoragePanel.js";
 import type { ConfigFormState } from "../src/ui/config/types.js";
+import { useLogBodyMaintenance } from "../src/ui/hooks/useLogBodyMaintenance.js";
+
+function Panel(props: Omit<Parameters<typeof LoggingStoragePanel>[0], "maintenance">) {
+  return <LoggingStoragePanel {...props} maintenance={useLogBodyMaintenance()} />;
+}
 
 describe("LoggingStoragePanel", () => {
   it("explains inactive capture limits without discarding their draft values", () => {
-    const markup = renderToStaticMarkup(<LoggingStoragePanel
+    const markup = renderToStaticMarkup(<Panel
       form={{ ...emptyForm(), loggingCaptureDir: "", loggingPersistBody: false, loggingCaptureBodyMaxMiB: 12 }}
       onFormChange={() => undefined} />);
     expect(markup).toContain("当前草稿未启用抓包");
@@ -18,7 +23,7 @@ describe("LoggingStoragePanel", () => {
   it("renders labeled storage controls and an explicit maintenance action", () => {
     const setForm: Dispatch<SetStateAction<ConfigFormState>> = () => undefined;
     const markup = renderToStaticMarkup(
-      <LoggingStoragePanel form={emptyForm()} onFormChange={setForm} />
+      <Panel form={emptyForm()} onFormChange={setForm} />
     );
 
     expect(markup).toContain('role="radiogroup"');

@@ -1,4 +1,4 @@
-import { spawnSync } from "node:child_process";
+import { execFile } from "node:child_process";
 import type {
   CodexClientInfo,
   CodexVersionStatus,
@@ -35,7 +35,7 @@ interface CodexVersionMonitorOptions {
   probeTimeoutMs?: number;
   command?: string;
   now?: () => Date;
-  probe?: () => string | null;
+  probe?: (signal: AbortSignal) => string | null | Promise<string | null>;
 }
 
 interface ObservedClientState {
@@ -103,18 +103,20 @@ export class CodexVersionMonitor {
   private readonly probeTimeoutMs: number;
   private readonly command: string;
   private readonly now: () => Date;
-  private readonly probe: () => string | null;
+  private readonly probe: NonNullable<CodexVersionMonitorOptions["probe"]>;
   private localClient: CodexClientInfo | null = null;
   private localSource: "local_cli" | "unavailable" = "unavailable";
   private lastCheckedAt: string | null = null;
   private timer: ReturnType<typeof setInterval> | null = null;
+  private inFlight: { controller: AbortController; promise: Promise<void> } | null = null;
+  private closed = false;
 
   constructor(options: CodexVersionMonitorOptions = {}) {
     this.intervalMs = normalizeInterval(options.intervalMs, DEFAULT_VERSION_POLL_INTERVAL_MS);
     this.probeTimeoutMs = normalizeInterval(options.probeTimeoutMs, DEFAULT_PROBE_TIMEOUT_MS);
     this.command = options.command ?? "codex";
     this.now = options.now ?? (() => new Date());
-    this.probe = options.probe ?? (() => probeCodexVersion(this.command, this.probeTimeoutMs));
+    this.probe = options.probe ?? (signal => probeCodexVersion(this.command, this.probeTimeoutMs, signal));
   }
 
   start(): void {
@@ -122,33 +124,40 @@ export class CodexVersionMonitor {
       return;
     }
 
-    this.refreshLocalVersion();
-    this.timer = setInterval(() => this.refreshLocalVersion(), this.intervalMs);
+    this.closed = false;
+    void this.refreshLocalVersion();
+    this.timer = setInterval(() => { void this.refreshLocalVersion(); }, this.intervalMs);
     this.timer.unref?.();
   }
 
-  close(): void {
-    if (!this.timer) {
-      return;
-    }
-
-    clearInterval(this.timer);
+  close(): Promise<void> {
+    if (this.timer) clearInterval(this.timer);
     this.timer = null;
+    this.closed = true;
+    const pending = this.inFlight;
+    pending?.controller.abort();
+    return pending?.promise ?? Promise.resolve();
   }
 
-  refreshLocalVersion(): void {
+  refreshLocalVersion(): Promise<void> {
+    if (this.closed) return this.inFlight?.promise ?? Promise.resolve();
+    if (this.inFlight && !this.inFlight.controller.signal.aborted) return this.inFlight.promise;
     const checkedAt = this.now().toISOString();
-    this.lastCheckedAt = checkedAt;
-    const output = this.probe();
-    const client = parseCodexVersionOutput(output);
-    if (!client) {
-      this.localClient = null;
-      this.localSource = "unavailable";
-      return;
-    }
-
-    this.localClient = client;
-    this.localSource = "local_cli";
+    const controller = new AbortController();
+    const promise = Promise.resolve().then(() => controller.signal.aborted ? null : this.probe(controller.signal))
+      .catch(error => {
+        if (!controller.signal.aborted) console.error("Codex version probe failed.", error);
+        return null;
+      }).then(output => {
+        if (this.inFlight?.controller !== controller || controller.signal.aborted) return;
+        this.lastCheckedAt = checkedAt;
+        this.localClient = parseCodexVersionOutput(output);
+        this.localSource = this.localClient ? "local_cli" : "unavailable";
+      }).finally(() => {
+        if (this.inFlight?.controller === controller) this.inFlight = null;
+      });
+    this.inFlight = { controller, promise };
+    return promise;
   }
 
   snapshot(logs: readonly Pick<RequestLogEntry, "user_agent" | "compaction_mode" | "time">[] = []): CodexVersionStatus {
@@ -242,15 +251,14 @@ function normalizeInterval(value: number | undefined, fallback: number): number 
   return Number.isFinite(value) && value && value > 0 ? Math.floor(value) : fallback;
 }
 
-function probeCodexVersion(command: string, timeoutMs: number): string | null {
-  const result = spawnSync(command, ["--version"], {
-    encoding: "utf8",
-    timeout: timeoutMs,
-    stdio: ["ignore", "pipe", "pipe"]
+function probeCodexVersion(command: string, timeoutMs: number, signal: AbortSignal): Promise<string | null> {
+  return new Promise(resolve => {
+    let output: string | null = null;
+    const child = execFile(command, ["--version"], {
+      encoding: "utf8", timeout: timeoutMs, maxBuffer: 1024 * 1024, killSignal: "SIGKILL", signal
+    }, (error, stdout, stderr) => { output = error ? null : `${stdout}\n${stderr}`; });
+    // An abort callback can precede process exit; shutdown waits for the child itself.
+    child.once("close", () => resolve(output));
+    child.stdin?.end();
   });
-  if (result.error || result.status !== 0) {
-    return null;
-  }
-
-  return `${result.stdout ?? ""}\n${result.stderr ?? ""}`;
 }

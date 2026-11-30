@@ -27,7 +27,7 @@ describe("config profile persistence", () => {
       });
       vi.stubGlobal("fetch", fetcher);
       vi.stubGlobal("window", { setTimeout: vi.fn() });
-      const controls = { name: "Synthetic", selectedId: id, selectionRevision: 0, interactionRevision: 0, state: "idle" as const,
+      const controls = { name: "Synthetic", selectedId: id, createMode: false, selectionRevision: 0, interactionRevision: 0, state: "idle" as const,
         setName: vi.fn(), commitSavedName: vi.fn(), setSelectedId: vi.fn(), setState: vi.fn(), setError: vi.fn() };
       const makeActions = () => createConfigProfilePersistenceActions({ config, form, formRevision: config.revision,
         setConfig: vi.fn(), applyProfileConfig: vi.fn(), refreshHealthAfterWrite: async () => {},
@@ -69,6 +69,7 @@ describe("config profile persistence", () => {
     const accessors = {
       name: "",
       selectedId: "",
+      createMode: false,
       selectionRevision: 0,
       interactionRevision: 0,
       state: "idle" as const,
@@ -137,6 +138,7 @@ describe("config profile persistence", () => {
     const accessors = {
       name: "1zzzcoding",
       selectedId: "current",
+      createMode: false,
       selectionRevision: 0,
       interactionRevision: 0,
       state: "idle" as const,
@@ -208,6 +210,7 @@ describe("config profile persistence", () => {
     const accessors = {
       name: "Active",
       selectedId: profileId,
+      createMode: false,
       selectionRevision: 0,
       interactionRevision: 0,
       state: "idle" as const,

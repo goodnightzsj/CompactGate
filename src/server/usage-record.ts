@@ -27,9 +27,7 @@ export function normalizeUsageRecord(usage: Record<string, unknown>): TokenUsage
   const cacheReadInputTokens = readCacheReadInputTokens(usage);
   // Anthropic-shaped sources only: in that dialect the cache counters are *additive*
   // to input_tokens, which is what `additiveCachedInputTokens` signals downstream.
-  const additiveCacheCreationInputTokens =
-    readCacheCreationInputTokens(usage) ??
-    readAnthropicCacheCreationInputTokens(usage.cache_creation);
+  const additiveCacheCreationInputTokens = readCacheCreationInputTokens(usage);
   // OpenAI-shaped, and therefore already counted *inside* input_tokens — exactly
   // like `input_tokens_details.cached_tokens`, which feeds the non-additive channel
   // below. Cache writes were only ever looked for at the root, which is not where
@@ -150,7 +148,7 @@ function readCacheReadInputTokens(usage: Record<string, unknown>): number | null
  * its breakdown, not additional tokens. Read the aggregate when it is there
  * and only add the TTL buckets up when it is missing.
  */
-function readCacheCreationInputTokens(usage: Record<string, unknown>): number | null {
+export function readCacheCreationInputTokens(usage: Record<string, unknown>): number | null {
   const aggregate = readFirstNumber(usage, [
     "cache_creation_input_tokens",
     "cache_creation_tokens",
@@ -167,7 +165,7 @@ function readCacheCreationInputTokens(usage: Record<string, unknown>): number | 
   return sumNullableNumberList([
     readFirstNumber(usage, ["cache_creation_5m_tokens", "cache_creation_5m_input_tokens"]),
     readFirstNumber(usage, ["cache_creation_1h_tokens", "cache_creation_1h_input_tokens"])
-  ]);
+  ]) ?? readAnthropicCacheCreationInputTokens(usage.cache_creation);
 }
 
 /**

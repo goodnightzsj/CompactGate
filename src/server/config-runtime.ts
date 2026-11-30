@@ -26,6 +26,7 @@ import {
   readChild,
   readNullableString,
   readNumber,
+  readRouteUrl,
   readString
 } from "./config-internals.js";
 import { parseHttpConnectProxyUrl } from "./upstream-proxy-url.js";
@@ -443,7 +444,7 @@ function mergeUpstreamConfig(
     throw new ConfigError("oauth_account_id must be a connection ID or null to clear it.");
   }
   return {
-    base_url: readString(patch.base_url, base.base_url),
+    base_url: readRouteUrl(patch.base_url, base.base_url),
     api_key: readString(patch.api_key, base.api_key),
     ...(priority !== undefined ? { api_key_priority: priority } : {}),
     api_key_env: readString(patch.api_key_env, base.api_key_env),

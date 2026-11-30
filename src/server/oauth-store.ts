@@ -230,8 +230,9 @@ export class OAuthStore {
 
   async credentials(id: string): Promise<OAuthTokens & { provider: OAuthProviderId }> {
     this.assertOpen();
+    if (this.pendingRotations.has(id)) await this.refresh(id);
     const account = this.requireUsableAccount(id);
-    if (this.pendingRotations.has(id) || account.expires_at !== null && account.expires_at <= this.now() + 60_000) {
+    if (account.expires_at !== null && account.expires_at <= this.now() + 60_000) {
       await this.refresh(id);
     }
     const current = this.requireUsableAccount(id);
@@ -255,7 +256,6 @@ export class OAuthStore {
   async disconnect(id: string): Promise<void> {
     this.assertOpen();
     if (!this.accounts.has(id)) throw new ConfigError("OAuth connection was not found.", 404);
-    this.refreshes.get(id)?.controller.abort();
     await this.mutate((current) => {
       const account = current.get(id)!;
       const next = new Map(current);
@@ -266,7 +266,11 @@ export class OAuthStore {
       });
       return next;
     }).finally(() => {
-      if (this.accounts.get(id)?.state === "disconnected") this.pendingRotations.delete(id);
+      if (this.accounts.get(id)?.state === "disconnected") {
+        // Only a committed disconnect can discard an in-flight rotated grant.
+        this.refreshes.get(id)?.controller.abort();
+        this.pendingRotations.delete(id);
+      }
     });
   }
 
@@ -366,7 +370,8 @@ export class OAuthStore {
   private mutate(build: (current: Map<string, StoredOAuthAccount>) => Map<string, StoredOAuthAccount>, retainRotation = false): Promise<void> {
     this.assertOpen();
     let persistenceStarted = false;
-    const operation = this.writeQueue.catch(() => undefined).then(async () => {
+    const previous = this.writeQueue;
+    const operation = previous.catch(() => undefined).then(async () => {
       const next = build(this.accounts);
       if (next === this.accounts) return;
       persistenceStarted = true;
@@ -389,8 +394,9 @@ export class OAuthStore {
       }
       this.accounts = next;
     });
-    // Pre-commit cancellation belongs to the caller, not the persistence drain.
-    this.writeQueue = operation.catch(error => { if (persistenceStarted) throw error; });
+    // Cancellation/no-op cannot clear a prior persistence failure; a real write can.
+    this.writeQueue = operation.catch(error => { if (persistenceStarted) throw error; })
+      .then(() => { if (!persistenceStarted) return previous; });
     void this.writeQueue.catch(() => undefined);
     return operation;
   }

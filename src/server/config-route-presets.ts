@@ -1,4 +1,5 @@
-import { hash } from "node:crypto";
+import { createHmac, hash, randomBytes } from "node:crypto";
+import { explicitRouteCredentialPatch, normalizeRouteUrl, publicRouteUrl, sameRouteUrlCredentials } from "../shared/route-url.js";
 import type {
   CompactGateConfig,
   CompactGateRuntimeConfig,
@@ -14,6 +15,7 @@ import {
   isValidBaseUrl,
   readChild,
   readNumber,
+  readRouteUrl,
   readString,
   safeHost
 } from "./config-internals.js";
@@ -25,6 +27,11 @@ const ROUTE_URL_PRESET_KINDS: RouteUrlPresetKind[] = [
   "claude_compact"
 ];
 const MAX_ROUTE_URL_PRESETS_PER_KIND = 24;
+const routeUrlIdentityKey = randomBytes(32);
+
+export function routeUrlIdentity(value: string): string {
+  return createHmac("sha256", routeUrlIdentityKey).update(normalizeRouteUrl(value)).digest("base64url");
+}
 
 type RouteUrlPresetEntry = Pick<RouteUrlPreset, "kind" | "base_url" | "api_key" | "api_key_env">;
 type RouteConfigWithCredentialPreset = {
@@ -62,9 +69,10 @@ export function routeUrlEntriesFromProfileRuntime(
 
 export function publicRouteUrlPreset(preset: RouteUrlPreset): PublicRouteUrlPreset {
   return {
-    id: preset.id,
+    id: publicRouteUrlPresetId(preset),
     kind: preset.kind,
-    base_url: preset.base_url,
+    base_url: publicRouteUrl(preset.base_url),
+    base_url_identity: routeUrlIdentity(preset.base_url),
     api_key_env: preset.api_key_env,
     stored_api_key: directApiKeyConfigured(preset.api_key),
     api_key_configured: directApiKeyConfigured(preset.api_key) || envApiKeyConfigured(preset.api_key_env),
@@ -73,6 +81,26 @@ export function publicRouteUrlPreset(preset: RouteUrlPreset): PublicRouteUrlPres
     updated_at: preset.updated_at,
     usage_count: preset.usage_count
   };
+}
+
+export function publicRouteUrlPresetId(preset: RouteUrlPreset): string {
+  // Legacy IDs retained their original URL slug even after the URL was edited.
+  const generated = new RegExp(`^${preset.kind}-[a-z0-9-]{1,48}-[a-f0-9]{8}(?:-\\d+)?$`);
+  const safeId = createRouteUrlPresetId(preset.kind, preset.base_url);
+  const suffix = preset.id.slice(safeId.length);
+  return generated.test(preset.id) && preset.id !== safeId &&
+    !(preset.id.startsWith(safeId) && /^-\d+$/.test(suffix)) ? routeUrlPresetAlias(preset) : preset.id;
+}
+
+function routeUrlPresetAlias(preset: Pick<RouteUrlPreset, "id" | "kind">): string {
+  return `preset-${createHmac("sha256", routeUrlIdentityKey).update(`${preset.kind}:${preset.id}`).digest("base64url")}`;
+}
+
+function findRouteUrlPreset(presets: RouteUrlPreset[], kind: RouteUrlPresetKind, id: unknown): RouteUrlPreset | undefined {
+  const matches = presets.filter(preset => preset.kind === kind &&
+    (preset.id === id || routeUrlPresetAlias(preset) === id));
+  if (matches.length > 1) throw new ConfigError(`${kind}.credential_preset_id is ambiguous.`);
+  return matches[0];
 }
 
 export function applyRouteUrlCredentialPresetBindings(
@@ -93,7 +121,9 @@ export function applyRouteUrlCredentialPresetBindings(
 
 export function withRecordedRouteUrlPresets(
   config: CompactGateConfig,
-  entries: RouteUrlPresetEntry[]
+  entries: RouteUrlPresetEntry[],
+  previousEntries?: RouteUrlPresetEntry[],
+  patch?: unknown
 ): CompactGateConfig {
   if (entries.length === 0) {
     return {
@@ -132,8 +162,18 @@ export function withRecordedRouteUrlPresets(
     const existing = presets.find((preset) => routeUrlPresetKey(preset.kind, preset.base_url) === key);
     if (existing) {
       existing.base_url = baseUrl;
-      existing.api_key = apiKey;
-      existing.api_key_env = apiKeyEnv;
+      // An unchanged runtime must not overwrite an explicitly edited preset.
+      if (!previousEntries?.some(previous => previous.kind === kind && sameRouteUrlCredentials(previous, entry))) {
+        existing.api_key = apiKey;
+        existing.api_key_env = apiKeyEnv;
+      } else {
+        const routes = kind.startsWith("claude_") ? readChild(readChild(patch).claude) : readChild(patch);
+        const routePatch = readChild(routes[kind.endsWith("_primary") ? "primary" : "compact"]);
+        const presetId = readString(routePatch.credential_preset_id, "");
+        if (presetId && findRouteUrlPreset(presets, kind, presetId) === existing) {
+          Object.assign(existing, explicitRouteCredentialPatch(entry, routePatch));
+        }
+      }
       existing.host = safeHost(baseUrl);
       existing.updated_at = now;
       existing.usage_count += 1;
@@ -227,14 +267,12 @@ function applyCredentialPresetToRoutePatch(
     return patch as Record<string, unknown>;
   }
 
-  const preset = (config.route_url_presets ?? []).find((candidate) =>
-    candidate.kind === kind && candidate.id === presetId
-  );
+  const preset = findRouteUrlPreset(config.route_url_presets ?? [], kind, presetId);
   if (!preset) {
     throw new ConfigError(`${kind}.credential_preset_id must reference a saved URL preset.`);
   }
 
-  const patchBaseUrl = readString(patch.base_url, "");
+  const patchBaseUrl = readRouteUrl(patch.base_url, preset.base_url);
   if (patchBaseUrl && normalizeRouteUrl(patchBaseUrl) !== normalizeRouteUrl(preset.base_url)) {
     throw new ConfigError(`${kind}.credential_preset_id must match the selected base_url.`);
   }
@@ -269,7 +307,8 @@ function readRouteUrlPreset(
     return rejectRouteUrlPreset("route_url_presets.kind must be a known route URL preset kind.", strict);
   }
 
-  const baseUrl = readString(value.base_url, "");
+  const owner = findRouteUrlPreset(baseline ?? [], kind, value.id);
+  const baseUrl = readRouteUrl(value.base_url, owner?.base_url ?? "");
   if (!baseUrl || !isValidBaseUrl(baseUrl)) {
     return rejectRouteUrlPreset(
       `route_url_presets.${kind}.base_url must be a valid http or https URL.`,
@@ -280,7 +319,9 @@ function readRouteUrlPreset(
   const createdAt = readString(value.created_at, new Date(0).toISOString());
   const updatedAt = readString(value.updated_at, createdAt);
   const usageCount = readNumber(value.usage_count, 1);
-  const id = readString(value.id, createRouteUrlPresetId(kind, baseUrl));
+  const id = owner?.id ?? readString(value.id, createRouteUrlPresetId(kind, baseUrl));
+  // Empty IDs mean "no credential binding" to both the form and the patch reader.
+  if (!id) throw new ConfigError("route_url_presets.id must not be empty.");
   // Inherit a credential only from a baseline entry that is the same route *and*
   // the same URL. Matching on the id alone was wrong in both directions: an
   // omitted id is derived from the URL text, so a trailing slash produced a
@@ -355,7 +396,11 @@ function normalizeRouteUrlPresets(presets: RouteUrlPreset[]): RouteUrlPreset[] {
 }
 
 function createRouteUrlPresetId(kind: RouteUrlPresetKind, baseUrl: string): string {
-  const slug = baseUrl
+  return routeUrlPresetId(kind, baseUrl, publicRouteUrl(baseUrl));
+}
+
+function routeUrlPresetId(kind: RouteUrlPresetKind, baseUrl: string, visibleUrl: string): string {
+  const slug = visibleUrl
     .toLowerCase()
     .replace(/^https?:\/\//, "")
     .replace(/[^a-z0-9]+/g, "-")
@@ -366,10 +411,6 @@ function createRouteUrlPresetId(kind: RouteUrlPresetKind, baseUrl: string): stri
 
 function routeUrlPresetKey(kind: RouteUrlPresetKind, baseUrl: string): string {
   return `${kind}:${normalizeRouteUrl(baseUrl)}`;
-}
-
-function normalizeRouteUrl(value: string): string {
-  return value.trim().replace(/\/+$/g, "");
 }
 
 function directApiKeyConfigured(value: string): boolean {

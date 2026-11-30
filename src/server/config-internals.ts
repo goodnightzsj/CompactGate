@@ -1,4 +1,5 @@
 import { isRecord } from "../shared/records.js";
+import { restoreRouteUrl } from "../shared/route-url.js";
 import type {
   CompactGateConfig,
   CompactGateRuntimeConfig,
@@ -48,6 +49,12 @@ export function readChild(value: unknown): Record<string, unknown> {
 
 export function readString(value: unknown, fallback: string): string {
   return typeof value === "string" ? value.trim() : fallback;
+}
+
+export function readRouteUrl(value: unknown, stored: string): string {
+  const restored = restoreRouteUrl(readString(value, stored), stored);
+  if (restored === null) throw new ConfigError("base_url contains redacted credentials for a different target. Supply the complete URL or reselect the saved connection.");
+  return restored;
 }
 
 export function readNullableString(value: unknown, fallback: string | null): string | null {

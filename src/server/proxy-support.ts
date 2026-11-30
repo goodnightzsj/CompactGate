@@ -21,6 +21,7 @@ import { decodeBodyText, readHeaderString } from "./http-utils.js";
 import { extractResponseModelFromBodies } from "./response-model.js";
 import { effectiveResponseModel } from "./response-model.js";
 import { parseCodexClientUserAgent } from "./codex-version.js";
+import { redactRouteUrl } from "../shared/route-url.js";
 
 export { emptyUsageMetrics } from "./usage.js";
 
@@ -46,21 +47,6 @@ function persistedBodyText(body: Buffer, truncated = false): string {
   }
   return `${text.slice(0, MAX_PERSISTED_BODY_CHARS)}\n[CompactGate] body truncated at ${MAX_PERSISTED_BODY_CHARS} characters for storage.`;
 }
-
-const SENSITIVE_QUERY_KEYS = new Set([
-  "api_key",
-  "api-key",
-  "apikey",
-  "access_token",
-  "access-token",
-  "token",
-  "client_secret",
-  "client-secret",
-  "authorization",
-  "auth",
-  "signature",
-  "sig"
-]);
 
 export function addLog(
   logger: RequestLogger,
@@ -206,16 +192,7 @@ export function resolveResponseModelSource(input: {
 }
 
 export function redactUrlForStorage(url: URL): URL {
-  const next = new URL(url);
-  const entries = [...next.searchParams.entries()];
-  next.search = "";
-  for (const [name, value] of entries) {
-    next.searchParams.append(
-      name,
-      SENSITIVE_QUERY_KEYS.has(name.toLowerCase()) ? "[redacted]" : value
-    );
-  }
-  return next;
+  return redactRouteUrl(url);
 }
 
 export function storedPathForUrl(url: URL): string {

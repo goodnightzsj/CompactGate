@@ -1,5 +1,6 @@
 import type { ConfigProfileScope } from "../../shared/types.js";
 import { isRecord } from "../../shared/records.js";
+import { legacyProfileScope } from "../../shared/config-profile.js";
 
 export type ImportState = "idle" | "reading" | "ready" | "error";
 
@@ -47,11 +48,11 @@ function countProfiles(config: Record<string, unknown>, scope: ConfigProfileScop
   const profileScopes = readRecord(config.profile_scopes);
   const scopeState = readRecord(profileScopes?.[scope]);
   const scopedProfiles = scopeState?.profiles;
-  if (Array.isArray(scopedProfiles)) {
+  if (Array.isArray(scopedProfiles) && scopedProfiles.length > 0) {
     return scopedProfiles.length;
   }
 
-  return scope === "codex" && Array.isArray(config.profiles) ? config.profiles.length : 0;
+  return Array.isArray(config.profiles) ? config.profiles.filter(profile => legacyProfileScope(profile) === scope).length : 0;
 }
 
 function hasDirectApiKey(value: unknown): boolean {

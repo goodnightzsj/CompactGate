@@ -19,6 +19,7 @@ export interface ProviderStateCheckpoint {
   history: unknown[];
   fidelity: ProviderStateFidelity;
   prefixHash: string | null;
+  replayPrefixHashes?: string[];
 }
 
 const RULE_TTL_MS = 24 * 60 * 60 * 1000;
@@ -87,12 +88,16 @@ export class ProviderStateRecoveryStore {
   findCheckpoint(key: string, retentionHours: number, now = Date.now()): ProviderStateCheckpoint | null {
     retentionHours = Math.min(retentionHours, this.activeRetentionHours ?? retentionHours);
     if (retentionHours === 0) return null;
+    // Legacy keys can contain partial remote conversation history marked as exact.
+    key = recoveryHash("complete-input-v1", key);
     const row = this.db.prepare(`SELECT snapshot FROM provider_state_checkpoints
       WHERE key = ? AND expires_at > ? AND updated_at > ?`).get(key, now, now - retentionHours * 3_600_000);
     if (!row) return null;
     const snapshot = parseStoredJson(row.snapshot, "checkpoint");
     if (!isRecord(snapshot) || !Array.isArray(snapshot.window) || !Array.isArray(snapshot.history) ||
-      !["exact", "summary", "degraded"].includes(String(snapshot.fidelity)) || !nullableHash(snapshot.prefixHash)) {
+      !["exact", "summary", "degraded"].includes(String(snapshot.fidelity)) || !nullableHash(snapshot.prefixHash) ||
+      snapshot.replayPrefixHashes !== undefined && (!Array.isArray(snapshot.replayPrefixHashes) ||
+        snapshot.replayPrefixHashes.length > 3 || !snapshot.replayPrefixHashes.every(hash => typeof hash === "string" && nullableHash(hash)))) {
       throw new Error("Invalid persisted provider-state checkpoint.");
     }
     return snapshot as unknown as ProviderStateCheckpoint;
@@ -101,6 +106,7 @@ export class ProviderStateRecoveryStore {
   rememberCheckpoint(key: string, checkpoint: ProviderStateCheckpoint, retentionHours: number, now = Date.now()): boolean {
     retentionHours = Math.min(retentionHours, this.activeRetentionHours ?? retentionHours);
     if (retentionHours === 0) return false;
+    key = recoveryHash("complete-input-v1", key);
     const snapshot = JSON.stringify(checkpoint);
     const bytes = Buffer.byteLength(snapshot);
     if (bytes > MAX_CHECKPOINT_BYTES) return false;

@@ -36,6 +36,7 @@ async function setup() {
     actions = useConfigActions({ ...state, linkedCompactModel: "synthetic", refreshHealthAfterWrite: async () => {} });
     return <ProfileScopeCard scope="codex" config={state.config} title="Codex" description="" emptyTitle="" emptyDescription=""
       profileName={actions.profileName} selectedProfileId={actions.selectedProfileId}
+      createMode={actions.profileCreateMode} onCreateModeChange={actions.setProfileCreateMode}
       profileState={actions.profileState} profileError={actions.profileError}
       onProfileNameChange={actions.setProfileName} onSelectedProfileChange={actions.selectConfigProfile}
       onSaveProfile={actions.saveConfigProfile} onApplyProfile={actions.applySelectedProfile}

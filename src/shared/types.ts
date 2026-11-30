@@ -244,6 +244,7 @@ export interface RouteUrlPreset {
 }
 
 export interface PublicRouteUrlPreset {
+  base_url_identity?: string;
   id: string;
   kind: RouteUrlPresetKind;
   base_url: string;
@@ -331,6 +332,7 @@ export interface PublicApiKeyEntry {
 }
 
 export interface PublicUpstreamConfig extends PublicCredentialState {
+  base_url_identity?: string;
   /** Opaque, process-local identity of the model catalogue connection. */
   model_source_revision: string;
   /** Opaque equality token for all stored connection material, including inactive keys. */

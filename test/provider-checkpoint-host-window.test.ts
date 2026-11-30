@@ -14,6 +14,48 @@ beforeEach(() => {
 });
 afterEach(() => vi.restoreAllMocks());
 
+it.each(["recovered-unpruned", "recovered-cropped", "original-unpruned"].flatMap(scenario =>
+  ["relay.example", "agentrouter.org"].flatMap(host => [false, true].map(stream => ({ scenario, host, stream })))))
+  ("retains successive V2 history: $scenario / $host / stream=$stream", async ({ scenario, host, stream }) => {
+  const user = { type: "message", role: "user", content: "The region is eu-west-2." };
+  const middle = { type: "message", id: "msg_middle", role: "user", content: "Remember the label Aurora." };
+  const tail = { type: "message", role: "user", content: "Which region?" };
+  const first = { type: "compaction", encrypted_content: "synthetic-first" };
+  const second = { type: "compaction", encrypted_content: "synthetic-second" };
+  const seen: Array<{ input: unknown[] }> = [];
+  const upstream = await startUpstream(async (req, res) => {
+    const body = JSON.parse((await captureRequest(req)).body.toString());
+    seen.push(body);
+    const hasState = body.input.some((item: { type?: string }) => item.type === "compaction");
+    if (hasState && (body.metadata.stage === "final" || scenario !== "original-unpruned")) {
+      writeJsonResponse(res, { error: { type: "invalid_request_error", code: "invalid_responses_request" } }, 400);
+      return;
+    }
+    const output = body.metadata.stage === "seed" ? [first] : body.metadata.stage === "middle" ? [second] : [];
+    const response = { id: `resp_${body.metadata.stage}`, status: "completed", output };
+    if (stream) {
+      res.writeHead(200, { "content-type": "text/event-stream" });
+      res.end(`data: ${JSON.stringify({ type: "response.completed", response })}\n\n`);
+    } else writeJsonResponse(res, response);
+  });
+  const app = await startApp(upstream.url.replace("127.0.0.1", host), upstream.url, {
+    primary_failover: { auto_schedule: false, state_recovery_retention_hours: 1 }
+  });
+  const headers = { "x-compactgate-session": "successive-v2", "x-codex-beta-features": "remote_compaction_v2" };
+  const send = async (stage: string, input: unknown[]) => {
+    const response = await postJson(app.url, "/v1/responses", { model: "synthetic", store: false, stream, input, metadata: { stage } }, headers);
+    const body = await response.text();
+    await waitForLogEntry(app.url, row => row.request_id === response.headers.get("x-compactgate-request-id"));
+    expect(response.status, body).toBe(200);
+    return response;
+  };
+  await send("seed", [user]);
+  await send("middle", [first, middle]);
+  const final = await send("final", scenario === "recovered-cropped" ? [second, tail] : [first, middle, second, tail]);
+  expect(seen.at(-1)?.input).toEqual([user, { type: middle.type, role: middle.role, content: middle.content }, tail]);
+  expect(final.headers.get("x-compactgate-context-fidelity")).toBe("exact");
+});
+
 it.each(["relay.example", "agentrouter.org"].flatMap(host =>
   ["invalid_responses_request", "invalid_encrypted_content"].map(code => ({ host, code }))))(
   "retains a complete V1 checkpoint after host replay cleanup: $host / $code", async ({ host, code }) => {
@@ -48,3 +90,33 @@ it.each(["relay.example", "agentrouter.org"].flatMap(host =>
     expect(follow.headers.get("x-compactgate-context-fidelity")).toBe("exact");
   }
 );
+
+it.each(["agentrouter.org", "relay.example"])("recovers the unpruned V2 window through %s", async host => {
+  const user = { type: "message", role: "user", content: "The deployment region is eu-west-2." };
+  const answer = { type: "message", id: "msg_recorded", role: "assistant", content: [{ type: "output_text", text: "Remembered." }] };
+  const compact = { type: "compaction", encrypted_content: "synthetic-v2-state" };
+  const tail = { type: "message", role: "user", content: "What region?" };
+  const seen: Array<{ input: Array<Record<string, unknown>> }> = [];
+  const upstream = await startUpstream(async (req, res) => {
+    const body = JSON.parse((await captureRequest(req)).body.toString());
+    seen.push(body);
+    if (seen.length === 1) writeJsonResponse(res, { id: "resp_seed", status: "completed", output: [answer, compact] });
+    else if (body.input.some((item: Record<string, unknown>) => item.type === "compaction")) {
+      writeJsonResponse(res, { error: { code: "invalid_responses_request", type: "invalid_request_error" } }, 400);
+    } else writeJsonResponse(res, { id: "resp_recovered", status: "completed", output: [] });
+  });
+  const app = await startApp(upstream.url.replace("127.0.0.1", host), undefined, {
+    primary_failover: { auto_schedule: false, state_recovery_retention_hours: 1 }
+  });
+  const headers = { "x-compactgate-session": "synthetic-v2-window", "x-codex-beta-features": "remote_compaction_v2" };
+  const seed = await postJson(app.url, "/v1/responses", { model: "synthetic", store: false, input: [user] }, headers);
+  expect(seed.status).toBe(200);
+  await seed.text();
+  await waitForLogEntry(app.url, row => row.request_id === seed.headers.get("x-compactgate-request-id"));
+  const response = await postJson(app.url, "/v1/responses", { model: "synthetic", store: false, input: [user, answer, compact, tail] }, headers);
+  const text = await response.text();
+  await waitForLogEntry(app.url, row => row.request_id === response.headers.get("x-compactgate-request-id"));
+  expect(response.status, JSON.stringify({ text, seen })).toBe(200);
+  expect(seen).toHaveLength(3);
+  expect(seen[2].input).toEqual([user, { type: "message", role: "assistant", content: answer.content }, tail]);
+});

@@ -86,7 +86,10 @@ export class ProviderStateStreamGate extends Transform {
       this.codex && type === "response.done" && response?.status === "failed";
     if (noOutput && (failedResponse || type === "error")) {
       const error = failedResponse ? response?.error : isRecord(record.error) ? record.error : record;
-      const failure = isRecord(error) ? classifyProviderStateFailure(400, Buffer.from(JSON.stringify({ error }))) : null;
+      // The standard top-level SSE error uses `type` for the event, not the error category.
+      const classifiedError = error === record && type === "error"
+        ? { ...record, type: "invalid_request_error" } : error;
+      const failure = isRecord(classifiedError) ? classifyProviderStateFailure(400, Buffer.from(JSON.stringify({ error: classifiedError }))) : null;
       if (failure) { this.candidate = failure; return; }
     }
     // Output items, tool progress, unknown/malformed events and non-state failures commit the stream.

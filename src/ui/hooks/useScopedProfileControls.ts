@@ -15,6 +15,7 @@ import type {
 export type ScopedProfileAccessors = {
   name: string;
   selectedId: string;
+  createMode: boolean;
   readonly selectionRevision: number;
   readonly interactionRevision: number;
   state: ProfileActionState;
@@ -49,10 +50,14 @@ export function useScopedProfileControls(config: PublicConfig | null) {
   return {
     claudeProfileError: claude.error,
     claudeProfileName: claude.name,
+    claudeProfileCreateMode: claude.createMode,
     claudeProfileState: claude.state,
     profileDeleteCandidate,
     profileError: codex.error,
     profileName: codex.name,
+    profileCreateMode: codex.createMode,
+    setProfileCreateMode: (scope: ConfigProfileScope, creating: boolean) =>
+      (scope === "codex" ? codex : claude).setCreateMode(creating),
     profileState: codex.state,
     scopedProfileAccessors: (scope: ConfigProfileScope): ScopedProfileAccessors =>
       scope === "codex" ? codex.accessors : claude.accessors,
@@ -67,8 +72,8 @@ export function useScopedProfileControls(config: PublicConfig | null) {
 function useScopedProfileState(config: PublicConfig | null, scope: ConfigProfileScope) {
   const selectionRevision = useRef(0);
   const interactionRevision = useRef(0);
-  const [nameState, setNameState] = useState<ProfileNameSyncResult>({
-    name: "", selectedId: "", sourceProfileId: null, dirty: false
+  const [nameState, setNameState] = useState<ProfileNameSyncResult & { createMode: boolean }>({
+    name: "", selectedId: "", sourceProfileId: null, dirty: false, createMode: false
   });
   const { name, selectedId } = nameState;
   const [state, setState] = useState<ProfileActionState>("idle");
@@ -81,6 +86,7 @@ function useScopedProfileState(config: PublicConfig | null, scope: ConfigProfile
 
     const scopeState = profileScopeState(config, scope);
     setNameState((current) => {
+      if (current.createMode) return current;
       const next = nextProfileNameSyncState({
         ...current,
         profiles: scopeState.profiles,
@@ -88,7 +94,7 @@ function useScopedProfileState(config: PublicConfig | null, scope: ConfigProfile
       });
       return next.name === current.name && next.selectedId === current.selectedId
         && next.sourceProfileId === current.sourceProfileId && next.dirty === current.dirty
-        ? current : next;
+        ? current : { ...next, createMode: false };
     });
   }, [config, nameState, scope]);
 
@@ -97,6 +103,13 @@ function useScopedProfileState(config: PublicConfig | null, scope: ConfigProfile
     name,
     selectedId,
     state,
+    createMode: nameState.createMode,
+    setCreateMode(creating: boolean): void {
+      // Creation intent survives page unmounts and supersedes older save results.
+      selectionRevision.current += 1;
+      interactionRevision.current += 1;
+      setNameState(current => ({ ...current, createMode: creating }));
+    },
     setDraftName(nextName: string): void {
       interactionRevision.current += 1;
       setNameState((current) => ({ ...current, name: nextName, dirty: true }));
@@ -104,6 +117,7 @@ function useScopedProfileState(config: PublicConfig | null, scope: ConfigProfile
     accessors: {
       name,
       selectedId,
+      createMode: nameState.createMode,
       get selectionRevision() { return selectionRevision.current; },
       get interactionRevision() { return interactionRevision.current; },
       state,
@@ -121,7 +135,8 @@ function useScopedProfileState(config: PublicConfig | null, scope: ConfigProfile
             selectedId: profileId,
             sourceProfileId: profileId || null,
             name: edited ? current.name : savedName,
-            dirty: edited
+            dirty: edited,
+            createMode: false
           };
         });
       },
@@ -134,7 +149,10 @@ function useScopedProfileState(config: PublicConfig | null, scope: ConfigProfile
           // Returning to the same selection/name still supersedes pending auto-selection.
           if (expected && (interactionRevision.current !== expected.interactionRevision
             || current.selectedId !== expected.selectedId || current.name !== expected.name)) return current;
-          return { ...current, selectedId: typeof value === "function" ? value(current.selectedId) : value };
+          const nextId = typeof value === "function" ? value(current.selectedId) : value;
+          const profile = config && profileScopeState(config, scope).profiles.find(item => item.id === nextId);
+          return { ...current, selectedId: nextId, createMode: false,
+            ...(current.createMode && profile ? { name: profile.name, sourceProfileId: profile.id, dirty: false } : {}) };
         });
       },
       setState,

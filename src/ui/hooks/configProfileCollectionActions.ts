@@ -100,7 +100,7 @@ export function createConfigProfileCollectionActions({
     if (targetScope === scope) selectConfigProfile(scope, sourceProfileId);
     const selectionAtStart = {
       selectedId: targetScope === scope ? sourceProfileId : accessors.selectedId,
-      name: targetScope === scope && sourceProfileId !== sourceAccessors.selectedId
+      name: targetScope === scope && (sourceAccessors.createMode || sourceProfileId !== sourceAccessors.selectedId)
         ? sourceProfile.name : accessors.name,
       interactionRevision: accessors.interactionRevision
     };
@@ -111,7 +111,7 @@ export function createConfigProfileCollectionActions({
       profiles: (targetScope === scope ? sourceState?.profiles : config
         ? profileScopeState(config, targetScope)?.profiles
         : null) ?? [],
-      selectedName: sourceProfileId === sourceAccessors.selectedId ? sourceAccessors.name : "",
+      selectedName: !sourceAccessors.createMode && sourceProfileId === sourceAccessors.selectedId ? sourceAccessors.name : "",
       sourceName: sourceProfile.name
     });
     accessors.setState("duplicating");

@@ -112,6 +112,7 @@ export async function handleRuntimeApi(
     try {
       const config = configStore.get();
       const parsedUrl = new URL(body.path, "http://compactgate.local");
+      const claudeIngress = isClaudeIngressPath(parsedUrl.pathname);
       const previewHeaders = isRecord(body.headers)
         ? Object.fromEntries(
             Object.entries(body.headers)
@@ -121,12 +122,13 @@ export async function handleRuntimeApi(
         : undefined;
       const requestProfile = resolveRequestScopedProfile(
         config,
-        isClaudeIngressPath(parsedUrl.pathname) ? "claude" : "codex",
+        claudeIngress ? "claude" : "codex",
         previewHeaders ?? {},
         req.socket.remoteAddress
       );
-      let previewConfig = requestProfile?.config ?? config;
-      if (!isClaudeIngressPath(parsedUrl.pathname)) {
+      // Claude resolves its profile after scene detection, just as the proxy does.
+      let previewConfig = claudeIngress ? config : requestProfile?.config ?? config;
+      if (!claudeIngress) {
         const classification = classifyOpenAiRequest(parsedUrl.pathname, requestBody, previewHeaders);
         const usesPrimaryPlan = classification.route === "primary" ||
           classification.compactionMode === "remote_v2" ||
@@ -138,7 +140,8 @@ export async function handleRuntimeApi(
               Buffer.from(typeof requestBody === "string" ? requestBody : JSON.stringify(requestBody ?? {})),
               previewHeaders,
               parsedUrl.pathname,
-              classification.route === "compact" && classification.compactionMode !== "remote_v2" ? "compact" : "primary"
+              classification.route === "compact" && classification.compactionMode !== "remote_v2" ? "compact" : "primary",
+              method
             )
           ).config;
         }

@@ -8,7 +8,8 @@ describe("upstream results are not charged to the wrong party", () => {
     const scope = {
       targetStateDomain: "domain-a",
       model: "gpt-5.5",
-      endpoint: "/v1/responses"
+      endpoint: "/v1/responses",
+      resourceHash: "synthetic-target-resource"
     };
     const first = legacyResult('{"error":{"message":"bad state"},"request_id":"req_aaa"}');
     const second = legacyResult('{"error":{"message":"bad state"},"request_id":"req_bbb"}');

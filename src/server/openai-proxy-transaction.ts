@@ -30,6 +30,8 @@ import type {
   RequestMetadata,
   TokenUsageMetrics
 } from "./usage.js";
+import { extractResponseUsage, hasTokenUsage } from "./usage.js";
+import { mergeUsage } from "./usage-merge.js";
 import { buildCompactionDiagnostics } from "./compaction-diagnostics.js";
 import { readResponseId } from "./primary-failover-result.js";
 
@@ -212,6 +214,23 @@ export function applyOpenAiProxyUpstreamResult(
   state.firstTokenMs = result.firstTokenMs;
   // The source sample owns its token count; translated client usage must not replace it.
   state.generationSample = result.streamSummary?.generationSample ?? null;
+}
+
+export function extractProxyUsage(
+  result: OpenAiProxyUpstreamResult,
+  responseWasTransformed: boolean
+): TokenUsageMetrics {
+  // A retained prefix is older than the incremental observation, not a final reading.
+  const sourceUsage = result.responseBodyTruncated
+    ? result.streamSummary?.usage ?? emptyUsageMetrics()
+    : mergeUsage(result.streamSummary?.usage ?? null, extractResponseUsage(result.responseBody, result.responseHeaders));
+  // Error envelopes omit final usage; client placeholders and older counts cannot replace it.
+  if (!responseWasTransformed || !hasTokenUsage(sourceUsage) || result.errorSummary) return sourceUsage;
+  return result.clientResponseBodyTruncated
+    ? result.clientStreamSummary?.usage ?? emptyUsageMetrics()
+    : mergeUsage(result.clientStreamSummary?.usage ?? null, extractResponseUsage(
+        result.clientResponseBody!, result.clientResponseHeaders!
+      ));
 }
 
 /**
@@ -456,13 +475,13 @@ export async function finalizeOpenAiProxyTransaction(input: OpenAiProxyTransacti
       },
       upstream_response: {
         status: input.upstreamStatus ?? input.status,
-        headers: serializeHeaders(input.responseHeaders),
+        headers: serializeHeaders(input.responseHeaders, input.sensitiveHeaderNames),
         body: serializeObservedBody(input.captureWriter, input.responseBody, input.responseBodyBytes, input.upstreamResponseTruncated)
       },
       client_response: input.clientResponseBody
         ? {
             status: input.clientResponseStatus ?? input.upstreamStatus ?? input.status,
-            headers: serializeHeaders(input.clientResponseHeaders ?? {}),
+            headers: serializeHeaders(input.clientResponseHeaders ?? {}, input.sensitiveHeaderNames),
             body: serializeObservedBody(input.captureWriter, input.clientResponseBody, input.clientResponseBodyBytes, input.clientResponseBodyTruncated)
           }
         : null

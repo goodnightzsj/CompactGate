@@ -227,11 +227,8 @@ export class RequestLogger extends EventTarget {
           generation = excluded.generation,
           expires_at = excluded.expires_at,
           updated_at = excluded.updated_at
-        WHERE excluded.generation > provider_state_bindings.generation
-          OR (
-            excluded.generation = provider_state_bindings.generation AND
-            excluded.updated_at >= provider_state_bindings.updated_at
-          )
+        WHERE excluded.updated_at >= provider_state_bindings.updated_at
+          AND excluded.generation >= provider_state_bindings.generation
       `);
       for (const identityHash of identityHashes) {
         upsert.run(

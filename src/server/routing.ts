@@ -1,4 +1,5 @@
 import type { IncomingHttpHeaders } from "node:http";
+import { publicRouteUrl } from "../shared/route-url.js";
 import type {
   CompactGateConfig,
   OpenAiCompactionMode,
@@ -330,7 +331,7 @@ export function previewRoute(
       detection_source: classification.detectionSource,
       method,
       path,
-      upstream_url: upstream.toString(),
+      upstream_url: publicRouteUrl(upstream.toString()),
       upstream_host: upstream.host,
       ingress_protocol: ingressProtocol,
       upstream_protocol: upstreamConfig.upstream_protocol,
@@ -351,7 +352,7 @@ export function previewRoute(
     detection_source: classification.detectionSource,
     method,
     path,
-    upstream_url: upstream.toString(),
+    upstream_url: publicRouteUrl(upstream.toString()),
     upstream_host: upstream.host,
     ingress_protocol: ingressProtocol,
     upstream_protocol: upstreamConfig.upstream_protocol,
@@ -402,7 +403,7 @@ function previewClaudeRoute(
     detection_source: null,
     method,
     path,
-    upstream_url: upstream.toString(),
+    upstream_url: publicRouteUrl(upstream.toString()),
     upstream_host: upstream.host,
     ingress_protocol: "anthropic_messages",
     upstream_protocol: upstreamConfig.upstream_protocol,

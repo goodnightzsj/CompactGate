@@ -59,7 +59,8 @@ export function formatDurationMs(value: number | null): string {
 }
 
 export function formatClock(iso: string): string {
-  return CLOCK_FORMAT.format(new Date(iso));
+  const date = new Date(iso);
+  return Number.isNaN(date.valueOf()) ? iso : CLOCK_FORMAT.format(date);
 }
 
 export function formatDateTime(iso: string): string {

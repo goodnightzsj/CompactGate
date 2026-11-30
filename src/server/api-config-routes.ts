@@ -40,22 +40,25 @@ export async function handleConfigApi(
 
   async function commit(
     write: () => Promise<CompactGateConfig>,
-    syncLogging = false,
-    afterCommit?: (config: CompactGateConfig) => void
+    syncLogging = false
   ): Promise<void> {
-    let next: CompactGateConfig;
     let commitError: FileCommitError | undefined;
     try {
-      next = await write();
+      await write();
     } catch (error) {
       if (!(error instanceof FileCommitError) || error.filePath !== configStore.getConfigPath()) throw error;
-      next = configStore.get();
       commitError = error;
     }
     // Post-rename failure must not leave runtime consumers on the old config.
-    afterCommit?.(next);
     broadcastConfigSnapshot(configStore, logger, captureWriter, studioEvents, codexVersionMonitor, clientIdentity, syncLogging);
     if (commitError) throw commitError;
+  }
+
+  function applyManualProfileSwitch(next: CompactGateConfig, previous: CompactGateConfig): void {
+    const profileId = next.profile_scopes?.codex?.active_profile_id;
+    if (profileId && profileId !== previous.profile_scopes?.codex?.active_profile_id) {
+      primaryFailover.forceNextProfileSelection(next, profileId);
+    }
   }
 
   if (req.method === "GET" && url.pathname === "/api/config") {
@@ -91,7 +94,7 @@ export async function handleConfigApi(
 
   if (req.method === "POST" && url.pathname === "/api/config/backups/restore") {
     const body = requireBackupConfirmation(await readJsonBody(req), "restore");
-    await commit(() => configStore.restoreBackup(body.backup_id), true);
+    await commit(() => configStore.restoreBackup(body.backup_id, applyManualProfileSwitch), true);
     sendJson(res, 200, configStore.toPublicConfig());
     return true;
   }
@@ -105,14 +108,14 @@ export async function handleConfigApi(
 
   if (req.method === "POST" && url.pathname === "/api/config/import") {
     const importedConfig = await readJsonBody(req, { required: true });
-    await commit(() => configStore.importConfig(importedConfig), true);
+    await commit(() => configStore.importConfig(importedConfig, applyManualProfileSwitch), true);
     sendJson(res, 200, configStore.toPublicConfig());
     return true;
   }
 
   if (req.method === "PATCH" && url.pathname === "/api/config") {
     const patch = await readJsonBody(req);
-    await commit(() => configStore.patch(patch), true);
+    await commit(() => configStore.patch(patch, applyManualProfileSwitch), true);
     sendJson(res, 200, configStore.toPublicConfig());
     return true;
   }
@@ -200,9 +203,9 @@ export async function handleConfigApi(
     );
     const scope = readProfileScope(body, url);
     const profileId = readProfileId(body, "apply");
-    await commit(() => configStore.applyProfile(scope, profileId), true, (applied) => {
+    await commit(() => configStore.applyProfile(scope, profileId, undefined, (applied) => {
       if (scope === "codex") primaryFailover.forceNextProfileSelection(applied, profileId);
-    });
+    }), true);
     sendJson(res, 200, configStore.toPublicConfig());
     return true;
   }

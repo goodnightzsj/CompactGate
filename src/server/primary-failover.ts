@@ -64,7 +64,10 @@ export class PrimaryFailoverState {
   private generation = 0;
   private forcedProfileId: string | null = null;
   private readonly health: PrimaryProfileHealthStore;
-  private readonly reservations = new WeakMap<PrimaryRouteSelection, ProfileHealth | null>();
+  private readonly reservations = new WeakMap<PrimaryRouteSelection, {
+    health: ProfileHealth;
+    owners: ReturnType<PrimaryStickinessStore["captureOwners"]>;
+  } | null>();
   private readonly stickiness: PrimaryStickinessStore;
   private readonly now: () => number;
   private readonly elapsedNow: () => number;
@@ -95,7 +98,6 @@ export class PrimaryFailoverState {
       throw new Error("Cannot reserve a stale primary route selection.");
     }
     if (this.reservations.has(selection)) throw new Error("Primary route selection was already reserved.");
-    this.reservations.set(selection, health);
 
     const now = this.elapsedNow();
     if (candidateId === this.forcedProfileId || selection.profileId === this.forcedProfileId) {
@@ -106,6 +108,7 @@ export class PrimaryFailoverState {
     if (rememberRequestStickiness) {
       this.stickiness.rememberRequest(selection.context, candidateId, this.now());
     }
+    this.reservations.set(selection, { health, owners: this.stickiness.captureOwners(selection.context) });
   }
 
   recordResult(
@@ -129,21 +132,20 @@ export class PrimaryFailoverState {
     if (reserved) {
       // Release the original instance once, including across unrelated edits.
       // A same-id credential replacement may already own a different instance.
-      reserved.inFlight = Math.max(0, reserved.inFlight - 1);
+      reserved.health.inFlight = Math.max(0, reserved.health.inFlight - 1);
       this.reservations.set(selection, null);
     }
     // Local preparation and cache replays release load, not upstream health.
     if (result === null) return;
     const health = this.health.get(candidateId);
-    if (!health || (reserved && reserved !== health) || selection.generation !== this.generation) {
+    if (!health || (reserved && reserved.health !== health) || selection.generation !== this.generation) {
       return;
     }
 
     const now = this.elapsedNow();
-    const category = classifyPrimaryRouteResult(result);
+    const category = classifyPrimaryRouteResult(result, selection.context);
     const model = deriveOpenAiModel(selection.context.model, selection.config, selection.context.modelRoute);
     if (category !== "client_cancel" && category !== "request_shape") health.lastResultAt = now;
-    const staleSuccess = category === "success" && selection.healthVersion !== health.version;
     const countsAsProfileFailure =
       category !== "success" && category !== "request_shape" && category !== "client_cancel";
     if (countsAsProfileFailure) {
@@ -154,13 +156,14 @@ export class PrimaryFailoverState {
       case "success":
         health.successes += 1;
         health.lastFirstTokenMs = result.firstTokenMs ?? health.lastFirstTokenMs;
-        if (!staleSuccess) {
+        // Another success cannot invalidate recovery evidence; a newer failure can.
+        if (selection.healthFailures === health.failures) {
           health.authFailures = 0;
           health.quotaFailures = 0;
           health.transientFailures = 0;
           health.emptyStreamFailures = 0;
           health.rateLimitFailures = 0;
-          health.modelIncompatibleFailuresByModel.clear();
+          health.modelIncompatibleFailuresByModel.delete(model ?? "");
           health.cooldownUntil = 0;
           health.rateLimitUntil = 0;
           // A success is direct proof the profile works again, which is exactly
@@ -176,7 +179,8 @@ export class PrimaryFailoverState {
           }
           health.version += 1;
         }
-        this.stickiness.rememberResponse(selection, result, this.now(), candidateId);
+        this.stickiness.rememberResponse(selection, result, this.now(), candidateId,
+          selection.healthFailures === health.failures, reserved?.owners);
         break;
       case "auth":
       case "quota": {
@@ -247,7 +251,7 @@ export class PrimaryFailoverState {
         // Bounded like every other per-model map in this state. Keyed by the
         // client-supplied model string, this was the one map with neither a size
         // cap nor an expiry: entries leave only by reaching the threshold or by a
-        // non-stale success clearing the whole map, so a client sending varying
+        // non-stale success for that model, so a client sending varying
         // model names against an upstream that answers "model not found" grew it
         // for the process's lifetime.
         this.health.enforceModelFailureBound(health);
@@ -363,6 +367,7 @@ export class PrimaryFailoverState {
         profileName: null,
         generation: this.generation,
         healthVersion: 0,
+        healthFailures: 0,
         context: normalizedContext
       };
     }
@@ -377,6 +382,7 @@ export class PrimaryFailoverState {
         profileName: forcedCandidate.name,
         generation: this.generation,
         healthVersion: health.version,
+        healthFailures: health.failures,
         context: normalizedContext
       };
     }
@@ -396,6 +402,7 @@ export class PrimaryFailoverState {
         profileName: selected.name,
         generation: this.generation,
         healthVersion: health.version,
+        healthFailures: health.failures,
         context: normalizedContext
       };
     }
@@ -414,6 +421,7 @@ export class PrimaryFailoverState {
       profileName: selected.name,
       generation: this.generation,
       healthVersion: health.version,
+      healthFailures: health.failures,
       context: normalizedContext
     };
   }

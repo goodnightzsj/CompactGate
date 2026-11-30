@@ -161,7 +161,7 @@ export async function fetchOAuthModels(
 }
 
 function oauthModelIds(provider: OAuthProviderId, value: unknown): string[] {
-  if (!isRecord(value)) throw new OAuthProviderError("OAuth provider returned an invalid model catalog.");
+  if (!isRecord(value) || value.error != null) throw new OAuthProviderError("OAuth provider returned an invalid model catalog.");
   const data = provider === "openai-codex" ? value.models : value.data;
   if (!Array.isArray(data)) throw new OAuthProviderError("OAuth provider returned an invalid model catalog.");
   if (provider === "openai-codex") {

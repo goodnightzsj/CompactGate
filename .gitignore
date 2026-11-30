@@ -10,6 +10,9 @@ coverage/
 *.bak.*
 compactgate.json
 /compactgate.json.backup.*
+/.compactgate-backup-*.json
+/..compactgate-backup-*.tmp
+/.compactgate.*.tmp
 /compactgate.codex-profiles-backup.*
 *.pre-migration
 .env

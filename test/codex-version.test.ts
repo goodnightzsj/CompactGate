@@ -37,12 +37,13 @@ describe("Codex version parsing", () => {
 });
 
 describe("CodexVersionMonitor", () => {
-  it("prefers observed fork behavior over the installed version inference", () => {
+  it("prefers observed fork behavior over the installed version inference", async () => {
     const monitor = new CodexVersionMonitor({
       probe: () => "codex-cli 0.139.0",
       now: () => new Date("2026-07-19T00:00:00.000Z")
     });
     monitor.start();
+    await monitor.refreshLocalVersion();
 
     try {
       expect(monitor.snapshot([

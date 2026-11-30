@@ -21,7 +21,7 @@ it("pins a reorder to the revision visible when dragging started, even after a S
   vi.stubGlobal("fetch", send);
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   const onConfigChange = vi.fn();
-  const controls = { selectedId: a, name: "A", selectionRevision: 0, interactionRevision: 0, state: "idle" as const, setState: vi.fn(),
+  const controls = { selectedId: a, name: "A", createMode: false, selectionRevision: 0, interactionRevision: 0, state: "idle" as const, setState: vi.fn(),
     setSelectedId: vi.fn(), setName: vi.fn(), commitSavedName: vi.fn(), setError: vi.fn() };
   function Harness({ revision }: { revision: string }) {
     const actions = createConfigProfileCollectionActions({ config: { ...config, revision }, onConfigChange,

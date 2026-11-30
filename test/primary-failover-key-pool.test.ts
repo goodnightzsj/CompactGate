@@ -170,6 +170,9 @@ describe("primary key pool isolation", () => {
     firstConfig.profile_scopes!.codex!.profiles![0].name = "first";
     expect(first.config).toBe(firstConfig);
     expect(first.primary).toBe(first.config.primary);
+    firstConfig.compact.extra_headers["x-private"] = "first";
+    expect(first.compact).toBe(firstConfig.compact);
+    expect(second.compact.extra_headers).not.toHaveProperty("x-private");
     expect(second.primary.extra_headers["x-project"]).toBe("original");
     expect(second.config.primary.extra_headers["x-project"]).toBe("original");
     expect(second.config.logging.keep_recent).toBe(DEFAULT_CONFIG.logging.keep_recent);

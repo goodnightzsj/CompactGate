@@ -17,6 +17,7 @@ import type { GenerationSample } from "../shared/types.js";
 import { readGenerationSample } from "../shared/generation-metrics.js";
 import { SSE_LINE_ENDING } from "./sse-frames.js";
 import { responseFailureSummary } from "./usage-error.js";
+import { ZstdFrameChecker } from "./zstd-frames.js";
 
 export interface OpenAiStreamSummary {
   sawTerminalEvent: boolean;
@@ -42,21 +43,22 @@ export interface OpenAiStreamObserverOptions {
   onEvent?: (name: string | null, record: Record<string, unknown> | null, data: string) => void;
   /** Only source observers receive this; transformed/buffered output has no source timing. */
   requestStartedAt?: number;
+  sourceStreamProtocol?: "codex";
 }
 
-type StreamProtocol = "openai" | "anthropic";
+type StreamProtocol = "openai" | "anthropic" | "codex";
 
 export interface OpenAiStreamObserverHandle {
   observe(chunk: Buffer): void;
   snapshot(): OpenAiStreamSummary;
-  finish(): Promise<OpenAiStreamSummary>;
+  finish(reason?: "eof" | "cancel"): Promise<OpenAiStreamSummary>;
 }
 
 export function createOpenAiStreamObserver(
   headers: IncomingHttpHeaders,
   options: OpenAiStreamObserverOptions = {}
 ): OpenAiStreamObserverHandle | null {
-  return createProtocolStreamObserver(headers, "openai", options);
+  return createProtocolStreamObserver(headers, options.sourceStreamProtocol ?? "openai", options);
 }
 
 export function createAnthropicStreamObserver(
@@ -94,7 +96,7 @@ function createProtocolStreamObserver(
     return new CompressedOpenAiStreamObserver(observer, createInflate());
   }
   if (contentEncoding.includes("zstd")) {
-    return new CompressedOpenAiStreamObserver(observer, createZstdDecompress());
+    return new CompressedOpenAiStreamObserver(observer, createZstdDecompress(), new ZstdFrameChecker());
   }
   return observer;
 }
@@ -210,7 +212,7 @@ class OpenAiStreamObserver implements OpenAiStreamObserverHandle {
       this.onEvent?.(this.eventName, null, "");
       if (this.eventName) {
         this.summary.eventCount += 1;
-        this.recordEvent(this.eventName, null, "");
+        this.recordEvent(this.normalizeEventType(this.eventName), null, "");
         this.notifyTerminal();
       }
       this.resetEvent();
@@ -229,8 +231,10 @@ class OpenAiStreamObserver implements OpenAiStreamObserverHandle {
     const eventType = typeof record?.type === "string" ? record.type : null;
     const wasTerminal = this.summary.sawTerminalEvent;
     if (!wasTerminal && this.eventName && eventType && this.eventName !== eventType) this.generationInvalid = true;
-    this.recordEvent(this.eventName, eventType, data);
-    if (!wasTerminal) this.recordGeneration(record, eventType ?? this.eventName, data);
+    const normalizedName = this.normalizeEventType(this.eventName);
+    const normalizedType = this.normalizeEventType(eventType);
+    this.recordEvent(normalizedName, normalizedType, data);
+    if (!wasTerminal) this.recordGeneration(record, normalizedType ?? normalizedName, data);
     this.notifyTerminal();
 
     this.eventName = null;
@@ -242,6 +246,10 @@ class OpenAiStreamObserver implements OpenAiStreamObserverHandle {
     if (!this.summary.sawTerminalEvent) return;
     this.onTerminalEvent?.();
     this.onTerminalEvent = undefined;
+  }
+
+  private normalizeEventType(type: string | null): string | null {
+    return this.protocol === "codex" && type === "response.done" ? "response.completed" : type;
   }
 
   private recordEvent(eventName: string | null, eventType: string | null, data: string): void {
@@ -512,11 +520,13 @@ class CompressedOpenAiStreamObserver implements OpenAiStreamObserverHandle {
 
   constructor(
     private readonly observer: OpenAiStreamObserver,
-    private readonly decoder: ReturnType<typeof createGunzip>
+    private readonly decoder: ReturnType<typeof createGunzip>,
+    private readonly frames?: ZstdFrameChecker
   ) {
     this.decoder.on("data", (chunk: Buffer) => this.observer.observe(chunk));
     this.completion = new Promise((resolve) => {
       this.decoder.once("end", resolve);
+      this.decoder.once("close", resolve);
       this.decoder.once("error", () => {
         this.observer.markDecodeError();
         resolve();
@@ -525,6 +535,7 @@ class CompressedOpenAiStreamObserver implements OpenAiStreamObserverHandle {
   }
 
   observe(chunk: Buffer): void {
+    this.frames?.write(chunk);
     this.decoder.write(chunk);
   }
 
@@ -532,8 +543,20 @@ class CompressedOpenAiStreamObserver implements OpenAiStreamObserverHandle {
     return this.observer.snapshot();
   }
 
-  async finish(): Promise<OpenAiStreamSummary> {
-    this.decoder.end();
+  async finish(reason: "eof" | "cancel" = "eof"): Promise<OpenAiStreamSummary> {
+    if (reason === "cancel") {
+      // Process already received bytes (and their errors) without inventing a compressed EOF.
+      if (!this.decoder.destroyed) {
+        await Promise.race([
+          this.completion,
+          new Promise<void>(resolve => this.decoder.write(Buffer.alloc(0), () => resolve()))
+        ]);
+      }
+      this.decoder.destroy();
+    } else {
+      if (this.frames && !this.frames.complete()) this.observer.markDecodeError();
+      this.decoder.end();
+    }
     await this.completion;
     return this.observer.finish();
   }

@@ -21,6 +21,8 @@ function Harness() {
   return <>{(["codex", "claude"] as const).map(scope => <ProfileScopeCard key={scope} scope={scope}
     config={state.config} title={scope} description="" emptyTitle="" emptyDescription=""
     profileName={scope === "codex" ? actions.profileName : actions.claudeProfileName}
+    createMode={scope === "codex" ? actions.profileCreateMode : actions.claudeProfileCreateMode}
+    onCreateModeChange={actions.setProfileCreateMode}
     selectedProfileId={scope === "codex" ? actions.selectedProfileId : actions.selectedClaudeProfileId}
     profileState={scope === "codex" ? actions.profileState : actions.claudeProfileState}
     profileError={scope === "codex" ? actions.profileError : actions.claudeProfileError}
@@ -100,6 +102,52 @@ function selection(scope: ConfigProfileScope) {
 }
 
 for (const scope of ["codex", "claude"] as const) {
+  it.each(["Alpha", "Beta"].flatMap(name => [false, true].map(editDuringSave => ({ name, editDuringSave }))))
+    (`saving a ${scope} card discards its creation name: $name / editDuringSave=$editDuringSave`, async ({ name, editDuringSave }) => {
+    const { store, write, fetchMock } = await setup(scope);
+    await select(scope, name);
+    await act(async () => card(scope).querySelector<HTMLButtonElement>(".profile-new-button")!.click());
+    await rename(scope, "New work");
+    await act(async () => state.setForm(form => scope === "codex"
+      ? { ...form, primaryModelOverride: "saved-draft-model" }
+      : { ...form, claudeModelMap: { ...form.claudeModelMap, default: "saved-draft-model" } }));
+    const row = [...card(scope).querySelectorAll("article")].find(item => item.querySelector("strong")?.textContent === name)!;
+    const menu = row.querySelector<HTMLDetailsElement>("details")!;
+    await act(async () => menu.querySelector<HTMLElement>("summary")!.click());
+    expect(menu.open).toBe(true);
+    const save = menu.querySelector<HTMLButtonElement>(".profile-secondary-actions > button")!;
+    expect(save.textContent).toBe(name === "Beta" ? "保存并应用" : "保存档案");
+    await act(async () => save.click());
+    const sent = JSON.parse(String(fetchMock.mock.calls.find(([, init]) => init?.method === "PATCH")![1]?.body));
+    expect(sent).toMatchObject({ scope, name });
+    await store.updateProfile(scope, sent.profile_id, sent.name, sent.config, sent.revision);
+    const saved = store.toPublicConfig();
+    expect(saved.profile_scopes[scope].profiles.find(profile => profile.id === sent.profile_id)?.name).toBe(name);
+    expect(sent.config).toMatchObject(scope === "codex"
+      ? { primary: { model_override: "saved-draft-model" } }
+      : { claude: { model_map: { default: "saved-draft-model" } } });
+    if (editDuringSave) await rename(scope, "Later rename");
+    await act(async () => write.resolve(Response.json(saved)));
+    expect(selection(scope)).toEqual({ profile: name, name: editDuringSave ? "Later rename" : name });
+    expect(scope === "codex" ? actions.profileCreateMode : actions.claudeProfileCreateMode).toBe(false);
+    expect(scope === "codex" ? actions.profileState : actions.claudeProfileState).toBe("updated");
+  });
+
+  it.each(["cancel", "same-selection", "other-selection"] as const)(
+    `exits ${scope} new-profile mode on explicit %s`, async interaction => {
+      await setup(scope);
+      await select(scope, "Alpha");
+      await act(async () => card(scope).querySelector<HTMLButtonElement>(".profile-new-button")!.click());
+      await rename(scope, "Uncommitted draft");
+      if (interaction === "cancel") {
+        await act(async () => card(scope).querySelector<HTMLButtonElement>(".profile-new-button")!.click());
+      } else await select(scope, interaction === "same-selection" ? "Alpha" : "Beta");
+      const name = interaction === "other-selection" ? "Beta" : "Alpha";
+      expect(selection(scope)).toEqual({ profile: name, name });
+      expect(card(scope).querySelector(".profile-save-button")!.textContent).not.toContain("为新档案");
+    }
+  );
+
   it.each(["round-trip-write", "round-trip-reconcile", "rename", "unchanged"] as const)(
     `new profile ${scope} preserves later selection and drafts: %s`, async scenario => {
       const { store, beta, write, read, fetchMock } = await setup(scope);

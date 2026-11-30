@@ -11,11 +11,13 @@ import {
   formToPatch
 } from "../config/config-form-state.js";
 import type { ConfigFormState, SaveState } from "../config/types.js";
+import { useConfigImportWorkflow } from "../config/useConfigImportWorkflow.js";
 import { api, errorSummary } from "../shared/api.js";
 import { createConfigProfileCollectionActions } from "./configProfileCollectionActions.js";
 import { createConfigProfilePersistenceActions } from "./configProfilePersistenceActions.js";
 import { useRoutePreviewAction } from "./useRoutePreviewAction.js";
 import { useScopedProfileControls } from "./useScopedProfileControls.js";
+import { useLogBodyMaintenance } from "./useLogBodyMaintenance.js";
 
 export function useConfigActions({
   config,
@@ -45,6 +47,8 @@ export function useConfigActions({
   refreshHealthAfterWrite: () => Promise<void>;
 }) {
   const routePreview = useRoutePreviewAction(config?.revision ?? null);
+  const importWorkflow = useConfigImportWorkflow({ onImportConfig: importConfig });
+  const bodyMaintenance = useLogBodyMaintenance();
   const [saveState, setSaveState] = useState<SaveState>("idle");
   const [saveError, setSaveError] = useState<string | null>(null);
   const [exportError, setExportError] = useState<string | null>(null);
@@ -57,10 +61,13 @@ export function useConfigActions({
   const {
     claudeProfileError,
     claudeProfileName,
+    claudeProfileCreateMode,
     claudeProfileState,
     profileDeleteCandidate,
     profileError,
     profileName,
+    profileCreateMode,
+    setProfileCreateMode,
     profileState,
     scopedProfileAccessors,
     selectedClaudeProfileId,
@@ -96,10 +103,12 @@ export function useConfigActions({
     exportWithDraft.current = includeDraft;
 
     try {
-      if (includeDraft && !formRevision) throw new Error("草稿版本尚未就绪，请重新加载配置后再导出。");
+      if (includeDraft && (!formRevision || formBaseline?.revision !== formRevision)) {
+        throw new Error("草稿版本尚未就绪，请重新加载配置后再导出。");
+      }
       const query = includeDraft ? `?revision=${encodeURIComponent(formRevision!)}` : "";
       const savedConfig = await api<CompactGateConfig>(`/api/config/export${query}`);
-      const payload = includeDraft ? applyDraftToConfigExport(savedConfig, form) : savedConfig;
+      const payload = includeDraft ? applyDraftToConfigExport(savedConfig, form, formBaseline!) : savedConfig;
       const blob = new Blob([`${JSON.stringify(payload, null, 2)}\n`], {
         type: "application/json"
       });
@@ -202,15 +211,20 @@ export function useConfigActions({
     ...routePreview,
     claudeProfileError,
     claudeProfileName,
+    claudeProfileCreateMode,
     claudeProfileState,
     exportConfig,
     exportError,
     exportSavedConfig: () => exportConfig(false),
     retryExport: () => exportConfig(exportWithDraft.current),
     importConfig,
+    importWorkflow,
+    bodyMaintenance,
     profileDeleteCandidate,
     profileError,
     profileName,
+    profileCreateMode,
+    setProfileCreateMode,
     profileState,
     receiveOAuthConfig: applyWrittenConfig,
     overrideSaveConflict,

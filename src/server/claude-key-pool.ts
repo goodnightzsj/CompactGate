@@ -45,6 +45,11 @@ interface ClaudeKeySelection {
   apiKey: string;
 }
 
+interface ClaudeSessionPin {
+  keyId: string;
+  expiresAt: number;
+}
+
 export interface ClaudeKeyPoolResult {
   status: number;
   responseHeaders: IncomingHttpHeaders;
@@ -61,11 +66,12 @@ export class ClaudeKeyPoolState {
     version: number;
     composite: string;
     sessionKey: string | null;
+    sessionPin: ClaudeSessionPin | undefined;
     reserveMs: number;
   }>();
 
   /** profile/session -> profile/key composite, the prompt-cache affinity. */
-  private readonly sessionStickiness = new Map<string, { keyId: string; expiresAt: number }>();
+  private readonly sessionStickiness = new Map<string, ClaudeSessionPin>();
 
   private readonly now: () => number;
   private readonly elapsedNow: () => number;
@@ -167,6 +173,7 @@ export class ClaudeKeyPoolState {
     const selection = { keyId: key.id, apiKey: key.api_key };
     this.reservations.set(selection, {
       health, version: health.version, composite, sessionKey,
+      sessionPin: sessionKey ? this.sessionStickiness.get(sessionKey) : undefined,
       reserveMs: (config.claude.primary.sticky_reserve_seconds ?? 0) * 1000
     });
     return selection;
@@ -202,7 +209,11 @@ export class ClaudeKeyPoolState {
       health.cooldownUntil = 0;
       health.stickyOnlyUntil = 0;
       if (sessionKey) {
-        this.rememberSessionPin(sessionKey, composite, this.now());
+        const stickyNow = this.now();
+        const owner = this.sessionStickiness.get(sessionKey);
+        if (!owner || owner.expiresAt <= stickyNow || owner.keyId === composite || owner === reservation.sessionPin) {
+          this.rememberSessionPin(sessionKey, composite, stickyNow);
+        }
       }
       return;
     }
@@ -308,10 +319,10 @@ export class ClaudeKeyPoolState {
   private rememberSessionPin(sessionKey: string, keyId: string, now: number): void {
     // Bounded and re-inserted on touch, so the map evicts least-recently-used
     // rather than growing once per client session for the process's lifetime.
-    rememberMapEntry(this.sessionStickiness, sessionKey, {
-      keyId,
-      expiresAt: now + SESSION_STICKY_TTL_MS
-    });
+    const previous = this.sessionStickiness.get(sessionKey);
+    const entry = previous?.keyId === keyId && previous.expiresAt > now ? previous : { keyId, expiresAt: 0 };
+    entry.expiresAt = now + SESSION_STICKY_TTL_MS;
+    rememberMapEntry(this.sessionStickiness, sessionKey, entry);
     enforceMaxEntries(this.sessionStickiness, MAX_STICKY_ENTRIES);
   }
 

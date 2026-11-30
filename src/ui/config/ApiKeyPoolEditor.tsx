@@ -149,9 +149,18 @@ export function ApiKeyPoolEditor({
               {isDirect ? <p>在上方「访问密钥」修改密钥值。</p> : <div className="key-order-edit-actions">
                 <label className="key-pool-toggle"><input type="checkbox" checked={entry.enabled} onChange={(event) => updateEntry(entry.id, { enabled: event.target.checked })} />
                   <span className="key-pool-track" aria-hidden="true"><span className="key-pool-thumb" /></span><span>启用</span></label>
-                <button type="button" className="field-inline-button is-danger" onClick={() => {
+                <button type="button" className="field-inline-button is-danger" onClick={(event) => {
                   if (!entry.tail || pendingDeleteId === entry.id) {
+                    const button = event.currentTarget;
+                    const hadFocus = document.activeElement === button;
+                    const row = button.closest(".key-order-row");
+                    const adjacent = row?.nextElementSibling ?? row?.previousElementSibling;
+                    const target = adjacent?.querySelector<HTMLButtonElement>(".key-order-identity")
+                      ?? button.closest(".key-pool-editor")?.querySelector<HTMLButtonElement>(".key-order-footer button");
                     onEntriesChange(entries.filter((item) => item.id !== entry.id)); setPendingDeleteId(null);
+                    if (hadFocus && (document.activeElement === button || document.activeElement === document.body)) {
+                      target?.focus();
+                    }
                   } else setPendingDeleteId(entry.id);
                 }} onBlur={() => setPendingDeleteId(null)}>{pendingDeleteId === entry.id ? "确认删除" : "删除密钥"}</button>
               </div>}

@@ -1,24 +1,24 @@
 import { useState, type Dispatch, type SetStateAction } from "react";
-import type { LogBodyPurgeResult } from "../../shared/types.js";
-import { api, errorSummary } from "../shared/api.js";
+import type { useLogBodyMaintenance } from "../hooks/useLogBodyMaintenance.js";
 import type { ConfigFormState } from "./types.js";
 
 type StorageMode = "separated" | "metadata" | "sqlite";
-type CleanupState = "idle" | "confirming" | "running" | "success" | "error";
 
 const DEFAULT_CAPTURE_DIR = "./compactgate-captures";
 
 export function LoggingStoragePanel({
   form,
-  onFormChange
+  onFormChange,
+  maintenance
 }: {
   form: ConfigFormState;
   onFormChange: Dispatch<SetStateAction<ConfigFormState>>;
+  maintenance: ReturnType<typeof useLogBodyMaintenance>;
 }) {
   const storageMode = storageModeForForm(form);
-  const [cleanupState, setCleanupState] = useState<CleanupState>("idle");
-  const [cleanupResult, setCleanupResult] = useState<LogBodyPurgeResult | null>(null);
-  const [cleanupError, setCleanupError] = useState<string | null>(null);
+  const [confirming, setConfirming] = useState(false);
+  const { outcome } = maintenance;
+  const cleanupState = confirming && outcome.state !== "running" ? "confirming" : outcome.state;
 
   const selectStorageMode = (mode: StorageMode) => {
     onFormChange((previous) => {
@@ -42,23 +42,6 @@ export function LoggingStoragePanel({
         loggingCaptureDir: ""
       };
     });
-  };
-
-  const purgeStoredBodies = async () => {
-    setCleanupState("running");
-    setCleanupError(null);
-    setCleanupResult(null);
-    try {
-      const result = await api<LogBodyPurgeResult>("/api/logs/maintenance/purge-bodies", {
-        method: "POST",
-        body: JSON.stringify({ confirm: true })
-      });
-      setCleanupResult(result);
-      setCleanupState("success");
-    } catch (error) {
-      setCleanupError(errorSummary(error));
-      setCleanupState("error");
-    }
   };
 
   return (
@@ -263,7 +246,7 @@ export function LoggingStoragePanel({
             <button
               type="button"
               className="ghost-button logging-cleanup-button"
-              onClick={() => setCleanupState("confirming")}
+              onClick={() => setConfirming(true)}
             >
               清理历史正文
             </button>
@@ -279,14 +262,14 @@ export function LoggingStoragePanel({
               <button
                 type="button"
                 className="solid-button danger-solid-button"
-                onClick={() => void purgeStoredBodies()}
+                onClick={() => { setConfirming(false); void maintenance.purgeStoredBodies(); }}
               >
                 确认清理
               </button>
               <button
                 type="button"
                 className="ghost-button"
-                onClick={() => setCleanupState("idle")}
+                onClick={() => setConfirming(false)}
               >
                 取消
               </button>
@@ -300,31 +283,31 @@ export function LoggingStoragePanel({
           </p>
         )}
 
-        {cleanupState === "success" && cleanupResult && (
+        {cleanupState === "success" && outcome.state === "success" && (
           <div className="logging-maintenance-feedback is-success" role="status" aria-live="polite">
             <strong>清理完成</strong>
             <span>
-              已清理 {cleanupResult.rows_cleared} 条正文记录，元数据行保持{" "}
-              {cleanupResult.row_count_after} 条。
+              已清理 {outcome.result.rows_cleared} 条正文记录，元数据行保持{" "}
+              {outcome.result.row_count_after} 条。
             </span>
             <button
               type="button"
               className="ghost-button"
-              onClick={() => setCleanupState("idle")}
+              onClick={maintenance.dismiss}
             >
               关闭结果
             </button>
           </div>
         )}
 
-        {cleanupState === "error" && (
+        {cleanupState === "error" && outcome.state === "error" && (
           <div className="logging-maintenance-feedback is-error" role="alert">
             <strong>清理失败</strong>
-            <span>{cleanupError ?? "未知错误"}</span>
+            <span>{outcome.error}</span>
             <button
               type="button"
               className="ghost-button"
-              onClick={() => setCleanupState("confirming")}
+              onClick={() => setConfirming(true)}
             >
               重试
             </button>

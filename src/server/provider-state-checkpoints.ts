@@ -1,14 +1,15 @@
 import { isDeepStrictEqual } from "node:util";
-import { isRecord } from "../shared/records.js";
+import { isRecord, readTrimmedString } from "../shared/records.js";
 import type { UpstreamProtocol } from "../shared/types.js";
 import { parseJsonRecord } from "./http-utils.js";
 import { decodeResponseText } from "./usage-utils.js";
 import { synthesizeAssistantMessage } from "./compaction-bridge.js";
 import type { BufferedUpstreamResult } from "./upstream-client.js";
 import { recoveryHash, type ProviderStateRecoveryStore } from "./provider-state-recovery-store.js";
-import { hasEncryptedProviderState, lowerFidelity, type ProviderStateFidelity } from "./provider-state-portability.js";
+import { hasEncryptedProviderState, hasStoredProviderStateReferences, lowerFidelity, stripCompactionItemIds, type ProviderStateFidelity } from "./provider-state-portability.js";
 import { sseDataFrames } from "./sse-frames.js";
 import { stripResponsesInputItemIds } from "./host-quirks.js";
+import { decodeCompactGateState } from "./protocol-conversion.js";
 
 export function recoveryPlanKey(scope: string, body: Buffer): string {
   const parsed = parseJsonRecord(body);
@@ -21,7 +22,7 @@ export function restoreProviderCheckpoint(
   store: ProviderStateRecoveryStore, conversationHash: string, body: Buffer, retentionHours: number
 ): { body: Buffer; fidelity: ProviderStateFidelity } | null {
   const parsed = parseJsonRecord(body);
-  if (!parsed) return null;
+  if (!parsed || parsed.conversation != null) return null;
   const previous = parsed.previous_response_id ?? parsed.previousResponseId;
   if (typeof previous === "string") {
     if (parsed.previous_response_id != null && parsed.previousResponseId != null && parsed.previous_response_id !== parsed.previousResponseId) return null;
@@ -39,11 +40,21 @@ export function restoreProviderCheckpoint(
   for (let index = parsed.input.length - 1; index >= 0; index--) {
     const item = parsed.input[index];
     if (!isRecord(item) || item.type !== "compaction" || typeof item.encrypted_content !== "string") continue;
+    const state = decodeCompactGateState(item.encrypted_content);
+    // Legacy summary text identifies no unique history; its readable fallback remains usable.
+    if (state?.kind === "compaction_summary" && !readTrimmedString(state.instance_id)) continue;
     const checkpoint = store.findCheckpoint(recoveryHash(conversationHash, item.encrypted_content), retentionHours);
-    if (!checkpoint) return null;
+    // An older complete window can still recover the prefix; leave its tail intact.
+    if (!checkpoint) continue;
     let tailStart: number;
     if (checkpoint.prefixHash !== null) {
-      if (index !== 0 && recoveryHash(JSON.stringify(parsed.input.slice(0, index))) !== checkpoint.prefixHash) return null;
+      if (index !== 0) {
+        const prefixHash = recoveryHash(JSON.stringify(inputItems.slice(0, index)));
+        // Only recorded ID removals are equivalent, and references anywhere in the replay forbid them.
+        const canReplayWithoutIds = parsed.store === false && !hasStoredProviderStateReferences(parsed);
+        if (prefixHash !== checkpoint.prefixHash &&
+          !(canReplayWithoutIds && checkpoint.replayPrefixHashes?.includes(prefixHash))) return null;
+      }
       if (!sameCompaction(item, checkpoint.window[0])) return null;
       tailStart = index + 1;
     } else {
@@ -67,6 +78,8 @@ export function rememberProviderCheckpoint(input: {
   conversationHash: string | null;
   retentionHours: number;
   requestBody: Buffer;
+  /** Client-visible history can differ from the successful recovery request. */
+  clientRequestBody?: Buffer;
   requestFidelity?: ProviderStateFidelity;
   result: BufferedUpstreamResult;
   mode: "remote_v1" | "remote_v2";
@@ -97,23 +110,27 @@ export function rememberProviderCheckpoint(input: {
     const restored = restoreProviderCheckpoint(input.store, input.conversationHash, input.requestBody, input.retentionHours);
     const requestFidelity = lowerFidelity(input.requestFidelity ?? "exact", restored?.fidelity ?? "exact");
     const request = parseJsonRecord(restored?.body ?? input.requestBody);
-    if (!request || request.previous_response_id != null || request.previousResponseId != null) return false;
+    if (!request || hasStoredProviderStateReferences(request)) return false;
     const history = typeof request.input === "string" ? [{ type: "message", role: "user", content: request.input }]
-      : Array.isArray(request.input) ? request.input : null;
+      : Array.isArray(request.input) ? request.input : request.input === undefined ? [] : null;
     if (!history) return false;
     const prefix = input.mode === "remote_v2" && compactionIndex >= 0 ? [...history, ...output.slice(0, compactionIndex)] : history;
     const portable = portableHistory(prefix);
     if (!portable) return false;
-    const observedInput = parseJsonRecord(input.requestBody)?.input;
+    const observedInput = parseJsonRecord(input.clientRequestBody ?? input.requestBody)?.input;
     const observedHistory = typeof observedInput === "string" ? [{ type: "message", role: "user", content: observedInput }]
       : Array.isArray(observedInput) ? observedInput : [];
     let saved = false;
-    if (isRecord(compaction) && typeof compaction.encrypted_content === "string") saved = input.store.rememberCheckpoint(recoveryHash(input.conversationHash, compaction.encrypted_content), {
-      window: input.mode === "remote_v1" ? output : [compaction],
-      history: portable.items,
-      fidelity: lowerFidelity(requestFidelity, portable.fidelity),
-      prefixHash: input.mode === "remote_v2" ? recoveryHash(JSON.stringify([...observedHistory, ...output.slice(0, compactionIndex)])) : null
-    }, input.retentionHours);
+    if (isRecord(compaction) && typeof compaction.encrypted_content === "string") {
+      const observedPrefix = input.mode === "remote_v2" ? [...observedHistory, ...output.slice(0, compactionIndex)] : [];
+      saved = input.store.rememberCheckpoint(recoveryHash(input.conversationHash, compaction.encrypted_content), {
+        window: input.mode === "remote_v1" ? output : [compaction],
+        history: portable.items,
+        fidelity: lowerFidelity(requestFidelity, portable.fidelity),
+        prefixHash: input.mode === "remote_v2" ? recoveryHash(JSON.stringify(observedPrefix)) : null,
+        ...(input.mode === "remote_v2" ? { replayPrefixHashes: replayPrefixHashes(observedPrefix) } : {})
+      }, input.retentionHours);
+    }
     if (input.mode === "remote_v2") {
       const responseId = result.streamSummary?.responseId ?? parseJsonRecord(Buffer.from(decodeResponseText(result.responseBody, result.responseHeaders) ?? ""))?.id;
       const completeHistory = portableHistory([...history, ...output.filter(item => !isRecord(item) || item.type !== "compaction")]);
@@ -130,12 +147,20 @@ export function rememberProviderCheckpoint(input: {
   }
 }
 
+function replayPrefixHashes(prefix: unknown[]): string[] {
+  const body = Buffer.from(JSON.stringify({ store: false, input: prefix }));
+  const hostCleaned = stripResponsesInputItemIds(body);
+  const variants = [hostCleaned, stripCompactionItemIds(body).body, stripCompactionItemIds(hostCleaned).body];
+  return [...new Set(variants.filter(variant => !variant.equals(body))
+    .map(variant => recoveryHash(JSON.stringify(JSON.parse(variant.toString()).input))))];
+}
+
 export function completedResponseOutput(result: BufferedUpstreamResult, allowDoneEvent = false): unknown[] | null {
   if (result.status < 200 || result.status >= 300 || result.errorSummary || result.responseBodyTruncated ||
     result.clientDisconnectPhase === "before_terminal") return null;
   const text = decodeResponseText(result.responseBody, result.responseHeaders);
   if (text === null) return null;
-  if (!String(result.responseHeaders["content-type"]).includes("text/event-stream")) {
+  if (!String(result.responseHeaders["content-type"]).toLowerCase().includes("text/event-stream")) {
     const parsed = parseJsonRecord(Buffer.from(text));
     return parsed && !parsed.error && (parsed.status == null || parsed.status === "completed") && Array.isArray(parsed.output) ? parsed.output : null;
   }
@@ -145,9 +170,16 @@ export function completedResponseOutput(result: BufferedUpstreamResult, allowDon
   const added = new Set<number>();
   let completed = false;
   let completedOutput: unknown[] | null = null;
+  let responseId = result.streamSummary.responseId ?? null;
+  let emptyCodexOutput = false;
   for (const data of sseDataFrames(text)) {
     const event = parseJsonRecord(Buffer.from(data));
     if (!event) return null;
+    const eventResponseId = isRecord(event.response) ? readTrimmedString(event.response.id) : null;
+    if (eventResponseId) {
+      if (responseId && eventResponseId !== responseId) return null;
+      responseId = eventResponseId;
+    }
     if (event.type === "response.failed" || event.type === "response.incomplete" || event.type === "error") return null;
     if (event.type === "response.output_item.added") {
       if (!Number.isSafeInteger(event.output_index) || Number(event.output_index) < 0) return null;
@@ -163,11 +195,21 @@ export function completedResponseOutput(result: BufferedUpstreamResult, allowDon
       if (isRecord(event.response) && (event.response.error != null ||
         event.response.status != null && event.response.status !== "completed")) return null;
       completed = true;
-      if (isRecord(event.response) && Array.isArray(event.response.output)) completedOutput = event.response.output;
+      if (isRecord(event.response) && Array.isArray(event.response.output)) {
+        const output = event.response.output;
+        if (allowDoneEvent && output.length === 0) emptyCodexOutput = true;
+        else {
+          if (completedOutput && !isDeepStrictEqual(completedOutput, output)) return null;
+          completedOutput = output;
+        }
+      }
     }
   }
   // Codex may leave terminal output empty and provide the full items in done events.
-  if (allowDoneEvent && completedOutput?.length === 0 && items.size > 0) completedOutput = null;
+  if (emptyCodexOutput) {
+    if (completedOutput && items.size !== completedOutput.length) return null;
+    if (!completedOutput && items.size === 0) completedOutput = [];
+  }
   if (completedOutput) {
     const output = completedOutput;
     return [...added].every(index => index < output.length) && [...items].every(([index, item]) => isDeepStrictEqual(output[index], item)) ? output : null;

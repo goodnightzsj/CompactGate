@@ -13,7 +13,8 @@ import {
   profileConfigToRuntime
 } from "./config-profile-scope.js";
 import { resolveRouteCredential, type ResolvedCredential } from "./credentials.js";
-import { publicRouteUrlPreset } from "./config-route-presets.js";
+import { publicRouteUrlPreset, routeUrlIdentity } from "./config-route-presets.js";
+import { publicRouteUrl } from "../shared/route-url.js";
 import { safeHost } from "./config-internals.js";
 import type { OAuthStore } from "./oauth-store.js";
 
@@ -115,14 +116,14 @@ function toPublicProfile(
     name: profile.name,
     created_at: profile.created_at,
     updated_at: profile.updated_at,
-    primary_base_url: codexProfile ? runtime.primary.base_url : null,
+    primary_base_url: codexProfile ? publicRouteUrl(runtime.primary.base_url) : null,
     primary_state_domain_id: codexProfile ? runtime.primary.state_domain_id : null,
     // Codex profiles override the client's reasoning effort, so the card has to
     // be able to show which one this profile pins.
     primary_reasoning_effort: codexProfile ? runtime.primary.reasoning_effort : null,
-    compact_base_url: codexProfile ? runtime.compact.base_url : null,
-    claude_primary_base_url: codexProfile ? null : runtime.claude.primary.base_url,
-    claude_compact_base_url: codexProfile ? null : runtime.claude.compact.base_url,
+    compact_base_url: codexProfile ? publicRouteUrl(runtime.compact.base_url) : null,
+    claude_primary_base_url: codexProfile ? null : publicRouteUrl(runtime.claude.primary.base_url),
+    claude_compact_base_url: codexProfile ? null : publicRouteUrl(runtime.claude.compact.base_url),
     primary_host: codexProfile ? safeHost(runtime.primary.base_url) : null,
     compact_host: codexProfile ? safeHost(runtime.compact.base_url) : null,
     claude_primary_host: codexProfile ? null : safeHost(runtime.claude.primary.base_url),
@@ -170,7 +171,8 @@ function publicUpstream(
       (upstream.api_keys ?? []).map(key => [key.id, key.api_key]).sort(([left], [right]) => left.localeCompare(right)),
       upstream.oauth_account_id ?? null
     ])).digest("base64url"),
-    base_url: upstream.base_url,
+    base_url: publicRouteUrl(upstream.base_url),
+    base_url_identity: routeUrlIdentity(upstream.base_url),
     api_key_env: upstream.api_key_env,
     api_key_priority: upstream.api_key_priority ?? 0,
     host: safeHost(upstream.base_url),

@@ -1,5 +1,6 @@
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { existsSync, statSync } from "node:fs";
+import { createHash } from "node:crypto";
 import type { IncomingMessage } from "node:http";
 import os from "node:os";
 import path from "node:path";
@@ -311,10 +312,18 @@ describe("RequestLogger", () => {
     const evidenceKey = providerStateTargetHealthKey({
       targetStateDomain: privateDomain,
       model: "private-model",
-      endpoint: "responses"
+      endpoint: "responses",
+      resourceHash: "private-resource"
     });
     const logger = new RequestLogger(2, databasePath);
 
+    for (const version of ["target_health", "target_health_v2"]) {
+      const legacyKey = `sha256:${createHash("sha256")
+        .update([version, privateDomain, "private-model", "responses"].join("\0")).digest("hex")}`;
+      logger.rememberProviderStateRecoveryEvidence(legacyKey, "target_health", 1_000, 100);
+      expect(logger.hasProviderStateRecoveryEvidence(legacyKey, 101)).toBe(true);
+    }
+    expect(logger.hasProviderStateRecoveryEvidence(evidenceKey, 101)).toBe(false);
     expect(logger.rememberProviderStateRecoveryEvidence(
       evidenceKey,
       "target_health",
@@ -327,6 +336,7 @@ describe("RequestLogger", () => {
     const databaseText = await readFile(databasePath);
     expect(databaseText.includes(Buffer.from(privateDomain))).toBe(false);
     expect(databaseText.includes(Buffer.from("private-model"))).toBe(false);
+    expect(databaseText.includes(Buffer.from("private-resource"))).toBe(false);
 
     const reopened = new RequestLogger(2, databasePath);
     try {

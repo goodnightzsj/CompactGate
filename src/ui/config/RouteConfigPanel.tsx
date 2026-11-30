@@ -13,6 +13,7 @@ import {
 import type { ConfigFormState } from "./types.js";
 import { formWithOAuthAccount } from "./config-form-state.js";
 import { useOAuthAccounts } from "./useOAuthAccounts.js";
+import { hasRedactedRouteUrl, normalizeRouteUrl } from "../../shared/route-url.js";
 
 type PublicRouteCredentialConfig =
   | PublicConfig["primary"]
@@ -67,7 +68,7 @@ export function RouteConfigPanel({
             codexPrimaryBaseUrl: suggestion.baseUrl,
             codexPrimaryCredentialPresetId: suggestion.credentialPresetId,
             codexPrimaryApiKeys: suggestion.credentialPresetId &&
-              previous.codexPrimaryBaseUrl.trim().replace(/\/+$/g, "") !== suggestion.baseUrl.trim().replace(/\/+$/g, "")
+              !suggestionMatchesRoute(config, previous, "codex", suggestion)
               ? previous.codexPrimaryApiKeys.filter(entry => entry.apiKey.trim()) : previous.codexPrimaryApiKeys
           }))}
           onApiKeyChange={(value) => onFormChange((previous) => ({
@@ -123,6 +124,7 @@ export function RouteConfigPanel({
           storedApiKey={config?.compact.stored_api_key ?? false}
           clearApiKey={form.clearCodexCompactApiKey}
           routeUrlSuggestions={routeUrlSuggestions(config, "codex_compact")}
+          credentialPresetId={form.codexCompactCredentialPresetId}
           onBaseUrlChange={(value) => onFormChange((previous) => ({
             ...previous,
             codexCompactBaseUrl: value,
@@ -176,7 +178,7 @@ export function RouteConfigPanel({
             claudePrimaryBaseUrl: suggestion.baseUrl,
             claudePrimaryCredentialPresetId: suggestion.credentialPresetId,
             claudePrimaryApiKeys: suggestion.credentialPresetId &&
-              previous.claudePrimaryBaseUrl.trim().replace(/\/+$/g, "") !== suggestion.baseUrl.trim().replace(/\/+$/g, "")
+              !suggestionMatchesRoute(config, previous, "claude", suggestion)
               ? previous.claudePrimaryApiKeys.filter(entry => entry.apiKey.trim()) : previous.claudePrimaryApiKeys
           }))}
           onApiKeyChange={(value) => onFormChange((previous) => ({
@@ -314,7 +316,7 @@ export function routeUrlSuggestions(
       continue;
     }
 
-    const key = normalizeUrlSuggestionKey(preset.base_url);
+    const key = hasRedactedRouteUrl(preset.base_url) ? preset.id : normalizeRouteUrl(preset.base_url);
     if (!key || seen.has(key)) {
       continue;
     }
@@ -322,6 +324,7 @@ export function routeUrlSuggestions(
     seen.add(key);
     suggestions.push({
       baseUrl: preset.base_url,
+      baseUrlIdentity: preset.base_url_identity,
       credentialPresetId: preset.id,
       apiKeyEnv: preset.api_key_env ?? "",
       storedApiKey: preset.stored_api_key ?? false,
@@ -335,19 +338,17 @@ export function routeUrlSuggestions(
   return suggestions;
 }
 
-function normalizeUrlSuggestionKey(value: string): string | null {
-  const trimmed = value.trim();
-  if (!trimmed) {
-    return null;
-  }
-
-  try {
-    const url = new URL(trimmed);
-    url.hash = "";
-    return url.toString().replace(/\/+$/g, "").toLowerCase();
-  } catch {
-    return trimmed.replace(/\/+$/g, "").toLowerCase();
-  }
+function suggestionMatchesRoute(config: PublicConfig | null, form: ConfigFormState,
+  scope: ConfigProfileScope, suggestion: RouteUrlSuggestion): boolean {
+  const prefix = scope === "codex" ? "codexPrimary" : "claudePrimary";
+  const currentUrl = form[`${prefix}BaseUrl`];
+  if (normalizeRouteUrl(currentUrl) !== normalizeRouteUrl(suggestion.baseUrl)) return false;
+  if (!hasRedactedRouteUrl(currentUrl)) return true;
+  const presetId = form[`${prefix}CredentialPresetId`];
+  const saved = presetId ? config?.route_url_presets.find(preset =>
+    preset.kind === `${scope}_primary` && preset.id === presetId)
+    : scope === "codex" ? config?.primary : config?.claude.primary;
+  return Boolean(saved?.base_url_identity && saved.base_url_identity === suggestion.baseUrlIdentity);
 }
 
 function hostLabel(value: string | null): string {

@@ -33,6 +33,7 @@ const UPSTREAM_PROTOCOL_OPTIONS: SelectOption[] = [
 
 export type RouteUrlSuggestion = {
   baseUrl: string;
+  baseUrlIdentity?: string;
   credentialPresetId: string;
   apiKeyEnv: string;
   storedApiKey: boolean;
@@ -131,6 +132,7 @@ export function RouteCredentialFields({
   const [activeSuggestionIndex, setActiveSuggestionIndex] = useState(-1);
   const [suggestionsStyle, setSuggestionsStyle] = useState<CSSProperties | null>(null);
   const baseUrlInputRef = useRef<HTMLInputElement | null>(null);
+  const suggestionsRef = useRef<HTMLDivElement | null>(null);
   const repositionFrameRef = useRef<number | null>(null);
   const blurCloseTimerRef = useRef<number | null>(null);
   const suggestionsId = useId();
@@ -142,7 +144,8 @@ export function RouteCredentialFields({
       : undefined;
   const selectedPreset = routeUrlSuggestions.find((suggestion) =>
     credentialPresetId.length > 0 && suggestion.credentialPresetId === credentialPresetId);
-  const hasDirectKey = apiKey.trim().length > 0 || (!clearApiKey && (selectedPreset?.storedApiKey ?? storedApiKey));
+  const effectiveStoredApiKey = selectedPreset?.storedApiKey ?? storedApiKey;
+  const hasDirectKey = apiKey.trim().length > 0 || (!clearApiKey && effectiveStoredApiKey);
   const directTail = apiKey.trim() ? apiKey.trim().slice(-4) : selectedPreset ? "" : storedApiKeyTail;
   useEffect(() => {
     if (!showSuggestions) {
@@ -154,6 +157,18 @@ export function RouteCredentialFields({
       previous >= visibleSuggestions.length ? visibleSuggestions.length - 1 : previous
     );
   }, [showSuggestions, visibleSuggestions.length]);
+
+  useLayoutEffect(() => {
+    const menu = suggestionsRef.current;
+    const option = menu?.querySelector<HTMLElement>('[aria-selected="true"]');
+    if (!menu || !option) return;
+    // Active descendants keep input focus; scroll only their portaled menu.
+    const item = option.getBoundingClientRect();
+    const box = menu.getBoundingClientRect();
+    const top = box.top + menu.clientTop;
+    const bottom = top + menu.clientHeight;
+    menu.scrollTop += item.top < top ? item.top - top : Math.max(0, item.bottom - bottom);
+  }, [activeSuggestionId, suggestionsStyle?.maxHeight]);
 
   /**
    * Match `.custom-select-menu`: keep suggestions in viewport coordinates so
@@ -357,6 +372,7 @@ export function RouteCredentialFields({
           />
           {showSuggestions && suggestionsStyle && createPortal(
             <div
+              ref={suggestionsRef}
               id={suggestionsId}
               className="route-url-suggestions"
               role="listbox"
@@ -365,7 +381,7 @@ export function RouteCredentialFields({
               {visibleSuggestions.map((suggestion, index) => (
                 <button
                   id={`${suggestionsId}-option-${index}`}
-                  key={`${suggestion.baseUrl}:${suggestion.label}`}
+                  key={suggestion.credentialPresetId}
                   type="button"
                   className="route-url-suggestion"
                   role="option"
@@ -398,11 +414,11 @@ export function RouteCredentialFields({
           type="password"
           autoComplete="off"
           value={apiKey}
-          placeholder={storedApiKey ? "输入新值以覆盖已保存密钥" : "sk-..."}
+          placeholder={effectiveStoredApiKey ? "输入新值以覆盖已保存密钥" : "sk-..."}
           onChange={(event) => onApiKeyChange(event.target.value)}
           spellCheck={false}
         />
-        {(storedApiKey || clearApiKey) && (
+        {(effectiveStoredApiKey || clearApiKey) && (
           <div className="field-action-row">
             <button
               className={`field-inline-button ${clearApiKey ? "is-danger" : ""}`}

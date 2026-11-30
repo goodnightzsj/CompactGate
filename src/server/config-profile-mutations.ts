@@ -101,7 +101,7 @@ export function updateProfile(
     const duplicateName = existingProfiles.find(
       (item) => item.id !== profileId && item.name === trimmedName
     );
-    if (duplicateName) {
+    if (trimmedName !== profile.name && duplicateName) {
       throw new ConfigError("Profile name already exists.");
     }
 
@@ -136,7 +136,7 @@ export function updateProfile(
       active_profile_id: scopeState.active_profile_id ?? null
     });
     const updatedConfig =
-      scopeState.active_profile_id === profileId
+      patch !== undefined && scopeState.active_profile_id === profileId
         ? {
             ...nextConfig,
             ...mergeRuntimeForProfileScope(nextConfig, profileConfig, scope)

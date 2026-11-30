@@ -16,7 +16,7 @@ describe("profile operations that do not submit a draft", () => {
   it("pins a profile delete to the version shown when its confirmation opened", async () => {
     const { config } = await setup(200, 200, true);
     const profile = config.profiles[0];
-    const controls = { selectedId: profile.id, name: profile.name, selectionRevision: 0, interactionRevision: 0, state: "idle" as const,
+    const controls = { selectedId: profile.id, name: profile.name, createMode: false, selectionRevision: 0, interactionRevision: 0, state: "idle" as const,
       setName: vi.fn(), commitSavedName: vi.fn(), setSelectedId: vi.fn(), setState: vi.fn(), setError: vi.fn() };
     const dialog = vi.fn();
     const args = { config, profileDeleteCandidate: null, setProfileDeleteCandidate: dialog, onConfigChange: vi.fn(), scopedProfileAccessors: () => controls };

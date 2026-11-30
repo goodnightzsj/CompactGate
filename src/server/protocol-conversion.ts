@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { isRecord, parseJsonRecord } from "./http-utils.js";
 import { responseFailureSummary } from "./usage-error.js";
+import { readCacheCreationInputTokens } from "./usage-record.js";
 
 export class ProtocolConversionError extends Error {
   constructor(message: string, readonly status = 422) {
@@ -83,12 +84,23 @@ function responsesRecordToAnthropic(
       "previous_response_id cannot be translated without the provider-owned response history."
     );
   }
+  if (body.conversation != null) {
+    throw new ProtocolConversionError(
+      "conversation cannot be translated without the provider-owned conversation history."
+    );
+  }
 
   const input = responsesInputToAnthropicMessages(body.input, compaction);
   const translated: Record<string, unknown> = {
     model: body.model,
     messages: input.messages
   };
+  if (body.service_tier != null) {
+    if (body.service_tier !== "auto" && body.service_tier !== "default") {
+      throw new ProtocolConversionError("Responses service_tier cannot be translated to Anthropic Messages.");
+    }
+    translated.service_tier = body.service_tier === "default" ? "standard_only" : "auto";
+  }
   if (body.text !== undefined) {
     if (!isRecord(body.text) || Object.keys(body.text).some(key => key !== "format" && key !== "verbosity")) {
       throw new ProtocolConversionError("Responses text cannot be translated to Anthropic Messages.");
@@ -153,7 +165,7 @@ function responsesRecordToAnthropic(
 }
 
 export function encodeCompactGateCompactionSummary(summary: string): string {
-  return encodeCompactGateState({ kind: "compaction_summary", summary });
+  return encodeCompactGateState({ kind: "compaction_summary", summary, instance_id: randomUUID() });
 }
 
 export function decodeCompactGateCompactionSummary(value: unknown): string | null {
@@ -287,19 +299,26 @@ export function anthropicRequestToResponses(
   if (!body) {
     throw new ProtocolConversionError("Anthropic request body must be a JSON object.", 400);
   }
+  return Buffer.from(JSON.stringify(anthropicRecordToResponses(body, options).request));
+}
+
+function anthropicRecordToResponses(
+  body: Record<string, unknown>,
+  options: { countTokens?: boolean; includeCompaction?: boolean } = {}
+) {
   if (typeof body.model !== "string" || body.model.trim().length === 0) {
     throw new ProtocolConversionError("Anthropic request requires a string model.", 400);
   }
   rejectUnsupportedAnthropicRequestFields(body);
 
-  const input = anthropicMessagesToResponsesInput(
+  const inputGroups = anthropicMessagesToResponsesGroups(
     body.system,
     body.messages,
     options.includeCompaction === true
   );
   const translated: Record<string, unknown> = {
     model: body.model,
-    input
+    input: inputGroups.flat()
   };
   const tools = anthropicToolsToResponses(body.tools);
   if (tools.length > 0) {
@@ -332,8 +351,11 @@ export function anthropicRequestToResponses(
   if (metadata) {
     translated.metadata = metadata;
   }
-  if (typeof body.service_tier === "string") {
-    translated.service_tier = body.service_tier;
+  if (body.service_tier != null) {
+    if (body.service_tier !== "auto" && body.service_tier !== "standard_only") {
+      throw new ProtocolConversionError("Anthropic service_tier cannot be translated to OpenAI.");
+    }
+    translated.service_tier = body.service_tier === "standard_only" ? "default" : "auto";
   }
 
   const countTokens = options.countTokens === true;
@@ -347,7 +369,7 @@ export function anthropicRequestToResponses(
     }
   }
 
-  return Buffer.from(JSON.stringify(translated));
+  return { request: translated, inputGroups };
 }
 
 export function responsesRequestToChat(rawBody: Buffer): Buffer {
@@ -358,18 +380,21 @@ export function responsesRequestToChat(rawBody: Buffer): Buffer {
   return Buffer.from(JSON.stringify(responsesRecordToChat(body)));
 }
 
-function responsesRecordToChat(body: Record<string, unknown>) {
+function responsesRecordToChat(body: Record<string, unknown>, inputGroups?: unknown[][]) {
   if (typeof body.model !== "string" || body.model.trim().length === 0) {
     throw new ProtocolConversionError("Responses request requires a string model.", 400);
   }
   rejectUnsupportedResponsesChatFields(body);
 
-  const input = responsesInputToChatMessages(body.instructions, body.input);
+  // Keep original Messages boundaries through the otherwise flat Responses input.
+  const inputs = inputGroups
+    ? inputGroups.map(group => responsesInputToChatMessages(undefined, group, true))
+    : [responsesInputToChatMessages(body.instructions, body.input)];
   const translated: Record<string, unknown> & { messages: Array<Record<string, unknown>> } = {
     model: body.model,
-    messages: input.messages
+    messages: inputs.flatMap(input => input.messages)
   };
-  const tools = [...responsesToolsToChat(body.tools), ...input.tools];
+  const tools = [...responsesToolsToChat(body.tools), ...inputs.flatMap(input => input.tools)];
   if (tools.length > 0) {
     translated.tools = tools;
   }
@@ -459,8 +484,8 @@ export function anthropicRequestToChat(
     throw new ProtocolConversionError("Anthropic request body must be a JSON object.", 400);
   }
   rejectUnsupportedAnthropicChatFields(body);
-  const responses = anthropicRequestToResponses(rawBody);
-  return responsesRequestToChat(responses);
+  const { request, inputGroups } = anthropicRecordToResponses(body);
+  return Buffer.from(JSON.stringify(responsesRecordToChat(request, inputGroups)));
 }
 
 export function chatCompletionToResponses(rawBody: Buffer, status: number): Buffer {
@@ -572,23 +597,26 @@ export function chatUsageToResponses(value: unknown): Record<string, unknown> | 
   if (!isRecord(value)) {
     return null;
   }
-  const inputTokens = nonNegativeInteger(value.prompt_tokens) ?? 0;
-  const outputTokens = nonNegativeInteger(value.completion_tokens) ?? 0;
-  const totalTokens = nonNegativeInteger(value.total_tokens) ?? inputTokens + outputTokens;
-  const usage: Record<string, unknown> = {
-    input_tokens: inputTokens,
-    output_tokens: outputTokens,
-    total_tokens: totalTokens
-  };
+  const inputTokens = nonNegativeInteger(value.prompt_tokens);
+  const outputTokens = nonNegativeInteger(value.completion_tokens);
+  const totalTokens = nonNegativeInteger(value.total_tokens);
   const promptDetails = isRecord(value.prompt_tokens_details) ? value.prompt_tokens_details : null;
   const cachedTokens = nonNegativeInteger(promptDetails?.cached_tokens);
-  if (cachedTokens !== null) {
-    usage.input_tokens_details = { cached_tokens: cachedTokens };
-  }
   const completionDetails = isRecord(value.completion_tokens_details)
     ? value.completion_tokens_details
     : null;
   const reasoningTokens = nonNegativeInteger(completionDetails?.reasoning_tokens);
+  if ([inputTokens, outputTokens, totalTokens, cachedTokens, reasoningTokens].every((count) => count === null)) {
+    return null;
+  }
+  const usage: Record<string, unknown> = {
+    input_tokens: inputTokens ?? 0,
+    output_tokens: outputTokens ?? 0,
+    total_tokens: totalTokens ?? (inputTokens ?? 0) + (outputTokens ?? 0)
+  };
+  if (cachedTokens !== null) {
+    usage.input_tokens_details = { cached_tokens: cachedTokens };
+  }
   if (reasoningTokens !== null) {
     usage.output_tokens_details = { reasoning_tokens: reasoningTokens };
   }
@@ -677,6 +705,12 @@ export function openAiUsageToAnthropic(value: unknown): Record<string, unknown> 
   if (cacheWriteTokens !== null) {
     result.cache_creation_input_tokens = cacheWriteTokens;
   }
+  const outputDetails = isRecord(usage.output_tokens_details) ? usage.output_tokens_details : null;
+  const reasoningTokens = nonNegativeInteger(outputDetails?.reasoning_tokens);
+  if (reasoningTokens !== null) {
+    result.output_tokens_details = { thinking_tokens: reasoningTokens };
+    result.reasoning_tokens = reasoningTokens;
+  }
   return result;
 }
 
@@ -723,13 +757,19 @@ export function anthropicErrorToOpenAi(
  * counters back into the single OpenAI prompt total, and carry cache creation
  * across instead of dropping it. */
 export function anthropicUsageToResponses(value: unknown): Record<string, unknown> | null {
-  if (!isRecord(value)) {
+  if (!isRecord(value)) return null;
+  const cacheCreationTokens = readCacheCreationInputTokens(value);
+  const outputDetails = isRecord(value.output_tokens_details) ? value.output_tokens_details : null;
+  const reasoningTokens = nonNegativeInteger(outputDetails?.thinking_tokens) ?? nonNegativeInteger(value.reasoning_tokens);
+  if (cacheCreationTokens === null && reasoningTokens === null && ![
+    "input_tokens", "output_tokens", "cache_read_input_tokens", "cache_creation_input_tokens"
+  ].some(key => nonNegativeInteger(value[key]) !== null)) {
     return null;
   }
   const freshTokens = nonNegativeInteger(value.input_tokens) ?? 0;
   const outputTokens = nonNegativeInteger(value.output_tokens) ?? 0;
   const cachedTokens = nonNegativeInteger(value.cache_read_input_tokens) ?? 0;
-  const cacheWriteTokens = nonNegativeInteger(value.cache_creation_input_tokens) ?? 0;
+  const cacheWriteTokens = cacheCreationTokens ?? 0;
   const promptTokens = freshTokens + cachedTokens + cacheWriteTokens;
   const usage: Record<string, unknown> = {
     input_tokens: promptTokens,
@@ -742,7 +782,6 @@ export function anthropicUsageToResponses(value: unknown): Record<string, unknow
       ...(cacheWriteTokens > 0 ? { cache_write_tokens: cacheWriteTokens } : {})
     };
   }
-  const reasoningTokens = nonNegativeInteger(value.reasoning_tokens);
   if (reasoningTokens !== null) {
     usage.output_tokens_details = { reasoning_tokens: reasoningTokens };
   }
@@ -858,7 +897,8 @@ function responsesTextFormatToChat(value: unknown): Record<string, unknown> | nu
 
 function responsesInputToChatMessages(
   instructions: unknown,
-  value: unknown
+  value: unknown,
+  singleMessage = false
 ): { messages: Array<Record<string, unknown>>; tools: unknown[] } {
   const messages: Array<Record<string, unknown>> = [];
   const tools: unknown[] = [];
@@ -888,10 +928,19 @@ function responsesInputToChatMessages(
       if (!["developer", "system", "user", "assistant"].includes(String(item.role))) {
         throw new ProtocolConversionError(`Unsupported Responses message role for OpenAI Chat: ${String(item.role)}.`);
       }
-      messages.push({
-        role: item.role,
-        content: responsesContentToChat(item.content, item.role === "user" || item.role === "assistant" ? item.role : "text")
-      });
+      const content = responsesContentToChat(item.content, item.role === "user" || item.role === "assistant" ? item.role : "text");
+      const previous = messages.at(-1);
+      if (item.role === "assistant" && previous?.role === "assistant" &&
+        (singleMessage || Array.isArray(previous.tool_calls))) {
+        if (previous.content == null) previous.content = content;
+        else if (typeof previous.content === "string" && typeof content === "string") previous.content += content;
+        else previous.content = [
+          ...(Array.isArray(previous.content) ? previous.content : [{ type: "text", text: previous.content }]),
+          ...(typeof content === "string" ? [{ type: "text", text: content }] : content)
+        ];
+      } else {
+        messages.push({ role: item.role, content });
+      }
       continue;
     }
     // Codex declares part of its tool set inside the input rather than in `tools`,
@@ -1149,15 +1198,15 @@ function rejectUnsupportedAnthropicChatFields(body: Record<string, unknown>): vo
   // failed with a 422 before the upstream was contacted.
 }
 
-function anthropicMessagesToResponsesInput(
+function anthropicMessagesToResponsesGroups(
   system: unknown,
   messages: unknown,
   includeCompaction: boolean
-): unknown[] {
-  const input: unknown[] = [];
+): unknown[][] {
+  const groups: unknown[][] = [];
   const systemContent = anthropicSystemToResponsesContent(system);
   if (systemContent.length > 0) {
-    input.push({ type: "message", role: "system", content: systemContent });
+    groups.push([{ type: "message", role: "system", content: systemContent }]);
   }
   if (!Array.isArray(messages)) {
     throw new ProtocolConversionError("Anthropic messages must be an array.", 400);
@@ -1174,9 +1223,11 @@ function anthropicMessagesToResponsesInput(
     ) {
       throw new ProtocolConversionError("Anthropic messages require user, assistant, or system roles.", 400);
     }
+    const input: unknown[] = [];
     appendAnthropicMessageToResponses(input, message.role, message.content, includeCompaction);
+    groups.push(input);
   }
-  return input;
+  return groups;
 }
 
 function anthropicSystemToResponsesContent(value: unknown): Array<Record<string, unknown>> {
@@ -1402,6 +1453,7 @@ function anthropicToolsToResponses(value: unknown): unknown[] {
       name: tool.name,
       parameters: tool.input_schema
     };
+    if (typeof tool.strict === "boolean") translated.strict = tool.strict;
     if (typeof tool.description === "string") {
       translated.description = tool.description;
     }
@@ -1436,7 +1488,11 @@ function anthropicThinkingConfigToResponses(
   value: unknown,
   outputConfig: unknown
 ): Record<string, unknown> | null {
-  if (!isRecord(value) || value.type === "disabled") {
+  if (!isRecord(value)) {
+    const effort = anthropicEffortToResponses(outputConfig);
+    return effort ? { effort } : null;
+  }
+  if (value.type === "disabled") {
     return null;
   }
   if (value.type === "adaptive") {
@@ -1787,6 +1843,7 @@ function responsesToolsToAnthropic(value: unknown): unknown[] {
       name: tool.name,
       input_schema: isRecord(tool.parameters) ? tool.parameters : { type: "object", properties: {} }
     };
+    if (typeof tool.strict === "boolean") translated.strict = tool.strict;
     if (typeof tool.description === "string") {
       translated.description = tool.description;
     }

@@ -17,6 +17,45 @@ function clock() {
 }
 
 describe("source-stream generation measurements", () => {
+  it.each([undefined, "codex"] as const)("accepts response.done only for an explicit %s source", async (sourceStreamProtocol) => {
+    const at = clock();
+    const observer = createOpenAiStreamObserver({ "content-type": "text/event-stream" }, { requestStartedAt: 1000, sourceStreamProtocol })!;
+    at(1100);
+    observer.observe(frame({ type: "response.output_text.delta", delta: "answer" }));
+    at(2100);
+    observer.observe(frame({ type: "response.done", response: { status: "completed", usage: { output_tokens: 100 } } }));
+    at(9000);
+    const summary = await observer.finish("cancel");
+    expect(summary.sawTerminalEvent).toBe(sourceStreamProtocol === "codex");
+    expect(summary.generationSample).toEqual(sourceStreamProtocol === "codex"
+      ? { first_output_ms: 100, duration_ms: 1000, output_tokens: 100 } : null);
+  });
+
+  it.each([false, true].flatMap(late => ["failed", "incomplete", "error"].map(status => ({ late, status }))))(
+    "excludes Codex $status terminal measurements with late=$late", async ({ late, status }) => {
+      const at = clock();
+      const observer = createOpenAiStreamObserver({ "content-type": "text/event-stream" }, {
+        requestStartedAt: 1000, sourceStreamProtocol: "codex"
+      })!;
+      at(1100);
+      observer.observe(frame({ type: "response.output_text.delta", delta: "answer" }));
+      at(2100);
+      if (late) {
+        observer.observe(frame({ type: "response.done", response: { status: "completed", usage: { output_tokens: 100 } } }));
+        expect(observer.snapshot().generationSample).not.toBeNull();
+      }
+      observer.observe(frame({ type: "response.done", response: {
+        status: status === "error" ? "completed" : status,
+        ...(status === "error" ? { error: { message: "Synthetic failure." } } : {}),
+        usage: { output_tokens: 100 }
+      } }));
+      expect(await observer.finish()).toMatchObject({
+        sawTerminalEvent: true, sawFailedEvent: status !== "incomplete",
+        sawIncompleteEvent: status === "incomplete", generationSample: null
+      });
+    }
+  );
+
   it("does not mistake provisional message_start usage for final output usage", async () => {
     const at = clock();
     const observer = createAnthropicStreamObserver({ "content-type": "text/event-stream" }, { requestStartedAt: 1000 })!;

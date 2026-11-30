@@ -57,7 +57,8 @@ describe("server resource shutdown", () => {
     const logger = provided ? createRequestLogger(config) : undefined;
     const identity = new ClientIdentityStore({ statePath: path.join(dir, "identity.json"), fetchLatestVersion: async () => null });
     const failure = new Error("synthetic startup failure");
-    const monitor = new CodexVersionMonitor({ probe: () => { throw failure; } });
+    const monitor = new CodexVersionMonitor({ probe: () => null });
+    vi.spyOn(monitor, "start").mockImplementation(() => { throw failure; });
     const addListener = vi.spyOn(RequestLogger.prototype, "addEventListener");
     const removeListener = vi.spyOn(RequestLogger.prototype, "removeEventListener");
     const closeLogger = vi.spyOn(RequestLogger.prototype, "close");
@@ -87,7 +88,8 @@ describe("server resource shutdown", () => {
     const identity = new ClientIdentityStore({ statePath: path.join(dir, "identity.json"), fetchLatestVersion: async () => null });
     const startupError = new Error("synthetic startup failure");
     const cleanupError = new Error("synthetic cleanup failure");
-    const monitor = new CodexVersionMonitor({ probe: () => { throw startupError; } });
+    const monitor = new CodexVersionMonitor({ probe: () => null });
+    vi.spyOn(monitor, "start").mockImplementation(() => { throw startupError; });
     vi.spyOn(DebugCaptureWriter.prototype, "flush").mockRejectedValueOnce(cleanupError);
     const closeLogger = vi.spyOn(RequestLogger.prototype, "close");
     try {

@@ -11,6 +11,85 @@ import { postJson, startApp, waitForLogEntry } from "./helpers/server-test-utils
 
 afterEach(() => vi.restoreAllMocks());
 
+it.each(["before-disconnect", "during-disconnect", "after-disconnect", "starts-during-disconnect"] as const)(
+  "drains a successful disconnect with a %s refresh", async timing => {
+    const issuer = oauthTestProvider("qwen-code");
+    const store = await OAuthStore.load(path.join(await makeConfigDir(), "synthetic.json"), issuer);
+    const account = await issuer.authorize(store);
+    let deliver!: () => void;
+    issuer.fetcher.mockImplementationOnce((_url, options) => new Promise((resolve, reject) => {
+      deliver = () => resolve(Response.json({ access_token: "synthetic-rotated-access", refresh_token: "synthetic-rotated-refresh",
+        expires_in: 3600, resource_url: "https://portal.qwen.ai" }));
+      options?.signal?.addEventListener("abort", () => reject(new Error("synthetic cancelled exchange")), { once: true });
+    }));
+    let refresh = timing === "starts-during-disconnect" ? undefined : store.refresh(account).catch(error => error);
+    if (timing === "before-disconnect") { deliver(); await refresh; }
+    let entered!: () => void;
+    let release!: () => void;
+    const started = new Promise<void>(resolve => { entered = resolve; });
+    const gate = new Promise<void>(resolve => { release = resolve; });
+    const original = repository.writeFileAtomically;
+    vi.spyOn(repository, "writeFileAtomically").mockImplementationOnce(async (...args) => {
+      entered(); await gate; return original(...args);
+    });
+    const disconnect = store.disconnect(account);
+    await started;
+    if (timing === "starts-during-disconnect") refresh = store.refresh(account).catch(error => error);
+    if (timing === "during-disconnect" || timing === "starts-during-disconnect") { deliver(); await nextTurn(); }
+    store.close();
+    const drain = expect(store.flush()).resolves.toBeUndefined();
+    release();
+    await disconnect;
+    if (timing === "after-disconnect") deliver();
+    const refreshResult = await refresh;
+    expect(store.status(account)).toBe("disconnected");
+    if (timing !== "before-disconnect") expect(refreshResult).toMatchObject({ status: 409 });
+    await drain;
+  }
+);
+
+it("shuts down cleanly when the disconnect client leaves while refresh queues behind it", async () => {
+  const issuer = oauthTestProvider("qwen-code");
+  const app = await startApp(undefined, undefined, undefined, issuer);
+  const account = await issuer.authorize(app.config.oauth);
+  let deliver!: () => void;
+  issuer.fetcher.mockImplementationOnce(() => new Promise(resolve => {
+    deliver = () => resolve(Response.json({ access_token: "synthetic-rotated-access", refresh_token: "synthetic-rotated-refresh",
+      expires_in: 3600, resource_url: "https://portal.qwen.ai" }));
+  }));
+  const refresh = app.config.oauth.refresh(account).catch(error => error);
+  let entered!: () => void;
+  let release!: () => void;
+  const started = new Promise<void>(resolve => { entered = resolve; });
+  const gate = new Promise<void>(resolve => { release = resolve; });
+  const original = repository.writeFileAtomically;
+  vi.spyOn(repository, "writeFileAtomically").mockImplementationOnce(async (...args) => {
+    entered(); await gate; return original(...args);
+  });
+  const client = new AbortController();
+  const disconnect = fetch(`${app.url}/api/oauth/accounts/${account}`, {
+    method: "DELETE", headers: { "content-type": "application/json" },
+    body: JSON.stringify({ confirm: true }), signal: client.signal
+  }).catch(error => error);
+  let shutdown: Promise<void> | undefined;
+  try {
+    await started;
+    deliver();
+    await nextTurn();
+    client.abort();
+    await disconnect;
+    let closing!: () => void;
+    const closed = new Promise<void>(resolve => { closing = resolve; });
+    const close = app.config.oauth.close.bind(app.config.oauth);
+    vi.spyOn(app.config.oauth, "close").mockImplementation(() => { close(); closing(); });
+    shutdown = app.close();
+    await closed;
+  } finally { release(); }
+  expect(await refresh).toMatchObject({ status: 409 });
+  await expect(shutdown).resolves.toBeUndefined();
+  expect(app.config.oauth.status(account)).toBe("disconnected");
+}, 15_000);
+
 it.each(["cancel", "expire", "close"])("does not treat queued authorization %s as a persistence failure", async action => {
   const issuer = oauthTestProvider("qwen-code");
   const store = await OAuthStore.load(path.join(await makeConfigDir(), "synthetic.json"), issuer);
@@ -67,7 +146,8 @@ it.each(["disconnect", "write-failure"])("drains an accepted refresh while prese
   const assertion = scenario === "write-failure" ? expect(flushed).rejects.toBe(fault) : expect(flushed).resolves.toBeUndefined();
   release();
   await Promise.all([first, disconnected, assertion]);
-  expect(await refresh).toBeInstanceOf(Error);
+  if (scenario === "write-failure") expect(await refresh).toBe(fault);
+  else expect(await refresh).toMatchObject({ refresh_token: "synthetic-rotated-refresh" });
   const saved = JSON.parse(await readFile(path.join(path.dirname(configPath), "synthetic-oauth.json"), "utf8"));
   if (scenario === "disconnect") expect(saved.accounts.find((account: { id: string }) => account.id === accountA))
     .toMatchObject({ state: "disconnected", access_token: "", refresh_token: "" });
@@ -87,7 +167,7 @@ it("cancels a pending exchange and rejects new work while draining shutdown", as
   expect(() => store.refresh(id)).toThrow("OAuth service is closed.");
 });
 
-it("does not hide a write failure when disconnect cancels an already committing refresh", async () => {
+it("does not hide a write failure when disconnect follows an already committing refresh", async () => {
   const issuer = oauthTestProvider("qwen-code");
   const store = await OAuthStore.load(path.join(await makeConfigDir(), "synthetic.json"), issuer);
   const id = await issuer.authorize(store);

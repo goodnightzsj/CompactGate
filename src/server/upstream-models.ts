@@ -115,12 +115,16 @@ export function buildModelListUrls(baseUrl: string): URL[] {
 }
 
 export function extractModelIds(value: unknown): string[] {
+  if (isRecord(value) && value.error != null) {
+    throw new Error("Upstream model catalog contains an error response.");
+  }
   const models = new Set<string>();
   const candidates = isRecord(value) && Array.isArray(value.data)
     ? value.data
     : Array.isArray(value)
       ? value
-      : [];
+      : null;
+  if (!candidates) throw new Error("Upstream model catalog must contain a model array.");
 
   for (const item of candidates) {
     const id = typeof item === "string"

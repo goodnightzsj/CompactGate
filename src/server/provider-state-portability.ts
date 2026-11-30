@@ -113,7 +113,8 @@ export function analyzeProviderState(body: Buffer): ProviderStateAnalysis {
     compactionItemCount,
     previousResponseIdPresent,
     hasProviderOwnedState:
-      reasoningItemCount > 0 || compactionItemCount > 0 || encryptedNonCompactionItemCount > 0 || previousResponseIdPresent
+      reasoningItemCount > 0 || compactionItemCount > 0 || encryptedNonCompactionItemCount > 0 ||
+      Boolean(parsed && hasStoredProviderStateReferences(parsed))
   };
 }
 
@@ -350,7 +351,10 @@ function applyCrossDomainCleanup(
       throw new ProviderStateRecoveryUnavailableError();
     }
 
-    if (Object.hasOwn(item, "id")) {
+    // Strict recovery removes metadata IDs; local-shell and MCP use IDs as links.
+    if (typeof item.type === "string" && [
+      "message", "agent_message", "function_call", "function_call_output", "custom_tool_call", "custom_tool_call_output"
+    ].includes(item.type) && Object.hasOwn(item, "id")) {
       delete item.id;
       metrics.providerItemIdsRemoved += 1;
     }
@@ -371,13 +375,13 @@ function removeOrphanToolItems(
   const callIds = new Set<string>();
   const outputCallIds = new Set<string>();
   for (const item of input) {
-    if (!isRecord(item) || typeof item.call_id !== "string" || item.call_id.length === 0) {
-      continue;
-    }
+    if (!isRecord(item)) continue;
+    const callId = toolCallId(item);
+    if (!callId) continue;
     if (isToolCallType(item.type)) {
-      callIds.add(item.call_id);
+      callIds.add(callId);
     } else if (isToolOutputType(item.type)) {
-      outputCallIds.add(item.call_id);
+      outputCallIds.add(callId);
     }
   }
 
@@ -385,18 +389,24 @@ function removeOrphanToolItems(
     if (!isRecord(item)) {
       return true;
     }
+    const callId = toolCallId(item);
     if (isToolCallType(item.type)) {
-      const keep = typeof item.call_id === "string" && outputCallIds.has(item.call_id);
+      const keep = callId !== null && outputCallIds.has(callId);
       metrics.orphanToolItemsRemoved += keep ? 0 : 1;
       return keep;
     }
     if (isToolOutputType(item.type)) {
-      const keep = typeof item.call_id === "string" && callIds.has(item.call_id);
+      const keep = callId !== null && callIds.has(callId);
       metrics.orphanToolItemsRemoved += keep ? 0 : 1;
       return keep;
     }
     return true;
   });
+}
+
+function toolCallId(item: Record<string, unknown>): string | null {
+  const id = item.type === "local_shell_call_output" ? item.id : item.call_id;
+  return typeof id === "string" && id.length > 0 ? id : null;
 }
 
 function isToolCallType(value: unknown): boolean {
@@ -495,8 +505,8 @@ function removeEncryptedReplayContent(
   }
 }
 
-function hasStoredProviderStateReferences(body: Record<string, unknown>): boolean {
-  return body.previous_response_id != null || body.previousResponseId != null || Array.isArray(body.input) &&
+export function hasStoredProviderStateReferences(body: Record<string, unknown>): boolean {
+  return body.conversation != null || body.previous_response_id != null || body.previousResponseId != null || Array.isArray(body.input) &&
     body.input.some(item => isRecord(item) && (item.type === "item_reference" || item.type === undefined && typeof item.id === "string"));
 }
 

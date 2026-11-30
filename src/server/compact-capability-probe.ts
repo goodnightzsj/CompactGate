@@ -6,7 +6,6 @@ import type { ClientIdentityStore } from "./client-identity-store.js";
 import { countCompactResponseItems } from "./compact-response-normalizer.js";
 import { ConfigError } from "./config.js";
 import {
-  isRecord,
   parseJsonRecord,
   readHeaderString,
   summaryForError
@@ -19,9 +18,9 @@ import type { TokenUsageMetrics } from "./usage-types.js";
 import type { OAuthStore } from "./oauth-store.js";
 import { prepareOAuthRequest } from "./oauth-transport.js";
 import { createCodexResponseTransform } from "./oauth-response.js";
+import { createAnthropicToResponsesCompactionResponseTransform } from "./protocol-stream.js";
 import { createOpenAiStreamObserver } from "./upstream-openai-stream.js";
 import { appendBufferedResponseChunk } from "./upstream-response-buffer.js";
-import { sseDataFrames } from "./sse-frames.js";
 
 const MAX_PROBE_RESPONSE_BYTES = 512 * 1024;
 const MAX_PROBE_TIMEOUT_MS = 30_000;
@@ -105,17 +104,15 @@ export async function probeCompactCapability(input: {
       maxObservedStreamEventBytes: MAX_PROBE_RESPONSE_BYTES,
       streamProtocol: protocol === "anthropic_messages" ? "anthropic" : "openai"
     });
-    const result = provider === "openai-codex" && probeTransportFailure(source) === null
-      ? await normalizeCodexProbeResult(source)
+    const result = (provider === "openai-codex" || protocol === "anthropic_messages") && probeTransportFailure(source) === null
+      ? await normalizeProbeResult(source, protocol)
       : source;
-    const compactionItemCount = countProbeCompactionItems(
-      protocol,
-      result.responseBody,
-      result.responseHeaders
-    );
-    const usage = extractResponseUsage(result.responseBody, result.responseHeaders);
-    const failureReason = probeFailureReason({
-      protocol,
+    const compactionItemCount = countCompactResponseItems(result.responseBody, result.responseHeaders);
+    const observed = protocol === "anthropic_messages" ? source : result;
+    const usage = extractResponseUsage(observed.responseBody, observed.responseHeaders);
+    const failureReason = (protocol === "anthropic_messages"
+      ? probeFailureReason({ protocol, result: source, compactionItemCount }) : null) ?? probeFailureReason({
+      protocol: "openai_responses",
       result,
       compactionItemCount,
     });
@@ -124,7 +121,7 @@ export async function probeCompactCapability(input: {
       supported: failureReason === null,
       protocol,
       upstream_status: result.status,
-      terminal_event: result.streamSummary?.terminalEvent ?? null,
+      terminal_event: observed.streamSummary?.terminalEvent ?? null,
       compaction_item_count: compactionItemCount,
       usage: hasUsage(usage) ? usage : null,
       failure_reason: failureReason
@@ -162,15 +159,26 @@ function selectedCompactProtocol(config: CompactGateConfig): UpstreamProtocol {
     : config.primary.upstream_protocol;
 }
 
-async function normalizeCodexProbeResult(result: BufferedUpstreamResult): Promise<BufferedUpstreamResult> {
+async function normalizeProbeResult(result: BufferedUpstreamResult, protocol: UpstreamProtocol): Promise<BufferedUpstreamResult> {
   try {
-    const adapter = createCodexResponseTransform(result.status, result.responseHeaders, true);
+    let body = result.responseBody;
+    const headers = { ...result.responseHeaders };
+    if (protocol === "anthropic_messages") {
+      const text = decodeResponseText(body, headers);
+      if (text === null) return { ...result, errorSummary: "Capability probe response could not be decoded." };
+      body = Buffer.from(text);
+      if (body.length > MAX_PROBE_RESPONSE_BYTES) return { ...result, responseBodyTruncated: true };
+      delete headers["content-encoding"];
+    }
+    const adapter = protocol === "anthropic_messages"
+      ? createAnthropicToResponsesCompactionResponseTransform(result.status, headers)
+      : createCodexResponseTransform(result.status, headers, true);
     if (!adapter) return result;
     const observer = createOpenAiStreamObserver(adapter.responseHeaders, { maxEventBytes: MAX_PROBE_RESPONSE_BYTES });
     const chunks: Buffer[] = [];
     let bytes = 0;
     let bufferedBytes = 0;
-    await pipeline(Readable.from([result.responseBody]), adapter.stream, async source => {
+    await pipeline(Readable.from([body]), adapter.stream, async source => {
       for await (const chunk of source) {
         const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
         bytes += buffer.length;
@@ -250,42 +258,6 @@ function isSseResponse(headers: Record<string, string | string[] | undefined>): 
   return (readHeaderString(headers["content-type"]) ?? "")
     .toLowerCase()
     .includes("text/event-stream");
-}
-
-function countProbeCompactionItems(
-  protocol: UpstreamProtocol,
-  body: Buffer,
-  headers: Record<string, string | string[] | undefined>
-): number {
-  if (protocol === "openai_responses") {
-    return countCompactResponseItems(body, headers);
-  }
-
-  const text = decodeResponseText(body, headers);
-  if (text === null) return 0;
-  const parsed = parseJsonRecord(Buffer.from(text));
-  if (parsed) {
-    const content = Array.isArray(parsed.content) ? parsed.content : [];
-    return content.filter((item) => isRecord(item) && item.type === "compaction").length;
-  }
-
-  let count = 0;
-  for (const data of sseDataFrames(text)) {
-    try {
-      const event = JSON.parse(data) as unknown;
-      if (
-        isRecord(event) &&
-        event.type === "content_block_start" &&
-        isRecord(event.content_block) &&
-        event.content_block.type === "compaction"
-      ) {
-        count += 1;
-      }
-    } catch {
-      continue;
-    }
-  }
-  return count;
 }
 
 function hasUsage(usage: TokenUsageMetrics): boolean {

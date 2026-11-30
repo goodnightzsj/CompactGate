@@ -24,7 +24,6 @@ import {
 } from "./profile-utils.js";
 import type { ConfigFormState, ConfigTab } from "./types.js";
 import type { ConfigActions } from "../hooks/useConfigActions.js";
-import { useConfigImportWorkflow } from "./useConfigImportWorkflow.js";
 
 export type ConfigDisplayScope = ConfigProfileScope | "all";
 
@@ -62,9 +61,7 @@ export function ConfigPage({
   const changedAreas = config ? changedConfigAreas(config, form) : [];
   const scopeState = config && visibleScope !== "all" ? profileScopeState(config, visibleScope) : null;
   const activeProfile = scopeState?.profiles.find((profile) => profile.id === scopeState.active_profile_id);
-  const importWorkflow = useConfigImportWorkflow({
-    onImportConfig: actions.importConfig
-  });
+  const importWorkflow = actions.importWorkflow;
   // The profile card renders these on the profiles tab only, but the save bar's
   // dialogs are reachable from every tab.
   const profileErrors = {
@@ -187,6 +184,9 @@ export function ConfigPage({
               <ConfigProfilesPanel
                 config={config}
                 profileName={actions.profileName}
+                profileCreateMode={actions.profileCreateMode}
+                claudeProfileCreateMode={actions.claudeProfileCreateMode}
+                onCreateModeChange={actions.setProfileCreateMode}
                 selectedProfileId={actions.selectedProfileId}
                 profileState={actions.profileState}
                 profileError={actions.profileError}
@@ -252,7 +252,7 @@ export function ConfigPage({
             )}
 
             {configTab === "logging" && config && (
-              <LoggingStoragePanel form={form} onFormChange={onFormChange} />
+              <LoggingStoragePanel form={form} onFormChange={onFormChange} maintenance={actions.bodyMaintenance} />
             )}
 
             {configTab === "portable" && (
@@ -346,7 +346,7 @@ function CrossScopeProfileDialog({
       title={`创建为 ${targetLabel} 档案`}
       description={draft.sourceProfile.oauth_account_id || draft.sourceProfile.compact_oauth_account_id
         ? `将「${draft.sourceProfile.name}」的地址与凭据复制到 ${targetLabel}；OAuth 路由保留连接及厂商协议，模型采用目标端默认值。不会自动应用或覆盖已有档案。`
-        : `将「${draft.sourceProfile.name}」的地址与凭据复制到 ${targetLabel}。上游协议、模型与环境变量改用 ${targetLabel} 默认值；不会自动应用，目标端现有档案保持不变。`}
+        : `将「${draft.sourceProfile.name}」的地址与凭据（含环境变量引用）复制到 ${targetLabel}。上游协议与模型改用 ${targetLabel} 默认值；不会自动应用，目标端现有档案保持不变。`}
       submitLabel={`创建 ${targetLabel} 档案`}
       onCancel={onCancel}
       onConfirm={onConfirm}

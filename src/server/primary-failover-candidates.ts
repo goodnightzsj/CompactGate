@@ -61,6 +61,10 @@ export function codexPrimaryCandidates(config: CompactGateConfig): PrimaryCandid
       api_key_priority: profilePrimary.api_key_priority,
       oauth_account_id: profilePrimary.oauth_account_id
     };
+    // The request has already chosen primary reuse versus a fixed split route.
+    const compact = snapshot.compact.upstream_mode === "primary" && "compact" in profile.config
+      ? { ...snapshot.compact, ...profile.config.compact, upstream_mode: snapshot.compact.upstream_mode }
+      : snapshot.compact;
     // Strategy is a per-profile choice with the runtime primary as its default.
     const spread = (
       (profilePrimary as Partial<{ key_strategy: string }>).key_strategy ??
@@ -99,7 +103,7 @@ export function codexPrimaryCandidates(config: CompactGateConfig): PrimaryCandid
         order: sequentialOrder++,
         active: profileIsActive,
         rotationOptOut
-      }, snapshot, mergedPrimary, single));
+      }, snapshot, mergedPrimary, compact, single));
       continue;
     }
 
@@ -116,7 +120,7 @@ export function codexPrimaryCandidates(config: CompactGateConfig): PrimaryCandid
         order: spread ? sharedOrder : sequentialOrder++,
         active: profileIsActive,
         rotationOptOut
-      }, snapshot, mergedPrimary, key));
+      }, snapshot, mergedPrimary, compact, key));
     });
 
     if (spread) {
@@ -146,10 +150,12 @@ function buildCandidate(
   metadata: Omit<PrimaryCandidate, "config" | "primary" | "compact">,
   snapshot: CompactGateConfig,
   mergedPrimary: CompactGateConfig["primary"],
+  profileCompact: CompactGateConfig["compact"],
   key: UpstreamApiKey | undefined
 ): PrimaryCandidate {
   // Resolving a selected key must never fall through to a sibling in its pool.
   const primary = structuredClone(key ? { ...mergedPrimary, api_key: key.api_key, api_keys: [] } : mergedPrimary);
+  const compact = structuredClone(profileCompact);
   let owned: CompactGateConfig | undefined;
   return {
     ...metadata,
@@ -157,10 +163,10 @@ function buildCandidate(
       return owned?.primary ?? primary;
     },
     get compact() {
-      return owned?.compact ?? snapshot.compact;
+      return owned?.compact ?? compact;
     },
     get config() {
-      return owned ??= { ...cloneConfig(snapshot), primary };
+      return owned ??= { ...cloneConfig(snapshot), primary, compact };
     }
   };
 }

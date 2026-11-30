@@ -104,6 +104,8 @@ describe("UI config profile actions", () => {
       emptyDescription: "",
       config,
       profileName: "1zzzcoding",
+      createMode: false,
+      onCreateModeChange: () => undefined,
       selectedProfileId: current.id,
       profileState: "idle",
       profileError: null,

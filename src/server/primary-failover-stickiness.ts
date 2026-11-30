@@ -9,6 +9,7 @@ import {
   rememberMapEntry
 } from "./primary-failover-limits.js";
 import { readResponseId } from "./primary-failover-result.js";
+import { responseResourceId } from "./primary-failover-context.js";
 
 const SESSION_STICKY_TTL_MS = 30 * 60 * 1000;
 const CONTINUATION_STICKY_TTL_MS = 2 * 60 * 60 * 1000;
@@ -17,6 +18,11 @@ const DEFAULT_MAX_STICKY_ENTRIES = 2_048;
 interface StickyEntry {
   profileId: string;
   expiresAt: number;
+}
+
+interface StickyOwners {
+  session: StickyEntry | undefined;
+  compaction: StickyEntry | undefined;
 }
 
 export class PrimaryStickinessStore {
@@ -82,22 +88,33 @@ export class PrimaryStickinessStore {
     return this.selectProfileId(context, () => true);
   }
 
+  captureOwners(context: Required<PrimaryRouteRequestContext>): StickyOwners {
+    return {
+      session: context.sessionKey ? this.sessionStickiness.get(context.sessionKey) : undefined,
+      compaction: context.compactionStateKey ? this.compactionStateStickiness.get(context.compactionStateKey) : undefined
+    };
+  }
+
   rememberRequest(
     context: Required<PrimaryRouteRequestContext>,
     profileId: string,
     now: number
   ): void {
-    if (context.sessionKey) {
+    if (context.sessionKey && !responseResourceId(context.endpoint, context.method)) {
       this.rememberStickyEntry(this.sessionStickiness, context.sessionKey, {
         profileId,
         expiresAt: now + SESSION_STICKY_TTL_MS
-      });
+      }, now);
     }
     if (context.previousResponseId) {
-      this.rememberStickyEntry(this.continuationStickiness, context.previousResponseId, {
-        profileId,
-        expiresAt: now + CONTINUATION_STICKY_TTL_MS
-      });
+      const owner = this.continuationStickiness.get(context.previousResponseId);
+      // A fallback reservation cannot prove that an existing response changed accounts.
+      if (!owner || owner.profileId === profileId) {
+        this.rememberStickyEntry(this.continuationStickiness, context.previousResponseId, {
+          profileId,
+          expiresAt: now + CONTINUATION_STICKY_TTL_MS
+        }, now);
+      }
     }
   }
 
@@ -105,7 +122,9 @@ export class PrimaryStickinessStore {
     selection: PrimaryRouteSelection,
     result: PrimaryRouteResult,
     now: number,
-    candidateId: string = selection.candidateId ?? selection.profileId ?? ""
+    candidateId: string,
+    allowRebind: boolean,
+    owners?: StickyOwners
   ): void {
     if (!candidateId) {
       return;
@@ -116,19 +135,23 @@ export class PrimaryStickinessStore {
       this.rememberStickyEntry(this.continuationStickiness, responseId, {
         profileId: candidateId,
         expiresAt: now + CONTINUATION_STICKY_TTL_MS
-      });
+      }, now);
     }
-    if (selection.context.sessionKey) {
-      this.rememberStickyEntry(this.sessionStickiness, selection.context.sessionKey, {
+    // Reading or mutating an old resource cannot move the current conversation.
+    if (responseResourceId(selection.context.endpoint, selection.context.method)) return;
+    for (const [map, key, ttl, selectedOwner] of [
+      [this.sessionStickiness, selection.context.sessionKey, SESSION_STICKY_TTL_MS, owners?.session],
+      [this.compactionStateStickiness, selection.context.compactionStateKey, CONTINUATION_STICKY_TTL_MS, owners?.compaction]
+    ] as const) {
+      if (!key) continue;
+      const owner = map.get(key);
+      // Concurrent success can establish affinity, but cannot reclaim a migrated binding.
+      if (owner && owner.expiresAt > now && owner.profileId !== candidateId &&
+        (!allowRebind || owner !== selectedOwner)) continue;
+      this.rememberStickyEntry(map, key, {
         profileId: candidateId,
-        expiresAt: now + SESSION_STICKY_TTL_MS
-      });
-    }
-    if (selection.context.compactionStateKey) {
-      this.rememberStickyEntry(this.compactionStateStickiness, selection.context.compactionStateKey, {
-        profileId: candidateId,
-        expiresAt: now + CONTINUATION_STICKY_TTL_MS
-      });
+        expiresAt: now + ttl
+      }, now);
     }
   }
 
@@ -141,8 +164,15 @@ export class PrimaryStickinessStore {
   private rememberStickyEntry(
     map: Map<string, StickyEntry>,
     key: string,
-    entry: StickyEntry
+    entry: StickyEntry,
+    now: number
   ): void {
+    const previous = map.get(key);
+    // A refresh preserves the ownership term; replacement or expiry starts a new one.
+    if (previous && previous.profileId === entry.profileId && previous.expiresAt > now) {
+      previous.expiresAt = entry.expiresAt;
+      entry = previous;
+    }
     rememberMapEntry(map, key, entry);
     enforceMaxEntries(map, this.maxEntries);
   }

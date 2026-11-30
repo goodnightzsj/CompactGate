@@ -123,6 +123,7 @@ export function LogsPage({
     unseenLogCount
   } = useLogTableScroll({
     hasMoreLogs,
+    hasStaleLogs,
     isLoadingLogs,
     isLoadingMoreLogs,
     logs,

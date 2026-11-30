@@ -37,6 +37,7 @@ import {
   applyRouteUrlCredentialPresetBindings,
   isRouteUrlPresetKind,
   mergeRouteUrlPresets,
+  publicRouteUrlPresetId,
   routeUrlEntriesFromRuntime,
   withRecordedRouteUrlPresets
 } from "./config-route-presets.js";
@@ -49,6 +50,8 @@ import {
 export { ConfigError } from "./config-internals.js";
 export { DEFAULT_CONFIG } from "./config-defaults.js";
 export { parseListenAddress } from "./config-runtime.js";
+
+type ConfigCommitEffect = (next: CompactGateConfig, previous: CompactGateConfig) => void;
 
 export class ConfigRevisionError extends ConfigError {
   constructor() {
@@ -107,7 +110,7 @@ export class ConfigStore {
     return this.configPath;
   }
 
-  async patch(patch: unknown): Promise<CompactGateConfig> {
+  async patch(patch: unknown, onCommit?: ConfigCommitEffect): Promise<CompactGateConfig> {
     if (!isRecord(patch)) {
       throw new ConfigError("Config patch must be a JSON object.");
     }
@@ -115,16 +118,16 @@ export class ConfigStore {
     return this.mutate(() => {
       const merged = mergeConfig(this.current, applyRouteUrlCredentialPresetBindings(this.current, patch));
       const next = syncActiveProfilesFromRuntime(merged, this.current);
-      return withRecordedRouteUrlPresets(next, routeUrlEntriesFromRuntime(next));
-    }, patch.revision);
+      return withRecordedRouteUrlPresets(next, routeUrlEntriesFromRuntime(next), routeUrlEntriesFromRuntime(this.current), patch);
+    }, patch.revision, onCommit);
   }
 
-  async importConfig(value: unknown): Promise<CompactGateConfig> {
+  async importConfig(value: unknown, onCommit?: ConfigCommitEffect): Promise<CompactGateConfig> {
     if (!isRecord(value)) {
       throw new ConfigError("Imported config must be a JSON object.");
     }
 
-    return this.mutate(() => mergeConfig(DEFAULT_CONFIG, value, true));
+    return this.mutate(() => mergeConfig(DEFAULT_CONFIG, value, true), undefined, onCommit);
   }
 
   async saveProfile(
@@ -210,8 +213,8 @@ export class ConfigStore {
     return this.mutate(() => reorderConfigProfiles(this.current, scope, orderedProfileIds), revision);
   }
 
-  async applyProfile(scope: ConfigProfileScope, profileId: string, revision?: string): Promise<CompactGateConfig> {
-    return this.mutate(() => applyConfigProfile(this.current, scope, profileId), revision);
+  async applyProfile(scope: ConfigProfileScope, profileId: string, revision?: string, onCommit?: ConfigCommitEffect): Promise<CompactGateConfig> {
+    return this.mutate(() => applyConfigProfile(this.current, scope, profileId), revision, onCommit);
   }
 
   async listBackups(): Promise<ConfigBackupMetadata[]> {
@@ -219,7 +222,7 @@ export class ConfigStore {
     return listConfigBackups(this.configPath);
   }
 
-  async restoreBackup(backupId: string): Promise<CompactGateConfig> {
+  async restoreBackup(backupId: string, onCommit?: ConfigCommitEffect): Promise<CompactGateConfig> {
     return this.queue(async () => {
       let value: unknown;
       try {
@@ -234,7 +237,7 @@ export class ConfigStore {
       const next = mergeConfig(DEFAULT_CONFIG, value, true);
       validateConfig(next);
       this.validateOAuthBindings(next);
-      return this.persist(next);
+      return this.persist(next, onCommit);
     });
   }
 
@@ -272,7 +275,8 @@ export class ConfigStore {
 
   private async mutate(
     buildNext: () => CompactGateConfig,
-    revision?: unknown
+    revision?: unknown,
+    onCommit?: ConfigCommitEffect
   ): Promise<CompactGateConfig> {
     return this.queue(async () => {
       // Inside the mutation queue: checking before queueing would let two
@@ -281,7 +285,7 @@ export class ConfigStore {
       const next = buildNext();
       validateConfig(next);
       this.validateOAuthBindings(next);
-      return this.persist(next);
+      return this.persist(next, onCommit);
     });
   }
 
@@ -302,7 +306,7 @@ export class ConfigStore {
     }
   }
 
-  private async persist(next: CompactGateConfig): Promise<CompactGateConfig> {
+  private async persist(next: CompactGateConfig, onCommit?: ConfigCommitEffect): Promise<CompactGateConfig> {
     let savedAt: string;
     let commitError: FileCommitError | undefined;
     try {
@@ -312,9 +316,12 @@ export class ConfigStore {
       commitError = error;
       savedAt = new Date().toISOString();
     }
+    const previous = this.current;
     this.current = next;
     this.lastSavedAt = savedAt;
     this.revisionCounter += 1;
+    // Compare within the write queue, including committed-but-not-durable writes.
+    onCommit?.(next, previous);
     if (commitError) throw commitError;
     return this.get();
   }
@@ -324,11 +331,15 @@ export function validateConfig(config: CompactGateConfig): void {
   validateRuntimeConfig(config);
 
   const presetIds = new Set<string>();
+  const publicPresetIds = new Set<string>();
   for (const preset of config.route_url_presets ?? []) {
     validateRouteUrlPreset(preset);
     const key = `${preset.kind}:${preset.id}`;
     if (presetIds.has(key)) throw new ConfigError(`${preset.kind} URL preset ids must be unique.`);
     presetIds.add(key);
+    const publicKey = `${preset.kind}:${publicRouteUrlPresetId(preset)}`;
+    if (publicPresetIds.has(publicKey)) throw new ConfigError(`${preset.kind} public URL preset ids must be unique.`);
+    publicPresetIds.add(publicKey);
   }
 
   for (const scope of ["codex", "claude"] as const) {

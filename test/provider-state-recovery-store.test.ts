@@ -28,6 +28,24 @@ function result(output: unknown[]): BufferedUpstreamResult {
 }
 
 describe("persistent provider-state recovery", () => {
+  it("ignores legacy unverified history while retaining policies and new checkpoints", () => {
+    const { store, db } = memoryStore();
+    const key = recoveryHash("session", "response", "resp_legacy");
+    const snapshot = JSON.stringify(checkpoint);
+    db.prepare("INSERT INTO provider_state_checkpoints VALUES (?, ?, ?, ?, ?)")
+      .run(key, snapshot, Buffer.byteLength(snapshot), Date.now(), Date.now() + 3_600_000);
+    store.rememberPolicy("existing-rule", policy, 1);
+    const continuation = Buffer.from(JSON.stringify({ previous_response_id: "resp_legacy", input: [] }));
+    expect(store.findCheckpoint(key, 1)).toBeNull();
+    expect(restoreProviderCheckpoint(store, "session", continuation, 1)).toBeNull();
+    expect(db.prepare("SELECT snapshot FROM provider_state_checkpoints WHERE key=?").get(key)?.snapshot).toBe(snapshot);
+    expect(store.findPolicy("existing-rule")).not.toBeNull();
+    expect(store.rememberCheckpoint(key, { ...checkpoint, history: [user] }, 1)).toBe(true);
+    const reopened = new ProviderStateRecoveryStore(db);
+    expect(reopened.findCheckpoint(key, 1)).toEqual(checkpoint);
+    expect(JSON.parse(restoreProviderCheckpoint(reopened, "session", continuation, 1)!.body.toString()).input).toEqual([user]);
+  });
+
   it.each(["current", "prior"])("keeps %s item fingerprints request-local without replacing a stored policy", location => {
     const { store, db } = memoryStore();
     const fingerprint = { ...policy.failure!, itemId: null, inputIndex: null,

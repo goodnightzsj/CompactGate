@@ -7,6 +7,7 @@ import {
 } from "node:zlib";
 import { isRecord, readTrimmedString } from "../shared/records.js";
 import { DEFAULT_MAX_BUFFERED_UPSTREAM_RESPONSE_BYTES, MAX_COMPLETE_UPSTREAM_RESPONSE_BYTES } from "./upstream-response-buffer.js";
+import { completeZstdFrames } from "./zstd-frames.js";
 export { isRecord, readTrimmedString };
 
 export function decodeResponseText(
@@ -96,7 +97,7 @@ export function decodeEncodedBody(buffer: Buffer, encoding: string, maxOutputLen
       case "x-gzip":
       case "gzip": return gunzipSync(buffer, { maxOutputLength });
       case "deflate": return inflateSync(buffer, { maxOutputLength });
-      case "zstd": return zstdDecompressSync(buffer, { maxOutputLength });
+      case "zstd": return completeZstdFrames(buffer) ? zstdDecompressSync(buffer, { maxOutputLength }) : null;
       default: return null;
     }
   } catch {

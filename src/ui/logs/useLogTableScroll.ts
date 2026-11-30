@@ -41,6 +41,7 @@ export function planPrependedLogScroll(
 
 export function useLogTableScroll({
   hasMoreLogs,
+  hasStaleLogs,
   isLoadingLogs,
   isLoadingMoreLogs,
   logs,
@@ -48,6 +49,7 @@ export function useLogTableScroll({
   onLoadMore
 }: {
   hasMoreLogs: boolean;
+  hasStaleLogs: boolean;
   isLoadingLogs: boolean;
   isLoadingMoreLogs: boolean;
   logs: RequestLogEntry[];
@@ -145,6 +147,7 @@ export function useLogTableScroll({
     if (
       remainingScroll <= LOG_LAZY_LOAD_THRESHOLD_PX &&
       hasMoreLogs &&
+      !hasStaleLogs &&
       !isLoadingLogs &&
       !isLoadingMoreLogs &&
       !autoLoadPendingRef.current

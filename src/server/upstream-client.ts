@@ -58,6 +58,8 @@ export interface BufferedUpstreamOptions {
 
 export interface UpstreamResponseTransform {
   stream: Duplex;
+  /** Finish already received bytes without declaring a compressed transport EOF. */
+  cancelAfterTerminal?: () => void;
   responseHeaders: IncomingHttpHeaders;
   streamProtocol: "openai" | "anthropic";
   sourceStreamProtocol?: "codex";
@@ -252,6 +254,9 @@ export function sendBufferedUpstreamRequest(
         handleTimeout(error);
         return;
       }
+      if (settleAfterTerminal("upstream")) {
+        return;
+      }
       rejectOnce(new UpstreamRequestError(error.message, responseDetails("upstream_request_error", "none"), { cause: error }));
     }
 
@@ -381,6 +386,7 @@ export function sendBufferedUpstreamRequest(
               onTerminalEvent: diagnostics ? () => diagnostics.mark("terminal_observed_ms") : undefined
             })
           : createOpenAiStreamObserver(response.headers, {
+              sourceStreamProtocol: responseTransform?.sourceStreamProtocol,
               requestStartedAt: options.startedAt,
               maxEventBytes: normalizeMaxObservedStreamEventBytes(options.maxObservedStreamEventBytes),
               onTerminalEvent: diagnostics ? () => diagnostics.mark("terminal_observed_ms") : undefined
@@ -493,7 +499,9 @@ export function sendBufferedUpstreamRequest(
       }
       if (settled) return;
       const streamSummary = responseState.streamObserver
-        ? await responseState.streamObserver.finish()
+        ? await responseState.streamObserver.finish(
+            responseState.clientDisconnectPhase === "after_terminal" && !responseState.response.readableEnded ? "cancel" : "eof"
+          )
         : null;
       const translationError = responseState.responseTransform?.translationError ?? null;
       const clientStreamSummary = responseState.clientStreamObserver ? await responseState.clientStreamObserver.finish() : null;
@@ -579,7 +587,10 @@ export function sendBufferedUpstreamRequest(
           responseState.responseTransform.stream.unpipe(options.res);
           responseState.responseTransform.stream.resume();
         }
-        responseState.responseTransform.stream.end();
+        if (disconnected === "client" && !responseState.response.readableEnded &&
+          responseState.responseTransform.cancelAfterTerminal) {
+          responseState.responseTransform.cancelAfterTerminal();
+        } else responseState.responseTransform.stream.end();
       } else {
         responseState.response.unpipe(options.res);
         if (disconnected === "upstream" && options.res.headersSent && !options.res.destroyed) options.res.end();
@@ -777,6 +788,10 @@ export function summarizeOpenAiStreamFailure(result: BufferedUpstreamResult): st
     return "OpenAI stream ended with response.incomplete.";
   }
 
+  if (summary.decodeError) {
+    return "OpenAI stream could not be decoded for completion observation.";
+  }
+
   if (summary.sawCompletedEvent || summary.sawDoneMarker) {
     return null;
   }
@@ -796,7 +811,7 @@ export function classifyOpenAiUpstreamResult(result: BufferedUpstreamResult): St
   }
 
   const summary = result.streamSummary;
-  if (result.errorSummary || summary?.errorSummary || summary?.sawFailedEvent || summary?.sawIncompleteEvent) {
+  if (result.errorSummary || summary?.errorSummary || summary?.sawFailedEvent || summary?.sawIncompleteEvent || summary?.decodeError) {
     return "upstream_stream_incomplete";
   }
 
@@ -829,6 +844,8 @@ export function classifyAnthropicUpstreamResult(result: BufferedUpstreamResult):
     return summary && !summary.sawCompletedEvent ? "upstream_stream_incomplete" : "upstream_stream_error";
   }
 
+  if (summary?.decodeError) return "upstream_stream_incomplete";
+
   if (result.clientDisconnectPhase === "after_terminal") {
     return "success";
   }
@@ -854,12 +871,12 @@ export function summarizeAnthropicStreamFailure(result: BufferedUpstreamResult):
     return summary.errorSummary ?? "Anthropic stream ended with an error event.";
   }
 
-  if (summary.sawCompletedEvent) {
-    return null;
-  }
-
   if (summary.decodeError) {
     return "Anthropic stream could not be decoded for completion observation.";
+  }
+
+  if (summary.sawCompletedEvent) {
+    return null;
   }
 
   return summary.eventCount > 0

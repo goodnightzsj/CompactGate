@@ -138,7 +138,6 @@ export function createConfigProfilePersistenceActions({
 
   async function updateSelectedProfile(scope: ConfigProfileScope = "codex", profileId?: string): Promise<boolean> {
     const accessors = scopedProfileAccessors(scope);
-    const submittedName = { name: accessors.name, selectedId: accessors.selectedId, selectionRevision: accessors.selectionRevision };
     const targetProfileId = profileId ?? accessors.selectedId;
     if (!targetProfileId) {
       accessors.setState("error");
@@ -148,8 +147,12 @@ export function createConfigProfilePersistenceActions({
 
     const scopeState = config ? profileScopeState(config, scope) : null;
     const currentProfile = scopeState?.profiles.find((profile) => profile.id === targetProfileId) ?? null;
-    const trimmedName = targetProfileId === accessors.selectedId ? accessors.name.trim() : currentProfile?.name ?? "";
-    if (targetProfileId === accessors.selectedId && !trimmedName) {
+    const renamingSelected = !accessors.createMode && targetProfileId === accessors.selectedId;
+    const trimmedName = renamingSelected ? accessors.name.trim() : currentProfile?.name ?? "";
+    // Selecting an existing card exits creation in the same click, before React renders.
+    const submittedName = { name: accessors.createMode ? trimmedName : accessors.name,
+      selectedId: accessors.selectedId, selectionRevision: accessors.selectionRevision };
+    if (renamingSelected && !trimmedName) {
       accessors.setState("error");
       accessors.setError("请先填写配置档案名称。");
       return false;

@@ -1,7 +1,9 @@
 import type { IncomingHttpHeaders } from "node:http";
 import { decodeBodyText, isRecord, readTrimmedString } from "./http-utils.js";
+import { responseResourceId } from "./primary-failover-context.js";
 import type {
   PrimaryResultCategory,
+  PrimaryRouteRequestContext,
   PrimaryRouteResult
 } from "./primary-failover-types.js";
 import { sseDataFrames } from "./sse-frames.js";
@@ -9,7 +11,10 @@ import { sseDataFrames } from "./sse-frames.js";
 const RATE_LIMIT_FALLBACK_MS = 60 * 1000;
 const RATE_LIMIT_MAX_MS = 10 * 60 * 1000;
 
-export function classifyPrimaryRouteResult(result: PrimaryRouteResult): PrimaryResultCategory {
+export function classifyPrimaryRouteResult(
+  result: PrimaryRouteResult,
+  context: PrimaryRouteRequestContext = {}
+): PrimaryResultCategory {
   const summary = result.errorSummary?.toLowerCase() ?? "";
 
   // Explicit transport ownership wins over text from an upstream error body.
@@ -43,6 +48,10 @@ export function classifyPrimaryRouteResult(result: PrimaryRouteResult): PrimaryR
 
   if (result.status === 402 || result.status === 403 || isQuotaFailureSummary(summary)) {
     return "quota";
+  }
+
+  if (result.status === 404 && responseResourceId(context.endpoint ?? null, context.method ?? "POST")) {
+    return "request_shape";
   }
 
   if (

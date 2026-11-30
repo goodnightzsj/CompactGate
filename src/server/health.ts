@@ -13,6 +13,7 @@ import type { CodexVersionMonitor } from "./codex-version.js";
 import type { ClientIdentityStore } from "./client-identity-store.js";
 import { isValidBaseUrl } from "./config-internals.js";
 import type { OAuthStore } from "./oauth-store.js";
+import { publicRouteUrl } from "../shared/route-url.js";
 
 export function healthForConfig(
   config: CompactGateConfig,
@@ -29,7 +30,7 @@ export function healthForConfig(
     const credential = resolveRouteCredential(scope, config);
     return {
       status: isValidBaseUrl(effectiveBaseUrl) ? "configured" : "invalid",
-      base_url: upstream.base_url,
+      base_url: publicRouteUrl(upstream.base_url),
       host: hostOrNull(upstream.base_url),
       api_key_env: upstream.api_key_env,
       stored_api_key: upstream.api_key.trim().length > 0,
@@ -58,7 +59,7 @@ export function healthForConfig(
     primary: routeState("primary", config.primary),
     compact: {
       ...routeState("compact", config.compact, compactBaseUrl),
-      effective_base_url: compactBaseUrl,
+      effective_base_url: publicRouteUrl(compactBaseUrl),
       effective_host: hostOrNull(compactBaseUrl)
     },
     claude: {

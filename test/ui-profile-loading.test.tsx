@@ -24,6 +24,8 @@ function Harness({ scope }: { scope: ConfigProfileScope }) {
   actions = useConfigActions({ ...state, linkedCompactModel: "synthetic", refreshHealthAfterWrite: async () => {} });
   return <><ProfileScopeCard scope={scope} config={state.config} title={scope} description="" emptyTitle="" emptyDescription=""
     profileName={scope === "codex" ? actions.profileName : actions.claudeProfileName}
+    createMode={scope === "codex" ? actions.profileCreateMode : actions.claudeProfileCreateMode}
+    onCreateModeChange={actions.setProfileCreateMode}
     selectedProfileId={scope === "codex" ? actions.selectedProfileId : actions.selectedClaudeProfileId}
     profileState={scope === "codex" ? actions.profileState : actions.claudeProfileState}
     profileError={scope === "codex" ? actions.profileError : actions.claudeProfileError}

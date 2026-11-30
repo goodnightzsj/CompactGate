@@ -171,7 +171,7 @@ export async function createCompactGateServer(
   } catch (error) {
     // Ownership transfers only when construction succeeds. Undo our listener
     // and finish startup pruning before releasing a logger created here.
-    codexVersionMonitor.close();
+    await codexVersionMonitor.close();
     actualLogger.removeEventListener("storage-pruned", notifyLogPrune);
     try {
       try {
@@ -233,7 +233,7 @@ export async function createCompactGateServer(
   async function drainResources(): Promise<void> {
     stopIdentityUpdates();
     studioEvents.close();
-    codexVersionMonitor.close();
+    const versionClosed = codexVersionMonitor.close();
     clientIdentity.close();
     configStore.oauth.close();
     // HTTP completion is earlier than proxy finally/capture persistence.
@@ -244,7 +244,7 @@ export async function createCompactGateServer(
     collectFailures(await Promise.allSettled(requests));
     try { releaseUpstreamAgents(); } catch (error) { failures.push(error); }
     try { await actualCaptureWriter.flush(); } catch (error) { failures.push(error); }
-    collectFailures(await Promise.allSettled([clientIdentity.flush(), configStore.oauth.flush()]));
+    collectFailures(await Promise.allSettled([clientIdentity.flush(), configStore.oauth.flush(), versionClosed]));
     actualLogger.removeEventListener("storage-pruned", notifyLogPrune);
     try { await actualLogger.close(); } catch (error) { failures.push(error); }
     if (failures.length === 1) throw failures[0];

@@ -264,10 +264,9 @@ describe("ConfigStore", () => {
           extra_headers: { "x-relay": "1" },
           rotation_opt_out: true,
           sticky_reserve_seconds: 45,
-          // Reset to the destination's own defaults: carrying these would point a
-          // Claude route at an OpenAI dialect, an OpenAI model, and no env var.
+          // Protocol and model reset, while an empty env reference stays empty.
           upstream_protocol: "anthropic_messages",
-          api_key_env: "ANTHROPIC_AUTH_TOKEN",
+          api_key_env: "",
           model_override: ""
         },
         compact: { base_url: "https://relay.example/v1", api_key: "relay-key", upstream_mode: "split" }

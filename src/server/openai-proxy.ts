@@ -33,7 +33,7 @@ import {
   primaryRouteRequestContextFromBody,
   type PrimaryRouteSelection
 } from "./primary-failover.js";
-import { normalizeRequestContext } from "./primary-failover-context.js";
+import { normalizeRequestContext, responseResourceId } from "./primary-failover-context.js";
 import { readResponseId } from "./primary-failover-result.js";
 import {
   buildCompactOpenAiProxyPlan,
@@ -48,6 +48,7 @@ import {
   applyOpenAiProxyUpstreamResult,
   applyUpstreamFailureToTransaction,
   createOpenAiProxyTransactionState,
+  extractProxyUsage,
   finalizeFromTransaction,
   sendTransactionJson,
   type OpenAiProxyTransactionState
@@ -64,8 +65,6 @@ import {
 import { normalizeCompactResponse } from "./compact-response-normalizer.js";
 import {
   extractRequestMetadata,
-  extractResponseUsage,
-  emptyUsageMetrics,
   responseTransport,
   type RequestMetadata
 } from "./usage.js";
@@ -120,7 +119,6 @@ import {
 import type { CodexVersionMonitor } from "./codex-version.js";
 import type { ClientIdentityStore } from "./client-identity-store.js";
 import { isNativeCodexUserAgent } from "./client-identity.js";
-import { mergeUsage } from "./usage-merge.js";
 import { rememberProviderCheckpoint, restoreProviderCheckpoint, recoveryPlanKey } from "./provider-state-checkpoints.js";
 import { createOpenAiStreamObserver } from "./upstream-openai-stream.js";
 import { recoveryHash, type ProviderStateRecoveryPolicy } from "./provider-state-recovery-store.js";
@@ -244,7 +242,7 @@ async function proxyPrimaryRequest(
       rejectHtmlResponse: modelList ||
         options.req.method === "POST" && ["/responses", "/chat/completions"].includes(transaction.requestMetadata?.endpoint ?? ""),
       maxObservedStreamEventBytes: DEFAULT_MAX_BUFFERED_UPSTREAM_RESPONSE_BYTES, onAttemptStarted: () => {
-      if (!attemptedUpstream) {
+      if (!attemptedUpstream && !modelList) {
         studioEvents.broadcastKeyActivity("codex", primarySelection?.profileId ?? null,
           primarySelection?.keyId ?? enabledApiKeyPool(primarySelection?.config.primary ?? config.primary)[0]?.id ?? null,
           configRevision);
@@ -307,7 +305,9 @@ async function proxyPrimaryRequest(
     const primaryRequestContext = primaryRouteRequestContextFromBody(
       transaction.rawBody,
       req.headers,
-      transaction.requestMetadata.endpoint
+      transaction.requestMetadata.endpoint,
+      "primary",
+      req.method
     );
     const inMemorySourceCandidateId = requestProfile
       ? null
@@ -326,6 +326,7 @@ async function proxyPrimaryRequest(
           profileName: requestProfile.profileName,
           generation: 0,
           healthVersion: 0,
+          healthFailures: 0,
           context: normalizeRequestContext(primaryRequestContext)
         }
       : primaryFailover.preview(config, primaryRequestContext, candidates);
@@ -410,11 +411,20 @@ async function proxyPrimaryRequest(
           primarySelection.keyId
         )
       : stateDomainForPrimary(config.primary);
+    const resourceHeaders = new Set(["authorization", "api-key", "x-api-key", "openai-project", "openai-organization", "chatgpt-account-id",
+      ...plan.sensitiveHeaderNames.map(name => name.toLowerCase())]);
+    const headerIdentity = Object.entries(transaction.requestHeaders)
+      .filter(([name]) => resourceHeaders.has(name.toLowerCase()) && !(oauthProvider && name.toLowerCase() === "authorization"))
+      .sort(([left], [right]) => left.localeCompare(right));
+    // Evidence and successful repairs must describe the same effective resource.
+    const resourceIdentity = [upstream.toString(), transaction.targetModel ?? "", JSON.stringify(headerIdentity), plan.proxyUrl,
+      (primarySelection?.config.primary ?? config.primary).oauth_account_id ?? ""];
     const stateAnalysis = analyzeProviderState(transaction.upstreamBody);
     const targetScope: ProviderStateTargetScope = {
       targetStateDomain,
       model: transaction.targetModel,
-      endpoint: transaction.requestMetadata.endpoint
+      endpoint: transaction.requestMetadata.endpoint,
+      resourceHash: recoveryHash(plan.upstreamProtocol, ...resourceIdentity)
     };
     const targetHealthKey = providerStateTargetHealthKey(targetScope);
     const targetStateFreeSuccess = logger.hasProviderStateRecoveryEvidence(targetHealthKey);
@@ -425,15 +435,8 @@ async function proxyPrimaryRequest(
     const attemptRecovery = recoveryEnabled && stateAnalysis.hasProviderOwnedState;
     let recoveryKey: string | null = null;
     if (attemptRecovery && conversationIdentityHash) {
-      const resourceHeaders = new Set(["authorization", "api-key", "x-api-key", "openai-project", "openai-organization", "chatgpt-account-id",
-        ...plan.sensitiveHeaderNames.map(name => name.toLowerCase())]);
-      const headerIdentity = Object.entries(transaction.requestHeaders)
-        .filter(([name]) => resourceHeaders.has(name.toLowerCase()) && !(oauthProvider && name.toLowerCase() === "authorization"))
-        .sort(([left], [right]) => left.localeCompare(right));
       recoveryKey = recoveryPlanKey(recoveryHash(
-        conversationIdentityHash, targetStateDomain, upstream.toString(), transaction.targetModel ?? "",
-        JSON.stringify(headerIdentity), plan.proxyUrl,
-        (primarySelection?.config.primary ?? config.primary).oauth_account_id ?? ""
+        conversationIdentityHash, targetStateDomain, ...resourceIdentity
       ), transaction.upstreamBody);
     }
     const recoverCompaction: CompileProviderStateOptions["recoverCompaction"] = conversationIdentityHash
@@ -545,6 +548,7 @@ async function proxyPrimaryRequest(
     if (completedSuccessfully && plan.translateResponses) {
       rememberProviderCheckpoint({ store: recoveryStore, checkpointGeneration, conversationHash: conversationIdentityHash, retentionHours,
         requestBody: plan.responsesRequestBody ?? transaction.upstreamBody,
+        clientRequestBody: transaction.rawBody,
         requestFidelity: recovery?.attempts.at(-1)?.compiled.fidelity ?? plan.recoveredContextFidelity,
         result, mode: "remote_v2", upstreamProtocol: plan.upstreamProtocol });
     }
@@ -567,7 +571,9 @@ async function proxyPrimaryRequest(
         responseHeaders: transaction.responseHeaders
       });
       const committedIdentityHashes = providerStateBindingIdentityHashes(
-        primarySelection.context,
+        responseResourceId(primarySelection.context.endpoint, primarySelection.context.method)
+          ? { ...primarySelection.context, sessionKey: null, compactionStateKey: null }
+          : primarySelection.context,
         responseId
       );
       logger.rememberProviderStateBinding(committedIdentityHashes, {
@@ -913,17 +919,21 @@ async function proxyCompactRequest(
             transaction.rawBody,
             req.headers,
             transaction.requestMetadata.endpoint,
-            "compact"
+            "compact",
+            req.method
           )
         )
       : null;
+    const conversationHash = providerStateConversationHash(primaryRouteRequestContextFromBody(transaction.rawBody, req.headers));
     const plan = buildCompactOpenAiProxyPlan({
       config: selectedPrimary?.config ?? config,
       url,
       headers: req.headers,
       rawBody: transaction.rawBody,
       nativeCompaction: classification.compactionMode === "remote_v1",
-      clientIdentity
+      clientIdentity,
+      restoreCompaction: conversationHash ? body => restoreProviderCheckpoint(logger.providerStateRecovery,
+        conversationHash, body, config.primary_failover.state_recovery_retention_hours ?? 0) : undefined
     });
     if (selectedPrimary) {
       primaryFailover.reserveSelection(selectedPrimary, config.primary_failover.auto_schedule);
@@ -1004,9 +1014,11 @@ async function proxyCompactRequest(
       ...compactionResponseHeaders(classification),
       ...requestProfileResponseHeaders(requestProfile),
       "x-compactgate-model": transaction.targetModel ?? "",
-      "x-compactgate-request-id": requestId
+      "x-compactgate-request-id": requestId,
+      ...(plan.recoveredContextFidelity ? {
+        "x-compactgate-state-recovery": "recovered", "x-compactgate-context-fidelity": plan.recoveredContextFidelity
+      } : {})
     };
-    const conversationHash = providerStateConversationHash(primaryRouteRequestContextFromBody(transaction.rawBody, req.headers));
     const targetStateDomain = selectedConfig.compact.upstream_mode === "primary"
       ? stateDomainForPrimary(selectedConfig.primary, primarySelection?.profileId ?? requestProfile?.profileId, primarySelection?.keyId)
       : upstream.origin;
@@ -1065,12 +1077,13 @@ async function proxyCompactRequest(
 
     applyOpenAiProxyUpstreamResult(transaction, result);
     applyClientResult(transaction, result, plan);
-    if (classification.compactionMode === "remote_v1" && plan.upstreamProtocol === "openai_responses" &&
-      transaction.streamOutcome === "success" && !transaction.errorSummary) {
+    if (transaction.streamOutcome === "success" && !transaction.errorSummary) {
       rememberProviderCheckpoint({ store: logger.providerStateRecovery, checkpointGeneration,
         conversationHash: providerStateConversationHash(primaryRouteRequestContextFromBody(transaction.rawBody, req.headers)),
         retentionHours: config.primary_failover.state_recovery_retention_hours ?? 0,
-        requestBody: transaction.upstreamBody, requestFidelity: recovery?.attempts.at(-1)?.compiled.fidelity, result, mode: "remote_v1" });
+        requestBody: plan.responsesRequestBody ?? transaction.upstreamBody, clientRequestBody: transaction.rawBody,
+        requestFidelity: recovery?.attempts.at(-1)?.compiled.fidelity ?? plan.recoveredContextFidelity, result,
+        mode: classification.compactionMode === "remote_v1" ? "remote_v1" : "remote_v2", upstreamProtocol: plan.upstreamProtocol });
     }
     const clientResponseBody = result.clientResponseBody ?? transaction.responseBody;
     const clientResponseHeaders = result.clientResponseHeaders ?? transaction.responseHeaders;
@@ -1107,7 +1120,8 @@ async function proxyCompactRequest(
       if (classification.compactionMode === "remote_v1") {
         compactionBridge.storeCompactResponse(normalizedResponse.bridgeOutput, {
           scope: plan.compactBridgeScope,
-          source: normalizedResponse.normalized ? "synthetic" : "standard"
+          // Normalizing an SSE envelope does not make its native compaction synthetic.
+          source: normalizedResponse.normalized && normalizedResponse.responseItemCount === 0 ? "synthetic" : "standard"
         });
         // The wire cache cannot replay a response whose client protocol was transformed.
         if (canDedupeCompactResponse && !result.clientResponseHeaders && !recovery?.trigger) {
@@ -1228,14 +1242,7 @@ function applyClientResult(
   const clientResult = responseWasTransformed
     ? { ...result, streamSummary: result.clientStreamSummary ?? null }
     : result;
-  // A retained prefix is older than the incremental observation, not a final reading.
-  const bodyTruncated = responseWasTransformed ? result.clientResponseBodyTruncated : result.responseBodyTruncated;
-  const observedUsage = clientResult.streamSummary?.usage;
-  transaction.usage = bodyTruncated
-    ? observedUsage ?? emptyUsageMetrics()
-    : mergeUsage(observedUsage ?? null, extractResponseUsage(
-        result.clientResponseBody ?? result.responseBody, result.clientResponseHeaders ?? result.responseHeaders
-      ));
+  transaction.usage = extractProxyUsage(result, responseWasTransformed);
   const anthropic = !responseWasTransformed && plan.upstreamProtocol === "anthropic_messages";
   if (clientResult.streamSummary || expectStream) {
     transaction.errorSummary ??= anthropic

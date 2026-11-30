@@ -13,6 +13,17 @@ import { extractResponseUsage } from "../src/server/usage.js";
  * proxies derive their logged usage from the converted body.
  */
 describe("usage conversion preserves the token total", () => {
+  it.each([undefined, 0, 10])("prefers the cache aggregate %s to TTL buckets without counting aliases twice", aggregate => {
+    const value = {
+      ...(aggregate === undefined ? {} : { cache_creation_input_tokens: aggregate }),
+      cache_creation: { ephemeral_5m_input_tokens: 100, ephemeral5mInputTokens: 100,
+        ephemeral_1h_input_tokens: 30, ephemeral1hInputTokens: 30 }
+    };
+    const count = aggregate ?? 130;
+    expect(anthropicUsageToResponses(value)).toEqual({ input_tokens: count, output_tokens: 0, total_tokens: count,
+      ...(count > 0 ? { input_tokens_details: { cached_tokens: 0, cache_write_tokens: count } } : {}) });
+  });
+
   it("subtracts cached tokens from the Anthropic input when coming from OpenAI", () => {
     const usage = openAiUsageToAnthropic({
       input_tokens: 10_000,

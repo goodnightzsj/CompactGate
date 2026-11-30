@@ -14,6 +14,7 @@ export type PrimaryResultCategory =
 
 export interface PrimaryRouteRequestContext {
   endpoint?: string | null;
+  method?: string;
   model?: string | null;
   modelRoute?: "primary" | "compact";
   previousResponseId?: string | null;
@@ -35,6 +36,7 @@ export interface PrimaryRouteSelection {
   profileName: string | null;
   generation: number;
   healthVersion: number;
+  healthFailures: number;
   context: Required<PrimaryRouteRequestContext>;
 }
 

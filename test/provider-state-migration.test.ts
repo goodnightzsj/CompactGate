@@ -616,7 +616,8 @@ describe("provider-state recovery evidence", () => {
   const scope = {
     targetStateDomain: "provider-target",
     model: "gpt-5.5",
-    endpoint: "responses"
+    endpoint: "responses",
+    resourceHash: "synthetic-target-resource"
   };
 
   it("uses only hashed stable evidence keys", () => {

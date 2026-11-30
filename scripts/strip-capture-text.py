@@ -9,10 +9,13 @@ Usage:
   strip-capture-text.py <capture-dir> [--apply] [--limit N]
 
 Without --apply it reports what would change and writes nothing.
+--limit accepts a non-negative count; 0 scans no files.
 """
+import argparse
 import json
 import os
 import sys
+import tempfile
 
 BODY_SECTIONS = ("incoming_request", "upstream_request", "upstream_response", "client_response")
 
@@ -35,23 +38,21 @@ def strip_record(record):
 
 
 def main():
-    args = [a for a in sys.argv[1:] if not a.startswith("--")]
-    apply_changes = "--apply" in sys.argv
-    limit = None
-    for arg in sys.argv[1:]:
-        if arg.startswith("--limit"):
-            limit = int(arg.split("=", 1)[1]) if "=" in arg else None
-    if not args:
-        print(__doc__)
-        return 2
-
-    capture_dir = args[0]
+    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
+    parser.add_argument("capture_dir")
+    parser.add_argument("--apply", action="store_true")
+    parser.add_argument("--limit", type=int)
+    args = parser.parse_args()
+    if args.limit is not None and args.limit < 0:
+        parser.error("--limit must be non-negative")
+    apply_changes = args.apply
+    capture_dir = args.capture_dir
     names = sorted(
         n for n in os.listdir(capture_dir)
         if n.startswith("compactgate-capture-") and n.endswith(".json")
     )
-    if limit:
-        names = names[:limit]
+    if args.limit is not None:
+        names = names[:args.limit]
 
     seen = changed = skipped = failed = 0
     bytes_before = bytes_after = 0
@@ -77,12 +78,24 @@ def main():
         changed += 1
 
         if apply_changes:
-            tmp = f"{path}.strip-tmp"
-            with open(tmp, "w", encoding="utf8") as handle:
-                handle.write(payload)
-            os.replace(tmp, path)
-            # Retention prunes by file age, so keep the original timestamps.
-            os.utime(path, (stat.st_atime, stat.st_mtime))
+            tmp = None
+            try:
+                # Create privately; the replacement must retain the source permissions.
+                with tempfile.NamedTemporaryFile(mode="w", encoding="utf8", dir=capture_dir,
+                                                 prefix=".compactgate-strip-", delete=False) as handle:
+                    tmp = handle.name
+                    handle.write(payload)
+                    handle.flush()
+                    os.fchmod(handle.fileno(), stat.st_mode & 0o7777)
+                # Retention prunes by file age, so keep the original timestamps.
+                os.utime(tmp, ns=(stat.st_atime_ns, stat.st_mtime_ns))
+                os.replace(tmp, path)
+            finally:
+                if tmp is not None:
+                    try:
+                        os.unlink(tmp)
+                    except FileNotFoundError:
+                        pass
 
         if index % 500 == 0:
             print(f"  {index}/{len(names)} scanned, {changed} rewritten", flush=True)

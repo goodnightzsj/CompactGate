@@ -93,7 +93,7 @@ export function buildPrimaryOpenAiProxyPlan({
 }): OpenAiProxyPlan {
   const primarySelection = primarySelectionOverride ?? primaryFailover.preview(
     config,
-    primaryRouteRequestContextFromBody(rawBody, headers, endpoint)
+    primaryRouteRequestContextFromBody(rawBody, headers, endpoint, "primary", method)
   );
   const selectedPrimaryConfig = primarySelection.config;
   const modelRewrite = rewritePrimaryBody(rawBody, selectedPrimaryConfig, endpoint);
@@ -113,28 +113,37 @@ export function buildPrimaryOpenAiProxyPlan({
     ? restoreCompaction?.(modelRewrite.body)
     : null;
   const bodyWithHistory = continuation?.body ?? modelRewrite.body;
+  const bridgeOptions = {
+    includeStandardFallbacks: splitCompactMode,
+    includeSyntheticFallbacks: true,
+    allowReadableFallback: splitCompactMode
+  };
   let bridgeResult = !translateResponses || preserveProviderState
     ? {
         body: bodyWithHistory,
         replacedCompactionCount: 0,
         remainingCompactionCount: 0
       }
-    : compactionBridge.rewritePrimaryBody(bodyWithHistory, compactBridgeScope, {
-        includeStandardFallbacks: splitCompactMode,
-        includeSyntheticFallbacks: true,
-        allowReadableFallback: splitCompactMode
-      });
+    : compactionBridge.rewritePrimaryBody(bodyWithHistory, compactBridgeScope, bridgeOptions);
   let recoveredContextFidelity = continuation?.fidelity;
   if (bridgeResult.replacedCompactionCount > 0) {
     recoveredContextFidelity = lowerFidelity(continuation?.fidelity ?? "exact", "summary");
   }
   if (upstreamProtocol !== "openai_responses" && bridgeResult.remainingCompactionCount > 0) {
     const recovered = restoreCompaction?.(bodyWithHistory);
-    if (!recovered || analyzeProviderState(recovered.body).compactionItemCount > 0) {
+    if (!recovered) {
       throw new UnresolvedCompactionStateError(bridgeResult.remainingCompactionCount);
     }
+    const recoveredBridge = compactionBridge.rewritePrimaryBody(recovered.body, compactBridgeScope, bridgeOptions);
+    const remainingCompactionCount = analyzeProviderState(recoveredBridge.body).compactionItemCount;
+    if (remainingCompactionCount > 0) {
+      throw new UnresolvedCompactionStateError(remainingCompactionCount);
+    }
     recoveredContextFidelity = lowerFidelity(continuation?.fidelity ?? "exact", recovered.fidelity);
-    bridgeResult = { body: recovered.body, replacedCompactionCount: bridgeResult.replacedCompactionCount + bridgeResult.remainingCompactionCount,
+    if (recoveredBridge.replacedCompactionCount > 0) {
+      recoveredContextFidelity = lowerFidelity(recoveredContextFidelity, "summary");
+    }
+    bridgeResult = { body: recoveredBridge.body, replacedCompactionCount: bridgeResult.replacedCompactionCount + bridgeResult.remainingCompactionCount,
       remainingCompactionCount: 0 };
   }
 
@@ -180,7 +189,8 @@ export function buildCompactOpenAiProxyPlan({
   headers,
   rawBody,
   nativeCompaction,
-  clientIdentity
+  clientIdentity,
+  restoreCompaction
 }: {
   config: CompactGateConfig;
   url: URL;
@@ -188,12 +198,16 @@ export function buildCompactOpenAiProxyPlan({
   rawBody: Buffer;
   nativeCompaction: boolean;
   clientIdentity?: ClientIdentityStore;
+  restoreCompaction?: CompileProviderStateOptions["recoverCompaction"];
 }): OpenAiProxyPlan {
   const rewrite = rewriteCompactBody(rawBody, config);
   const upstreamProtocol = compactUpstreamProtocol(config.compact.upstream_mode === "split"
     ? config.compact.upstream_protocol
     : config.primary.upstream_protocol);
-  const upstreamBody = translateCompactOpenAiRequest(rewrite.body, upstreamProtocol, nativeCompaction);
+  const recovered = upstreamProtocol !== "openai_responses" ? restoreCompaction?.(rewrite.body) : null;
+  const responsesBody = recovered?.body ?? rewrite.body;
+  const summaryInput = upstreamProtocol !== "openai_responses" && analyzeProviderState(responsesBody).compactionItemCount > 0;
+  const upstreamBody = translateCompactOpenAiRequest(responsesBody, upstreamProtocol, nativeCompaction);
   const upstreamPath = upstreamProtocol === "anthropic_messages" ? "/v1/messages" : url.pathname;
   const credential = resolveRouteCredential("compact", config);
   const upstreamConfig = config.compact.upstream_mode === "split" ? config.compact : config.primary;
@@ -205,9 +219,11 @@ export function buildCompactOpenAiProxyPlan({
     timeoutMs: config.timeouts.compact_ms,
     timeoutMessage: "Compact upstream request timed out.",
     upstreamBody,
+    responsesRequestBody: upstreamProtocol !== "openai_responses" ? responsesBody : undefined,
+    recoveredContextFidelity: summaryInput ? lowerFidelity(recovered?.fidelity ?? "exact", "summary") : recovered?.fidelity,
     sourceModel: rewrite.sourceModel,
     targetModel: rewrite.targetModel,
-    compactBridgeReplacements: 0,
+    compactBridgeReplacements: recovered ? analyzeProviderState(rewrite.body).compactionItemCount : 0,
     compactBridgeScope: {
       compactUpstream: compactUpstreamBaseUrl(config),
       sourceModel: rewrite.sourceModel,

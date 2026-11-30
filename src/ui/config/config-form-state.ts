@@ -9,7 +9,8 @@ import { emptyClaudeModelMap, normalizeClaudeModelMap } from "./model-map.js";
 import type { ConfigFormState } from "./types.js";
 import type { OAuthAccountView } from "../../shared/oauth.js";
 import { isApiKeyPriority, MAX_API_KEY_PRIORITY } from "../../shared/api-key-priority.js";
-import { extractScopedProfileConfig } from "../../shared/config-profile.js";
+import { extractScopedProfileConfig, sameScopedProfileRuntime } from "../../shared/config-profile.js";
+import { explicitRouteCredentialPatch, normalizeRouteUrl, publicRouteUrl, restoreRouteUrl, sameRouteUrlCredentials } from "../../shared/route-url.js";
 
 const MEBIBYTE = 1024 * 1024;
 const GIBIBYTE = 1024 * 1024 * 1024;
@@ -438,9 +439,33 @@ export function changedConfigAreas(config: PublicConfig, form: ConfigFormState):
 
 export function applyDraftToConfigExport(
   config: CompactGateConfig,
-  form: ConfigFormState
+  form: ConfigFormState,
+  baseline?: PublicConfig
 ): CompactGateConfig {
   assertImportResolved(form);
+  for (const [prefix, stored, kind] of [
+    ["codexPrimary", config.primary, "codex_primary"],
+    ["codexCompact", config.compact, "codex_compact"],
+    ["claudePrimary", config.claude.primary, "claude_primary"],
+    ["claudeCompact", config.claude.compact, "claude_compact"]
+  ] as const) {
+    const presetId = form[`${prefix}CredentialPresetId`];
+    let preset = config.route_url_presets?.find(entry => entry.kind === kind && entry.id === presetId);
+    if (presetId && !preset && baseline) {
+      // The revision-pinned public and full snapshots preserve the same preset order.
+      const index = baseline.route_url_presets.findIndex(entry => entry.kind === kind && entry.id === presetId);
+      const candidate = config.route_url_presets?.[index];
+      if (candidate?.kind === kind && publicRouteUrl(candidate.base_url) === baseline.route_url_presets[index].base_url) {
+        preset = candidate;
+      }
+    }
+    if (presetId && !preset) throw new Error("所选地址预设已不存在，请重新选择连接。");
+    const baseUrl = restoreRouteUrl(form[`${prefix}BaseUrl`], preset?.base_url ?? stored.base_url);
+    if (baseUrl === null || preset && normalizeRouteUrl(baseUrl) !== normalizeRouteUrl(preset.base_url)) {
+      throw new Error("地址含有其他连接的隐藏凭据，请填写完整地址或重新选择已保存连接。");
+    }
+    form = { ...form, [`${prefix}BaseUrl`]: baseUrl, [`${prefix}CredentialPresetId`]: preset?.id ?? "" };
+  }
   const claudeModelMap = normalizeClaudeModelMap(form.claudeModelMap);
   const next: CompactGateConfig = {
     listen: config.listen,
@@ -582,18 +607,29 @@ export function applyDraftToConfigExport(
     "claude_compact"
   );
 
+  const patch = formToPatch(form);
   next.route_url_presets = next.route_url_presets?.map(preset => {
     const routes = preset.kind.startsWith("claude_") ? next.claude : next;
     const route = preset.kind.endsWith("_primary") ? routes.primary : routes.compact;
+    const previousRoutes = preset.kind.startsWith("claude_") ? config.claude : config;
+    const previous = preset.kind.endsWith("_primary") ? previousRoutes.primary : previousRoutes.compact;
+    const wasManual = !previous.oauth_account_id && !(preset.kind.endsWith("_compact") &&
+      previousRoutes.compact.upstream_mode === "primary" && previousRoutes.primary.oauth_account_id);
     if (route.oauth_account_id ||
       preset.kind.endsWith("_compact") && routes.compact.upstream_mode === "primary" && routes.primary.oauth_account_id ||
       normalizeRouteUrl(preset.base_url) !== normalizeRouteUrl(route.base_url)) return preset;
+    if (wasManual && sameRouteUrlCredentials(previous, route)) {
+      const patchRoutes = preset.kind.startsWith("claude_") ? patch.claude : patch;
+      const routePatch = preset.kind.endsWith("_primary") ? patchRoutes.primary : patchRoutes.compact;
+      return routePatch.credential_preset_id === preset.id
+        ? { ...preset, ...explicitRouteCredentialPatch(route, routePatch) } : preset;
+    }
     return { ...preset, api_key: route.api_key, api_key_env: route.api_key_env };
   });
 
   for (const scope of ["codex", "claude"] as const) {
     const state = next.profile_scopes?.[scope];
-    if (!state?.active_profile_id) continue;
+    if (!state?.active_profile_id || sameScopedProfileRuntime(config, next, scope)) continue;
     next.profile_scopes![scope] = { ...state, profiles: state.profiles?.map(profile =>
       profile.id === state.active_profile_id ? { ...profile, config: extractScopedProfileConfig(next, scope) } : profile) };
   }
@@ -804,8 +840,4 @@ function boundedStickyReserve(value: number): number | undefined {
   return Number.isFinite(value) && value >= 0
     ? Math.min(86_400, Math.round(value))
     : undefined;
-}
-
-function normalizeRouteUrl(value: string): string {
-  return value.trim().replace(/\/+$/g, "");
 }

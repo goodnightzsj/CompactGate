@@ -1,22 +1,25 @@
 import type { IncomingHttpHeaders } from "node:http";
 import { createHash } from "node:crypto";
-import { isRecord, parseJsonRecord, readTrimmedString } from "./http-utils.js";
+import { endpointFromPath, isRecord, parseJsonRecord, readTrimmedString } from "./http-utils.js";
 import type { PrimaryRouteRequestContext } from "./primary-failover-types.js";
 
 export function primaryRouteRequestContextFromBody(
   rawBody: Buffer,
   headers: IncomingHttpHeaders = {},
   endpoint: string | null = null,
-  modelRoute: "primary" | "compact" = "primary"
+  modelRoute: "primary" | "compact" = "primary",
+  method: string = "POST"
 ): PrimaryRouteRequestContext {
   const parsed = parseJsonRecord(rawBody);
-  const model = readTrimmedString(parsed?.model);
+  const model = typeof parsed?.model === "string" ? parsed.model : null;
   const previousResponseId =
+    responseResourceId(endpoint, method) ??
     readTrimmedString(parsed?.previous_response_id) ??
     readTrimmedString(parsed?.previousResponseId);
 
   return {
     endpoint,
+    ...(method !== "POST" ? { method } : {}),
     model,
     ...(modelRoute === "compact" ? { modelRoute } : {}),
     previousResponseId,
@@ -25,11 +28,28 @@ export function primaryRouteRequestContextFromBody(
   };
 }
 
+export function responseResourceId(endpoint: string | null, method: string): string | null {
+  const match = /^\/responses\/([^/]+)(?:\/(input_items|cancel))?$/.exec(endpointFromPath(endpoint ?? ""));
+  if (!match) return null;
+  const [, encodedId, action] = match;
+  const supported = method === "GET" && action !== "cancel" ||
+    method === "DELETE" && !action || method === "POST" && action === "cancel";
+  if (!supported) return null;
+  try {
+    const id = decodeURIComponent(encodedId);
+    return id === "compact" || id === "input_tokens" ? null : readTrimmedString(id);
+  } catch {
+    // Malformed paths still reach the upstream; they cannot identify a saved response.
+    return null;
+  }
+}
+
 export function normalizeRequestContext(
   context: PrimaryRouteRequestContext
 ): Required<PrimaryRouteRequestContext> {
   return {
     endpoint: context.endpoint ?? null,
+    method: context.method ?? "POST",
     model: context.model ?? null,
     modelRoute: context.modelRoute ?? "primary",
     previousResponseId: context.previousResponseId ?? null,
