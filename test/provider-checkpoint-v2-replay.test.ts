@@ -110,7 +110,8 @@ it.each([null, [null], ["not-a-hash"], Array(4).fill("a".repeat(64))].map(replay
   } finally { db.close(); }
 });
 
-it.each(["invalid_responses_request", "invalid_encrypted_content"])("keeps full V2 history after compaction ID repair: %s", async code => {
+it.each(["invalid_responses_request", "invalid_encrypted_content"].flatMap(code =>
+  ["prefix", "latest"].map(position => ({ code, position }))))("keeps full V2 history after $position ID repair: $code", async ({ code, position }) => {
   const db = new DatabaseSync(":memory:");
   try {
     const store = new ProviderStateRecoveryStore(db);
@@ -119,31 +120,36 @@ it.each(["invalid_responses_request", "invalid_encrypted_content"])("keeps full 
     const middle = { type: "message", role: "user", content: "Remember next instruction." };
     const compact1 = { type: "compaction", id: "cmp_first", encrypted_content: "synthetic-v2-first" };
     const compact2 = { type: "compaction", id: "cmp_second", encrypted_content: "synthetic-v2-second" };
+    const compact3 = { type: "compaction", id: "cmp_third", encrypted_content: "synthetic-v2-third" };
+    const rejected = position === "prefix" ? compact1 : compact3;
     const tail = { type: "message", role: "user", content: "What region?" };
     const save = (input: unknown[], output: unknown[]) => rememberProviderCheckpoint({ store, checkpointGeneration: store.checkpointGeneration,
       conversationHash: "session", retentionHours: 1, requestBody: Buffer.from(JSON.stringify({ store: false, input })),
       result: response(200, { status: "completed", output }), mode: "remote_v2" });
     expect(save([user], [compact1])).toBe(true);
     expect(save([compact1, middle], [compact2])).toBe(true);
-    const sent: Array<{ input: unknown[] }> = [];
+    expect(save([compact1, middle, compact2], [compact3])).toBe(true);
+    const sent: Array<{ input: Array<{ encrypted_content?: string }> }> = [];
+    const input = [compact1, middle, compact2, compact3, tail];
     const recovered = await runProviderStateMigration({
-      canonicalBody: Buffer.from(JSON.stringify({ store: false, input: [compact1, middle, compact2, tail] })),
+      canonicalBody: Buffer.from(JSON.stringify({ store: false, input })),
       targetStateDomain: "fixture", canReplay: () => true, startGenericRecovery: () => null,
       recoverCompaction: body => restoreProviderCheckpoint(store, "session", body, 1),
       send: async body => {
         sent.push(JSON.parse(body.toString()));
         if (sent.length === 1) return response(400, { error: { type: "invalid_request_error",
-          message: "The encrypted content for item cmp_second could not be verified." } });
+          message: `The encrypted content for item ${rejected.id} could not be verified.` } });
         if (code === "invalid_responses_request" && sent.length === 2) return response(400, { error: { code } });
-        if (code === "invalid_encrypted_content") {
-          const rejected = JSON.parse(body.toString()).input.filter((item: { type?: string }) => item.type === "compaction").at(-1);
-          if (rejected) return response(400, { error: { type: "invalid_request_error",
+        if (code === "invalid_encrypted_content" && sent.at(-1)?.input.some(item => item.encrypted_content === rejected.encrypted_content)) {
+          return response(400, { error: { type: "invalid_request_error",
             message: `The encrypted content ${rejected.encrypted_content} could not be verified.` } });
         }
         return response(200, { status: "completed", output: [] });
       }
     });
+    expect(sent[1].input).toEqual(input.map(item => item === rejected ? { type: rejected.type, encrypted_content: rejected.encrypted_content } : item));
     expect(recovered.result.status, JSON.stringify(sent)).toBe(200);
+    expect(recovered.attempts.at(-1)?.compiled.fidelity).toBe("exact");
     expect(sent.at(-1)?.input).toEqual([user, middle, tail]);
   } finally { db.close(); }
 });

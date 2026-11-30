@@ -16,9 +16,9 @@ const tail = [message, message,
   { type: "custom_tool_call", call_id: "call_b", name: "lookup", input: "query" },
   { type: "custom_tool_call_output", call_id: "call_b", output: "visible result" }];
 const error = (target = "gAAA...1pU=") => ({ error: { type: "invalid_request_error", code: null, param: "",
-  message: `OpenAI Responses bad request: The encrypted content ${target} could not be verified. Reason: Encrypted content could not be decrypted or parsed. [trace_id=synthetic]` } });
+  message: `OpenAI Responses bad request: The encrypted content${target ? " " + target : ""} could not be verified. Reason: Encrypted content could not be decrypted or parsed. [trace_id=synthetic]` } });
 const requestIdError = { error: { ...error().error,
-  message: "The encrypted content gAAA...NZs= could not be verified. Reason: Encrypted content could not be decrypted or parsed. (request id: 20261118172142279851059wOjRhakM) [trace_id=219be03eb78413375f7dc7d79852d3db]" } };
+  message: "The encrypted content gAAA...1pU= could not be verified. Reason: Encrypted content could not be decrypted or parsed. (request id: fixture) [trace_id=synthetic]" } };
 const encode = (body: unknown) => Buffer.from(JSON.stringify(body));
 const failure = classifyProviderStateFailure(400, encode(error()))!;
 const targetedFailure = classifyProviderStateFailure(400, encode(error("for item cmp_drop")))!;
@@ -95,7 +95,7 @@ describe("explicitly rejected compaction lossy continuation", () => {
     const recovered = await runProviderStateMigration({ canonicalBody: canonical, targetStateDomain: "synthetic",
       canReplay: () => true, startGenericRecovery: () => { throw new Error("No generic recovery expected"); },
       send: async body => { sent.push(body); return sent.length === 1 ? result(400, error("for item cmp_drop"))
-        : sent.length < 4 ? result(400, error()) : last; }
+        : sent.length < 4 ? result(400, sent.length === 2 ? error("") : error()) : last; }
     });
     expect(sent).toHaveLength(4);
     expect(sent[0]).toEqual(canonical);
@@ -136,7 +136,7 @@ describe("explicitly rejected compaction lossy continuation", () => {
         writeJsonResponse(res, error("for item cmp_drop"), 400); return;
       }
       if (items.some(item => item.type === "compaction")) {
-        writeJsonResponse(res, requests.length === 3 ? requestIdError : error(), 400); return;
+        writeJsonResponse(res, requests.length === 3 ? requestIdError : error(""), 400); return;
       }
       const response = { id: "resp_synthetic", status: "completed", output: [{ type: "message", role: "assistant",
         content: [{ type: "output_text", text: "Continued using the visible context." }] }] };

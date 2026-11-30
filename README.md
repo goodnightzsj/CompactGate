@@ -423,7 +423,11 @@ HTTP 200 不单独代表业务成功：JSON 的明确 error/failed/incomplete、
 
 `invalid_encrypted_content` 的恢复也识别 `agent_message.content` 中的 `type: "encrypted_content"` 块，不依赖报错 item ID 前缀或 message 文案，适用于所有原生 Responses 上游。在同一 agent message 有非空 `input_text` 时，错误专用尝试删除加密块，保留明文、作者、接收方和其余字段；compaction 与工具调用不受此项清理影响。仅有密文而无可用明文的 agent message 保持不变，无法产生不同请求时返回原失败。移除加密块记录为 `degraded`，不承诺密文中的附加上下文可恢复；已有 strict 策略也复用此处理。`off`、响应已提交、取消、超时或错误响应截断时不重放。
 
-加密状态的错误驱动恢复对**所有原生 Responses 上游**生效，不再按 host 限定。已知资源冲突、指向 compaction 的明确解密失败及统一分类器支持的全部报文变体共用一个入口：`store=false`、无存储引用且 compaction 携带密文时，先仅删除 `compaction.id` 重试，密文不动，也不要求开启正文留存。reasoning 加密字段和有可用明文的 agent message 加密块继续按既有规则清理；缩略报文无定位时，只剩 compaction 承载密文才尝试去其 ID。后续明确状态错误继续交给同一有界恢复链，保留之前的定向修复；普通失败仍停止，不因 ID 修复进入 CPA/strict。这不是对任意 400 的无条件清理，也不扩展 agentrouter 特有的首发普通 item ID quirk。原始错误不被解包结果替换。
+所有原生 Responses 上游共用 `provider_state_compatibility` 错误族（尝试日志的 `error_family`）。明确状态错误为 `error_evidence: confirmed`；其他已满足上述泛化恢复条件的失败标为 `candidate`。“模型服务调用失败”配合 `invalid_request_unclassified` 也只归为候选，不视为解密失败。只有目标健康及会话证据满足时，才对唯一压缩块尝试去 ID；若没有 ID 或去 ID 后仍被拒，只能用完整检查点或可读摘要替换，不能直接丢弃。单独的 `30000` 不触发修复。诊断字段可在同一对方括号内，如 `[trace_id=… code=30000]`；客户端仍收到真实的上游状态和错误。
+
+缩略密文只在本次出站请求的协议密文字段中核对。混合历史中唯一匹配 compaction 时，若 `store=false` 且没有存储引用，只移除该块的 ID 重试，保留密文及工具回合；重复拒绝需要可用检查点、摘要或新的明确定位，不能单凭缩略值删除该块。无匹配、冲突或多匹配时保留失败。缩略线索或泛化候选产生的规则不跨请求缓存；升级后旧的成功规则不用于首发，检查点不受影响。不新增留存或改变全局档案。
+
+若上游依次点名不同压缩块，只累积移除已确认的 ID，仍最多发送四次。检查点按本轮原始请求校验，再对出站正文去 ID。定向去 ID 后若新的解密错误不再指明位置，只能用覆盖刚才目标的完整检查点恢复；检查点缺失、过期或只覆盖更早历史时，保留上游错误，不再扩大清理。
 
 有损续聊是 `recover_on_error` 的最后一种明确解密错误恢复：ID 尝试仍被拒且没有可用摘要/检查点时，允许仅从派生的出站正文移除被拒 compaction。有定位时只处理匹配项；无定位时要求只剩唯一 compaction 承载密文。必须 `store=false`、无 continuation/远端引用并有其他非 compaction 输入，保留其余消息及工具配对；仍共享四次发送上限。成功返回 `x-compactgate-context-fidelity: degraded`，日志记录 `compactionItemsRemoved`。这会丢失仅存在于该压缩块内的历史，不是无损恢复；不改客户端原历史、不新增留存、不在首发仅凭缓存删除。仅有资源冲突、普通错误或通用 strict 不能触发此删除；关闭自动恢复仍用 `off`。
 

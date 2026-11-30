@@ -9,20 +9,22 @@ export type ProviderStateErrorCode =
   | "previous_response_not_found";
 
 export interface ProviderStateFailure {
-  kind: "encrypted_content" | "resource_mismatch" | "compaction" | "continuation";
+  kind: "encrypted_content" | "resource_mismatch" | "compaction" | "continuation" | "unclassified_request";
   code: ProviderStateErrorCode | null;
   evidence: "code" | "message";
   itemId: string | null;
   inputIndex: number | null;
   contentIndex?: number;
   encryptedContentHash: string | null;
+  ciphertextHint?: { mask: string; param: unknown };
   inputItemHash?: string;
 }
 
 const MAX_ERROR_MESSAGE_LENGTH = 65_536;
 const MAX_DIAGNOSTIC_WRAPPERS = 8;
 const DIAGNOSTIC_PREFIX = String.raw`(?:[\w.-]+ ){0,3}(?:responses|upstream|gateway|proxy|api|http 400) (?:bad request|error) *: *`;
-const DIAGNOSTIC_LABEL = String.raw`(?:\[([A-Za-z][\w.-]{0,63})(?: *[:=] *([A-Za-z0-9_./:+-]{1,128}))?\]|\(([A-Za-z][\w.-]{0,63}(?: [A-Za-z][\w.-]{0,63})?) *[:=] *([\w-]{1,128})\))`;
+const DIAGNOSTIC_LABEL = String.raw`(?:\[([^\[\]]{1,1600})\]|\(([A-Za-z][\w.-]{0,63}(?: [A-Za-z][\w.-]{0,63})?) *[:=] *[\w-]{1,128}\))`;
+const DIAGNOSTIC_PAIR = /^([A-Za-z][\w.-]{0,63}) *[:=] *[A-Za-z0-9_./:+-]{1,128}(?: |$)/;
 const LEADING_DIAGNOSTIC_PREFIX = new RegExp("^" + DIAGNOSTIC_PREFIX, "i");
 const LEADING_DIAGNOSTIC_LABEL = new RegExp("^" + DIAGNOSTIC_LABEL + " +", "i");
 const TRAILING_DIAGNOSTIC_LABEL = new RegExp(" +" + DIAGNOSTIC_LABEL + "$", "i");
@@ -75,7 +77,7 @@ export function classifyProviderStateFailure(
   }
   for (const code of codes) {
     if (code === "invalid_encrypted_content") {
-      return { ...base, ...messageTarget(error.message), kind: "encrypted_content", code, evidence: "code" };
+      return { ...base, ...encryptedTarget(diagnosticCore(error.message), error.param), kind: "encrypted_content", code, evidence: "code" };
     }
     if (code === "previous_response_not_found" || code === "invalid_previous_response_id") {
       return { ...base, kind: "continuation", code: "previous_response_not_found", evidence: "code" };
@@ -87,11 +89,15 @@ export function classifyProviderStateFailure(
   if (RESOURCE_MISMATCH_MESSAGE.test(message)) {
     return { ...base, kind: "resource_mismatch", code: null, evidence: "message" };
   }
-  const target = messageTarget(message);
+  const core = diagnosticCore(message);
+  if (error.code === "invalid_request_unclassified" && (error.param == null || error.param === "") && core === "模型服务调用失败") {
+    return { ...base, kind: "unclassified_request", code: null, evidence: "message" };
+  }
+  const target = encryptedTarget(core, error.param);
   return target ? { ...base, ...target, kind: "encrypted_content", code: "invalid_encrypted_content", evidence: "message" } : null;
 }
 
-function messageTarget(value: unknown): Pick<ProviderStateFailure, "itemId" | "encryptedContentHash"> | null {
+function diagnosticCore(value: unknown): string | null {
   if (typeof value !== "string" || value.length > MAX_ERROR_MESSAGE_LENGTH) return null;
   let message = value.trim().replace(/\s+/g, " ");
   const diagnosticKeys = new Set<string>();
@@ -103,17 +109,29 @@ function messageTarget(value: unknown): Pick<ProviderStateFailure, "itemId" | "e
     if (!wrapper) break;
     if (count === MAX_DIAGNOSTIC_WRAPPERS) return null;
     if (label) {
-      const key = (label[1] ?? label[3]).toLowerCase().replace(/[_. -]/g, "");
-      if (diagnosticKeys.has(key)) return null;
-      diagnosticKeys.add(key);
+      let rest = label[1] ?? "";
+      do {
+        const pair = rest.match(DIAGNOSTIC_PAIR);
+        const name = label[2] ?? pair?.[1] ?? (/^[A-Za-z][\w.-]{0,63}$/.test(rest) && rest === label[1] ? rest : null);
+        if (!name) return null;
+        const key = name.toLowerCase().replace(/[_. -]/g, "");
+        if (diagnosticKeys.has(key) || diagnosticKeys.size === MAX_DIAGNOSTIC_WRAPPERS) return null;
+        diagnosticKeys.add(key);
+        rest = pair ? rest.slice(pair[0].length) : "";
+      } while (rest);
     }
     message = wrapper.index === 0 ? message.slice(wrapper[0].length) : message.slice(0, wrapper.index);
   }
-  const match = message.match(ENCRYPTED_FAILURE);
+  return message;
+}
+
+function encryptedTarget(core: string | null, param: unknown): Pick<ProviderStateFailure, "itemId" | "encryptedContentHash" | "ciphertextHint"> | null {
+  const match = core?.match(ENCRYPTED_FAILURE);
   if (!match) return null;
   const content = match[2];
   return {
     itemId: match[1] ?? null,
+    ...(content?.includes(".") ? { ciphertextHint: { mask: content, param } } : {}),
     encryptedContentHash: content && !content.includes(".")
       ? createHash("sha256").update(content).digest("hex") : null
   };

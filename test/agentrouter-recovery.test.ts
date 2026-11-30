@@ -36,7 +36,7 @@ const requestBody = (stream = false) => ({
 const betaHeaders = { "x-codex-beta-features": "remote_compaction_v2" };
 
 describe.each(["agentrouter.org", "api.anyrouter.top", "relay.example", "127.0.0.1"])("%s encrypted compaction recovery without retention", host => {
-  it.each([false, true])("continues through both reported error forms and caches only success (stream=%s)", async stream => {
+  it.each([false, true])("continues through an item error and a subsequent unlocated rejection and caches only success (stream=%s)", async stream => {
     const sent: CapturedRequest[] = [];
     const repeat = { type: "message", role: "user", content: "Keep both occurrences." };
     const body = { model: "synthetic-model", store: false, stream, input: [
@@ -59,8 +59,8 @@ describe.each(["agentrouter.org", "api.anyrouter.top", "relay.example", "127.0.0
       if (sent.length <= 2) {
         res.writeHead(400, { "content-type": "application/json", "content-encoding": "gzip" });
         res.end(gzipSync(JSON.stringify({ error: { type: "invalid_request_error", code: null, param: "",
-          message: `OpenAI Responses bad request: The encrypted content ${sent.length === 1
-            ? "for item cmp_synthetic" : "gAAA...8A=="} could not be verified. Reason: Encrypted content could not be decrypted or parsed. [hub-] [trace_id=synthetic]`
+          message: `OpenAI Responses bad request: The encrypted content${sent.length === 1
+            ? " for item cmp_synthetic" : ""} could not be verified. Reason: Encrypted content could not be decrypted or parsed. [hub-] [trace_id=synthetic]`
         } })));
         return;
       }

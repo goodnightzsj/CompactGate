@@ -3,6 +3,7 @@ import type { BufferedUpstreamResult } from "./upstream-client.js";
 import { isRecord } from "./http-utils.js";
 import { decodeResponseText } from "./usage-utils.js";
 import { providerStateErrorCode } from "./provider-state-portability.js";
+import { classifyProviderStateFailure } from "./provider-state-errors.js";
 
 export interface ProviderStateTargetScope {
   targetStateDomain: string;
@@ -38,6 +39,7 @@ export function providerStateLegacyFailureKey(
   conversationHash: string,
   result: BufferedUpstreamResult
 ): string {
+  const failure = result.deferredProviderStateFailure ?? classifyProviderStateFailure(result.status, result.responseBody, result.responseHeaders);
   return hashEvidenceKey("legacy_failure_v2", [
     conversationHash,
     scope.targetStateDomain,
@@ -45,7 +47,7 @@ export function providerStateLegacyFailureKey(
     scope.endpoint ?? "",
     scope.resourceHash,
     String(result.status),
-    providerStateErrorCode(result.status, result.responseBody, result.responseHeaders) ?? ""
+    failure?.code ?? (failure?.kind === "unclassified_request" ? failure.kind : "")
   ]);
 }
 
@@ -59,7 +61,7 @@ export function isEligibleGenericProviderStateFailure(
   if (providerStateErrorCode(result.status, result.responseBody, result.responseHeaders)) {
     return afterErrorSpecificRepair;
   }
-  if (![400, 409, 422, 502].includes(result.status)) {
+  if (![400, 409, 422, 502].includes(result.status) && result.deferredProviderStateFailure?.kind !== "unclassified_request") {
     return false;
   }
 

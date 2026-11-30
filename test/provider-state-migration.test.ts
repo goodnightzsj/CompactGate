@@ -160,7 +160,8 @@ describe("provider-state recovery state machine", () => {
     delete expected.input[0].id;
     expect(JSON.parse(sent[1].toString())).toEqual(expected);
     expect(recovery.attempts[1].compiled.fidelity).toBe("exact");
-    expect(recovery.policy?.stripCompactionIds).toBe(true);
+    if (locator === "abbreviated") expect(recovery.policy).toBeUndefined();
+    else expect(recovery.policy?.stripCompactionIds).toBe(true);
   });
 
   it("keeps earlier targeted repairs when a later failure identifies the compaction ID", async () => {
@@ -185,7 +186,7 @@ describe("provider-state recovery state machine", () => {
     expect(recovery.result.status).toBe(200);
   });
 
-  it("tries the ID after an unlocated error first cleans the other encrypted carriers", async () => {
+  it("does not clean unrelated carriers after a masked error that matches none of them", async () => {
     const canonicalBody = Buffer.from(JSON.stringify({ store: false, input: [
       { type: "reasoning", encrypted_content: "opaque-reasoning", summary: [] },
       { type: "compaction", id: "cmp_a", encrypted_content: "opaque-compaction" }, encryptedAgentMessage
@@ -197,16 +198,13 @@ describe("provider-state recovery state machine", () => {
         ? upstreamResult(400, { error: { type: "invalid_request_error", code: null,
           message: "The encrypted content gAAA...8A== could not be verified." } }) : upstreamResult(200, { output: [] }); }
     });
-    expect(sent).toHaveLength(3);
-    expect(sent[1].input.find(item => item.type === "compaction")?.id).toBe("cmp_a");
-    expect(sent[2].input).toEqual([
-      { type: "compaction", encrypted_content: "opaque-compaction" }, { ...encryptedAgentMessage, content: [encryptedAgentMessage.content[0]] }]);
-    expect(recovery.result.status).toBe(200);
+    expect(sent).toEqual([JSON.parse(canonicalBody.toString())]);
+    expect(recovery.result.status).toBe(400);
   });
 
   it("preserves the last real rejection when ID removal cannot fix the opaque state", async () => {
     const canonicalBody = Buffer.from(JSON.stringify({ store: false, input: [
-      { type: "compaction", id: "cmp_a", encrypted_content: "opaque-compaction" }
+      { type: "compaction", id: "cmp_a", encrypted_content: "gAAA_fixture_8A==" }
     ] }));
     const failure = upstreamResult(400, { error: { type: "invalid_request_error", code: null,
       message: "The encrypted content gAAA...8A== could not be verified. [trace_id=synthetic]" } });
@@ -216,7 +214,7 @@ describe("provider-state recovery state machine", () => {
       send: async body => { sent.push(body); return failure; }
     });
     expect(sent).toHaveLength(2);
-    expect(JSON.parse(sent[1].toString()).input).toEqual([{ type: "compaction", encrypted_content: "opaque-compaction" }]);
+    expect(JSON.parse(sent[1].toString()).input).toEqual([{ type: "compaction", encrypted_content: "gAAA_fixture_8A==" }]);
     expect(recovery.result).toBe(failure);
     expect(recovery.unavailable).toBe(true);
   });
@@ -231,7 +229,7 @@ describe("provider-state recovery state machine", () => {
         sent.push(JSON.parse(body.toString()));
         if (sent.length === 1) return upstreamResult(400, agentrouterResourceErrorCases[0].response);
         if (sent.length === 2) return upstreamResult(400, { error: { type: "invalid_request_error", code: null,
-          message: "The encrypted content gAAA...8A== could not be verified. Reason: Encrypted content could not be decrypted or parsed." } });
+          message: "The encrypted content could not be verified. Reason: Encrypted content could not be decrypted or parsed." } });
         return upstreamResult(200, { output: [] });
       }
     });
@@ -345,6 +343,7 @@ describe("provider-state recovery state machine", () => {
     ]);
     expect(sentBodies[0]).toBe(canonicalBody);
     expect(new Set(sentBodies.map(hashProviderStateBody))).toHaveLength(4);
+    expect(recovery.attempts.map(attempt => attempt.errorEvidence)).toEqual(["candidate", "confirmed", "candidate", "candidate"]);
     expect(recovery.trigger).toBe("profile_switch_failure");
   });
 
@@ -394,6 +393,7 @@ describe("provider-state recovery state machine", () => {
     expect(sends).toBe(1);
     expect(recovery.trigger).toBeNull();
     expect(recovery.result.status).toBe(502);
+    expect(recovery.attempts[0].errorEvidence).toBeUndefined();
   });
 
   it("does not replay when the downstream guard rejects another attempt", async () => {

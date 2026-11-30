@@ -535,6 +535,8 @@ export interface ProviderStatePortabilityLog {
     strategy: "original" | "cpa" | "cross_domain" | "error_400";
     status: number;
     error_code: string | null;
+    error_family?: "provider_state_compatibility";
+    error_evidence?: "confirmed" | "candidate";
     body_hash: string;
     fidelity: "exact" | "summary" | "degraded";
     migration_counts: Record<string, number>;

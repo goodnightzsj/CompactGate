@@ -3,7 +3,7 @@ import { captureRequest, postJson, startApp, startUpstream } from "./helpers/ser
 
 const message = "OpenAI Responses bad request: The encrypted content gAAA...1pU= could not be verified. Reason: Encrypted content could not be decrypted or parsed. [trace_id=b9fc4569530b7053f948cce2cafb369c]";
 const completed = { type: "response.completed", response: { id: "resp_r17", status: "completed", output: [] } };
-const input = [{ type: "reasoning", id: "rs_r17", summary: [], encrypted_content: "sealed-r17" },
+const input = [{ type: "reasoning", id: "rs_r17", summary: [], encrypted_content: "gAAA_fixture_1pU=" },
   { type: "message", role: "user", content: "Continue with the current task." }];
 
 const cases = [

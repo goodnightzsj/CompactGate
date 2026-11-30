@@ -785,6 +785,7 @@ function buildProviderStatePortabilityLog(input: {
       strategy: attempt.strategy,
       status: attempt.status,
       error_code: attempt.errorCode,
+      ...(attempt.errorEvidence ? { error_family: "provider_state_compatibility" as const, error_evidence: attempt.errorEvidence } : {}),
       body_hash: attempt.bodyHash,
       fidelity: attempt.compiled.fidelity,
       migration_counts: { ...attempt.compiled.metrics }

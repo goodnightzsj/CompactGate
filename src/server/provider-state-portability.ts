@@ -43,6 +43,8 @@ export interface CompileProviderStateOptions {
   rejectedCompaction?: boolean;
   priorEncryptedFailures?: ProviderStateFailure[];
   checkpointRecovery?: "compaction" | "continuation";
+  /** An unlocated follow-up can use a checkpoint only if its window covers the probed seal. */
+  requiredCheckpointSeal?: string;
   /** Only the coordinator may enable loss after a fresh upstream rejection, never from cache alone. */
   allowCompactionDrop?: boolean;
   recoverCompaction?: (body: Buffer) => { body: Buffer; fidelity: ProviderStateFidelity } | null;
@@ -169,13 +171,18 @@ export function compileProviderStateAttempt(
   const targetsCompaction = crossDomain || currentTargetsCompaction || options.rejectedCompaction;
   const requiresContinuation = options.checkpointRecovery === "continuation" || options.errorCode === "previous_response_not_found" || crossDomain &&
     (parsed.previous_response_id != null || parsed.previousResponseId != null);
-  const requiresCheckpoint = options.checkpointRecovery !== undefined || targetsCompaction || requiresContinuation ||
+  const requiresCheckpoint = options.requiredCheckpointSeal !== undefined || options.checkpointRecovery !== undefined || targetsCompaction || requiresContinuation ||
     options.priorEncryptedFailures?.some(prior => failureTargetsCompaction(parsed!, prior));
-  if (requiresCheckpoint && options.recoverCompaction) {
-    const recovered = options.recoverCompaction(canonicalBody);
+  if (requiresCheckpoint) {
+    const recovered = options.recoverCompaction?.(canonicalBody);
+    if (!recovered && options.requiredCheckpointSeal) throw new ProviderStateRecoveryUnavailableError();
     if (recovered) {
       const restored = parseJsonRecord(recovered.body);
       if (!restored) throw new ProviderStateRecoveryUnavailableError();
+      if (options.requiredCheckpointSeal && (!Array.isArray(restored.input) || restored.input.some(item =>
+        isRecord(item) && item.type === "compaction" && ciphertextMatches(item.encrypted_content, options.requiredCheckpointSeal)))) {
+        throw new ProviderStateRecoveryUnavailableError();
+      }
       metrics.compactionItemsReplaced = analyzeProviderState(canonicalBody).compactionItemCount - analyzeProviderState(recovered.body).compactionItemCount;
       const original = parsed;
       metrics.previousResponseIdsRemoved = ["previous_response_id", "previousResponseId"].filter(key => Object.hasOwn(original, key) && !Object.hasOwn(restored, key)).length;
@@ -243,16 +250,29 @@ export function hashProviderStateBody(body: Buffer): string {
 /** A resource mismatch with no safe ID removal still stops broader state cleanup. */
 export function recoverCompactionItemIds(
   body: Buffer, failure: ProviderStateFailure | null
-): { body: Buffer; removedIds: number } | null {
+): { body: Buffer; removedIds: number; targetHash?: string } | null {
   if (failure?.kind === "resource_mismatch") return stripCompactionItemIds(body);
   const parsed = parseJsonRecord(body);
-  if (failure?.kind !== "encrypted_content" || !parsed || !failureTargetsCompaction(parsed, failure)) return null;
+  if (failure?.kind !== "encrypted_content" || !parsed || !Array.isArray(parsed.input) || !failureTargetsCompaction(parsed, failure)) return null;
   // A rejected compaction ID does not prove its ciphertext is unusable without the ID.
-  const repair = stripCompactionItemIds(body);
-  return repair.removedIds > 0 ? repair : null;
+  let targetHash: string | undefined;
+  if (hasFailureLocator(failure)) {
+    const targets = parsed.input.filter((item, index) => isRecord(item) &&
+      item.type === "compaction" && matchesFailureTarget(item, index, failure));
+    if (targets.length !== 1) return { body, removedIds: 0 };
+    const target = targets[0];
+    if (!isRecord(target) || typeof target.encrypted_content !== "string" || !target.encrypted_content) return null;
+    if (parsed.input.some(item => item !== target && isRecord(item) &&
+      item.type === "compaction" && item.encrypted_content === target.encrypted_content)) return { body, removedIds: 0 };
+    targetHash = hashProviderStateBody(Buffer.from(target.encrypted_content));
+  } else if (parsed.input.filter(item => isRecord(item) && item.type === "compaction").length !== 1) {
+    return { body, removedIds: 0 };
+  }
+  const repair = stripCompactionItemIds(body, targetHash ? new Set([targetHash]) : undefined);
+  return repair.removedIds > 0 ? { ...repair, targetHash } : null;
 }
 
-export function stripCompactionItemIds(body: Buffer): { body: Buffer; removedIds: number } {
+export function stripCompactionItemIds(body: Buffer, targetHashes?: ReadonlySet<string>): { body: Buffer; removedIds: number } {
   const unchanged = { body, removedIds: 0 };
   const parsed = parseJsonRecord(body);
   if (!parsed || parsed.store !== false || !Array.isArray(parsed.input) || hasStoredProviderStateReferences(parsed)) {
@@ -264,7 +284,8 @@ export function stripCompactionItemIds(body: Buffer): { body: Buffer; removedIds
   let removedIds = 0;
   for (const item of parsed.input) {
     if (isRecord(item) && item.type === "compaction" && typeof item.id === "string" &&
-      typeof item.encrypted_content === "string" && item.encrypted_content.length > 0) {
+      typeof item.encrypted_content === "string" && item.encrypted_content.length > 0 &&
+      (!targetHashes || targetHashes.has(hashProviderStateBody(Buffer.from(item.encrypted_content))))) {
       delete item.id;
       removedIds += 1;
     }

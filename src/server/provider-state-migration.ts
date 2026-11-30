@@ -7,6 +7,7 @@ import {
   hashProviderStateBody,
   lowerFidelity,
   failureTargetsCompaction,
+  hasStoredProviderStateReferences,
   recoverCompactionItemIds,
   stripCompactionItemIds,
   ProviderStateRecoveryUnavailableError,
@@ -31,6 +32,7 @@ export interface ProviderStateMigrationAttempt {
   bodyHash: string;
   status: number;
   errorCode: ProviderStateErrorCode | null;
+  errorEvidence?: "confirmed" | "candidate";
   compiled: CompiledProviderStateAttempt;
 }
 
@@ -68,7 +70,7 @@ const MAX_PROVIDER_STATE_ATTEMPTS = 4;
 export async function runProviderStateMigration(
   options: RunProviderStateMigrationOptions
 ): Promise<ProviderStateMigrationResult> {
-  const canonicalHasCompaction = analyzeProviderState(options.canonicalBody).compactionItemCount > 0;
+  const compactionCount = analyzeProviderState(options.canonicalBody).compactionItemCount;
   const attemptedBodyHashes = new Set<string>();
   const attemptedStrategies = new Set<ProviderStateStrategy>();
   const attempts: ProviderStateMigrationAttempt[] = [];
@@ -81,14 +83,21 @@ export async function runProviderStateMigration(
   let trigger: ProviderStateRecoveryTrigger | null = cached ? "cached_recovery" : null;
   let genericRecoveryStarted = false;
   let genericRecoveryEvaluated = false;
-  let resourceRepair = cached?.stripCompactionIds ? stripCompactionItemIds(options.canonicalBody) : null;
+  let genericProbeAuthorized = false;
+  let resourceRepair: Set<string> | "all" | null = cached?.stripCompactionIds ? "all" : null;
   let failure: ProviderStateFailure | undefined = cached?.failure ?? undefined;
   let rejectedCompaction = cached?.rejectedCompaction ?? false;
   let checkpointRecovery = cached?.checkpointRecovery;
+  let pendingIdProbe: string | undefined;
+  let requiredCheckpointSeal: string | undefined;
+  let requestLocal = false;
+  let requireMaterial = false;
   const priorEncryptedFailures = [...cached?.priorEncryptedFailures ?? []];
   const finish = (unavailable = false): ProviderStateMigrationResult => {
     if (!finalResult) throw new Error("Provider-state recovery produced no upstream attempt.");
-    return { result: finalResult, body: finalBody, attempts, trigger, ...(unavailable ? { unavailable } : {}), policy: {
+    const settled = { result: finalResult, body: finalBody, attempts, trigger, ...(unavailable ? { unavailable } : {}) };
+    if (requestLocal) return settled;
+    return { ...settled, policy: {
       base: strategy === "error_400" ? priorStrategy : strategy,
       failure: failure ?? null,
       stripCompactionIds: resourceRepair !== null,
@@ -99,9 +108,9 @@ export async function runProviderStateMigration(
   while (attempts.length < MAX_PROVIDER_STATE_ATTEMPTS) {
     let compiled: CompiledProviderStateAttempt;
     try {
-      compiled = compileProviderStateAttempt(resourceRepair?.body ?? options.canonicalBody, {
-        strategy, priorStrategy, errorCode, failure, rejectedCompaction, priorEncryptedFailures, checkpointRecovery,
-        allowCompactionDrop: attempts.length > 0,
+      compiled = compileProviderStateAttempt(options.canonicalBody, {
+        strategy, priorStrategy, errorCode, failure, rejectedCompaction, priorEncryptedFailures, checkpointRecovery, requiredCheckpointSeal,
+        allowCompactionDrop: attempts.length > 0 && !requireMaterial,
         targetStateDomain: options.targetStateDomain,
         recoverCompaction: options.recoverCompaction
       });
@@ -120,9 +129,18 @@ export async function runProviderStateMigration(
       continue;
     }
     compiled.fidelity = lowerFidelity(options.canonicalFidelity ?? "exact", compiled.fidelity);
-    if (resourceRepair) compiled.metrics.providerItemIdsRemoved += resourceRepair.removedIds;
+    // Validate checkpoint windows against canonical history before changing outbound IDs.
+    if (resourceRepair) {
+      const repaired = stripCompactionItemIds(compiled.body, resourceRepair === "all" ? undefined : resourceRepair);
+      if (repaired.removedIds) {
+        compiled.body = repaired.body;
+        compiled.bodyHash = hashProviderStateBody(repaired.body);
+        compiled.metrics.providerItemIdsRemoved += repaired.removedIds;
+      }
+    }
     attemptedStrategies.add(strategy);
     if (attemptedBodyHashes.has(compiled.bodyHash)) {
+      if (requestLocal) return finish(true);
       if (finalResult && strategy === "error_400" && !resourceRepair && !genericRecoveryEvaluated) {
         genericRecoveryEvaluated = true;
         const genericTrigger = options.startGenericRecovery(finalResult, true);
@@ -147,39 +165,91 @@ export async function runProviderStateMigration(
     const result = await options.send(compiled.body, strategy, priorStrategy, compiled, appliedRepair ? recoverySource : null);
     finalResult = result;
     finalBody = compiled.body;
-    const responseFailure = result.deferredProviderStateFailure ?? classifyProviderStateFailure(result.status, result.responseBody, result.responseHeaders);
+    let responseFailure = result.deferredProviderStateFailure ?? classifyProviderStateFailure(result.status, result.responseBody, result.responseHeaders);
     const responseErrorCode = responseFailure?.code ?? null;
-    attempts.push({
+    const attempt: ProviderStateMigrationAttempt = {
       strategy,
       bodyHash: compiled.bodyHash,
       status: result.status,
       errorCode: responseErrorCode,
+      ...(responseFailure ? { errorEvidence: responseFailure.kind === "unclassified_request" ? "candidate" : "confirmed" } : {}),
       compiled
-    });
+    };
+    attempts.push(attempt);
 
     if (result.status < 400 && !responseFailure || result.responseBodyTruncated || !options.canReplay()) {
       return finish();
     }
 
+    const justProbed = pendingIdProbe;
+    pendingIdProbe = undefined;
+    // Losing the locator permits restoring the just-probed window, not cleaning other seals.
+    if (requestLocal && responseFailure?.kind === "encrypted_content" && !responseFailure.ciphertextHint &&
+      !responseFailure.encryptedContentHash && responseFailure.itemId === null && responseFailure.inputIndex === null) {
+      if (!justProbed) return finish(true);
+      requiredCheckpointSeal = justProbed;
+      requireMaterial = true;
+      continue;
+    }
+
+    let probeHash: string | undefined;
+    const genericCandidate = responseFailure?.kind === "unclassified_request";
+    let mixedHint = false;
+    if (responseFailure && (genericCandidate || responseFailure.ciphertextHint)) {
+      requestLocal = true;
+      if (genericCandidate && (compactionCount !== 1 || checkpointRecovery)) return finish(true);
+      if (genericCandidate && !genericProbeAuthorized) {
+        if (resourceRepair || genericRecoveryEvaluated) return finish();
+        genericRecoveryEvaluated = true;
+        const gate = options.startGenericRecovery(result, false);
+        if (!gate) return finish();
+        trigger ??= gate;
+        genericProbeAuthorized = true;
+      }
+      const target = resolveReportedSeal(compiled.body, responseFailure);
+      if (!target) return finish(true);
+      const exactPosition = responseFailure.inputIndex !== null;
+      mixedHint = !exactPosition && !target.sole;
+      if (target.compaction) probeHash = target.hash;
+      else if (!exactPosition && !target.sole) return finish(true);
+      responseFailure = { ...responseFailure, ciphertextHint: undefined, encryptedContentHash: target.hash };
+    }
     const located = locateFailure(compiled.body, responseFailure);
     if (responseFailure?.contentIndex !== undefined && located.length === 0) return finish();
-    const idRepair = recoverCompactionItemIds(compiled.body, responseFailure);
+    const probe = probeHash ? stripCompactionItemIds(compiled.body, new Set([probeHash])) : null;
+    const idRepair = probe ? (probe.removedIds ? { ...probe, targetHash: probeHash } : null) : recoverCompactionItemIds(compiled.body, responseFailure);
     if (idRepair) {
-      if (resourceRepair || idRepair.removedIds === 0 ||
+      if (idRepair.removedIds === 0 || resourceRepair === "all" ||
+        (resourceRepair && (!idRepair.targetHash || resourceRepair.has(idRepair.targetHash))) ||
         (responseFailure?.kind === "resource_mismatch" && strategy !== "original") ||
         !options.canReplay()) {
         return finish();
       }
-      resourceRepair = stripCompactionItemIds(options.canonicalBody);
+      if (idRepair.targetHash) {
+        if (resourceRepair) resourceRepair.add(idRepair.targetHash);
+        else resourceRepair = new Set([idRepair.targetHash]);
+        pendingIdProbe = idRepair.targetHash;
+        if (compactionCount > 1) requestLocal = true;
+      } else resourceRepair = "all";
       trigger ??= "explicit_400";
       if (strategy !== "error_400") priorStrategy = strategy;
       strategy = "error_400";
       continue;
     }
+    if (genericCandidate) {
+      // No decryption evidence: only a complete checkpoint or a readable summary may replace the seal.
+      checkpointRecovery = "compaction";
+      requireMaterial = true;
+      if (strategy !== "error_400") priorStrategy = strategy;
+      strategy = "error_400";
+      errorCode = undefined;
+      continue;
+    }
+    if (probeHash && mixedHint) requireMaterial = true;
 
     if (
       responseErrorCode === "invalid_responses_request" &&
-      (!canonicalHasCompaction ||
+      (compactionCount === 0 ||
         (strategy === "error_400" && errorCode === "invalid_responses_request"))
     ) {
       return finish();
@@ -217,6 +287,7 @@ export async function runProviderStateMigration(
       }
     }
 
+    if (genericRecoveryStarted) attempt.errorEvidence ??= "candidate";
     const next = nextStrategyAfterFailure(strategy, genericRecoveryStarted, attemptedStrategies);
     if (!next) {
       return finish();
@@ -227,6 +298,42 @@ export async function runProviderStateMigration(
   }
 
   return finish();
+}
+
+// A masked value can nominate an ID-only probe, not authorize dropping opaque history.
+// Search only actual protocol seals, never free text, tool arguments, or tool output.
+function resolveReportedSeal(body: Buffer, failure: ProviderStateFailure) {
+  const parsed = parseJsonRecord(body);
+  if (!parsed || !Array.isArray(parsed.input)) return null;
+  if (failure.inputIndex === null && (parsed.store !== false || hasStoredProviderStateReferences(parsed))) return null;
+  const hint = failure.ciphertextHint?.mask.match(/^([\w+/=-]{4,64})\.\.\.([\w+/=-]{4,64})$/);
+  if (failure.ciphertextHint && !hint) return null;
+  let count = 0;
+  let matches = 0;
+  let value = "";
+  let compaction = false;
+  const visit = (seal: unknown, index: number, isCompaction: boolean, block?: number) => {
+    count++;
+    if (typeof seal !== "string" || !seal) return;
+    if (hint ? seal.length <= hint[1].length + hint[2].length || !seal.startsWith(hint[1]) || !seal.endsWith(hint[2]) : !isCompaction) return;
+    matches++;
+    const param = failure.ciphertextHint?.param;
+    const path = `input[${index}]`;
+    if (param != null && param !== "" && param !== path &&
+        param !== (block === undefined ? path : `${path}.content[${block}]`) + ".encrypted_content") return;
+    value = seal;
+    compaction = isCompaction;
+  };
+  for (const [i, item] of parsed.input.entries()) {
+    if (!isRecord(item)) continue;
+    if (Object.hasOwn(item, "encrypted_content") || item.type === "compaction") visit(item.encrypted_content, i, item.type === "compaction");
+    if (item.type === "agent_message" && Array.isArray(item.content)) {
+      for (const [j, block] of item.content.entries()) {
+        if (isRecord(block) && block.type === "encrypted_content") visit(block.encrypted_content, i, false, j);
+      }
+    }
+  }
+  return matches === 1 && value ? { hash: hashProviderStateBody(Buffer.from(value)), compaction, sole: count === 1 } : null;
 }
 
 function locateFailure(body: Buffer, failure: ProviderStateFailure | null): ProviderStateFailure[] {

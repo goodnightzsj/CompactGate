@@ -15,7 +15,8 @@ export function recoveryPlanKey(scope: string, body: Buffer): string {
   const parsed = parseJsonRecord(body);
   const state = Array.isArray(parsed?.input) ? parsed.input.filter(item => isRecord(item) &&
     (hasEncryptedProviderState(item) || ["reasoning", "agent_message", "compaction", "item_reference"].includes(String(item.type)))) : [];
-  return recoveryHash(scope, JSON.stringify([state, parsed?.previous_response_id, parsed?.previousResponseId]));
+  // Older successful rules may have widened a masked rejection to unrelated seals.
+  return recoveryHash("seal-target-v2", scope, JSON.stringify([state, parsed?.previous_response_id, parsed?.previousResponseId]));
 }
 
 export function restoreProviderCheckpoint(
