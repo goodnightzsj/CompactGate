@@ -1,4 +1,5 @@
 import type { IncomingHttpHeaders } from "node:http";
+import { prepareCrossProtocolSearch } from "./web-search-fallback.js";
 import type { CompactGateConfig, RouteKind, UpstreamProtocol } from "../shared/types.js";
 import {
   CompactionBridgeScope,
@@ -149,7 +150,9 @@ export function buildPrimaryOpenAiProxyPlan({
 
   const upstreamBody = chatCompactionFallback
     ? responsesRemoteV2CompactionToChat(bridgeResult.body)
-    : translateResponses ? translateOpenAiRequest(bridgeResult.body, upstreamProtocol) : modelRewrite.body;
+    : translateResponses ? translateOpenAiRequest(prepareCrossProtocolSearch(
+        bridgeResult.body, "openai_responses", upstreamProtocol, synthesizeRemoteV2Compaction ? undefined : config.web_search_fallback
+      ), upstreamProtocol) : modelRewrite.body;
   const plan = withRequestHeaders(
     headers,
     resolveRouteCredential("primary", selectedPrimaryConfig).apiKey ?? "",

@@ -76,6 +76,7 @@ export function buildPublicConfig({
     timeouts: config.timeouts,
     logging: config.logging,
     primary_failover: { ...config.primary_failover },
+    ...(config.web_search_fallback ? { web_search_fallback: structuredClone(config.web_search_fallback) } : {}),
     profiles: codexProfileScope.profiles,
     active_profile_id: codexProfileScope.active_profile_id,
     profile_scopes: {

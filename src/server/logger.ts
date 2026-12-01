@@ -2,6 +2,7 @@ import { existsSync, mkdirSync, statSync } from "node:fs";
 import path from "node:path";
 import { resolveConfigSidecarPath } from "./config-file-repository.js";
 import { DatabaseSync, type StatementSync } from "node:sqlite";
+import { WebSearchCapabilityStore } from "./web-search-capabilities.js";
 import type {
   LogBodyPurgeResult,
   LogPersistenceHealth,
@@ -86,6 +87,7 @@ export function resolveLogDatabasePath(configPath: string): string {
 
 export class RequestLogger extends EventTarget {
   readonly providerStateRecovery: ProviderStateRecoveryStore;
+  readonly webSearchCapabilities: WebSearchCapabilityStore;
   private readonly db: DatabaseSync;
 
   private readonly databasePath: string;
@@ -120,7 +122,7 @@ export class RequestLogger extends EventTarget {
 
   private cachedAddStatement: StatementSync | null = null;
 
-  private cachedPortabilityStatement: StatementSync | null = null;
+  private cachedRecoveryStatement: StatementSync | null = null;
 
   constructor(
     private keepRecent: number,
@@ -139,6 +141,7 @@ export class RequestLogger extends EventTarget {
     this.db.exec(LOG_TABLE_SQL);
     this.db.exec(PROVIDER_STATE_BINDING_SCHEMA_SQL);
     this.db.exec(PROVIDER_STATE_RECOVERY_EVIDENCE_SCHEMA_SQL);
+    this.webSearchCapabilities = new WebSearchCapabilityStore(this.db);
     this.providerStateRecovery = new ProviderStateRecoveryStore(this.db, error => {
       this.recordPersistenceFailure("persist provider-state recovery", error);
       console.error("Failed to persist provider-state recovery; the upstream response is unchanged.", error);
@@ -350,7 +353,7 @@ export class RequestLogger extends EventTarget {
     try {
       // One transaction for both statements: the UPDATE below targets
       // `last_insert_rowid()`, so a failure between them would leave a row whose
-      // portability payload is silently missing rather than absent-by-design.
+      // recovery metadata is silently missing rather than absent-by-design.
       this.db.exec("BEGIN IMMEDIATE;");
       const inserted = this.addStatement()
         .run(
@@ -406,9 +409,11 @@ export class RequestLogger extends EventTarget {
           entry.capture_path,
           entry.capture_status
       );
-      if (entry.provider_state_portability) {
-        this.portabilityStatement()
-          .run(JSON.stringify(entry.provider_state_portability));
+      if (entry.provider_state_portability || entry.web_search_recovery) {
+        this.recoveryStatement().run(
+          entry.provider_state_portability ? JSON.stringify(entry.provider_state_portability) : null,
+          entry.web_search_recovery ? JSON.stringify(entry.web_search_recovery) : null
+        );
       }
       this.db.exec("COMMIT;");
       sequence = Number(inserted.lastInsertRowid);
@@ -506,13 +511,13 @@ export class RequestLogger extends EventTarget {
     return this.cachedAddStatement;
   }
 
-  private portabilityStatement(): StatementSync {
-    this.cachedPortabilityStatement ??= this.db.prepare(`
+  private recoveryStatement(): StatementSync {
+    this.cachedRecoveryStatement ??= this.db.prepare(`
       UPDATE request_logs
-      SET provider_state_portability = ?
+      SET provider_state_portability = ?, web_search_recovery = ?
       WHERE id = last_insert_rowid()
     `);
-    return this.cachedPortabilityStatement;
+    return this.cachedRecoveryStatement;
   }
 
   recent(route?: RouteKind): RequestLogEntry[] {

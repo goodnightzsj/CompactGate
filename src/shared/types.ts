@@ -197,6 +197,27 @@ export interface CompactGateRuntimeConfig {
   timeouts: TimeoutConfig;
   logging: LoggingConfig;
   primary_failover: PrimaryFailoverConfig;
+  web_search_fallback?: WebSearchFallbackConfig;
+}
+
+export interface WebSearchMcpEndpoint {
+  url: string;
+  authorization_env: string;
+  tool_name: string;
+}
+
+export interface WebSearchFallbackConfig {
+  mysearch: WebSearchMcpEndpoint;
+  tavily: WebSearchMcpEndpoint;
+}
+
+export interface WebSearchRecoveryLog {
+  reason: "unsupported" | "remembered" | "wire_format";
+  native_status: number | null;
+  providers: Array<"mysearch" | "tavily">;
+  searches: number;
+  model_rounds: number;
+  outcome: "running" | "success" | "failed";
 }
 
 export interface SavedCodexProfileConfig {
@@ -402,6 +423,7 @@ export interface PublicConfig {
   timeouts: TimeoutConfig;
   logging: LoggingConfig;
   primary_failover: PrimaryFailoverConfig;
+  web_search_fallback?: WebSearchFallbackConfig;
   /** @deprecated Use profile_scopes.codex. */
   profiles: PublicConfigProfile[];
   /** @deprecated Use profile_scopes.codex.active_profile_id. */
@@ -511,6 +533,7 @@ export interface RequestLogEntry {
   request_id: string;
   error_summary: string | null;
   provider_state_portability?: ProviderStatePortabilityLog | null;
+  web_search_recovery?: WebSearchRecoveryLog | null;
   capture_path: string | null;
   capture_status: "none" | "pending" | "present" | "purged";
 }

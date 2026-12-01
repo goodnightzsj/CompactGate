@@ -28,8 +28,9 @@ import {
 import { extractResponseErrorSummary } from "./usage.js";
 import { decodeResponseText } from "./usage-utils.js";
 import { ProviderStateStreamGate } from "./provider-state-stream.js";
-import type { ProviderStateFailure } from "./provider-state-errors.js";
+import { classifyProviderStateFailure, type ProviderStateFailure } from "./provider-state-errors.js";
 import type { ClientDisconnectPhase, StreamOutcome } from "../shared/types.js";
+import { isUnsupportedWebSearchError } from "./web-search-capabilities.js";
 
 export interface BufferedUpstreamOptions {
   req: IncomingMessage;
@@ -47,6 +48,7 @@ export interface BufferedUpstreamOptions {
   writeResponse?: boolean;
   deferHttpErrors?: boolean;
   deferProviderStateStreamErrors?: boolean;
+  deferSearchStreamErrors?: boolean;
   deferRetryableStreamErrors?: boolean;
   maxBufferedResponseBytes?: number;
   requireCompleteResponse?: boolean;
@@ -83,6 +85,7 @@ export interface UpstreamResponseTransform {
 export interface BufferedUpstreamResult {
   status: number;
   deferredProviderStateFailure?: ProviderStateFailure;
+  deferredSearchFailure?: boolean;
   errorSummary: string | null;
   responseBody: Buffer;
   responseBodyBytes?: number;
@@ -345,9 +348,16 @@ export function sendBufferedUpstreamRequest(
           ));
           return;
         }
-        const providerStateGate = shouldWriteResponse && options.deferProviderStateStreamErrors === true &&
+        const providerStateGate = shouldWriteResponse && (options.deferProviderStateStreamErrors === true || options.deferSearchStreamErrors === true) &&
           status >= 200 && status < 300 && String(response.headers["content-type"] ?? "").toLowerCase().includes("text/event-stream")
-          ? new ProviderStateStreamGate(response.headers, responseTransform?.sourceStreamProtocol === "codex") : null;
+          ? new ProviderStateStreamGate<ProviderStateFailure | "web_search">(
+              response.headers, responseTransform?.sourceStreamProtocol === "codex",
+              options.deferSearchStreamErrors ? {
+                protocol: options.streamProtocol ?? "openai",
+                classify: error => isUnsupportedWebSearchError(400, error) ? "web_search" :
+                  options.deferProviderStateStreamErrors ? classifyProviderStateFailure(400, Buffer.from(JSON.stringify({ error }))) : null
+              } : undefined
+            ) : null;
         const providerStateGateCompletion = providerStateGate ? finished(providerStateGate, { cleanup: true }).catch((error: unknown) => {
           rejectOnce(new UpstreamRequestError(error instanceof Error ? error.message : "Upstream state observation failed.",
             responseDetails("upstream_stream_incomplete", "before_terminal"), { cause: error }));
@@ -527,7 +537,8 @@ export function sendBufferedUpstreamRequest(
       if (settled) return;
       const result: BufferedUpstreamResult = {
         status: responseState.status,
-        ...(responseState.providerStateGate?.failure ? { deferredProviderStateFailure: responseState.providerStateGate.failure } : {}),
+        ...(responseState.providerStateGate?.failure === "web_search" ? { deferredSearchFailure: true } :
+          responseState.providerStateGate?.failure ? { deferredProviderStateFailure: responseState.providerStateGate.failure } : {}),
         errorSummary: extractResponseErrorSummary(
           responseState.status,
           responseBody,
@@ -646,7 +657,7 @@ interface ActiveUpstreamResponse {
   clientResponseBodyTruncated: boolean;
   responseTransform: UpstreamResponseTransform | null;
   responseTransformCompletion: Promise<void> | null;
-  providerStateGate: ProviderStateStreamGate | null;
+  providerStateGate: ProviderStateStreamGate<ProviderStateFailure | "web_search"> | null;
   providerStateGateCompletion: Promise<void> | null;
   clientDisconnectPhase: ClientDisconnectPhase;
   responseResolutionStarted: boolean;
@@ -688,7 +699,7 @@ export async function sendOpenAiUpstreamRequest(
       // over an already-buffered body and needs a fallback for transforms that
       // only handle success shapes — worth doing only alongside a test for the
       // error path, since getting it wrong loses the error entirely.
-      if (result.status >= 500) {
+      if (result.status >= 500 && options.writeResponse !== false && !options.deferHttpErrors) {
         writeBufferedUpstreamResult(options.res, finalResult, options.extraResponseHeaders);
       }
       return finalResult;
@@ -713,7 +724,10 @@ export async function sendOpenAiUpstreamRequest(
     const finalResult = firstResult.status >= 500 && firstResult.responseBodyTruncated
       ? buildDeferredBufferLimitResult(firstResult)
       : firstResult;
-    writeBufferedUpstreamResult(options.res, finalResult, options.extraResponseHeaders);
+    if (options.writeResponse !== false && !(options.deferHttpErrors && finalResult.status >= 400) &&
+      !finalResult.deferredSearchFailure && !finalResult.deferredProviderStateFailure) {
+      writeBufferedUpstreamResult(options.res, finalResult, options.extraResponseHeaders);
+    }
     return finalResult;
   }
 

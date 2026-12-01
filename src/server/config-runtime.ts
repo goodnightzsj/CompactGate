@@ -16,6 +16,7 @@ import type {
   UpstreamConfig,
   UpstreamProtocol
 } from "../shared/types.js";
+import type { WebSearchFallbackConfig } from "../shared/types.js";
 import { CLAUDE_MODEL_MAP_ROLES, CLAUDE_SCENES } from "./config-defaults.js";
 import { DIRECT_API_KEY_ID } from "./credentials.js";
 import {
@@ -118,6 +119,7 @@ export function validateRuntimeConfig(config: CompactGateRuntimeConfig): void {
   validateTimeoutMs(config.timeouts.compact_ms, "timeouts.compact_ms");
   validateTimeoutMs(config.timeouts.claude_ms, "timeouts.claude_ms");
   validatePrimaryFailover(config.primary_failover);
+  if (config.web_search_fallback) mergeWebSearchFallback(undefined, config.web_search_fallback);
 
   if (
     !Number.isInteger(config.logging.keep_recent) ||
@@ -183,6 +185,8 @@ export function mergeRuntimeConfig(
 
   return {
     listen: readString(patchRecord.listen, base.listen),
+    ...(patchRecord.web_search_fallback !== undefined || base.web_search_fallback !== undefined
+      ? { web_search_fallback: mergeWebSearchFallback(base.web_search_fallback, patchRecord.web_search_fallback) } : {}),
     primary: mergePrimaryConfig(base.primary, readChild(patchRecord.primary)),
     compact: {
       ...mergeUpstreamConfig(base.compact, compactPatch),
@@ -245,6 +249,35 @@ export function mergeRuntimeConfig(
       )
     }
   };
+}
+
+function mergeWebSearchFallback(base: WebSearchFallbackConfig | undefined, patch: unknown): WebSearchFallbackConfig {
+  if (patch !== undefined && !isRecord(patch)) throw new ConfigError("web_search_fallback must be an object.");
+  const supplied = isRecord(patch) ? patch : {};
+  const endpoint = (name: "mysearch" | "tavily") => {
+    const value = supplied[name];
+    if (value !== undefined && !isRecord(value)) throw new ConfigError(`web_search_fallback.${name} must be an object.`);
+    const fields = isRecord(value) ? value : {};
+    const result = { url: base?.[name].url ?? "", authorization_env: base?.[name].authorization_env ?? "",
+      tool_name: base?.[name].tool_name ?? (name === "mysearch" ? "search" : "tavily_search") };
+    for (const key of ["url", "authorization_env", "tool_name"] as const) {
+      if (fields[key] !== undefined) {
+        if (typeof fields[key] !== "string") throw new ConfigError(`web_search_fallback.${name}.${key} must be a string.`);
+        result[key] = fields[key].trim();
+      }
+    }
+    if (result.url) {
+      validateBaseUrl(result.url, `web_search_fallback.${name}.url`);
+      const url = new URL(result.url);
+      if (url.username || url.password || url.search || url.hash) {
+        throw new ConfigError(`web_search_fallback.${name}.url must not contain credentials, query parameters or a fragment; use authorization_env.`);
+      }
+    }
+    validateEnvName(result.authorization_env, `web_search_fallback.${name}.authorization_env`);
+    if (!/^[a-zA-Z0-9_.-]{1,128}$/.test(result.tool_name)) throw new ConfigError(`web_search_fallback.${name}.tool_name is invalid.`);
+    return result;
+  };
+  return { mysearch: endpoint("mysearch"), tavily: endpoint("tavily") };
 }
 
 function validateTimeoutMs(value: number, field: string): void {

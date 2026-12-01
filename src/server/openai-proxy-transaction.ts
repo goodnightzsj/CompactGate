@@ -9,7 +9,8 @@ import type {
   ProviderStatePortabilityLog,
   RequestTransport,
   RouteKind,
-  StreamOutcome
+  StreamOutcome,
+  WebSearchRecoveryLog
 } from "../shared/types.js";
 import type { OpenAiStreamSummary } from "./upstream-openai-stream.js";
 import type { DebugCaptureWriter } from "./debug-capture.js";
@@ -55,6 +56,7 @@ export interface OpenAiProxyTransactionState {
   streamOversizedEventCount: number;
   responseBodyTruncated: boolean;
   errorSummary: string | null;
+  webSearchRecovery?: WebSearchRecoveryLog | null;
   rawBody: Buffer;
   upstreamBody: Buffer;
   responseBody: Buffer;
@@ -130,6 +132,7 @@ export interface OpenAiProxyTransactionInput {
   generationSample?: GenerationSample | null;
   errorSummary: string | null;
   providerStatePortability?: ProviderStatePortabilityLog | null;
+  webSearchRecovery?: WebSearchRecoveryLog | null;
   compactBridgeReplacements: number;
   rawBody: Buffer;
   requestHeaders: Record<string, string>;
@@ -157,6 +160,7 @@ export function createOpenAiProxyTransactionState(): OpenAiProxyTransactionState
     streamOversizedEventCount: 0,
     responseBodyTruncated: false,
     errorSummary: null,
+    webSearchRecovery: null,
     rawBody: Buffer.alloc(0),
     upstreamBody: Buffer.alloc(0),
     responseBody: Buffer.alloc(0),
@@ -300,6 +304,7 @@ type TransactionDerivedField =
   | "generationSample"
   | "usage"
   | "errorSummary"
+  | "webSearchRecovery"
   | "compactBridgeReplacements"
   | "rawBody"
   | "requestHeaders"
@@ -349,6 +354,7 @@ export function finalizeFromTransaction(
     generationSample: transaction.generationSample,
     usage: transaction.usage,
     errorSummary: transaction.errorSummary,
+    webSearchRecovery: transaction.webSearchRecovery,
     compactBridgeReplacements: transaction.compactBridgeReplacements,
     rawBody: transaction.rawBody,
     requestHeaders: transaction.requestHeaders,
@@ -424,6 +430,7 @@ export async function finalizeOpenAiProxyTransaction(input: OpenAiProxyTransacti
     usage,
     errorSummary: input.errorSummary,
     providerStatePortability: input.providerStatePortability ?? null,
+    webSearchRecovery: input.webSearchRecovery ?? null,
     compactResponseNormalized: input.compactResponseNormalized,
     compactResponseNormalizeReason: input.compactResponseNormalizeReason,
     compactResponseSyntheticSource: input.compactResponseSyntheticSource,

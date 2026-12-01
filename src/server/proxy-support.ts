@@ -14,7 +14,8 @@ import type {
   ResponseModelSource,
   RequestTransport,
   RouteKind,
-  StreamOutcome
+  StreamOutcome,
+  WebSearchRecoveryLog
 } from "../shared/types.js";
 import type { TokenUsageMetrics } from "./usage.js";
 import { looksLikeGzip, looksLikeZstd, readHeaderString } from "./http-utils.js";
@@ -95,6 +96,7 @@ export function addLog(
     usage: TokenUsageMetrics;
     errorSummary: string | null;
     providerStatePortability?: ProviderStatePortabilityLog | null;
+    webSearchRecovery?: WebSearchRecoveryLog | null;
     compactResponseNormalized: boolean;
     compactResponseNormalizeReason: CompactResponseNormalizeReason | null;
     compactResponseSyntheticSource: CompactResponseSyntheticSource | null;
@@ -171,6 +173,7 @@ export function addLog(
     request_id: input.requestId,
     error_summary: input.errorSummary,
     provider_state_portability: input.providerStatePortability ?? null,
+    web_search_recovery: input.webSearchRecovery ?? null,
     capture_path: input.capturePath,
     capture_status: input.captureStatus
   };

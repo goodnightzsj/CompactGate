@@ -2,30 +2,35 @@ import type { IncomingHttpHeaders } from "node:http";
 import { Transform, type TransformCallback } from "node:stream";
 import { isRecord } from "../shared/records.js";
 import { classifyProviderStateFailure, type ProviderStateFailure } from "./provider-state-errors.js";
-import { createOpenAiStreamObserver, type OpenAiStreamObserverHandle, type OpenAiStreamSummary } from "./upstream-openai-stream.js";
+import { createAnthropicStreamObserver, createOpenAiStreamObserver, type OpenAiStreamObserverHandle, type OpenAiStreamSummary } from "./upstream-openai-stream.js";
 
 const PREFIX_BYTES = 64 * 1024;
 const PREFIX_WAIT_MS = 1000;
 
 /** Holds only the pre-output prefix; the caller retains the original wire error for final delivery. */
-export class ProviderStateStreamGate extends Transform {
-  failure: ProviderStateFailure | null = null;
-  private candidate: ProviderStateFailure | null = null;
+export class ProviderStateStreamGate<T = ProviderStateFailure> extends Transform {
+  failure: T | null = null;
+  private candidate: T | null = null;
   private forwarding = false;
   private chunks: Buffer[] = [];
   private bytes = 0;
   private readonly observer: OpenAiStreamObserverHandle | null;
   private observation: Promise<OpenAiStreamSummary | null> | undefined;
-  private readonly timer: ReturnType<typeof setTimeout>;
+  private readonly timer: ReturnType<typeof setTimeout> | undefined;
 
-  constructor(headers: IncomingHttpHeaders, private readonly codex = false) {
+  constructor(headers: IncomingHttpHeaders, private readonly codex = false, private readonly custom?: {
+    protocol: "openai" | "anthropic";
+    classify: (error: Record<string, unknown>) => T | null;
+  }) {
     super();
-    this.observer = createOpenAiStreamObserver(headers, {
+    const observe = custom?.protocol === "anthropic" ? createAnthropicStreamObserver : createOpenAiStreamObserver;
+    this.observer = observe(headers, {
       maxEventBytes: PREFIX_BYTES,
       onEvent: (name, record, data) => this.observeEvent(name, record, data)
     });
-    this.timer = setTimeout(() => this.release(), PREFIX_WAIT_MS);
-    this.timer.unref();
+    // Search rejection can arrive after several metadata heartbeats; the request deadline still bounds the wait.
+    this.timer = custom ? undefined : setTimeout(() => this.release(), PREFIX_WAIT_MS);
+    this.timer?.unref();
   }
 
   override _transform(chunk: Buffer, _encoding: BufferEncoding, callback: TransformCallback): void {
@@ -82,6 +87,9 @@ export class ProviderStateStreamGate extends Transform {
       (!response || response.output === undefined || Array.isArray(response.output) && response.output.length === 0);
     if (!this.candidate && noOutput && response && !response.error &&
       (type === "response.created" || type === "response.in_progress")) return;
+    if (this.custom?.protocol === "anthropic" && !this.candidate &&
+      (type === "ping" || type === "message_start" && isRecord(record.message) &&
+        Array.isArray(record.message.content) && record.message.content.length === 0)) return;
     const failedResponse = type === "response.failed" ||
       this.codex && type === "response.done" && response?.status === "failed";
     if (noOutput && (failedResponse || type === "error")) {
@@ -89,7 +97,9 @@ export class ProviderStateStreamGate extends Transform {
       // The standard top-level SSE error uses `type` for the event, not the error category.
       const classifiedError = error === record && type === "error"
         ? { ...record, type: "invalid_request_error" } : error;
-      const failure = isRecord(classifiedError) ? classifyProviderStateFailure(400, Buffer.from(JSON.stringify({ error: classifiedError }))) : null;
+      const failure = isRecord(classifiedError) ? this.custom
+        ? this.custom.classify(classifiedError)
+        : classifyProviderStateFailure(400, Buffer.from(JSON.stringify({ error: classifiedError }))) as T | null : null;
       if (failure) { this.candidate = failure; return; }
     }
     // Output items, tool progress, unknown/malformed events and non-state failures commit the stream.

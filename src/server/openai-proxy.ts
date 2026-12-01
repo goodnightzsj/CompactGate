@@ -1,5 +1,7 @@
 import type { IncomingHttpHeaders, IncomingMessage, ServerResponse } from "node:http";
 import { randomUUID } from "node:crypto";
+import { sendWithWebSearch, webSearchConfigured, webSearchRequest } from "./web-search-fallback.js";
+import { webSearchScopeHash } from "./web-search-capabilities.js";
 import { profileIdHeader } from "./profile-id-header.js";
 import type {
   CompactGateConfig,
@@ -72,6 +74,7 @@ import {
   responseTransport,
   type RequestMetadata
 } from "./usage.js";
+import type { TokenUsageMetrics } from "./usage.js";
 import {
   classifyAnthropicUpstreamResult,
   classifyOpenAiUpstreamResult,
@@ -94,6 +97,7 @@ import {
 import {
   analyzeProviderState,
   hashProviderStateBody,
+  lowerFidelity,
   ProviderStateRecoveryUnavailableError,
   type CompileProviderStateOptions,
   type ProviderStateFidelity,
@@ -243,10 +247,14 @@ async function proxyPrimaryRequest(
   let attemptedUpstream = false;
   const modelList = req.method === "GET" && endpointFromPath(url.pathname) === "/models";
   const trackPrimarySelection = !requestProfile && !modelList;
+  let searchContext: Parameters<typeof sendWithWebSearch>[1] | null = null;
+  let searchHealthResult: BufferedUpstreamResult | null = null;
+  let searchUsage: TokenUsageMetrics | null = null;
+  let searchRequestBody: Buffer | null = null;
   const sendUpstream: typeof sendOpenAiUpstreamRequest = (options) => {
-    return sendOpenAiUpstreamRequest({ ...options, requireCompleteJsonResponse: true,
+    const send: typeof sendOpenAiUpstreamRequest = attempt => sendOpenAiUpstreamRequest({ ...attempt, requireCompleteJsonResponse: true,
       rejectHtmlResponse: modelList ||
-        options.req.method === "POST" && ["/responses", "/chat/completions"].includes(transaction.requestMetadata?.endpoint ?? ""),
+        attempt.req.method === "POST" && ["/responses", "/chat/completions"].includes(transaction.requestMetadata?.endpoint ?? ""),
       maxObservedStreamEventBytes: DEFAULT_MAX_BUFFERED_UPSTREAM_RESPONSE_BYTES, onAttemptStarted: () => {
       if (!attemptedUpstream && !modelList) {
         studioEvents.broadcastKeyActivity("codex", primarySelection?.profileId ?? null,
@@ -255,6 +263,7 @@ async function proxyPrimaryRequest(
       }
       attemptedUpstream = true;
     } });
+    return searchContext ? sendWithWebSearch(options, searchContext, send) : send(options);
   };
   let primarySelection: PrimaryRouteSelection | null = null;
   let upstream = new URL(config.primary.base_url);
@@ -425,6 +434,24 @@ async function proxyPrimaryRequest(
     // Evidence and successful repairs must describe the same effective resource.
     const resourceIdentity = [upstream.toString(), transaction.targetModel ?? "", JSON.stringify(headerIdentity), plan.proxyUrl,
       (primarySelection?.config.primary ?? config.primary).oauth_account_id ?? ""];
+    const searchRequest = classification.route === "primary" && plan.translateResponses
+      ? webSearchRequest(transaction.rawBody, "openai_responses") : null;
+    if (searchRequest && webSearchConfigured(config.web_search_fallback)) {
+      searchContext = { request: searchRequest, config: config.web_search_fallback, protocol: plan.upstreamProtocol,
+        scopeHash: webSearchScopeHash(["codex", primarySelection?.profileId ?? "", plan.upstreamProtocol, searchRequest.tool.type, ...resourceIdentity]),
+        capabilities: logger.webSearchCapabilities, codexOAuth: oauthProvider === "openai-codex",
+        onRecovery: value => { transaction.webSearchRecovery = value; },
+        onModelResult: value => { searchHealthResult = value; },
+        onModelRequest: value => { searchRequestBody = value; searchHealthResult = null; },
+        prepareModelRequest: async options => {
+          const request = { upstream: options.upstream, upstreamBody: options.body, requestHeaders: options.requestHeaders };
+          await prepareOAuthRequest(primarySelection?.config.primary ?? config.primary, configStore.oauth, request, req.method,
+            { req, res, startedAt, timeoutMs: plan.timeoutMs, timeoutMessage: plan.timeoutMessage });
+          options.body = request.upstreamBody;
+          transaction.requestHeaders = request.requestHeaders;
+        },
+        onUsage: value => { searchUsage = value; transaction.usage = value; } };
+    }
     const stateAnalysis = analyzeProviderState(transaction.upstreamBody);
     const targetScope: ProviderStateTargetScope = {
       targetStateDomain,
@@ -455,6 +482,26 @@ async function proxyPrimaryRequest(
     }
     const recoverCompaction: CompileProviderStateOptions["recoverCompaction"] = conversationIdentityHash
       ? body => restoreProviderCheckpoint(recoveryStore, conversationIdentityHash, body, retentionHours) : undefined;
+    if (searchContext && recoveryEnabled) {
+      searchContext.sendModelRound = async (options, send) => {
+        if (!analyzeProviderState(options.body).hasProviderOwnedState) return { result: await send(options), body: options.body };
+        const recovered = await sendRecoveringResponsesRequest({ ...options, send, canonicalBody: options.body,
+          targetStateDomain, recoverCompaction, extraResponseHeaders: options.extraResponseHeaders ?? {},
+          proxyUrl: options.proxyUrl ?? "", writeResponse: false, visibleRetryMode: "turn",
+          startGenericRecovery: () => null });
+        if (recovered.trigger) {
+          const headers = options.extraResponseHeaders ??= {};
+          const previous = headers["x-compactgate-context-fidelity"];
+          Object.assign(headers, { "x-compactgate-state-recovery": recovered.unavailable ? "unavailable" : "recovered",
+            "x-compactgate-context-fidelity": lowerFidelity(previous === "degraded" || previous === "summary" ? previous : "exact",
+              recovered.attempts.at(-1)?.compiled.fidelity ?? "exact") });
+          providerStatePortability = buildProviderStatePortabilityLog({ enabled: true,
+            conversationHash: conversationIdentityHash, sourceProfileId, targetProfileId: primarySelection?.profileId ?? null,
+            sourceStateDomain, targetStateDomain, targetStateFreeSuccess, analysis: analyzeProviderState(options.body), recovery: recovered });
+        }
+        return recovered;
+      };
+    }
     const recovery = attemptRecovery
       ? await sendRecoveringResponsesRequest({
           send: sendUpstream,
@@ -542,9 +589,11 @@ async function proxyPrimaryRequest(
 
     applyOpenAiProxyUpstreamResult(transaction, result);
     applyClientResult(transaction, result, plan, transaction.requestMetadata.requestType === "stream");
+    if (searchUsage) transaction.usage = searchUsage;
+    if (searchRequestBody) transaction.upstreamBody = searchRequestBody;
     const clientResponseHeaders = result.clientResponseHeaders ?? transaction.responseHeaders;
     transaction.requestType = responseTransport(clientResponseHeaders) ?? transaction.requestType;
-    providerStatePortability = buildProviderStatePortabilityLog({
+    providerStatePortability ??= buildProviderStatePortabilityLog({
       enabled: recoveryEnabled,
       conversationHash: conversationIdentityHash,
       sourceProfileId,
@@ -669,6 +718,12 @@ async function proxyPrimaryRequest(
     // check used to swallow whatever the compact path had thrown.
     if (!delegatedToCompact) {
     if (primarySelection && trackPrimarySelection) {
+      if (searchHealthResult && transaction.webSearchRecovery?.outcome === "failed") {
+        const health = searchHealthResult as BufferedUpstreamResult;
+        primaryFailover.recordResult(primarySelection, { status: health.status, errorSummary: health.errorSummary,
+          streamOutcome: searchContext?.protocol === "anthropic_messages" ? classifyAnthropicUpstreamResult(health) : classifyOpenAiUpstreamResult(health),
+          responseBody: health.responseBody, responseHeaders: health.responseHeaders, firstTokenMs: health.firstTokenMs });
+      } else {
       primaryFailover.recordResult(primarySelection, attemptedUpstream ? {
         responseId: transaction.responseId,
         status: transaction.status,
@@ -679,6 +734,7 @@ async function proxyPrimaryRequest(
         firstTokenMs: transaction.firstTokenMs,
         usage: transaction.usage
       } : null);
+      }
     }
 
       await finalizeFromTransaction(transaction, {
@@ -722,6 +778,7 @@ async function sendRecoveringResponsesRequest(input: {
   recoverCompaction?: CompileProviderStateOptions["recoverCompaction"];
   cachedPolicy?: ProviderStateRecoveryPolicy | null;
   responseTransform?: (status: number, headers: IncomingHttpHeaders) => UpstreamResponseTransform | null;
+  writeResponse?: false;
   startGenericRecovery: (
     result: Awaited<ReturnType<typeof sendOpenAiUpstreamRequest>>,
     afterErrorSpecificRepair: boolean
@@ -757,6 +814,7 @@ async function sendRecoveringResponsesRequest(input: {
       ),
       proxyUrl: input.proxyUrl,
       body,
+      ...(input.writeResponse === false ? { writeResponse: false, requireCompleteResponse: true } : {}),
       ...(compiled.visibleHistorySeal && input.visibleRetryMode === "remote_v2" ? {
         writeResponse: false, requireCompleteResponse: true, maxBufferedResponseBytes: MAX_COMPLETE_UPSTREAM_RESPONSE_BYTES
       } : {}),
@@ -772,7 +830,7 @@ async function sendRecoveringResponsesRequest(input: {
       responseTransform: input.responseTransform
     })
   });
-  if (recovery.result.status >= 400 || recovery.result.deferredProviderStateFailure) {
+  if (input.writeResponse !== false && (recovery.result.status >= 400 || recovery.result.deferredProviderStateFailure)) {
     writeBufferedUpstreamResult(input.res, recovery.result, { ...input.extraResponseHeaders,
       ...(recovery.unavailable ? { "x-compactgate-state-recovery": "unavailable" } : {}) });
   }

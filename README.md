@@ -473,6 +473,41 @@ V2 检查点以客户端提交的前缀建立匹配指纹，以实际成功请�
 
 通用恢复的目标健康与未知来源失败计数还按实际协议、完整上游 URL、项目/组织等资源头、代理和凭据身份隔离。同一 `state_domain_id` 不代表不同资源可共用健康证据；OAuth 使用稳定账号身份，正常刷新令牌不清空证据。旧的宽作用域证据不再复用，等待当前资源的新无状态成功；明确加密错误的恢复条件与成功规则键保持不变。
 
+### `web_search_fallback`
+
+Codex Responses 与 Claude Messages 的原生搜索可共用自动回退，不按 host 白名单区分。客户端与上游协议一致时，第一次仍发送原生搜索；只有明确的“不支持 web_search”错误才记忆该档案，并在本次请求内改用 MCP、由同一模型继续回答。以后同一连接与模型直接使用 MCP，切换档案再切回来或重启服务都保留记忆。认证、限流、配额及模糊 400 不会被记成不支持。
+
+在配置文件或 `PATCH /api/config` 中设置以下全局字段；档案切换不会覆盖它。示例中的 MySearch 地址须替换为实际 Streamable HTTP MCP 地址，令牌由运行 CompactGate 的进程环境提供：
+
+```json
+{
+  "web_search_fallback": {
+    "mysearch": {
+      "url": "http://127.0.0.1:8765/mcp",
+      "authorization_env": "MYSEARCH_TOKEN",
+      "tool_name": "search"
+    },
+    "tavily": {
+      "url": "https://mcp.tavily.com/mcp/",
+      "authorization_env": "TAVILY_API_KEY",
+      "tool_name": "tavily_search"
+    }
+  }
+}
+```
+
+每次实际搜索依次尝试 MySearch、Tavily。握手失败、工具不存在、参数 schema 不兼容、工具报错或超时均进入下一家；空搜索结果是合法成功，不会无意义地再搜一次。MCP 工具必须声明 `query` 参数；配置的工具名须与该服务器 `tools/list` 一致。域名限制必须能映射到工具的 `include_domains` / `exclude_domains`，不支持时不会静默丢弃限制。每家最多 15 秒，整个请求仍受原有 deadline 与取消控制。
+
+至少一个 URL 非空才启用；两个 URL 都清空即关闭。URL 仅接受 HTTP(S)，不能内嵌用户名、密码、query 或 fragment；鉴权使用 `authorization_env` 指定的 Bearer token，公开配置只返回环境变量名。此入口连接 HTTP MCP 服务，不自动读取 Codex/Claude 的私有 MCP 配置，也不启动 stdio MCP 子进程。
+
+记忆按客户端、档案、上游协议、工具版本、模型及实际 URL/凭据/资源头/代理隔离，仅在日志 SQLite 中保存 SHA-256 指纹和时间；配置身份变化会重新探测。同进程并发首次请求协调探测；最多保留 8192 项，淘汰旧项后会重新学习。
+
+跨协议原生搜索的结果与加密历史目前不能无损转换，因此该路径直接使用 MCP，日志原因是 `wire_format`，不会声称上游原生能力已验证。模型目录、计数与压缩动作不进入回退。普通客户端工具仍交给客户端执行；内部搜索使用顺序工具调用，最多 4 次搜索（`max_uses` 更小时服从该值），超过限额或混合并行调用明确失败。`user_location` 与离线搜索限制目前不能保真回退，仍明确报错。
+
+原生成功保持原有流式交付。MCP 回退会先完成内部搜索和模型续答，再输出 JSON 或完整 SSE，因此首段输出可能更晚；不会把私有工具调用、原始搜索 JSON 或伪造的厂商加密搜索结果交给客户端。跨回合普通历史保留最终回答及其中的来源链接；它不是完整原生搜索历史的等价替代。两家 MCP 都不可用时返回真实错误，不承诺外部服务永久可用。
+
+请求日志新增 `web_search_recovery`，包含触发原因、原生状态、成功使用的 provider、搜索次数、模型轮次和结果；多轮已报告的 token 累加，缺失计数保持未知。MCP 服务故障不作为模型档案故障。原生 Responses 的内部模型轮次复用现有明确加密错误恢复，OAuth 每轮复用原请求准备逻辑。
+
 ### `compact`
 
 compact 请求走的上游。

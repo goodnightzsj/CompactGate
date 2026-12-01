@@ -12,7 +12,8 @@ import type {
   ResponseModelSource,
   RequestTransport,
   RouteKind,
-  StreamOutcome
+  StreamOutcome,
+  WebSearchRecoveryLog
 } from "../shared/types.js";
 import { effectiveResponseModel } from "./response-model.js";
 import { parseCodexClientUserAgent } from "./codex-version.js";
@@ -221,6 +222,7 @@ export function rowToLogEntry(row: Record<string, unknown>): RequestLogEntry {
     request_id: String(row.request_id),
     error_summary: readNullableString(row.error_summary),
     provider_state_portability: readProviderStatePortability(row.provider_state_portability),
+    web_search_recovery: readWebSearchRecovery(row.web_search_recovery),
     capture_path: readNullableString(row.capture_path),
     capture_status: readCaptureStatus(row.capture_status)
   };
@@ -359,6 +361,27 @@ function readProviderStatePortability(value: unknown): ProviderStatePortabilityL
       return null;
     }
     return parsed as unknown as ProviderStatePortabilityLog;
+  } catch {
+    return null;
+  }
+}
+
+function readWebSearchRecovery(value: unknown): WebSearchRecoveryLog | null {
+  if (typeof value !== "string" || value.length === 0) return null;
+  try {
+    const parsed = JSON.parse(value) as unknown;
+    if (!isRecord(parsed)) return null;
+    const { reason, native_status, providers, searches, model_rounds, outcome } = parsed;
+    if (
+      (reason !== "unsupported" && reason !== "remembered" && reason !== "wire_format") ||
+      (native_status !== null && (typeof native_status !== "number" ||
+        !Number.isInteger(native_status) || native_status < 100 || native_status > 599)) ||
+      !Array.isArray(providers) || !providers.every(provider => provider === "mysearch" || provider === "tavily") ||
+      typeof searches !== "number" || !Number.isSafeInteger(searches) || searches < 0 ||
+      typeof model_rounds !== "number" || !Number.isSafeInteger(model_rounds) || model_rounds < 0 ||
+      (outcome !== "running" && outcome !== "success" && outcome !== "failed")
+    ) return null;
+    return { reason, native_status, providers, searches, model_rounds, outcome };
   } catch {
     return null;
   }

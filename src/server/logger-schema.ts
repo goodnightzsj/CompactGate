@@ -56,6 +56,7 @@ export const LOG_TABLE_SQL = `
     request_id TEXT NOT NULL,
     error_summary TEXT,
     provider_state_portability TEXT,
+    web_search_recovery TEXT,
     capture_path TEXT,
     capture_status TEXT NOT NULL DEFAULT 'none'
   );
@@ -201,6 +202,7 @@ export const RECENT_LOG_FIELDS = `
   request_id,
   error_summary,
   provider_state_portability,
+  web_search_recovery,
   NULL AS capture_path,
   capture_status
 `;
@@ -232,6 +234,7 @@ export const MIGRATION_COLUMNS: Record<string, string> = {
   upstream_response_truncated: "INTEGER NOT NULL DEFAULT 0",
   error_summary: "TEXT",
   provider_state_portability: "TEXT",
+  web_search_recovery: "TEXT",
   first_token_ms: "INTEGER",
   generation_sample: "TEXT",
   input_tokens: "INTEGER",

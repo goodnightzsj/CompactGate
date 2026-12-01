@@ -50,6 +50,7 @@ import {
   extractSourceModel,
   responseTransport
 } from "./usage.js";
+import type { TokenUsageMetrics } from "./usage.js";
 import {
   classifyOpenAiUpstreamResult,
   classifyAnthropicUpstreamResult,
@@ -58,6 +59,7 @@ import {
   summarizeAnthropicStreamFailure,
   UpstreamRequestError
 } from "./upstream-client.js";
+import type { BufferedUpstreamResult } from "./upstream-client.js";
 import {
   anthropicRequestToChat,
   anthropicRequestToResponses,
@@ -72,6 +74,8 @@ import {
 } from "./protocol-stream.js";
 import { assertAnthropicClientEndpoint, buildUpstreamUrl, isProtocolConversionRequest, upstreamPathForEndpoint } from "./routing.js";
 import { DEFAULT_MAX_BUFFERED_UPSTREAM_RESPONSE_BYTES } from "./upstream-response-buffer.js";
+import { prepareCrossProtocolSearch, sendWithWebSearch, webSearchConfigured, webSearchRequest } from "./web-search-fallback.js";
+import { webSearchScopeHash } from "./web-search-capabilities.js";
 
 export const ANTHROPIC_PROXY_PREFIX = "/anthropic";
 
@@ -107,6 +111,8 @@ export async function proxyClaudeRequest(
   const transaction = createOpenAiProxyTransactionState();
   let claudeKeySelection: { keyId: string; apiKey: string } | null = null;
   let upstreamAttempted = false;
+  let searchHealthResult: BufferedUpstreamResult | null = null;
+  let searchUsage: TokenUsageMetrics | null = null;
   // Resolved after the key selection below; must live at function scope so the
   // finalizer in `finally` can read it.
   let keyName: string | null = null;
@@ -197,6 +203,9 @@ export async function proxyClaudeRequest(
     }
     if (openAiUpstream) {
       if (messagesRequest) {
+        if (!countTokens) transaction.upstreamBody = prepareCrossProtocolSearch(
+          transaction.upstreamBody, "anthropic_messages", upstreamProtocol, config.web_search_fallback
+        );
         transaction.upstreamBody = upstreamProtocol === "openai_chat"
           ? anthropicRequestToChat(transaction.upstreamBody, { countTokens })
           : anthropicRequestToResponses(transaction.upstreamBody, { countTokens });
@@ -279,7 +288,31 @@ export async function proxyClaudeRequest(
       { req, res, startedAt, timeoutMs: config.timeouts.claude_ms, timeoutMessage: "Claude upstream request timed out." });
     if (res.destroyed) throw new ConfigError("Client disconnected during OAuth preparation.", 499);
     transaction.upstreamBody = oauthRequest.upstreamBody;
-    const completedResult = await sendBufferedUpstreamRequest({
+    const searchRequest = messagesRequest && !countTokens ? webSearchRequest(transaction.rawBody, "anthropic_messages") : null;
+    const send: typeof sendBufferedUpstreamRequest = options => searchRequest && webSearchConfigured(config.web_search_fallback)
+      ? sendWithWebSearch(options, {
+          request: searchRequest, config: config.web_search_fallback, protocol: upstreamProtocol,
+          scopeHash: webSearchScopeHash(["claude", routing?.profileId ?? "", upstreamProtocol, searchRequest.tool.type,
+            upstream.toString(), transaction.targetModel, config.claude.primary.proxy_url,
+            config.claude.primary.oauth_account_id ?? "", Object.entries(transaction.requestHeaders)
+              .filter(([name]) => ["authorization", "x-api-key", "chatgpt-account-id", "openai-project", "openai-organization",
+                ...transaction.sensitiveHeaderNames].includes(name) && !(oauthProvider && name === "authorization"))
+              .sort(([a], [b]) => a.localeCompare(b))]),
+          capabilities: logger.webSearchCapabilities, codexOAuth: oauthProvider === "openai-codex",
+          onRecovery: value => { transaction.webSearchRecovery = value; },
+          onModelResult: value => { searchHealthResult = value; },
+          onModelRequest: value => { transaction.upstreamBody = value; searchHealthResult = null; },
+          prepareModelRequest: async options => {
+            const request = { upstream: options.upstream, upstreamBody: options.body, requestHeaders: options.requestHeaders };
+            await prepareOAuthRequest(config.claude.primary, configStore.oauth, request, req.method,
+              { req, res, startedAt, timeoutMs: config.timeouts.claude_ms, timeoutMessage: "Claude upstream request timed out." });
+            options.body = request.upstreamBody;
+            transaction.requestHeaders = request.requestHeaders;
+          },
+          onUsage: value => { searchUsage = value; transaction.usage = value; }
+        }, sendBufferedUpstreamRequest)
+      : sendBufferedUpstreamRequest(options);
+    const completedResult = await send({
       req,
       res,
       upstream,
@@ -330,7 +363,7 @@ export async function proxyClaudeRequest(
       res.end(completedResult.clientResponseBody ?? completedResult.responseBody);
     }
 
-    const responseWasTransformed = !passthroughUpstream &&
+    const responseWasTransformed = (!passthroughUpstream || transaction.webSearchRecovery != null) &&
       completedResult.clientResponseHeaders !== null &&
       completedResult.clientResponseHeaders !== undefined;
     const clientResult = responseWasTransformed
@@ -339,6 +372,7 @@ export async function proxyClaudeRequest(
     const clientResponseHeaders = responseWasTransformed ? completedResult.clientResponseHeaders! : transaction.responseHeaders;
     transaction.requestType = responseTransport(clientResponseHeaders) ?? transaction.requestType;
     transaction.usage = extractProxyUsage(completedResult, responseWasTransformed);
+    if (searchUsage) transaction.usage = searchUsage;
     if (transaction.requestMetadata.requestType === "stream" || transaction.requestType === "stream") {
       transaction.errorSummary ??= responseWasTransformed
         ? summarizeAnthropicStreamFailure(clientResult)
@@ -372,6 +406,13 @@ export async function proxyClaudeRequest(
     }
   } finally {
     if (claudeKeyPool && routing && !modelList) {
+      if (searchHealthResult && transaction.webSearchRecovery?.outcome === "failed") {
+        const health = searchHealthResult as BufferedUpstreamResult;
+        claudeKeyPool.recordResult(claudeKeySelection, { status: health.status, errorSummary: health.errorSummary,
+          responseHeaders: health.responseHeaders, firstTokenMs: health.firstTokenMs,
+          streamOutcome: config.claude.primary.upstream_protocol === "anthropic_messages"
+            ? classifyAnthropicUpstreamResult(health) : classifyOpenAiUpstreamResult(health) });
+      } else {
       claudeKeyPool.recordResult(
         claudeKeySelection,
         upstreamAttempted ? {
@@ -382,6 +423,7 @@ export async function proxyClaudeRequest(
           errorSummary: transaction.errorSummary
         } : null
       );
+      }
     }
     const logUrl = new URL(`${upstreamPath}${url.search}`, "http://compactgate.local");
     await finalizeFromTransaction(transaction, {

@@ -91,7 +91,8 @@ export function cloneRuntimeConfig(config: CompactGateRuntimeConfig): CompactGat
     claude: config.claude,
     timeouts: config.timeouts,
     logging: config.logging,
-    primary_failover: config.primary_failover
+    primary_failover: config.primary_failover,
+    ...(config.web_search_fallback ? { web_search_fallback: config.web_search_fallback } : {})
   })) as CompactGateRuntimeConfig;
 }
 
