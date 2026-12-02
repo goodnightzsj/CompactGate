@@ -340,8 +340,10 @@ function resolveReportedSeal(body: Buffer, failure: ProviderStateFailure) {
   const parsed = parseJsonRecord(body);
   if (!parsed || !Array.isArray(parsed.input)) return null;
   if (failure.inputIndex === null && (parsed.store !== false || hasStoredProviderStateReferences(parsed))) return null;
-  const hint = failure.ciphertextHint?.mask.match(/^([\w+/=-]{4,64})\.\.\.([\w+/=-]{4,64})$/);
-  if (failure.ciphertextHint && !hint) return null;
+  const reported = failure.ciphertextHint?.mask;
+  const hint = reported?.match(/^([\w+/=-]{4,64})\.\.\.([\w+/=-]{4,64})$/);
+  const completeJwe = reported !== undefined && /^[\w-]+\.[\w-]*\.[\w-]+\.[\w-]+\.[\w-]+$/.test(reported);
+  if (failure.ciphertextHint && !hint && !completeJwe) return null;
   let count = 0;
   let matches = 0;
   let value = "";
@@ -349,7 +351,9 @@ function resolveReportedSeal(body: Buffer, failure: ProviderStateFailure) {
   const visit = (seal: unknown, index: number, isCompaction: boolean, block?: number) => {
     count++;
     if (typeof seal !== "string" || !seal) return;
-    if (hint) {
+    if (completeJwe) {
+      if (seal !== reported) return;
+    } else if (hint) {
       if (seal.length <= hint[1].length + hint[2].length || !seal.startsWith(hint[1]) || !seal.endsWith(hint[2])) return;
     } else if (!isCompaction || failure.inputIndex !== null && index !== failure.inputIndex ||
       failure.encryptedContentHash !== null && hashProviderStateBody(Buffer.from(seal)) !== failure.encryptedContentHash) return;

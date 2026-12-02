@@ -1,6 +1,6 @@
 import type { IncomingHttpHeaders, IncomingMessage, ServerResponse } from "node:http";
 import { randomUUID } from "node:crypto";
-import { sendWithWebSearch, webSearchConfigured, webSearchRequest } from "./web-search-fallback.js";
+import { sendWithWebSearch, sumRoundUsage, webSearchConfigured, webSearchRequest } from "./web-search-fallback.js";
 import { webSearchScopeHash } from "./web-search-capabilities.js";
 import { profileIdHeader } from "./profile-id-header.js";
 import type {
@@ -103,11 +103,8 @@ import {
   type ProviderStateFidelity,
   type ProviderStateAnalysis
 } from "./provider-state-portability.js";
-import {
-  runProviderStateMigration,
-  type ProviderStateRecoveryTrigger,
-  type ProviderStateMigrationResult
-} from "./provider-state-migration.js";
+import type { ProviderStateMigrationResult } from "./provider-state-migration.js";
+import { requestHeadersForCompiledBody, sendRecoveringResponsesRequest } from "./provider-state-request.js";
 import {
   providerStateBindingIdentityHashes,
   providerStateConversationHash
@@ -131,7 +128,7 @@ import type { ClientIdentityStore } from "./client-identity-store.js";
 import { isNativeCodexUserAgent } from "./client-identity.js";
 import { completedResponseOutput, confirmedWindowEvidenceKey, rememberProviderCheckpoint, restoreProviderCheckpoint, recoveryPlanKey } from "./provider-state-checkpoints.js";
 import { createOpenAiStreamObserver } from "./upstream-openai-stream.js";
-import { recoveryHash, type ProviderStateRecoveryPolicy } from "./provider-state-recovery-store.js";
+import { recoveryHash } from "./provider-state-recovery-store.js";
 
 export async function proxyOpenAiRequest(
   req: IncomingMessage,
@@ -450,7 +447,7 @@ async function proxyPrimaryRequest(
           options.body = request.upstreamBody;
           transaction.requestHeaders = request.requestHeaders;
         },
-        onUsage: value => { searchUsage = value; transaction.usage = value; } };
+        onModelUsage: usage => { searchUsage = sumRoundUsage(searchUsage, usage); } };
     }
     const stateAnalysis = analyzeProviderState(transaction.upstreamBody);
     const targetScope: ProviderStateTargetScope = {
@@ -466,12 +463,11 @@ async function proxyPrimaryRequest(
     const retentionHours = config.primary_failover.state_recovery_retention_hours ?? 0;
     const recoveryStore = logger.providerStateRecovery;
     const attemptRecovery = recoveryEnabled && stateAnalysis.hasProviderOwnedState;
+    const windowScope = () => recoveryHash(targetHealthKey, primarySelection?.profileId ?? "", primarySelection?.keyId ?? "");
     let windowKey: string | null | undefined;
     const getWindowKey = () => {
       if (windowKey === undefined) windowKey = req.method === "POST" && targetScope.endpoint === "/responses" &&
-        stateAnalysis.compactionItemCount === 1 ? confirmedWindowEvidenceKey(
-          recoveryHash(targetHealthKey, primarySelection?.profileId ?? "", primarySelection?.keyId ?? ""),
-          plan.upstreamBody, req.headers) : null;
+        stateAnalysis.compactionItemCount === 1 ? confirmedWindowEvidenceKey(windowScope(), plan.upstreamBody, req.headers) : null;
       return windowKey;
     };
     let recoveryKey: string | null = null;
@@ -482,19 +478,39 @@ async function proxyPrimaryRequest(
     }
     const recoverCompaction: CompileProviderStateOptions["recoverCompaction"] = conversationIdentityHash
       ? body => restoreProviderCheckpoint(recoveryStore, conversationIdentityHash, body, retentionHours) : undefined;
+    const legacyEvidenceCounts = new Map<string, number>();
+    const startGenericRecovery: Parameters<typeof sendRecoveringResponsesRequest>[0]["startGenericRecovery"] = (result, afterErrorSpecificRepair) => {
+      if (!targetStateFreeSuccess || !isEligibleGenericProviderStateFailure(result, afterErrorSpecificRepair)) return null;
+      if (sourceStateDomain) return sourceStateDomain === targetStateDomain ? null : "profile_switch_failure";
+      if (!conversationIdentityHash) return null;
+      const key = providerStateLegacyFailureKey(targetScope, conversationIdentityHash, result);
+      // Multiple model rounds of one request provide only one failure observation for this key.
+      const count = legacyEvidenceCounts.get(key) ?? logger.rememberProviderStateRecoveryEvidence(
+        key, "legacy_failure", PROVIDER_STATE_LEGACY_FAILURE_TTL_MS);
+      legacyEvidenceCounts.set(key, count);
+      return count >= PROVIDER_STATE_LEGACY_FAILURE_THRESHOLD ? "legacy_failure_threshold" : null;
+    };
+    let searchRecoveryFidelity: ProviderStateFidelity = plan.recoveredContextFidelity ?? "exact";
     if (searchContext && recoveryEnabled) {
       searchContext.sendModelRound = async (options, send) => {
         if (!analyzeProviderState(options.body).hasProviderOwnedState) return { result: await send(options), body: options.body };
-        const recovered = await sendRecoveringResponsesRequest({ ...options, send, canonicalBody: options.body,
+        const recovered = await sendRecoveringResponsesRequest({ ...options, send: attempt => send({ ...options, ...attempt }), canonicalBody: options.body,
+          canonicalFidelity: searchRecoveryFidelity,
           targetStateDomain, recoverCompaction, extraResponseHeaders: options.extraResponseHeaders ?? {},
           proxyUrl: options.proxyUrl ?? "", writeResponse: false, visibleRetryMode: "turn",
-          startGenericRecovery: () => null });
+          hasConfirmedWindow: () => {
+            const key = getWindowKey();
+            return key != null && key === confirmedWindowEvidenceKey(windowScope(), options.body, req.headers) &&
+              logger.hasProviderStateRecoveryEvidence(key);
+          },
+          startGenericRecovery: attemptRecovery ? startGenericRecovery : () => null });
         if (recovered.trigger) {
+          searchRecoveryFidelity = lowerFidelity(searchRecoveryFidelity, recovered.attempts.at(-1)?.compiled.fidelity ?? "exact");
           const headers = options.extraResponseHeaders ??= {};
           const previous = headers["x-compactgate-context-fidelity"];
           Object.assign(headers, { "x-compactgate-state-recovery": recovered.unavailable ? "unavailable" : "recovered",
             "x-compactgate-context-fidelity": lowerFidelity(previous === "degraded" || previous === "summary" ? previous : "exact",
-              recovered.attempts.at(-1)?.compiled.fidelity ?? "exact") });
+              searchRecoveryFidelity) });
           providerStatePortability = buildProviderStatePortabilityLog({ enabled: true,
             conversationHash: conversationIdentityHash, sourceProfileId, targetProfileId: primarySelection?.profileId ?? null,
             sourceStateDomain, targetStateDomain, targetStateFreeSuccess, analysis: analyzeProviderState(options.body), recovery: recovered });
@@ -505,6 +521,8 @@ async function proxyPrimaryRequest(
     const recovery = attemptRecovery
       ? await sendRecoveringResponsesRequest({
           send: sendUpstream,
+          // Once MCP fallback starts, only its model round can retry the body containing the tool result.
+          canReplay: () => !transaction.webSearchRecovery,
           visibleRetryMode: classification.compactionMode === "remote_v2" ? "remote_v2" : "turn",
           req,
           res,
@@ -525,31 +543,7 @@ async function proxyPrimaryRequest(
             return key !== null && logger.hasProviderStateRecoveryEvidence(key);
           },
           responseTransform: pickResponseTransform(plan, false, transaction, oauthProvider),
-          startGenericRecovery: (result, afterErrorSpecificRepair) => {
-            if (
-              !targetStateFreeSuccess ||
-              !isEligibleGenericProviderStateFailure(result, afterErrorSpecificRepair)
-            ) {
-              return null;
-            }
-            if (sourceStateDomain) {
-              return sourceStateDomain === targetStateDomain
-                ? null
-                : "profile_switch_failure";
-            }
-            const conversationHash = conversationIdentityHash;
-            if (!conversationHash) {
-              return null;
-            }
-            const count = logger.rememberProviderStateRecoveryEvidence(
-              providerStateLegacyFailureKey(targetScope, conversationHash, result),
-              "legacy_failure",
-              PROVIDER_STATE_LEGACY_FAILURE_TTL_MS
-            );
-            return count >= PROVIDER_STATE_LEGACY_FAILURE_THRESHOLD
-              ? "legacy_failure_threshold"
-              : null;
-          }
+          startGenericRecovery
         })
       : null;
     if (recovery) {
@@ -589,7 +583,6 @@ async function proxyPrimaryRequest(
 
     applyOpenAiProxyUpstreamResult(transaction, result);
     applyClientResult(transaction, result, plan, transaction.requestMetadata.requestType === "stream");
-    if (searchUsage) transaction.usage = searchUsage;
     if (searchRequestBody) transaction.upstreamBody = searchRequestBody;
     const clientResponseHeaders = result.clientResponseHeaders ?? transaction.responseHeaders;
     transaction.requestType = responseTransport(clientResponseHeaders) ?? transaction.requestType;
@@ -648,7 +641,7 @@ async function proxyPrimaryRequest(
       rememberProviderCheckpoint({ store: recoveryStore, checkpointGeneration, conversationHash: conversationIdentityHash, retentionHours,
         requestBody: plan.responsesRequestBody ?? transaction.upstreamBody,
         clientRequestBody: transaction.rawBody,
-        requestFidelity: recovery?.attempts.at(-1)?.compiled.fidelity ?? plan.recoveredContextFidelity,
+        requestFidelity: lowerFidelity(searchRecoveryFidelity, recovery?.attempts.at(-1)?.compiled.fidelity ?? "exact"),
         result, mode: "remote_v2", upstreamProtocol: plan.upstreamProtocol });
     }
     if (completedSuccessfully && !modelList && !stateAnalysis.hasProviderOwnedState) {
@@ -717,6 +710,7 @@ async function proxyPrimaryRequest(
     // exception still propagating out of the try or the catch, so the delegation
     // check used to swallow whatever the compact path had thrown.
     if (!delegatedToCompact) {
+    if (searchUsage) transaction.usage = searchUsage;
     if (primarySelection && trackPrimarySelection) {
       if (searchHealthResult && transaction.webSearchRecovery?.outcome === "failed") {
         const health = searchHealthResult as BufferedUpstreamResult;
@@ -757,104 +751,6 @@ async function proxyPrimaryRequest(
       });
     }
   }
-}
-
-async function sendRecoveringResponsesRequest(input: {
-  send: typeof sendOpenAiUpstreamRequest;
-  visibleRetryMode?: "turn" | "remote_v2";
-  hasConfirmedWindow?: () => boolean;
-  req: IncomingMessage;
-  res: ServerResponse;
-  upstream: URL;
-  startedAt: number;
-  timeoutMs: number;
-  timeoutMessage: string;
-  requestHeaders: Record<string, string>;
-  proxyUrl: string;
-  canonicalBody: Buffer;
-  canonicalFidelity?: ProviderStateFidelity;
-  extraResponseHeaders: Record<string, string>;
-  targetStateDomain: string;
-  recoverCompaction?: CompileProviderStateOptions["recoverCompaction"];
-  cachedPolicy?: ProviderStateRecoveryPolicy | null;
-  responseTransform?: (status: number, headers: IncomingHttpHeaders) => UpstreamResponseTransform | null;
-  writeResponse?: false;
-  startGenericRecovery: (
-    result: Awaited<ReturnType<typeof sendOpenAiUpstreamRequest>>,
-    afterErrorSpecificRepair: boolean
-  ) => Exclude<ProviderStateRecoveryTrigger, "explicit_400"> | null;
-}): Promise<ProviderStateMigrationResult> {
-  const recovery = await runProviderStateMigration({
-    canonicalBody: input.canonicalBody,
-    canonicalFidelity: input.canonicalFidelity,
-    targetStateDomain: input.targetStateDomain,
-    recoverCompaction: input.recoverCompaction,
-    cachedPolicy: input.cachedPolicy,
-    allowVisibleHistoryRetry: input.visibleRetryMode !== undefined,
-    hasConfirmedWindow: input.hasConfirmedWindow,
-    canReplay: () =>
-      !input.res.headersSent &&
-      !input.res.writableEnded &&
-      !input.res.destroyed &&
-      performance.now() - input.startedAt < input.timeoutMs,
-    startGenericRecovery: input.startGenericRecovery,
-    send: (body, strategy, priorStrategy, compiled, recoverySource) => input.send({
-      req: input.req,
-      res: input.res,
-      upstream: input.upstream,
-      startedAt: input.startedAt,
-      timeoutMs: input.timeoutMs,
-      timeoutMessage: input.timeoutMessage,
-      requestHeaders: requestHeadersForCompiledBody(
-        input.requestHeaders,
-        input.canonicalBody,
-        body,
-        strategy === "cross_domain" ||
-          (strategy === "error_400" && priorStrategy === "cross_domain")
-      ),
-      proxyUrl: input.proxyUrl,
-      body,
-      ...(input.writeResponse === false ? { writeResponse: false, requireCompleteResponse: true } : {}),
-      ...(compiled.visibleHistorySeal && input.visibleRetryMode === "remote_v2" ? {
-        writeResponse: false, requireCompleteResponse: true, maxBufferedResponseBytes: MAX_COMPLETE_UPSTREAM_RESPONSE_BYTES
-      } : {}),
-      extraResponseHeaders: {
-        ...input.extraResponseHeaders,
-        ...(recoverySource ? {
-          "x-compactgate-state-recovery": recoverySource,
-          "x-compactgate-context-fidelity": compiled.fidelity
-        } : {})
-      },
-      deferHttpErrors: true,
-      deferProviderStateStreamErrors: true,
-      responseTransform: input.responseTransform
-    })
-  });
-  if (input.writeResponse !== false && (recovery.result.status >= 400 || recovery.result.deferredProviderStateFailure)) {
-    writeBufferedUpstreamResult(input.res, recovery.result, { ...input.extraResponseHeaders,
-      ...(recovery.unavailable ? { "x-compactgate-state-recovery": "unavailable" } : {}) });
-  }
-  return recovery;
-}
-
-function requestHeadersForCompiledBody(
-  canonicalHeaders: Record<string, string>,
-  canonicalBody: Buffer,
-  compiledBody: Buffer,
-  strictCrossDomain: boolean
-): Record<string, string> {
-  if (compiledBody === canonicalBody && !strictCrossDomain) {
-    return canonicalHeaders;
-  }
-
-  const headers = { ...canonicalHeaders };
-  if (compiledBody !== canonicalBody) {
-    delete headers["content-encoding"];
-  }
-  if (strictCrossDomain) {
-    delete headers["x-codex-beta-features"];
-  }
-  return headers;
 }
 
 function buildProviderStatePortabilityLog(input: {

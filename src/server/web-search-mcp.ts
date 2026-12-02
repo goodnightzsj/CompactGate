@@ -39,12 +39,15 @@ export async function searchMcp(config: SearchMcpConfig, query: SearchQuery, sig
       return { provider, text };
     } catch (error) {
       signal.throwIfAborted();
-      const reason = error instanceof SearchMcpFailure ? error.message
-        : error instanceof StreamableHTTPError && error.code ? `HTTP ${error.code}` : "request failed";
-      failures.push(new Error(`${provider}: ${reason}`));
+      failures.push(new Error(`${provider}: ${failureReason(error)}`));
     }
   }
   throw new AggregateError(failures, `MCP search failed: ${failures.map((failure) => failure.message).join("; ")}.`);
+}
+
+function failureReason(error: unknown): string {
+  return error instanceof SearchMcpFailure ? error.message
+    : error instanceof StreamableHTTPError && error.code ? `HTTP ${error.code}` : "request failed";
 }
 
 async function searchProvider(endpoint: SearchMcpEndpoint, defaultTool: string, query: SearchQuery, signal: AbortSignal): Promise<string> {
@@ -123,6 +126,12 @@ async function searchProvider(endpoint: SearchMcpEndpoint, defaultTool: string, 
   } finally {
     try {
       if (!providerSignal.aborted) await transport.terminateSession();
+    } catch (error) {
+      // Session disposal must not replace a completed tool result or its original failure.
+      if (!signal.aborted) {
+        const cause = controller.signal.reason instanceof SearchMcpFailure ? controller.signal.reason : error;
+        console.warn(`[CompactGate] ${defaultTool} MCP session cleanup failed: ${failureReason(cause)}.`);
+      }
     } finally {
       clearTimeout(deadline);
       controller.abort();

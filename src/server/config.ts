@@ -233,7 +233,8 @@ export class ConfigStore {
         throw error;
       }
 
-      const next = mergeConfig(DEFAULT_CONFIG, value, "replace");
+      // Managed backups may predate strict imports; restore the same effective config as startup.
+      const next = mergeConfig(DEFAULT_CONFIG, value, "load");
       validateConfig(next);
       this.validateOAuthBindings(next);
       return this.persist(next, onCommit);

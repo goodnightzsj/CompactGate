@@ -14,7 +14,8 @@ const RATE_LIMIT_MAX_MS = 10 * 60 * 1000;
 
 export function classifyPrimaryRouteResult(
   result: PrimaryRouteResult,
-  context: PrimaryRouteRequestContext = {}
+  context: PrimaryRouteRequestContext = {},
+  targetModel: string | null = context.model ?? null
 ): PrimaryResultCategory {
   const summary = result.errorSummary?.toLowerCase() ?? "";
 
@@ -32,7 +33,7 @@ export function classifyPrimaryRouteResult(
   }
 
   if (result.status === 400 || result.status === 404) {
-    const requestFailure = classifyModelFailure(result, summary);
+    const requestFailure = classifyModelFailure(result, summary, targetModel);
     if (requestFailure) return requestFailure;
   }
 
@@ -225,7 +226,7 @@ function isQuotaFailureSummary(summary: string): boolean {
   ].some((pattern) => summary.includes(pattern));
 }
 
-function classifyModelFailure(result: PrimaryRouteResult, summary: string): "request_shape" | "model_incompatible" | null {
+function classifyModelFailure(result: PrimaryRouteResult, summary: string, targetModel: string | null): "request_shape" | "model_incompatible" | null {
   const body = result.responseBody && parseJsonRecord(result.responseBody, result.responseHeaders);
   const error = isRecord(body?.error) ? body.error : body;
   const code = readTrimmedString(error?.code)?.toLowerCase();
@@ -234,7 +235,11 @@ function classifyModelFailure(result: PrimaryRouteResult, summary: string): "req
   if (code && /^(?:model_(?:not_found|not_supported|unavailable|unsupported)|(?:unknown|unsupported)_model)$/.test(code)) return "model_incompatible";
   // A parameter may be unsupported *with* a model; only a verdict about the model cools it.
   const message = summary.replace(/^upstream returned http (?:400|404):\s*/, "");
-  if (/^(?:(?:the|this|requested) )?model (?:parameters?|arguments?|options?|fields?|features?)\b/.test(message)) return "request_shape";
+  if (/^(?:(?:the|this|requested|unknown|unsupported) )?model (?:parameters?|arguments?|options?|fields?|features?)\b/.test(message)) return "request_shape";
+  const bareModel = /^(?:unknown|unsupported) model\s+([\w./:-]+?)[.!]?$/.exec(message)?.[1];
+  if (bareModel && (param === "model" || (targetModel ? bareModel === targetModel.toLowerCase() : /[\d./:-]/.test(bareModel)))) {
+    return "model_incompatible";
+  }
   return /^(?:(?:the|this|requested) )?model(?:\s+['"`]?[\w./:-]+['"`]?)?\s+(?:(?:is|was)\s+)?(?:not found|does not exist|unavailable|unsupported|not supported)\b/.test(message) ||
     /^(?:unknown|unsupported) model(?:$|\s*[:.(]|\s+['"`]|\s+(?:for|on) (?:this|the) endpoint\b)/.test(message)
     ? "model_incompatible" : null;

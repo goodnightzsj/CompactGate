@@ -5,6 +5,7 @@ import {
   type OAuthStartInput
 } from "../shared/oauth.js";
 import { ConfigError, isRecord } from "./config-internals.js";
+import { parseRetryAfterMs } from "./primary-failover-result.js";
 
 export interface OAuthTokens {
   access_token: string;
@@ -29,6 +30,7 @@ export interface OAuthFlow {
 export interface OAuthHttpResponse {
   status: number;
   body: Record<string, unknown>;
+  retryAfter?: string;
 }
 
 export class OAuthProviderError extends ConfigError {
@@ -133,12 +135,17 @@ export async function requestOAuthJson(
       redirect: "error",
       signal: AbortSignal.any([signal, AbortSignal.timeout(30_000)])
     });
-    if (statusOnly.includes(response.status)) {
+    const optionalBody = statusOnly.includes(response.status);
+    const result: OAuthHttpResponse = { status: response.status, body: {}, retryAfter: response.headers.get("retry-after") ?? undefined };
+    if (optionalBody && response.status !== 429) {
       await response.body?.cancel();
-      return { status: response.status, body: {} };
+      return result;
     }
     const reader = response.body?.getReader();
-    if (!reader) throw new OAuthProviderError("OAuth provider returned an empty response.");
+    if (!reader) {
+      if (optionalBody) return result;
+      throw new OAuthProviderError("OAuth provider returned an empty response.");
+    }
     const chunks: Uint8Array[] = [];
     let size = 0;
     try {
@@ -148,6 +155,7 @@ export async function requestOAuthJson(
         size += value.byteLength;
         if (size > 1_048_576) {
           await reader.cancel();
+          if (optionalBody) return result;
           throw new OAuthProviderError("OAuth provider response exceeded the size limit.");
         }
         chunks.push(value);
@@ -159,10 +167,14 @@ export async function requestOAuthJson(
     try {
       json = JSON.parse(Buffer.concat(chunks).toString("utf8"));
     } catch {
+      if (optionalBody) return result;
       throw new OAuthProviderError(`OAuth provider returned invalid JSON (HTTP ${response.status}).`);
     }
-    if (!isRecord(json)) throw new OAuthProviderError("OAuth provider returned an invalid response object.");
-    return { status: response.status, body: json };
+    if (!isRecord(json)) {
+      if (optionalBody) return result;
+      throw new OAuthProviderError("OAuth provider returned an invalid response object.");
+    }
+    return { ...result, body: json };
   } catch (error) {
     if (error instanceof OAuthProviderError) throw error;
     if (signal.aborted) throw new ConfigError("OAuth request was cancelled or expired.", 409);
@@ -271,17 +283,18 @@ export async function pollOAuthFlow(
     if (error instanceof TemporaryTransportError) return null;
     throw error;
   });
+  const retryAfter = parseRetryAfterMs({ "retry-after": response?.retryAfter }, now) ?? 0;
+  if (response?.body.error === "slow_down") {
+    const interval = response.body.interval;
+    return { retry_interval_ms: Math.max(flow.interval_ms + 5000, retryAfter,
+      interval === undefined ? 0 : positiveSeconds(interval, "interval") * 1000) };
+  }
   if (!response || TEMPORARY_DEVICE_STATUSES.includes(response.status)) {
-    return { retry_interval_ms: Math.max(flow.interval_ms, Math.min(60_000, flow.interval_ms * 2)) };
+    return { retry_interval_ms: Math.max(flow.interval_ms, Math.min(60_000, flow.interval_ms * 2), retryAfter) };
   }
   if (flow.input.provider === "openai-codex" && (response.status === 403 || response.status === 404)) return "pending";
   const code = response.body.error;
   if (code === "authorization_pending" || code === "deviceauth_authorization_pending") return "pending";
-  if (code === "slow_down") {
-    const interval = response.body.interval;
-    return { retry_interval_ms: Math.max(flow.interval_ms + 5000,
-      interval === undefined ? 0 : positiveSeconds(interval, "interval") * 1000) };
-  }
   requireOAuthSuccess(response);
   if (flow.input.provider === "openai-codex") {
     return exchangeOAuthCode({ ...flow, verifier: requiredString(response.body.code_verifier, "code_verifier"), redirect_uri: CODEX_DEVICE_REDIRECT },

@@ -1,3 +1,4 @@
+import { createCipheriv, randomBytes } from "node:crypto";
 import { describe, expect, it } from "vitest";
 import { classifyProviderStateFailure } from "../src/server/provider-state-errors.js";
 import { runProviderStateMigration } from "../src/server/provider-state-migration.js";
@@ -17,6 +18,37 @@ const body = (input: unknown[]) => ({ model: "fixture", store: false, input: [..
   { type: "function_call_output", call_id: "c", output: { encrypted_content: "gAAA_business_HgA=" } }] });
 
 describe("provider-state compatibility error family", () => {
+  it.each([null, "invalid_encrypted_content"].flatMap(code =>
+    ["match", "conflicting param", "wrong seal", "duplicate"].map(mode => ({ code, mode }))))(
+    "recovers complete compact JWE only with a unique consistent locator ($code, $mode)", async ({ code, mode }) => {
+      const header = Buffer.from('{"alg":"dir","enc":"A256GCM"}').toString("base64url");
+      const iv = randomBytes(12), cipher = createCipheriv("aes-256-gcm", randomBytes(32), iv);
+      cipher.setAAD(Buffer.from(header));
+      const encrypted = Buffer.concat([cipher.update("Synthetic compaction fixture"), cipher.final()]);
+      const seal = [header, "", iv.toString("base64url"), encrypted.toString("base64url"), cipher.getAuthTag().toString("base64url")].join(".");
+      const target = { type: "compaction", id: "cmp_fixture", encrypted_content: seal };
+      const original = body([target]);
+      if (mode === "duplicate") original.input.push({ ...target, id: "cmp_duplicate" });
+      const error = { error: { type: "invalid_request_error", code,
+        param: mode === "conflicting param" ? "input[1].encrypted_content" : "input[0].encrypted_content",
+        message: `The encrypted content ${mode === "wrong seal" ? seal + "x" : seal} could not be verified.` } };
+      const sent: unknown[] = [];
+      const upstream = await startUpstream(async (req, res) => {
+        sent.push(JSON.parse((await captureRequest(req)).body));
+        writeJsonResponse(res, sent.length === 1 ? error : { id: "resp_fixture", status: "completed", output: [] }, sent.length === 1 ? 400 : 200);
+      });
+      const app = await startApp(upstream.url);
+      const response = await postJson(app.url, "/v1/responses", original, { "x-codex-beta-features": "remote_compaction_v2" });
+      expect(response.status).toBe(mode === "match" ? 200 : 400);
+      if (mode === "match") {
+        await response.text();
+        expect(sent).toEqual([original, body([{ type: target.type, encrypted_content: seal }])]);
+      } else {
+        expect(await response.json()).toEqual(error);
+        expect(sent).toEqual([original]);
+      }
+    });
+
   it.each(["vDcx", "HgA="])("targets only one compaction among mixed carriers (%s)", async suffix => {
     const first = item("other", "keep"), target = item(suffix, "remove");
     const input = body([first, target]);

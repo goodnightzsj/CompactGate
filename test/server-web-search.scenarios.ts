@@ -1,6 +1,7 @@
 import type { ServerResponse } from "node:http";
 import { describe, expect, it } from "vitest";
 import type { PublicConfig, UpstreamProtocol, WebSearchFallbackConfig } from "../src/shared/types.js";
+import { sseDataFrames } from "../src/server/sse-frames.js";
 import {
   captureBody, captureRequest, fetchJson, postJson, startApp, startAppInDir, startUpstream, waitForLogEntry, writeJsonResponse
 } from "./helpers/server-test-utils.js";
@@ -124,6 +125,12 @@ async function startModel(options: ModelOptions = {}) {
       } else writeJsonResponse(res, options.error ?? unsupported, 400);
       return;
     }
+    const choice = body.tool_choice as Json | undefined;
+    if (choice?.type === "allowed_tools" && (choice.tools as Json[]).some(selected =>
+      !(body.tools as Json[]).some(tool => tool.type === selected.type && tool.name === selected.name))) {
+      writeJsonResponse(res, { error: { type: "invalid_request_error", message: "An allowed tool is missing from tools." } }, 400);
+      return;
+    }
     const response = modelResponse(protocol, body.model, "MCP_ANSWER: 42 https://example.org/search-evidence",
       hasSearchResult(body, protocol) ? options.finalTool ? "read_file" : undefined : internalTool);
     writeJsonResponse(res, options.transform?.(response, body, protocol) ?? response);
@@ -170,6 +177,144 @@ async function providers(firstResult: unknown = searchResult, secondResult: unkn
 }
 
 describe("native search MCP fallback HTTP contract", () => {
+  it.each([
+    ["openai_responses", "openai_responses"], ["anthropic_messages", "anthropic_messages"],
+    ["openai_responses", "openai_chat"], ["anthropic_messages", "openai_responses"]
+  ] as const)("honors named ordinary tool choice on %s to %s before searching", async (client, upstream) => {
+    const mcp = await providers();
+    const model = await startModel();
+    const app = await appFor(model.url, mcp.config, client, upstream);
+    const body = requestBody(client, false, "synthetic-search-model", true);
+    body.tool_choice = client === "anthropic_messages" ? { type: "tool", name: "read_file" } : { type: "function", name: "read_file" };
+    const reply = await send(app.url, client, body);
+    await reply.text();
+    expect({ calls: mcp.order, failed: reply.status >= 400 }).toEqual({ calls: [], failed: true });
+  });
+
+  it.each(["openai_responses", "anthropic_messages"] as const)("validates the search call identifier before contacting MCP on %s", async client => {
+    const mcp = await providers();
+    const model = await startModel({ transform(response, body, protocol) {
+      if (!hasSearchResult(body, protocol)) {
+        if (protocol === "openai_responses") (response.output as Json[])[0].call_id = "";
+        else (response.content as Json[])[0].id = "";
+      }
+      return response;
+    } });
+    const app = await appFor(model.url, mcp.config, client);
+    const reply = await send(app.url, client);
+    await reply.text();
+    expect({ calls: mcp.order, failed: reply.status >= 400 }).toEqual({ calls: [], failed: true });
+  });
+
+  it.each(clients)("%s delivers a bounded error after an oversized native probe", async client => {
+    const mcp = await providers();
+    const model = await startUpstream(async (req, res) => {
+      await captureBody(req);
+      res.writeHead(400, { "content-type": "application/json" });
+      res.end(JSON.stringify({ error: { message: "large".repeat(2_000_000) } }));
+    });
+    const app = await appFor(model.url, mcp.config, client);
+    const reply = await fetch(app.url + (client === "openai_responses" ? "/v1/responses" : "/anthropic/v1/messages"), { method: "POST", signal: AbortSignal.timeout(4000),
+      headers: { "content-type": "application/json" }, body: JSON.stringify(requestBody(client)) });
+    expect(reply.status).toBe(502);
+    expect(await reply.json()).toMatchObject({ error: expect.stringContaining("buffer limit") });
+    expect(mcp.order).toEqual([]);
+  });
+
+  it.each([false, true])("reports cache writes across Anthropic aliases on the Responses wire (stream=%s)", async stream => {
+    const mcp = await providers();
+    const model = await startModel({ transform: (response, body, protocol) => ({ ...response, usage: {
+      input_tokens: 2, output_tokens: 3, cache_read_input_tokens: 0,
+      ...(hasSearchResult(body, protocol) ? { cache_creation: { ephemeral_5m_input_tokens: 5 } }
+        : { cache_creation_input_tokens: 10, cache_creation: { ephemeral_1h_input_tokens: 10 } })
+    } }) });
+    const app = await appFor(model.url, mcp.config, "openai_responses", "anthropic_messages");
+    const res = await send(app.url, "openai_responses", requestBody("openai_responses", stream));
+    expect(res.status).toBe(200);
+    const text = await res.text();
+    const answer = stream ? JSON.parse(sseDataFrames(text).at(-1)!).response : JSON.parse(text);
+    expect(answer.usage).toEqual({ input_tokens: 19, output_tokens: 6, total_tokens: 25,
+      input_tokens_details: { cached_tokens: 0, cache_write_tokens: 15 } });
+    const log = await waitForLogEntry(app.url, entry => entry.web_search_recovery?.outcome === "success");
+    expect(log).toMatchObject({ total_tokens: 25, cache_creation_input_tokens: 15 });
+    expect(mcp.order).toEqual(["mysearch"]);
+  });
+
+  it("keeps native search available after a search option is rejected", async () => {
+    const mcp = await providers();
+    const native: boolean[] = [];
+    const model = await startUpstream(async (req, res) => {
+      const body = JSON.parse(await captureBody(req)) as Json;
+      native.push(hasNativeSearch(body));
+      if ((body.tools as Json[])[0]?.external_web_access === false) {
+        writeJsonResponse(res, { error: { type: "invalid_request_error", code: "unsupported_parameter",
+          param: "tools[0].external_web_access", message: "Unsupported parameter 'external_web_access' for tool 'web_search'." } }, 400);
+      } else writeJsonResponse(res, modelResponse("openai_responses", body.model, "NATIVE_ANSWER"));
+    });
+    const app = await appFor(model.url, mcp.config, "openai_responses");
+    const offline = requestBody("openai_responses");
+    (offline.tools as Json[])[0].external_web_access = false;
+    expect((await send(app.url, "openai_responses", offline)).status).toBe(400);
+    const next = await send(app.url, "openai_responses");
+    expect(next.status).toBe(200);
+    expect(await next.text()).toContain("NATIVE_ANSWER");
+    expect(native).toEqual([true, true]);
+    expect(mcp.order).toEqual([]);
+  });
+
+  it.each([
+    { client: "anthropic_messages", upstream: "openai_responses" },
+    { client: "anthropic_messages", upstream: "openai_chat" },
+    { client: "openai_responses", upstream: "anthropic_messages" }
+  ] as const)("keeps $client errors from $upstream search rounds", async ({ client, upstream }) => {
+    const mcp = await providers();
+    let status = 500;
+    let afterSearch = false;
+    let streaming = false;
+    const message = "synthetic model unavailable";
+    const error = upstream === "anthropic_messages"
+      ? { type: "error", error: { type: "api_error", message } }
+      : { error: { type: "server_error", message } };
+    const model = await startUpstream(async (req, res) => {
+      const body = JSON.parse(await captureBody(req)) as Json;
+      if (afterSearch && !hasSearchResult(body, upstream)) {
+        writeJsonResponse(res, modelResponse(upstream, body.model, "", internalTool));
+      } else if (streaming) {
+        res.writeHead(status, { "content-type": "text/event-stream" });
+        res.end(event("error", { error: error.error }));
+      } else writeJsonResponse(res, error, status);
+    });
+    const app = await appFor(model.url, mcp.config, client, upstream);
+    for (status of [400, 500, 200]) {
+      for (streaming of status === 200 ? [false, true] : [false]) {
+        afterSearch = false;
+        const controlBody = requestBody(client);
+        delete controlBody.tools;
+        const control = await send(app.url, client, controlBody);
+        const expected = await control.text();
+        expect(control.status).toBe(status);
+        expect(expected).toContain(message);
+        for (afterSearch of [false, true]) {
+          const response = await send(app.url, client);
+          expect(response.status).toBe(status);
+          expect(response.headers.get("content-type")).toBe(control.headers.get("content-type"));
+          const actual = await response.text();
+          if (streaming) {
+            const frames = sseDataFrames(actual).map(data => JSON.parse(data));
+            const expectedFrames = sseDataFrames(expected).map(data => JSON.parse(data));
+            expect(frames.map(frame => frame.type)).toEqual(expectedFrames.map(frame => frame.type));
+            if (client === "openai_responses") expect(frames.at(-1)).toMatchObject({ type: "response.failed", response: {
+              status: "failed", error: expectedFrames.at(-1).response.error
+            } });
+            else expect(frames.at(-1)).toEqual(expectedFrames.at(-1));
+          } else expect(actual).toBe(expected);
+        }
+      }
+    }
+    expect(mcp.first.calls).toHaveLength(4);
+    expect(mcp.second.calls).toEqual([]);
+  });
+
   for (const client of clients) {
     it.each([false, true])(`${client} keeps native success untouched (stream=%s)`, async stream => {
       const mcp = await providers();
@@ -436,6 +581,63 @@ describe("native search MCP fallback HTTP contract", () => {
       expect(model.requests).toHaveLength(3);
     });
   }
+
+  for (const mode of ["auto", "required"] as const) {
+    for (const allowOther of [false, true]) {
+      it.each([1, 2])(`preserves allowed_tools ${mode} and other tools=${allowOther} after search (max_uses=%i)`, async maxUses => {
+        const mcp = await providers();
+        const model = await startModel({ finalTool: allowOther });
+        const app = await appFor(model.url, mcp.config, "openai_responses");
+        const body = requestBody("openai_responses", false, "synthetic-search-model", true);
+        (body.tools as Json[])[0].max_uses = maxUses;
+        body.tool_choice = { type: "allowed_tools", mode, tools: [
+          { type: "web_search" }, ...(allowOther ? [{ type: "function", name: "read_file" }] : [])
+        ] };
+        for (let attempt = 0; attempt < 2; attempt++) {
+          const response = await send(app.url, "openai_responses", body);
+          expect(response.status).toBe(200);
+          expect(await response.text()).toContain(allowOther ? "read_file" : "MCP_ANSWER");
+        }
+        const fallback = model.requests.filter(request => !hasNativeSearch(request.body));
+        const tools = [{ type: "function", name: internalTool }, ...(allowOther ? [{ type: "function", name: "read_file" }] : [])];
+        const remaining = maxUses === 1 ? tools.slice(1) : tools;
+        expect(fallback.map(request => request.body.tool_choice)).toEqual([
+          { type: "allowed_tools", mode, tools }, remaining.length ? { type: "allowed_tools", mode: "auto", tools: remaining } : "none",
+          { type: "allowed_tools", mode, tools }, remaining.length ? { type: "allowed_tools", mode: "auto", tools: remaining } : "none"
+        ]);
+        expect(model.requests.filter(request => hasNativeSearch(request.body))).toHaveLength(1);
+        expect(mcp.order).toEqual(["mysearch", "mysearch"]);
+      });
+    }
+  }
+
+  it("does not execute search when allowed_tools excludes it", async () => {
+    const mcp = await providers();
+    const model = await startModel();
+    const app = await appFor(model.url, mcp.config, "openai_responses");
+    const body = requestBody("openai_responses", false, "synthetic-search-model", true);
+    body.tool_choice = { type: "allowed_tools", mode: "auto", tools: [{ type: "function", name: "read_file" }] };
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const response = await send(app.url, "openai_responses", body);
+      expect(response.status).toBeGreaterThanOrEqual(400);
+      await response.text();
+    }
+    expect(mcp.first.methods).toEqual([]);
+    expect(mcp.second.methods).toEqual([]);
+  });
+
+  it("allows an answer without search while retaining allowed_tools", async () => {
+    const mcp = await providers();
+    const model = await startModel({ transform: (_response, body, protocol) => modelResponse(protocol, body.model, "NO_SEARCH_NEEDED") });
+    const app = await appFor(model.url, mcp.config, "openai_responses");
+    const body = requestBody("openai_responses");
+    body.tool_choice = { type: "allowed_tools", mode: "auto", tools: [{ type: "web_search" }] };
+    const response = await send(app.url, "openai_responses", body);
+    expect(response.status).toBe(200);
+    expect(await response.text()).toContain("NO_SEARCH_NEEDED");
+    expect(mcp.first.methods).toEqual([]);
+    expect(mcp.second.methods).toEqual([]);
+  });
 
   it("does not share unsupported evidence between explicit profiles with identical upstream settings", async () => {
     const mcp = await providers();

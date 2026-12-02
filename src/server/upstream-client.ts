@@ -348,7 +348,7 @@ export function sendBufferedUpstreamRequest(
           ));
           return;
         }
-        const providerStateGate = shouldWriteResponse && (options.deferProviderStateStreamErrors === true || options.deferSearchStreamErrors === true) &&
+        const providerStateGate = !shouldDeferResponse && (options.deferProviderStateStreamErrors === true || options.deferSearchStreamErrors === true) &&
           status >= 200 && status < 300 && String(response.headers["content-type"] ?? "").toLowerCase().includes("text/event-stream")
           ? new ProviderStateStreamGate<ProviderStateFailure | "web_search">(
               response.headers, responseTransform?.sourceStreamProtocol === "codex",
@@ -501,9 +501,10 @@ export function sendBufferedUpstreamRequest(
           } else {
             response.pipe(options.res);
           }
-        } else if (responseTransform) {
-          // A buffered caller may need the adapted wire body before committing its response.
-          response.pipe(responseTransform.stream);
+        } else {
+          // Buffered recovery needs the same bounded classification without writing to the client.
+          if (providerStateGate) response.pipe(providerStateGate).resume();
+          if (responseTransform) response.pipe(responseTransform.stream);
         }
 
         response.on("end", () => {
@@ -574,7 +575,8 @@ export function sendBufferedUpstreamRequest(
         !streamSummary?.decodeError && !clientStreamSummary?.decodeError &&
         !clientStreamSummary?.sawFailedEvent && !clientStreamSummary?.sawIncompleteEvent;
       if (successful) diagnostics?.startDrain();
-      resolveOnce(result);
+      resolveOnce(options.deferHttpErrors && result.status >= 400 && result.responseBodyTruncated
+        ? buildDeferredBufferLimitResult(result) : result);
       if (afterTerminal && (!successful || !drainUpstreamResponse(agent, responseState.response,
         options.startedAt + options.timeoutMs - performance.now(), diagnostics?.finishDrain))) upstreamReq?.destroy();
     }
@@ -584,7 +586,7 @@ export function sendBufferedUpstreamRequest(
       if (settled || !responseState) {
         return false;
       }
-      if (responseState.providerStateGate && !options.res.headersSent) return false;
+      if (responseState.providerStateGate && options.writeResponse !== false && !options.res.headersSent) return false;
       if (responseState.responseResolutionStarted) {
         if (disconnected === "client" && responseState.responseTransform) {
           // The broken sink no longer drains the adapter. Let its pending flush
@@ -709,10 +711,7 @@ export async function sendOpenAiUpstreamRequest(
   }
 
   if (options.retryEmptyStreamError !== true) {
-    const result = await sendBufferedUpstreamRequest(options);
-    return options.deferHttpErrors === true && result.status >= 400 && result.responseBodyTruncated
-      ? buildDeferredBufferLimitResult(result)
-      : result;
+    return sendBufferedUpstreamRequest(options);
   }
 
   const firstResult = await sendBufferedUpstreamRequest({
@@ -933,6 +932,33 @@ function isRetryableEmptyStreamUpstreamError(result: BufferedUpstreamResult): bo
     text.includes("stream disconnected before valid content") ||
     (text.includes("received 0 chars") && text.includes("content is insufficient"))
   );
+}
+
+/** Adapt a held final response without replacing the upstream evidence used for recovery. */
+export async function applyBufferedResponseTransform(
+  options: Pick<BufferedUpstreamOptions, "responseTransform" | "maxBufferedResponseBytes">,
+  result: BufferedUpstreamResult
+): Promise<void> {
+  const transform = options.responseTransform?.(result.status, result.responseHeaders);
+  if (!transform) return;
+  const chunks: Buffer[] = [];
+  let bytes = 0;
+  const limit = normalizeMaxBufferedResponseBytes(options.maxBufferedResponseBytes);
+  const observer = transform.streamProtocol === "anthropic"
+    ? createAnthropicStreamObserver(transform.responseHeaders) : createOpenAiStreamObserver(transform.responseHeaders);
+  transform.stream.end(result.responseBody);
+  for await (const chunk of transform.stream) {
+    bytes += chunk.byteLength;
+    if (bytes > limit) throw new UpstreamResponseLimitError(limit);
+    chunks.push(chunk);
+    observer?.observe(chunk);
+  }
+  result.clientResponseBody = Buffer.concat(chunks);
+  result.clientResponseBodyBytes = bytes;
+  result.clientResponseBodyTruncated = false;
+  result.clientResponseHeaders = transform.responseHeaders;
+  result.clientStreamSummary = await observer?.finish() ?? null;
+  result.errorSummary ??= transform.translationError ?? null;
 }
 
 export function writeBufferedUpstreamResult(

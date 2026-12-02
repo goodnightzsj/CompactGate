@@ -47,16 +47,25 @@ export class WebSearchCapabilityStore {
 }
 
 export function webSearchScopeHash(parts: readonly unknown[]): string {
-  return createHash("sha256").update(JSON.stringify(["web-search-v1", ...parts])).digest("hex");
+  // Older evidence did not distinguish rejected options from rejected tools.
+  return createHash("sha256").update(JSON.stringify(["web-search-v2", ...parts])).digest("hex");
 }
+
+const SEARCH_TYPE = String.raw`\bweb[_ -]search(?:_preview)?(?:_\d{8}|_\d{4}_\d{2}_\d{2})?\b`;
+const SEARCH_REJECTION = new RegExp([
+  String.raw`\b(?:unsupported|does not support|doesn't support)\s+(?:(?:the|this)\s+)?(?:(?:server\s+)?tool(?:\s+type)?\s*:?\s*)?['"]?` + SEARCH_TYPE
+    + String.raw`['"]?(?:\s+tool)?(?=\s*(?:$|[.!?](?:\s|$)|[,;]|(?:for|on|with|in|by)\b))`,
+  SEARCH_TYPE + String.raw`['"]?(?:\s+\(type\s+[^()]+\))?(?:\s+tool)?\s+(?:(?:is\s+)?(?:not supported|unsupported)|cannot run on this upstream|(?:is\s+)?not available (?:for|on|with) (?:this |the )?model)\b`
+].join("|"));
 
 export function isUnsupportedWebSearchError(status: number, error: unknown): boolean {
   if (![400, 422, 501].includes(status) || !isRecord(error)) return false;
   const detail = isRecord(error.error) ? error.error : error;
   if (typeof detail.message !== "string") return false;
   const message = detail.message.toLowerCase();
-  if (!/\bweb[_ -]search(?:_preview)?(?:_\d{8}|_\d{4}_\d{2}_\d{2})?\b/.test(message)) return false;
-  // A bad search option, authorization failure or quota is not capability evidence.
-  if (/unauthori[sz]ed|authentication|api.?key|permission|quota|rate.limit|billing|credit|allowed_domains|blocked_domains|user_location|search_context_size|max_uses/.test(message)) return false;
-  return /unsupported|not supported|does not support|doesn't support|cannot run on this upstream|not available (?:for|on|with) (?:this |the )?model/.test(message);
+  const param = typeof detail.param === "string" ? detail.param.trim() : "";
+  if (param && !/^tools(?:(?:\[\d+\]|\.\d+)(?:\.type)?)?$/.test(param)) return false;
+  const classification = [detail.code, detail.type, message].filter(value => typeof value === "string").join(" ").toLowerCase();
+  if (/unauthori[sz]ed|authenticat|api.?key|permission|quota|rate.limit|billing|credit|parameter|argument|options?\b|allowed_domains|blocked_domains|user_location|search_context_size|max_uses|external_web_access/.test(classification)) return false;
+  return SEARCH_REJECTION.test(message);
 }

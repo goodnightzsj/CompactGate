@@ -151,8 +151,7 @@ describe("strict config import", () => {
       try { expect(restarted.get().route_url_presets).toEqual(saved.route_url_presets); }
       finally { restarted.oauth.close(); }
       const [backup] = await store.listBackups();
-      await writeFile(path.join(path.dirname(store.getConfigPath()), backup!.id), JSON.stringify({ route_url_presets: entries }));
-      await expect(store.restoreBackup(backup!.id)).rejects.toThrow(/24 URL presets/);
+      expect(await store.restoreBackup(backup!.id)).toEqual(saved);
       expect(store.get()).toEqual(saved);
       const { route_url_presets: automatic } = await store.patch({ primary: { base_url: "https://automatic.invalid/v1" } });
       expect(automatic?.filter(p => p.kind === "codex_primary")).toHaveLength(24);

@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { searchMcp, type SearchMcpConfig, type SearchMcpEndpoint } from "../src/server/web-search-mcp.js";
 import { captureBody, setEnv, startUpstream } from "./helpers/server-test-utils.js";
 
@@ -24,6 +24,8 @@ interface McpOptions {
   sse?: boolean;
   hang?: boolean;
   called?: () => void;
+  deleteStatus?: number | "hang";
+  deleting?: () => void;
 }
 
 async function startMcp(options: McpOptions = {}) {
@@ -36,7 +38,8 @@ async function startMcp(options: McpOptions = {}) {
     }
     if (req.method === "DELETE") {
       terminated = true;
-      res.writeHead(200).end();
+      options.deleting?.();
+      if (options.deleteStatus !== "hang") res.writeHead(options.deleteStatus ?? 200).end("cleanup-secret-should-not-escape");
       return;
     }
     const message = JSON.parse(await captureBody(req)) as { id?: number; method: string; params?: Record<string, unknown> };
@@ -81,6 +84,7 @@ function config(mysearch = endpoint(), tavily = endpoint()): SearchMcpConfig {
 
 const query = { query: "current documentation" };
 const freshSignal = () => new AbortController().signal;
+afterEach(() => vi.restoreAllMocks());
 
 describe("searchMcp", () => {
   it("initializes real MCP, discovers a paginated tool and uses MySearch before Tavily", async () => {
@@ -93,6 +97,41 @@ describe("searchMcp", () => {
     expect(first.calls.at(-1)?.params).toEqual({ name: "search", arguments: { query: query.query, max_results: 5 } });
     expect(first.calls.every((call) => call.authorization === "Bearer synthetic-search-token")).toBe(true);
     expect(first.terminated).toBe(true);
+    expect(second.calls).toEqual([]);
+  });
+
+  it.each([405, 404, 500])("keeps successful search results when session cleanup returns %i", async deleteStatus => {
+    const warnings = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const first = await startMcp({ deleteStatus });
+    const second = await startMcp({ name: "tavily_search", deleteStatus });
+    expect(await searchMcp(config(endpoint(first.url), endpoint(second.url)), query, freshSignal()))
+      .toEqual({ provider: "mysearch", text: result.content[0].text });
+    expect(first.terminated).toBe(true);
+    expect(second.calls).toEqual([]);
+    expect(warnings).toHaveBeenCalledTimes(deleteStatus === 405 ? 0 : 1);
+    expect(JSON.stringify(warnings.mock.calls)).not.toContain("cleanup-secret");
+    expect(JSON.stringify(warnings.mock.calls)).not.toContain(first.url);
+  });
+
+  it.each([false, true])("handles cleanup cancellation without searching again (caller abort=%s)", async callerAbort => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    let markDeleting!: () => void;
+    const deleting = new Promise<void>(resolve => { markDeleting = resolve; });
+    const first = await startMcp({ deleteStatus: "hang", deleting: markDeleting });
+    const second = await startMcp({ name: "tavily_search" });
+    const timers = vi.spyOn(globalThis, "setTimeout");
+    const controller = new AbortController();
+    const pending = searchMcp(config(endpoint(first.url), endpoint(second.url)), query, controller.signal);
+    const settled = callerAbort ? expect(pending).rejects.toMatchObject({ name: "AbortError" })
+      : expect(pending).resolves.toEqual({ provider: "mysearch", text: result.content[0].text });
+    await deleting;
+    if (callerAbort) controller.abort();
+    else {
+      const deadline = timers.mock.calls.find(([, timeout]) => timeout === 15_000);
+      expect(deadline).toBeDefined();
+      deadline![0]();
+    }
+    await settled;
     expect(second.calls).toEqual([]);
   });
 
@@ -111,8 +150,9 @@ describe("searchMcp", () => {
   });
 
   it("reports both failures without returning server error bodies, endpoint URLs or tokens", async () => {
-    const first = await startMcp({ status: 503 });
-    const second = await startMcp({ name: "tavily_search", status: 401 });
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    const first = await startMcp({ status: 503, deleteStatus: 500 });
+    const second = await startMcp({ name: "tavily_search", status: 401, deleteStatus: 500 });
     const error = await searchMcp(config(endpoint(first.url), endpoint(second.url)), query, freshSignal()).catch((caught: unknown) => caught);
     expect(error).toBeInstanceOf(AggregateError);
     const aggregate = error as AggregateError;

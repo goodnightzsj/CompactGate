@@ -38,7 +38,7 @@ describe("capture bodies are stored as bytes and decoded on read", () => {
     expect(stored.truncated).toBe(false);
   });
 
-  it.each(["br, gzip", "gzip, br"])("decodes %s in captures, buffered bodies and live SSE observations", async encoding => {
+  it.each(["br, gzip", "gzip, br", ", gzip, , br,"])("decodes %s in captures, buffered bodies and live SSE observations", async encoding => {
     const source = 'data: {"type":"response.completed","response":{"usage":{"total_tokens":97}}}\n\n';
     const bytes = encoding.startsWith("br") ? gzipSync(brotliCompressSync(source)) : brotliCompressSync(gzipSync(source));
     const headers = { "content-encoding": encoding, "content-type": "text/event-stream" };
@@ -47,6 +47,10 @@ describe("capture bodies are stored as bytes and decoded on read", () => {
     const observer = createOpenAiStreamObserver(headers)!;
     observer.observe(bytes);
     expect(await observer.finish()).toMatchObject({ sawCompletedEvent: true, decodeError: false, usage: { totalTokens: 97 } });
+  });
+
+  it.each(["gzip, unknown", "gzip" + ",".repeat(9), Array(9).fill("gzip").join(",")])("rejects unsupported coding lists: %s", encoding => {
+    expect(decodeResponseText(gzipSync("hello"), { "content-encoding": encoding })).toBeNull();
   });
 
   it("writes no text field to disk", () => {

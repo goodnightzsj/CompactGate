@@ -1,4 +1,4 @@
-import { spawn, spawnSync, type ChildProcess } from "node:child_process";
+import { spawn, type ChildProcess } from "node:child_process";
 import { profileIdHeader } from "./profile-id-header.js";
 import { constants } from "node:os";
 import { isatty } from "node:tty";
@@ -136,6 +136,10 @@ export async function runAgentLauncher(
     ...parsed.options,
     args: parsed.args
   });
+  if (spawnProcess === spawn && process.execve && !["win32", "os400"].includes(process.platform)) {
+    // One PID owns both terminal and directed signals; env resolves the CLI through PATH.
+    process.execve("/usr/bin/env", ["env", plan.command, ...plan.args], plan.env);
+  }
   return waitForChild(spawnProcess(plan.command, plan.args, {
     env: plan.env,
     stdio: "inherit"
@@ -185,8 +189,9 @@ function waitForChild(child: ChildProcess): Promise<number> {
     const handlers = new Map<NodeJS.Signals, () => void>();
     for (const signal of signals) {
       const handler = () => {
-        // The terminal already interrupts the entire foreground process group.
-        if (child.exitCode === null && !(signal === "SIGINT" && inTerminalForeground())) {
+        // Windows consoles broadcast Ctrl-C; POSIX launches replace this process above.
+        if (child.exitCode === null && !(signal === "SIGINT" && process.platform === "win32" &&
+            (isatty(0) || isatty(1) || isatty(2)))) {
           child.kill(signal);
         }
       };
@@ -208,16 +213,4 @@ function waitForChild(child: ChildProcess): Promise<number> {
       resolve(code ?? (signal ? 128 + constants.signals[signal] : 1));
     });
   });
-}
-
-function inTerminalForeground(): boolean {
-  if (process.platform !== "win32") {
-    // Jobs can move between foreground and background after spawn; stdio redirection does not change their group.
-    const result = spawnSync("/bin/ps", ["-p", String(process.pid), "-o", "pgid=,tpgid="],
-      { encoding: "utf8", timeout: 1_000 });
-    const groups = /^\s*([1-9]\d*)\s+(-?\d+)\s*$/.exec(result.stdout ?? "");
-    if (result.status === 0 && groups) return groups[1] === groups[2];
-    console.error("Could not determine the terminal foreground group; using inherited terminal descriptors for SIGINT.");
-  }
-  return isatty(0) || isatty(1) || isatty(2);
 }

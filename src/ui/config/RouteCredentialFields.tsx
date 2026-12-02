@@ -129,7 +129,7 @@ export function RouteCredentialFields({
   );
 
   const [urlSuggestionsOpen, setUrlSuggestionsOpen] = useState(false);
-  const [activeSuggestionIndex, setActiveSuggestionIndex] = useState(-1);
+  const [activePresetId, setActivePresetId] = useState<string | null>(null);
   const [suggestionsStyle, setSuggestionsStyle] = useState<CSSProperties | null>(null);
   const baseUrlInputRef = useRef<HTMLInputElement | null>(null);
   const suggestionsRef = useRef<HTMLDivElement | null>(null);
@@ -137,6 +137,7 @@ export function RouteCredentialFields({
   const blurCloseTimerRef = useRef<number | null>(null);
   const suggestionsId = useId();
   const showSuggestions = urlSuggestionsOpen && routeUrlSuggestions.length > 0;
+  const activeSuggestionIndex = routeUrlSuggestions.findIndex(suggestion => suggestion.credentialPresetId === activePresetId);
   const activeSuggestionId =
     showSuggestions && activeSuggestionIndex >= 0
       ? `${suggestionsId}-option-${activeSuggestionIndex}`
@@ -147,15 +148,8 @@ export function RouteCredentialFields({
   const hasDirectKey = apiKey.trim().length > 0 || (!clearApiKey && effectiveStoredApiKey);
   const directTail = apiKey.trim() ? apiKey.trim().slice(-4) : selectedPreset ? "" : storedApiKeyTail;
   useEffect(() => {
-    if (!showSuggestions) {
-      setActiveSuggestionIndex(-1);
-      return;
-    }
-
-    setActiveSuggestionIndex((previous) =>
-      previous >= routeUrlSuggestions.length ? routeUrlSuggestions.length - 1 : previous
-    );
-  }, [showSuggestions, routeUrlSuggestions.length]);
+    if (!showSuggestions || activeSuggestionIndex < 0) setActivePresetId(null);
+  }, [showSuggestions, activeSuggestionIndex]);
 
   useLayoutEffect(() => {
     const menu = suggestionsRef.current;
@@ -247,7 +241,7 @@ export function RouteCredentialFields({
       onBaseUrlChange(suggestion.baseUrl);
     }
     setUrlSuggestionsOpen(false);
-    setActiveSuggestionIndex(-1);
+    setActivePresetId(null);
   }
 
   return (
@@ -322,19 +316,19 @@ export function RouteCredentialFields({
               blurCloseTimerRef.current = window.setTimeout(() => {
                 blurCloseTimerRef.current = null;
                 setUrlSuggestionsOpen(false);
-                setActiveSuggestionIndex(-1);
+                setActivePresetId(null);
               }, 100);
             }}
             onChange={(event) => {
               setUrlSuggestionsOpen(true);
-              setActiveSuggestionIndex(-1);
+              setActivePresetId(null);
               onBaseUrlChange(event.target.value);
             }}
             onKeyDown={(event) => {
               if (event.key === "Escape" && urlSuggestionsOpen) {
                 event.preventDefault();
                 setUrlSuggestionsOpen(false);
-                setActiveSuggestionIndex(-1);
+                setActivePresetId(null);
                 return;
               }
 
@@ -342,23 +336,13 @@ export function RouteCredentialFields({
                 return;
               }
 
-              if (event.key === "ArrowDown") {
+              if (event.key === "ArrowDown" || event.key === "ArrowUp") {
                 event.preventDefault();
                 setUrlSuggestionsOpen(true);
-                setActiveSuggestionIndex((previous) =>
-                  previous < 0 ? 0 : (previous + 1) % routeUrlSuggestions.length
-                );
-                return;
-              }
-
-              if (event.key === "ArrowUp") {
-                event.preventDefault();
-                setUrlSuggestionsOpen(true);
-                setActiveSuggestionIndex((previous) =>
-                  previous < 0
-                    ? routeUrlSuggestions.length - 1
-                    : (previous - 1 + routeUrlSuggestions.length) % routeUrlSuggestions.length
-                );
+                const count = routeUrlSuggestions.length;
+                const next = event.key === "ArrowDown" ? (activeSuggestionIndex + 1) % count
+                  : ((activeSuggestionIndex < 0 ? 0 : activeSuggestionIndex) - 1 + count) % count;
+                setActivePresetId(routeUrlSuggestions[next].credentialPresetId);
                 return;
               }
 
@@ -386,7 +370,7 @@ export function RouteCredentialFields({
                   role="option"
                   aria-selected={index === activeSuggestionIndex}
                   data-active={index === activeSuggestionIndex || suggestion.baseUrl === baseUrl}
-                  onMouseEnter={() => setActiveSuggestionIndex(index)}
+                  onMouseEnter={() => setActivePresetId(suggestion.credentialPresetId)}
                   onMouseDown={(event) => event.preventDefault()}
                   onClick={() => selectSuggestion(suggestion)}
                 >

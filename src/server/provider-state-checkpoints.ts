@@ -21,7 +21,7 @@ export function confirmedWindowEvidenceKey(scope: string, body: Buffer, headers:
   if (!session || windows.length !== 1 || typeof windows[0].encrypted_content !== "string" || !windows[0].encrypted_content) return null;
   // Bind the whole ordered prefix including the seal, but let the next turn append new input.
   try {
-    return recoveryHash("confirmed-window-v1", scope, session, JSON.stringify(parsed.input.slice(0, parsed.input.indexOf(windows[0]) + 1)));
+    return recoveryHash("confirmed-window-v2", scope, session, sortedPrefixHash(parsed.input.slice(0, parsed.input.indexOf(windows[0]) + 1)));
   } catch (error) {
     if (error instanceof RangeError) return null; // Too deeply nested to fingerprint; no evidence.
     throw error;

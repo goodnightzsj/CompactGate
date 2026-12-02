@@ -51,25 +51,30 @@ it("publishes mutable public files, retires only owned paths, and caches only ge
   }
 });
 
-it("adopts an existing two-generation ledger without ageing a tab on an identical rebuild", async () => {
+it.each(["unchanged", "added", "removed"])("adopts a legacy ledger without ageing a tab when public assets are %s", async change => {
   const root = await realpath(await mkdtemp(path.join(os.tmpdir(), "studio-public-ledger-")));
   const out = path.join(root, "dist/public");
   const buildApp = () => build({ root, configFile: false, logLevel: "silent", plugins: [studioPublish()], build: { outDir: out } });
   try {
-    await mkdir(path.join(root, "public"));
+    await mkdir(path.join(root, "public/assets"), { recursive: true });
+    const publicAsset = path.join(root, "public/assets/notice.svg");
+    if (change === "removed") await writeFile(publicAsset, "<svg/>");
     await writeFile(path.join(root, "public/favicon.svg"), "<svg/>");
     await writeFile(path.join(root, "index.html"), '<script type="module" src="/main.js"></script>');
-    for (const v of [1, 2]) { await writeFile(path.join(root, "main.js"), "console.log(" + v + ")"); await buildApp(); }
+    await writeFile(path.join(root, "main.js"), 'import("./lazy.js").then(m => console.log(m.default))');
+    for (const v of [1, 2]) { await writeFile(path.join(root, "lazy.js"), "export default " + v); await buildApp(); }
     const db = new DatabaseSync(out + ".releases.sqlite");
     let old: string;
     try {
       const row = db.prepare("SELECT assets, previous FROM release WHERE slot=1").get()!;
       const hashed = (column: unknown): string[] => (JSON.parse(String(column)) as string[]).filter(f => f.startsWith("assets/"));
-      old = hashed(row.previous)[0];
+      old = hashed(row.previous).find(file => file.startsWith("assets/lazy-"))!;
       db.exec("DROP TABLE immutable_asset");
       db.prepare("UPDATE release SET assets=?, previous=? WHERE slot=1").run(JSON.stringify(hashed(row.assets)), JSON.stringify([old]));
     } finally { db.close(); }
     const firstBytes = await readFile(path.join(out, old));
+    if (change === "added") await writeFile(publicAsset, "<svg/>");
+    if (change === "removed") await unlink(publicAsset);
     await buildApp();
     expect(await readFile(path.join(out, old))).toEqual(firstBytes);
     await writeFile(path.join(root, "public/notice.txt"), "notice");
@@ -79,5 +84,8 @@ it("adopts an existing two-generation ledger without ageing a tab on an identica
     await buildApp();
     await expect(readFile(path.join(out, "notice.txt"))).rejects.toMatchObject({ code: "ENOENT" });
     expect(await readFile(path.join(out, old))).toEqual(firstBytes);
+    await writeFile(path.join(root, "lazy.js"), "export default 3");
+    await buildApp();
+    await expect(readFile(path.join(out, old))).rejects.toMatchObject({ code: "ENOENT" });
   } finally { await rm(root, { recursive: true, force: true }); }
 });

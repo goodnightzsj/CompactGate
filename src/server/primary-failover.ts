@@ -139,8 +139,8 @@ export class PrimaryFailoverState {
     }
 
     const now = this.elapsedNow();
-    const category = classifyPrimaryRouteResult(result, selection.context);
     const model = deriveOpenAiModel(selection.context.model, selection.config, selection.context.modelRoute);
+    const category = classifyPrimaryRouteResult(result, selection.context, model);
     if (category !== "client_cancel" && category !== "request_shape") health.lastResultAt = now;
     const countsAsProfileFailure =
       category !== "success" && category !== "request_shape" && category !== "client_cancel";

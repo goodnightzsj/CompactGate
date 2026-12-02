@@ -119,6 +119,7 @@ export function validateImportCandidateShape(config: Record<string, unknown>): v
     "timeouts",
     "logging",
     "primary_failover",
+    "web_search_fallback",
     "profiles",
     "active_profile_id",
     "profile_scopes",
@@ -134,6 +135,7 @@ export function validateImportCandidateShape(config: Record<string, unknown>): v
   validateOptionalRecord(config, "timeouts");
   validateOptionalRecord(config, "logging");
   validateOptionalRecord(config, "primary_failover");
+  validateOptionalRecord(config, "web_search_fallback");
   validateOptionalRecord(config, "profile_scopes");
   validateOptionalArray(config, "profiles");
   validateOptionalArray(config, "route_url_presets");

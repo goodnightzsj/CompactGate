@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
-import { mkdir, mkdtemp, readFile, readdir, realpath, rename, rm, writeFile } from "node:fs/promises";
+import { link, mkdir, mkdtemp, readFile, readdir, realpath, rename, rm, symlink, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { build } from "vite";
@@ -34,6 +34,21 @@ async function setup() {
   const matches = async (db: DatabaseSync) => db.prepare("SELECT entry FROM release").get()?.entry === createHash("sha256").update(await html()).digest("hex");
   return { root, outDir, ledger, publish, html, assets, matches, warnings, remove: () => rm(root, { recursive: true, force: true }) };
 }
+
+it.each(["missing", "mismatched"])("preserves unowned assets when the release inventory is %s", async inventory => {
+  const app = await setup();
+  try {
+    if (inventory === "mismatched") await app.publish(0);
+    await mkdir(path.join(app.outDir, "assets"), { recursive: true });
+    await writeFile(path.join(app.outDir, "index.html"), '<script src="/assets/legacy.js"></script>');
+    await writeFile(path.join(app.outDir, "assets/legacy.js"), "legacy build");
+    const unrelated = path.join(app.outDir, "assets/operator-upload.svg");
+    await writeFile(unrelated, "<svg>operator owned</svg>");
+    await app.publish(1); await app.publish(2); await app.publish(3);
+    expect(await readFile(unrelated, "utf8")).toBe("<svg>operator owned</svg>");
+    expect(await readFile(path.join(app.outDir, "assets/legacy.js"), "utf8")).toBe("legacy build");
+  } finally { await app.remove(); }
+});
 
 it.each([false, true])("publishes owned file/directory transitions and rolls back a late failure (was directory: %s)", async wasDir => {
   const app = await setup();
@@ -84,6 +99,53 @@ it.each(["operator note", "release note"])("does not claim a preexisting file ev
     await rename(inputs, path.join(app.root, "withdrawn"));
     await app.publish(3); await app.publish(4);
     expect(await readFile(target, "utf8")).toBe(before);
+  } finally { await app.remove(); }
+});
+
+it.each([false, true])("publishes case-only public renames through rollback and retirement (nested=%s)", async nested => {
+  const app = await setup(), inputs = path.join(app.root, "inputs");
+  const oldName = nested ? "Help/Guide.txt" : "Guide.txt", newName = nested ? "help/guide.txt" : "guide.txt";
+  try {
+    await mkdir(path.dirname(path.join(inputs, oldName)), { recursive: true });
+    await writeFile(path.join(inputs, oldName), "old");
+    await app.publish(1);
+    const priorAssets = await app.assets();
+    if (nested) await rename(path.join(inputs, "Help"), path.join(inputs, "help"));
+    await rename(path.join(inputs, nested ? "help/Guide.txt" : oldName), path.join(inputs, newName));
+    await writeFile(path.join(inputs, newName), "new");
+    fault.rename = path.join(app.outDir, "index.html");
+    await expect(app.publish(2)).rejects.toThrow("fixture cannot switch entry");
+    expect(await app.html()).toContain("v1");
+    expect(await readFile(path.join(app.outDir, oldName), "utf8")).toBe("old");
+    expect(await app.assets()).toEqual(priorAssets);
+    for (const v of [2, 3, 4]) {
+      await app.publish(v);
+      expect(await readFile(path.join(app.outDir, newName), "utf8")).toBe("new");
+    }
+    await rename(inputs, path.join(app.root, "retired-inputs"));
+    await app.publish(5); await app.publish(6);
+    await expect(readFile(path.join(app.outDir, newName))).rejects.toMatchObject({ code: "ENOENT" });
+    if (nested) await expect(readdir(path.join(app.outDir, "help"))).rejects.toMatchObject({ code: "ENOENT" });
+  } finally { fault.rename = ""; await app.remove(); }
+});
+
+it.each(["hard link", "symlink", "directory symlink"])("does not mistake an unowned %s for a case alias of an owned file", async kind => {
+  const app = await setup(), inputs = path.join(app.root, "inputs");
+  try {
+    await mkdir(inputs);
+    await writeFile(path.join(inputs, "Guide.txt"), "old");
+    await app.publish(1);
+    if (kind === "directory symlink") {
+      await symlink(app.outDir, path.join(app.outDir, "operator.txt"), "dir");
+      await mkdir(path.join(inputs, "operator.txt"));
+      await writeFile(path.join(inputs, "operator.txt/Guide.txt"), "new");
+    } else {
+      await (kind === "hard link" ? link : symlink)(path.join(app.outDir, "Guide.txt"), path.join(app.outDir, "operator.txt"));
+      await writeFile(path.join(inputs, "operator.txt"), "new");
+    }
+    await expect(app.publish(2)).rejects.toThrow(/unowned.*operator\.txt/i);
+    expect(await readFile(path.join(app.outDir, kind === "directory symlink" ? "operator.txt/Guide.txt" : "operator.txt"), "utf8")).toBe("old");
+    expect(await app.html()).toContain("v1");
   } finally { await app.remove(); }
 });
 

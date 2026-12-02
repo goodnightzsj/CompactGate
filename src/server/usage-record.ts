@@ -50,7 +50,7 @@ export function normalizeUsageRecord(usage: Record<string, unknown>): TokenUsage
   ]);
   const cachedInputTokens =
     // A relay may repeat the cache read as an OpenAI alias; it is not the read+write aggregate.
-    (cacheReadInputTokens !== null && cacheCreationInputTokens !== null ? cacheReadInputTokens + cacheCreationInputTokens : null) ??
+    (cacheReadInputTokens !== null && additiveCacheCreationInputTokens !== null ? cacheReadInputTokens + additiveCacheCreationInputTokens : null) ??
     readNestedNumber(usage.input_tokens_details, "cached_tokens") ??
     readNestedNumber(usage.prompt_tokens_details, "cached_tokens") ??
     readNestedNumber(usage.inputTokensDetails, "cachedTokens") ??
@@ -74,7 +74,9 @@ export function normalizeUsageRecord(usage: Record<string, unknown>): TokenUsage
       "cached_output_tokens"
     ]) ??
     additiveCachedOutputTokens;
-  const inputCacheIsAdditive = additiveCachedInputTokens !== null;
+  // Nested writes identify inclusive input unless an additive write counter is also present.
+  const inputCacheIsAdditive = additiveCacheCreationInputTokens !== null ||
+    cacheReadInputTokens !== null && nestedCacheWriteTokens === null;
   const outputCacheIsAdditive = additiveCachedOutputTokens !== null;
   const totalFloor = usageTotalFloor({
     reasoningTokens,
@@ -207,7 +209,7 @@ function readReasoningTokens(usage: Record<string, unknown>): number | null {
     ]);
 }
 
-function findUsageRecord(value: unknown, depth = 0): Record<string, unknown> | null {
+export function findUsageRecord(value: unknown, depth = 0): Record<string, unknown> | null {
   if (!isRecord(value) || depth > 4) {
     return null;
   }

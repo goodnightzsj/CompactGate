@@ -1,5 +1,8 @@
+import path from "node:path";
 import { describe, expect, it } from "vitest";
+import { ConfigStore } from "../src/server/config.js";
 import { validateImportCandidateShape } from "../src/ui/config/useConfigImportWorkflow.js";
+import { makeConfigDir } from "./helpers/config-test-utils.js";
 
 describe("config import logging validation", () => {
   it("accepts nullable capture directories and numeric byte limits", () => {
@@ -32,5 +35,24 @@ describe("config import logging validation", () => {
         }
       })
     ).toThrow(`logging.${field}`);
+  });
+});
+
+describe("config import web search fallback validation", () => {
+  it("previews and imports a file containing only web_search_fallback", async () => {
+    const url = "https://search.invalid/mcp";
+    const config = { web_search_fallback: { mysearch: { url } } };
+    expect(() => validateImportCandidateShape(config)).not.toThrow();
+
+    const store = await ConfigStore.load(path.join(await makeConfigDir(), "synthetic.json"));
+    try {
+      await store.importConfig(config);
+      expect(store.toPublicConfig().web_search_fallback?.mysearch.url).toBe(url);
+    } finally { store.oauth.close(); }
+  });
+
+  it.each([[null], [false], [[]], ["invalid"]])("rejects malformed web_search_fallback (%j) during preview", value => {
+    expect(() => validateImportCandidateShape({ logging: {}, web_search_fallback: value }))
+      .toThrow("导入字段 web_search_fallback 必须是 JSON 对象。");
   });
 });

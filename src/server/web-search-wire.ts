@@ -2,18 +2,34 @@ import { randomUUID } from "node:crypto";
 import type { IncomingHttpHeaders } from "node:http";
 import type { UpstreamProtocol } from "../shared/types.js";
 import { isRecord } from "../shared/records.js";
+import { parseJsonRecord } from "./http-utils.js";
 import {
-  anthropicMessageToResponses, chatCompletionToAnthropic, chatCompletionToResponses,
-  openAiResponseToAnthropic, ProtocolConversionError
+  anthropicMessageToResponses, anthropicUsageToResponses, chatCompletionToAnthropic, chatCompletionToResponses,
+  chatUsageToResponses, openAiResponseToAnthropic, openAiUsageToAnthropic, ProtocolConversionError
 } from "./protocol-conversion.js";
 import { completedResponseOutput } from "./provider-state-checkpoints.js";
 import { sseDataFrames } from "./sse-frames.js";
 import type { BufferedUpstreamResult } from "./upstream-client.js";
 import { MAX_COMPLETE_UPSTREAM_RESPONSE_BYTES } from "./upstream-response-buffer.js";
 import { decodeResponseText } from "./usage-utils.js";
+import { findUsageRecord, readCacheCreationInputTokens } from "./usage-record.js";
 
 type ClientProtocol = Exclude<UpstreamProtocol, "openai_chat">;
 type RecordValue = Record<string, unknown>;
+
+/** A retried response may report usage even though it has no deliverable output. */
+export function readRetriedSearchUsage(result: BufferedUpstreamResult): RecordValue {
+  if (result.responseBodyTruncated) return {};
+  const text = decodeResponseText(result.responseBody, result.responseHeaders);
+  if (!text) return {};
+  const frames = String(result.responseHeaders["content-type"]).toLowerCase().includes("text/event-stream") ? sseDataFrames(text) : [text];
+  let usage: RecordValue = {};
+  for (const frame of frames) {
+    const record = findUsageRecord(parseJsonRecord(Buffer.from(frame)));
+    if (record) usage = mergeRecords(usage, record);
+  }
+  return usage;
+}
 
 export function readSearchResponse(result: BufferedUpstreamResult, protocol: UpstreamProtocol): RecordValue {
   if (result.status < 200 || result.status >= 300 || result.errorSummary || result.responseBodyTruncated ||
@@ -54,22 +70,23 @@ export function encodeSearchResponse(
   response: RecordValue,
   upstreamProtocol: UpstreamProtocol,
   clientProtocol: ClientProtocol,
-  stream: boolean
+  stream: boolean,
+  roundUsages?: RecordValue[]
 ): { body: Buffer; headers: IncomingHttpHeaders } {
   validateResponse(response, upstreamProtocol);
-  let body: Buffer = Buffer.from(JSON.stringify(response));
+  let message = { ...response };
   if (upstreamProtocol !== clientProtocol) {
-    body = upstreamProtocol === "openai_chat"
-      ? (clientProtocol === "openai_responses" ? chatCompletionToResponses : chatCompletionToAnthropic)(body, 200)
-      : (clientProtocol === "openai_responses" ? anthropicMessageToResponses : openAiResponseToAnthropic)(body, 200);
-    const converted = jsonRecord(body.toString("utf8"));
-    preserveMissingUsage(response.usage, converted, upstreamProtocol);
-    body = Buffer.from(JSON.stringify(converted));
+    const convert = upstreamProtocol === "openai_chat"
+      ? (clientProtocol === "openai_responses" ? chatCompletionToResponses : chatCompletionToAnthropic)
+      : (clientProtocol === "openai_responses" ? anthropicMessageToResponses : openAiResponseToAnthropic);
+    message = jsonRecord(convert(Buffer.from(JSON.stringify(response)), 200).toString("utf8"));
+    roundUsages ??= isRecord(response.usage) ? [response.usage] : [];
   }
-  if (stream) {
-    const converted = jsonRecord(body.toString("utf8"));
-    body = Buffer.from(clientProtocol === "openai_responses" ? responsesSse(converted) : anthropicSse(converted));
+  if (roundUsages) {
+    if (roundUsages.length) message.usage = sumUsage(roundUsages.map(usage => searchRoundUsage(usage, upstreamProtocol, clientProtocol)));
+    else delete message.usage;
   }
+  const body = Buffer.from(stream ? (clientProtocol === "openai_responses" ? responsesSse(message) : anthropicSse(message)) : JSON.stringify(message));
   if (body.byteLength > MAX_COMPLETE_UPSTREAM_RESPONSE_BYTES) invalid("exceeded the complete-response limit");
   return { body, headers: { "content-type": stream ? "text/event-stream; charset=utf-8" : "application/json; charset=utf-8" } };
 }
@@ -277,23 +294,44 @@ function jsonRecord(text: string): RecordValue {
 function mergeRecords(previous: RecordValue, current: RecordValue): RecordValue {
   return { ...previous, ...Object.fromEntries(Object.entries(current).map(([key, value]) => {
     const before = previous[key];
+    // Match the source observer when a relay appends a zero-filled usage frame.
+    if (value === 0 && typeof before === "number" && before > 0) return [key, before];
     return [key, isRecord(before) && isRecord(value) ? mergeRecords(before, value) : value];
   })) };
 }
 
-function preserveMissingUsage(source: unknown, converted: RecordValue, protocol: UpstreamProtocol): void {
-  if (!isRecord(source)) { delete converted.usage; return; }
-  if (!isRecord(converted.usage)) return;
+function searchRoundUsage(source: RecordValue, protocol: UpstreamProtocol, client: ClientProtocol): RecordValue {
+  // Messages cache writes can be reported as an aggregate or as TTL buckets in different rounds.
+  const cacheWrite = protocol === "anthropic_messages" ? readCacheCreationInputTokens(source) : null;
+  if (protocol === client) return cacheWrite === null ? source : { ...source, cache_creation_input_tokens: cacheWrite };
+  const responses = protocol === "anthropic_messages" ? anthropicUsageToResponses(source)
+    : protocol === "openai_chat" ? chatUsageToResponses(source) : source;
+  const usage = (client === "anthropic_messages" ? openAiUsageToAnthropic(responses) : responses) ?? {};
   const observed = (value: unknown) => typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
   const input = source[protocol === "openai_chat" ? "prompt_tokens" : "input_tokens"];
   const output = source[protocol === "openai_chat" ? "completion_tokens" : "output_tokens"];
   // Shared converters fill absent counters with zero; a buffered search must not report invented usage.
-  if (!observed(input)) delete converted.usage.input_tokens;
-  if (!observed(output)) delete converted.usage.output_tokens;
-  if (!observed(source.total_tokens) && (!observed(input) || !observed(output))) delete converted.usage.total_tokens;
-  if (protocol === "anthropic_messages" && !observed(source.cache_read_input_tokens) && isRecord(converted.usage.input_tokens_details)) {
-    delete converted.usage.input_tokens_details.cached_tokens;
+  if (!observed(input)) delete usage.input_tokens;
+  if (!observed(output)) delete usage.output_tokens;
+  if (!observed(source.total_tokens) && (!observed(input) || !observed(output))) delete usage.total_tokens;
+  if (protocol === "anthropic_messages" && (observed(source.cache_read_input_tokens) || cacheWrite !== null)) {
+    usage.input_tokens_details = {
+      ...(observed(source.cache_read_input_tokens) ? { cached_tokens: source.cache_read_input_tokens } : {}),
+      ...(cacheWrite !== null ? { cache_write_tokens: cacheWrite } : {})
+    };
   }
+  return usage;
+}
+
+function sumUsage(usages: RecordValue[]): RecordValue {
+  const sum: RecordValue = {};
+  for (const key of Object.keys(usages[0] ?? {})) {
+    const values = usages.map(usage => usage[key]);
+    if (values.every((value): value is number => typeof value === "number" && Number.isFinite(value) && value >= 0)) {
+      sum[key] = values.reduce((total, value) => total + value, 0);
+    } else if (values.every(isRecord)) sum[key] = sumUsage(values);
+  }
+  return sum;
 }
 
 function frame(type: string, value: RecordValue): string {

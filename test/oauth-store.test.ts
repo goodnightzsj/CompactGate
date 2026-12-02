@@ -156,11 +156,12 @@ describe("OAuth connection lifecycle", () => {
     expect(f.fetcher).toHaveBeenCalledTimes(calls);
   });
 
-  it.each([30, 2])("honors slow_down interval %s without reducing the required backoff", async (interval) => {
+  it.each([400, 429].flatMap(status => [30, 2].map(interval => ({ status, interval }))))(
+    "honors HTTP $status slow_down interval $interval without reducing the required backoff", async ({ status, interval }) => {
     const f = await fixture("github-copilot");
     const started = await f.start();
     f.advance(5000);
-    f.fetcher.mockResolvedValueOnce(json({ error: "slow_down", interval }, 400));
+    f.fetcher.mockResolvedValueOnce(json({ error: "slow_down", interval }, status));
     const wait = Math.max(10_000, interval * 1000);
     expect(await f.store.poll(started.id)).toMatchObject({ status: "pending", poll_after_ms: wait });
     f.advance(wait - 1);
@@ -172,12 +173,47 @@ describe("OAuth connection lifecycle", () => {
     expect(f.fetcher).toHaveBeenCalledTimes(3);
   });
 
-  it.each([0, -1, "30"])("rejects invalid slow_down interval %s", async (interval) => {
+  it.each([
+    { status: 429, body: '{"error":"slow_down","interval":30}', header: "seconds", wait: 60_000 },
+    { status: 429, body: '{"error":"slow_down","interval":120}', header: "seconds", wait: 120_000 },
+    { status: 429, body: "rate limited", header: "date", wait: 60_000 },
+    { status: 503, body: "unavailable", header: "seconds", wait: 60_000 },
+    { status: 429, body: "rate limited", header: "invalid", wait: 10_000 },
+    { status: 429, body: "rate limited", header: "long", wait: 1_800_000 }
+  ])("honors Retry-After from HTTP $status ($header, $wait ms)", async ({ status, body, header, wait }) => {
+    const f = await fixture("github-copilot");
+    const started = await f.start();
+    f.advance(5000);
+    const retryAfter = header === "date" ? new Date(f.now() + 60_000).toUTCString()
+      : header === "seconds" ? "60" : header === "long" ? "1800" : "invalid";
+    f.fetcher.mockResolvedValueOnce(new Response(body, { status, headers: { "retry-after": retryAfter } }));
+    expect(await f.store.poll(started.id)).toMatchObject({ status: "pending", poll_after_ms: wait });
+    f.advance(wait - 1);
+    await f.store.poll(started.id);
+    expect(f.fetcher).toHaveBeenCalledTimes(2);
+    f.advance(1);
+    f.fetcher.mockResolvedValueOnce(json({ error: "authorization_pending" }, 400));
+    expect((await f.store.poll(started.id)).status).toBe(header === "long" ? "expired" : "pending");
+    expect(f.fetcher).toHaveBeenCalledTimes(header === "long" ? 2 : 3);
+  });
+
+  it.each([400, 429].flatMap(status => [0, -1, "30"].map(interval => ({ status, interval }))))(
+    "rejects invalid slow_down interval $interval on HTTP $status", async ({ status, interval }) => {
     const f = await fixture();
     const started = await f.start();
     f.advance(5000);
-    f.fetcher.mockResolvedValueOnce(json({ error: "slow_down", interval }, 400));
+    f.fetcher.mockResolvedValueOnce(json({ error: "slow_down", interval }, status));
     expect(await f.store.poll(started.id)).toMatchObject({ status: "error", error: "Invalid OAuth field: interval." });
+    expect(f.store.list()).toHaveLength(0);
+  });
+
+  it.each(["empty", "non-object", "oversized"])("retains the throttle and Retry-After for an %s HTTP 429 body", async kind => {
+    const f = await fixture();
+    const started = await f.start();
+    f.advance(5000);
+    const body = kind === "empty" ? null : kind === "non-object" ? "[]" : "x".repeat(1_048_577);
+    f.fetcher.mockResolvedValueOnce(new Response(body, { status: 429, headers: { "retry-after": "60" } }));
+    expect(await f.store.poll(started.id)).toMatchObject({ status: "pending", poll_after_ms: 60_000 });
     expect(f.store.list()).toHaveLength(0);
   });
 

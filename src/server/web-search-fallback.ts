@@ -2,15 +2,16 @@ import type { UpstreamProtocol, WebSearchFallbackConfig, WebSearchRecoveryLog } 
 import { isRecord, parseJsonRecord } from "./http-utils.js";
 import { ProtocolConversionError } from "./protocol-conversion.js";
 import { createCodexResponseTransform } from "./oauth-response.js";
+import { extractUpstreamUsage } from "./openai-proxy-transaction.js";
 import { waitForRequestPreparation } from "./request-preparation.js";
 import { decodeResponseText } from "./usage-utils.js";
 import { createAnthropicStreamObserver, createOpenAiStreamObserver } from "./upstream-openai-stream.js";
-import { type BufferedUpstreamResult, type OpenAiUpstreamOptions, UpstreamRequestError, writeBufferedUpstreamResult } from "./upstream-client.js";
+import { applyBufferedResponseTransform, type BufferedUpstreamResult, type OpenAiUpstreamOptions, summarizeAnthropicStreamFailure, summarizeOpenAiStreamFailure,
+  UpstreamRequestError, writeBufferedUpstreamResult } from "./upstream-client.js";
 import { isUnsupportedWebSearchError, type WebSearchCapabilityStore } from "./web-search-capabilities.js";
 import { searchMcp, type SearchQuery } from "./web-search-mcp.js";
-import { encodeSearchResponse, readSearchResponse } from "./web-search-wire.js";
-import { normalizeUsageRecord } from "./usage-record.js";
-import { emptyUsageMetrics, type TokenUsageMetrics } from "./usage.js";
+import { encodeSearchResponse, readRetriedSearchUsage, readSearchResponse } from "./web-search-wire.js";
+import type { TokenUsageMetrics } from "./usage.js";
 import { reportedTotal } from "./usage-types.js";
 
 export const SEARCH_FUNCTION = "compactgate_web_search";
@@ -57,7 +58,7 @@ export async function sendWithWebSearch(options: OpenAiUpstreamOptions, context:
   onRecovery: (recovery: WebSearchRecovery) => void;
   onModelResult?: (result: BufferedUpstreamResult) => void;
   onModelRequest?: (body: Buffer) => void;
-  onUsage?: (usage: TokenUsageMetrics) => void;
+  onModelUsage?: (usage: TokenUsageMetrics) => void;
 }, send: (options: OpenAiUpstreamOptions) => Promise<BufferedUpstreamResult>): Promise<BufferedUpstreamResult> {
   const wireFallback = context.protocol !== context.request.clientProtocol;
   const releaseProbe = !wireFallback ? await waitForRequestPreparation(
@@ -72,7 +73,11 @@ export async function sendWithWebSearch(options: OpenAiUpstreamOptions, context:
       context.onModelRequest?.(options.body);
       original = await send({ ...options, deferHttpErrors: true, deferSearchStreamErrors: true });
       context.onModelResult?.(original);
-      if (options.res.headersSent || original.responseBodyTruncated) return original;
+      if (options.res.headersSent) return original;
+      if (original.responseBodyTruncated) {
+        writeResult(options, original);
+        return original;
+      }
       const error = parseJsonRecord(Buffer.from(decodeResponseText(original.responseBody, original.responseHeaders) ?? ""));
       if (!original.deferredSearchFailure && !isUnsupportedWebSearchError(original.status, error)) {
         if (!options.deferHttpErrors && !original.deferredProviderStateFailure) writeResult(options, original);
@@ -91,7 +96,6 @@ export async function sendWithWebSearch(options: OpenAiUpstreamOptions, context:
     let body = fallbackBody(options.body, context.protocol, context.request);
     const maxSearches = searchLimit(context.request.tool);
     const usages: JsonObject[] = [];
-    let totalUsage: TokenUsageMetrics | null = null;
     for (let round = 0; round <= maxSearches; round++) {
       const modelOptions: OpenAiUpstreamOptions = { ...options, body, writeResponse: false, deferHttpErrors: false,
         deferProviderStateStreamErrors: false, deferSearchStreamErrors: false, retryEmptyStreamError: false,
@@ -100,10 +104,20 @@ export async function sendWithWebSearch(options: OpenAiUpstreamOptions, context:
         responseTransform: context.codexOAuth ? (status, headers) => createCodexResponseTransform(status, headers, false) : undefined };
       context.onModelRequest?.(body);
       await context.prepareModelRequest?.(modelOptions);
+      let previousAttempt: BufferedUpstreamResult | null = null;
       const sendModel = async (attempt: OpenAiUpstreamOptions) => {
+        if (previousAttempt) usages.push(readRetriedSearchUsage(previousAttempt));
         context.onModelRequest?.(attempt.body);
         recovery.model_rounds++;
-        const result = await send(attempt);
+        let result: BufferedUpstreamResult;
+        try {
+          result = await send(attempt);
+        } catch (error) {
+          if (error instanceof UpstreamRequestError) context.onModelUsage?.(extractUpstreamUsage(error.details));
+          throw error;
+        }
+        context.onModelUsage?.(extractUpstreamUsage(result));
+        previousAttempt = result;
         context.onModelResult?.(result);
         return result;
       };
@@ -115,21 +129,23 @@ export async function sendWithWebSearch(options: OpenAiUpstreamOptions, context:
         ? { ...result, responseBody: result.clientResponseBody, responseHeaders: result.clientResponseHeaders,
             responseBodyTruncated: result.clientResponseBodyTruncated !== false, streamSummary: result.clientStreamSummary ?? null }
         : result;
+      if (result.streamSummary?.sawFailedEvent || result.streamSummary?.sawIncompleteEvent) {
+        result.errorSummary ??= context.protocol === "anthropic_messages"
+          ? summarizeAnthropicStreamFailure(result) : summarizeOpenAiStreamFailure(result);
+      }
       if (result.status >= 400 || result.errorSummary) {
         recovery.outcome = "failed";
+        // Internal successes stay on the upstream wire; final errors use the client's adapter.
+        await applyBufferedResponseTransform(options, result);
         writeResult(options, result);
         return result;
       }
       const response = readSearchResponse(modelResult, context.protocol);
       usages.push(isRecord(response.usage) ? response.usage : {});
-      totalUsage = sumRoundUsage(totalUsage, isRecord(response.usage) ? normalizeUsageRecord(response.usage) : emptyUsageMetrics());
-      context.onUsage?.(totalUsage);
       const output = responseItems(response, context.protocol);
       const calls = output.filter(item => searchCall(item, context.protocol));
       if (calls.length === 0) {
-        const final = { ...response };
-        if (usages.length > 0) final.usage = sumUsage(usages);
-        const encoded = encodeSearchResponse(final, context.protocol, context.request.clientProtocol, context.request.stream);
+        const encoded = encodeSearchResponse(response, context.protocol, context.request.clientProtocol, context.request.stream, usages);
         const observer = context.request.clientProtocol === "anthropic_messages"
           ? createAnthropicStreamObserver(encoded.headers) : createOpenAiStreamObserver(encoded.headers);
         observer?.observe(encoded.body);
@@ -143,11 +159,21 @@ export async function sendWithWebSearch(options: OpenAiUpstreamOptions, context:
       if (current.tool_choice === "none" || isRecord(current.tool_choice) && current.tool_choice.type === "none") {
         throw new ProtocolConversionError("Search fallback upstream ignored tool_choice=none.", 502);
       }
+      if (isRecord(current.tool_choice) && current.tool_choice.type === "allowed_tools" &&
+          (!Array.isArray(current.tool_choice.tools) || !current.tool_choice.tools.some(tool => toolName(tool, context.protocol) === SEARCH_FUNCTION))) {
+        throw new ProtocolConversionError("Search fallback upstream ignored the allowed_tools search restriction.", 502);
+      }
+      if (isRecord(current.tool_choice) && !["auto", "any", "allowed_tools"].includes(String(current.tool_choice.type)) &&
+          toolName(current.tool_choice, context.protocol) !== SEARCH_FUNCTION) {
+        throw new ProtocolConversionError("Search fallback upstream ignored the selected tool.", 502);
+      }
       if (calls.length !== 1 || output.some(item => clientToolCall(item, context.protocol) && !searchCall(item, context.protocol))) {
         throw new ProtocolConversionError("Search fallback requires the upstream to honor sequential tool calls; it returned mixed or parallel calls.", 502);
       }
       if (recovery.searches >= maxSearches) throw new ProtocolConversionError("Search fallback exceeded the requested search limit.", 502);
       const call = calls[0] as JsonObject;
+      const callId = context.protocol === "openai_responses" ? call.call_id : call.id;
+      if (typeof callId !== "string" || !callId.trim()) throw new ProtocolConversionError("Search call has no call identifier.", 502);
       const query = queryForCall(call, context.protocol, context.request.tool);
       const found = await waitForRequestPreparation(signal => searchMcp(context.config, query, signal), {
         req: options.req, res: options.res, startedAt: options.startedAt, timeoutMs: options.timeoutMs,
@@ -155,7 +181,7 @@ export async function sendWithWebSearch(options: OpenAiUpstreamOptions, context:
       });
       recovery.providers.push(found.provider);
       recovery.searches++;
-      body = continueSearch(current, response, output, call, found.text, context.protocol, recovery.searches >= maxSearches);
+      body = continueSearch(current, response, output, callId, found.text, context.protocol, recovery.searches >= maxSearches);
     }
     throw new ProtocolConversionError("Search fallback exhausted its model round limit.", 502);
   } catch (error) {
@@ -165,6 +191,7 @@ export async function sendWithWebSearch(options: OpenAiUpstreamOptions, context:
     if (original && !options.res.destroyed && !options.res.headersSent) {
       const summary = error instanceof Error ? error.message : "Search fallback failed.";
       const failed = { ...original, errorSummary: `${original.errorSummary ?? "Native search is unsupported"}; ${summary}` };
+      await applyBufferedResponseTransform(options, failed);
       writeResult(options, failed, { "x-compactgate-search": "unavailable" });
       return failed;
     }
@@ -196,6 +223,14 @@ function fallbackBody(raw: Buffer, protocol: UpstreamProtocol, request: WebSearc
     body.parallel_tool_calls = false;
     if (forcedSearch) body.tool_choice = protocol === "openai_chat"
       ? { type: "function", function: { name: SEARCH_FUNCTION } } : { type: "function", name: SEARCH_FUNCTION };
+    else if (protocol === "openai_responses" && isRecord(choice) && choice.type === "allowed_tools") {
+      if (!Array.isArray(choice.tools) || choice.tools.length === 0 || !choice.tools.every(isRecord) ||
+          !["auto", "required"].includes(String(choice.mode))) {
+        throw new ProtocolConversionError("Search fallback requires a valid allowed_tools selection.");
+      }
+      body.tool_choice = { ...choice, tools: choice.tools.map(tool =>
+        typeof tool.type === "string" && tool.type.startsWith("web_search") ? { type: "function", name: SEARCH_FUNCTION } : tool) };
+    }
   }
   body.stream = false;
   delete body.stream_options;
@@ -267,37 +302,28 @@ function searchLimit(tool: JsonObject): number {
   return Math.min(tool.max_uses, 4);
 }
 
-function continueSearch(body: JsonObject, response: JsonObject, output: unknown[], call: JsonObject, text: string, protocol: UpstreamProtocol, exhausted: boolean): Buffer {
+function continueSearch(body: JsonObject, response: JsonObject, output: unknown[], callId: string, text: string, protocol: UpstreamProtocol, exhausted: boolean): Buffer {
   if (protocol === "openai_responses") {
-    if (typeof call.call_id !== "string" || !call.call_id) throw new ProtocolConversionError("Search call has no call_id.", 502);
     const input = typeof body.input === "string" ? [{ role: "user", content: body.input }] : Array.isArray(body.input) ? body.input : [];
-    body.input = [...input, ...output, { type: "function_call_output", call_id: call.call_id, output: text }];
+    body.input = [...input, ...output, { type: "function_call_output", call_id: callId, output: text }];
   } else if (protocol === "anthropic_messages") {
-    if (typeof call.id !== "string" || !call.id) throw new ProtocolConversionError("Search call has no id.", 502);
     body.messages = [...body.messages as unknown[], { role: "assistant", content: output },
-      { role: "user", content: [{ type: "tool_result", tool_use_id: call.id, content: text }] }];
+      { role: "user", content: [{ type: "tool_result", tool_use_id: callId, content: text }] }];
   } else {
-    if (typeof call.id !== "string" || !call.id) throw new ProtocolConversionError("Search call has no id.", 502);
     const message = (response.choices as JsonObject[])[0].message;
-    body.messages = [...body.messages as unknown[], message, { role: "tool", tool_call_id: call.id, content: text }];
+    body.messages = [...body.messages as unknown[], message, { role: "tool", tool_call_id: callId, content: text }];
   }
-  body.tool_choice = protocol === "anthropic_messages" ? { type: "auto", disable_parallel_tool_use: true } : "auto";
+  const choice = body.tool_choice;
+  if (protocol === "openai_responses" && isRecord(choice) && choice.type === "allowed_tools") {
+    const tools = (choice.tools as unknown[]).filter(tool => !exhausted || toolName(tool, protocol) !== SEARCH_FUNCTION);
+    // The search satisfies required selection, but it does not authorize other tools.
+    body.tool_choice = tools.length ? { ...choice, mode: "auto", tools } : "none";
+  } else body.tool_choice = protocol === "anthropic_messages" ? { type: "auto", disable_parallel_tool_use: true } : "auto";
   if (exhausted) body.tools = (body.tools as unknown[]).filter(tool => toolName(tool, protocol) !== SEARCH_FUNCTION);
   return Buffer.from(JSON.stringify(body));
 }
 
-function sumUsage(usages: JsonObject[]): JsonObject {
-  const sum: JsonObject = {};
-  for (const key of Object.keys(usages[0] ?? {})) {
-    const values = usages.map(usage => usage[key]);
-    if (values.every(value => typeof value === "number" && Number.isFinite(value) && value >= 0)) {
-      sum[key] = (values as number[]).reduce((total, value) => total + value, 0);
-    } else if (values.every(isRecord)) sum[key] = sumUsage(values);
-  }
-  return sum;
-}
-
-function sumRoundUsage(previous: TokenUsageMetrics | null, next: TokenUsageMetrics): TokenUsageMetrics {
+export function sumRoundUsage(previous: TokenUsageMetrics | null, next: TokenUsageMetrics): TokenUsageMetrics {
   if (!previous) return next;
   const sum = { ...next };
   for (const key of ["inputTokens", "outputTokens", "cachedInputTokens", "cachedOutputTokens", "cacheReadInputTokens",
@@ -314,8 +340,7 @@ function sumRoundUsage(previous: TokenUsageMetrics | null, next: TokenUsageMetri
 
 function writeResult(options: OpenAiUpstreamOptions, result: BufferedUpstreamResult, headers: Record<string, string> = {}): void {
   if (options.writeResponse === false || options.deferHttpErrors && (result.status >= 400 || result.deferredProviderStateFailure)) return;
-  const deferred = result.deferredSearchFailure || result.deferredProviderStateFailure;
   writeBufferedUpstreamResult(options.res, { status: result.status,
-    responseHeaders: !deferred && result.clientResponseHeaders || result.responseHeaders,
-    responseBody: !deferred && result.clientResponseBody || result.responseBody }, { ...options.extraResponseHeaders, ...headers });
+    responseHeaders: result.clientResponseHeaders ?? result.responseHeaders,
+    responseBody: result.clientResponseBody ?? result.responseBody }, { ...options.extraResponseHeaders, ...headers });
 }

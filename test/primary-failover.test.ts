@@ -548,8 +548,20 @@ describe("PrimaryFailoverState", () => {
     ["", null, "Unsupported parameter: temperature is not supported with this model.", false],
     ["", null, "Model parameter is unsupported.", false],
     ["", null, "Unsupported model parameter: temperature.", false],
+    ["", null, "Unsupported model arguments", false],
+    ["", null, "Unknown model option", false],
+    ["", null, "Unsupported model field: temperature.", false],
+    ["", null, "Unknown model features.", false],
+    ["", null, "Unsupported model type.", false],
+    ["", null, "Unknown model setting", false],
+    ["", null, "Unknown model output_format", false],
+    ["invalid_request_error", "tools", "Unsupported model gpt-missing", false],
+    ["unsupported_parameter", "model", "Unsupported model gpt-missing", false],
     ["", null, "Unsupported model for this endpoint.", true],
     ["", null, "Unknown model `gpt-missing`.", true],
+    ["", null, "Unsupported model gpt-missing", true],
+    ["invalid_request_error", "model", "Unsupported model vendor/gpt-missing:free", true],
+    ["", null, "Unknown model gpt-missing.", true],
     ["model_not_found", "model", "This selection is not in the catalog.", true],
     ["", null, "The model `gpt-missing` does not exist or you do not have access to it.", true]
   ] as const)("keeps only confirmed model errors on the model cooldown: %s %s %s", (code, param, message, modelFailure) => {
@@ -563,6 +575,19 @@ describe("PrimaryFailoverState", () => {
     for (let i = 0; i < 11; i++) state.recordResult(selectAndReserve(state, config, { model: "gpt-missing" }), result);
     advance(60 * 60_000);
     expect(state.preview(config, { model: "gpt-missing", sessionKey: "other-session" }).profileId).toBe(modelFailure ? "codex-b" : "codex-a");
+    expect(state.preview(config, { model: "gpt-available", sessionKey: "available-model" }).profileId).toBe("codex-a");
+  });
+
+  it("compares ambiguous unquoted names to the model sent by the selected profile", () => {
+    const profile = codexProfile("codex-a", "A", "http://127.0.0.1:9101/v1");
+    if (!("primary" in profile.config)) throw new Error("Expected Codex profile");
+    profile.config.primary.model_override = "opus";
+    const config = configWithCodexProfiles([profile, codexProfile("codex-b", "B", "http://127.0.0.1:9102/v1")]);
+    const { state } = createState();
+    recordModelRequests(state, config, "client-alias", 11, 400, "Unsupported model setting");
+    expect(state.preview(config, { model: "client-alias" }).profileId).toBe("codex-a");
+    recordModelRequests(state, config, "client-alias", 11, 400, "Unsupported model opus.");
+    expect(state.preview(config, { model: "client-alias" }).profileId).toBe("codex-b");
   });
 
   it("never disables on 429 — repeated quotas cool, then the key is reused", () => {

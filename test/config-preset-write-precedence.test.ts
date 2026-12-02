@@ -3,6 +3,34 @@ import { applyDraftToConfigExport } from "./helpers/draft-config-export.js";
 import { formFromConfig } from "../src/ui/config/config-form-state.js";
 import { fetchJson, startApp, startUpstream, writeJsonResponse } from "./helpers/server-test-utils.js";
 
+it.each(["flat", "nested"].flatMap(shape => ["replace", "clear", "env_only", "url_only"].map(edit => ({ shape, edit }))))(
+  "records explicit Claude credentials for a $shape $edit URL edit", async ({ shape, edit }) => {
+    const app = await startApp();
+    const base_url = "https://destination.synthetic.invalid";
+    const previous = { base_url: "https://previous.synthetic.invalid", api_key: "synthetic-previous", api_key_env: "PREVIOUS_ENV" };
+    const saved = { api_key: "synthetic-saved", api_key_env: "SAVED_ENV" };
+    const presets = (["primary", "compact"] as const).map(route => ({ id: `destination-${route}`,
+      kind: `claude_${route}`, base_url, ...saved }));
+    await app.config.importConfig({ claude: { primary: previous, compact: previous }, route_url_presets: presets });
+    const edits = edit === "replace" ? { api_key: "synthetic-current", api_key_env: "CURRENT_ENV" }
+      : edit === "clear" ? { api_key: "", api_key_env: "" } : edit === "env_only" ? { api_key_env: "CURRENT_ENV" } : {};
+    const routePatch = { base_url, ...edits };
+    const patch = { claude: shape === "flat" ? routePatch : { primary: routePatch, compact: routePatch } };
+    const preview = app.config.previewPatch(patch, app.config.revision);
+    for (const preset of presets) expect.soft(preview.route_url_presets!.find(item => item.id === preset.id))
+      .toMatchObject({ ...saved, ...edits });
+    const response = await fetchJson(app.url + "/api/config", "PATCH", { ...patch, revision: app.config.revision });
+    expect(response.response.status).toBe(200);
+    for (const preset of presets) expect.soft(app.config.get().route_url_presets!.find(item => item.id === preset.id))
+      .toMatchObject({ ...saved, ...edits });
+    await app.config.patch({ claude: { primary: previous, compact: previous } });
+    await app.config.patch({ claude: { primary: { credential_preset_id: "destination-primary" },
+      compact: { credential_preset_id: "destination-compact" } } });
+    for (const route of ["primary", "compact"] as const) expect.soft(app.config.get().claude[route])
+      .toMatchObject({ base_url, ...saved, ...edits });
+  }
+);
+
 it.each(["codex", "claude"] as const)("preserves the %s saved URL credential on an unrelated log edit and draft export", async scope => {
   const url = "https://same.synthetic.invalid/v1";
   const app = await startApp(url, undefined, {

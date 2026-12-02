@@ -15,10 +15,10 @@ const message = { type: "message", role: "assistant", content: [{ type: "output_
 const explicit = { error: { type: "invalid_request_error", code: "invalid_request_unclassified", message: "The encrypted content gAAA...LAST could not be verified." } };
 const generic = { error: { type: "invalid_request_error", code: "invalid_request_unclassified", param: "", message: "模型服务调用失败 [trace_id=fixture code=30000]" } };
 
-it.each(["http", "early-sse", "remote-v2", "remote-text", "latest-fails", "session", "cache-key-only", "prefix", "seal", "model", "expired",
+it.each(["http", "key-order", "early-sse", "remote-v2", "remote-text", "latest-fails", "session", "cache-key-only", "prefix", "seal", "model", "expired",
   "profile", "credential", "pending-tool", "pending-result", "reference", "multiple", "only-rejected", "empty-success", "late-sse", "unrelated-400", "auth"])(
   "considers the last confirmed window only after the new original fails: %s", async mode => {
-    const accepts = ["http", "early-sse", "remote-v2", "remote-text", "latest-fails"].includes(mode);
+    const accepts = ["http", "key-order", "early-sse", "remote-v2", "remote-text", "latest-fails"].includes(mode);
     let seed = true;
     const sent: Record<string, unknown>[][] = [];
     const upstream = await startUpstream(async (req, res) => {
@@ -74,7 +74,8 @@ it.each(["http", "early-sse", "remote-v2", "remote-text", "latest-fails", "sessi
       if (mode === "pending-result") tail.push({ type: "function_call", name: "write", call_id: "job", arguments: "{}" },
         { type: "function_call_output", call_id: "job", output: "working", status: "in_progress" });
       if (mode === "multiple") tail.push({ ...cmp, id: "different" });
-      const history = [mode === "prefix" ? { ...user, content: "Different notebook." } : user,
+      const firstMessage = mode === "key-order" ? { content: user.content, role: user.role } : user;
+      const history = [mode === "prefix" ? { ...user, content: "Different notebook." } : firstMessage,
         mode === "seal" ? { ...cmp, encrypted_content: "new_opaque" } : cmp, reasoning, assistant, ...tail, ...trigger];
       const response = await postJson(app.url, "/v1/responses", { ...base, model: mode === "model" ? "other" : base.model,
         ...(mode === "reference" ? { previous_response_id: "resp_external" } : {}), input: history },

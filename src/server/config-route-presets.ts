@@ -167,7 +167,7 @@ export function withRecordedRouteUrlPresets(
       const previous = previousEntries?.find(route => route.kind === kind);
       const routes = kind.startsWith("claude_") ? readChild(readChild(patch).claude) : readChild(patch);
       const profileDraft = previousEntries === undefined && patch !== undefined;
-      const routePatch = profileDraft && kind.startsWith("claude_") && !hasNestedClaudeRoutes(routes) ? routes
+      const routePatch = kind.startsWith("claude_") && !hasNestedClaudeRoutes(routes) ? routes
         : readChild(routes[kind.endsWith("_primary") ? "primary" : "compact"]);
       const presetId = readString(routePatch.credential_preset_id, "");
       const selected = Boolean(presetId && findRouteUrlPreset(presets, kind, presetId) === existing);

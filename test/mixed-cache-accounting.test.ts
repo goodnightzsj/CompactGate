@@ -1,8 +1,33 @@
 import { DatabaseSync } from "node:sqlite";
 import { expect, it } from "vitest";
 import { resolveLogDatabasePath } from "../src/server/logger.js";
-import { cachedInputTotalTokens, displayTotalTokens } from "../src/ui/logs/log-token-metrics.js";
+import { cachedInputTotalTokens, displayTotalTokens, totalInputTokens } from "../src/ui/logs/log-token-metrics.js";
 import { captureBody, postJson, startApp, startUpstream, waitForLogEntry } from "./helpers/server-test-utils.js";
+
+it.each([false, true].flatMap(stream => [undefined, 0, 20].map(read => ({ stream, read }))))(
+  "keeps nested inclusive cache writes inside input (stream=$stream, read alias=$read)", async ({ stream, read }) => {
+    const usage = { input_tokens: 100, output_tokens: 10, total_tokens: 110,
+      input_tokens_details: { cached_tokens: read ?? 0, cache_write_tokens: 40 },
+      ...(read === undefined ? {} : { cache_read_input_tokens: read }) };
+    const upstream = await startUpstream(async (req, res) => {
+      await captureBody(req);
+      res.writeHead(200, { "content-type": stream ? "text/event-stream" : "application/json" });
+      const response = { id: "resp_synthetic", status: "completed", model: "synthetic", output: [], usage };
+      res.end(stream ? `data: ${JSON.stringify({ type: "response.completed", response })}\n\n` : JSON.stringify(response));
+    });
+    const app = await startApp(upstream.url);
+    const response = await postJson(app.url, "/v1/responses", { model: "synthetic", stream, input: "test" });
+    expect(response.status).toBe(200);
+    await response.text();
+    const row = await waitForLogEntry(app.url, row => row.request_id === response.headers.get("x-compactgate-request-id"));
+    expect.soft(row).toMatchObject({ input_tokens: 100, output_tokens: 10, total_tokens: 110,
+      cached_input_tokens: read ?? 0, cache_creation_input_tokens: 40, additive_cached_input_tokens: false });
+    const stats = await (await fetch(app.url + "/api/logs/stats?view=usage")).json();
+    expect.soft(stats.summary).toMatchObject({ input_tokens: 100, output_tokens: 10, total_tokens: 110,
+      cache_read_tokens: read ?? 0, cache_creation_tokens: 40 });
+    expect.soft(totalInputTokens(row)).toBe(100);
+    expect(displayTotalTokens(row)).toBe(110);
+  });
 
 it.each([false, true])("counts additive cache reads and writes exactly once (duplicate read alias: %s)", async duplicate => {
   const upstream = await startUpstream(async (req, res) => {

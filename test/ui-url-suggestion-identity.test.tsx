@@ -5,7 +5,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, expect, it, vi } from "vitest";
 import { ConfigStore } from "../src/server/config.js";
 import { RouteConfigPanel } from "../src/ui/config/RouteConfigPanel.js";
-import { formFromConfig } from "../src/ui/config/config-form-state.js";
+import { formFromConfig, formToPatch } from "../src/ui/config/config-form-state.js";
 import { makeConfigDir } from "./helpers/config-test-utils.js";
 
 let root: Root | undefined;
@@ -34,15 +34,19 @@ it.each([
   const host = document.createElement("div"); document.body.append(host);
   root = createRoot(host);
   const change = vi.fn();
-  const render = () => {
+  const render = (omitId?: string) => {
     const config = store.toPublicConfig();
+    config.route_url_presets = config.route_url_presets.filter(preset => preset.id !== omitId);
     return <RouteConfigPanel config={config} form={formFromConfig(config)} scope={scope}
       onFormChange={change} onManageOAuth={() => {}} />;
   };
   await act(async () => root!.render(render()));
-  await act(async () => host.querySelector<HTMLInputElement>(`section[aria-label="${scope === "codex" ? "Codex" : "Claude"} 主路由"] input[role="combobox"]`)!.focus());
+  const input = host.querySelector<HTMLInputElement>(`section[aria-label="${scope === "codex" ? "Codex" : "Claude"} 主路由"] input[role="combobox"]`)!;
+  await act(async () => input.focus());
+  const press = (key: string) => act(async () => { input.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true })); });
   const options = () => [...document.querySelectorAll<HTMLButtonElement>('.route-url-suggestion[role="option"]')];
   expect(options()).toHaveLength(3);
+  await press("ArrowDown");
   await store.patch(scope === "codex" ? { primary: { base_url: target } }
     : { claude: { primary: { base_url: target } } });
   await act(async () => root!.render(render()));
@@ -50,15 +54,22 @@ it.each([
   expect(new Set(options().map(option => option.id)).size).toBe(options().length);
   expect.soft(options().map(option => option.querySelector("small")?.textContent))
     .toEqual(expected.map(preset => preset.base_url));
-  const input = host.querySelector<HTMLInputElement>(`section[aria-label="${scope === "codex" ? "Codex" : "Claude"} 主路由"] input[role="combobox"]`)!;
-  await act(async () => input.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true })));
   const announcedUrl = document.getElementById(input.getAttribute("aria-activedescendant")!)!.querySelector("small")!.textContent;
-  await act(async () => input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })));
+  await press("Enter");
   const selected = change.mock.lastCall![0](formFromConfig(store.toPublicConfig()));
   expect(selected[scope === "codex" ? "codexPrimaryBaseUrl" : "claudePrimaryBaseUrl"])
     .toBe(announcedUrl);
   expect(selected[scope === "codex" ? "codexPrimaryCredentialPresetId" : "claudePrimaryCredentialPresetId"])
-    .toBe(expected[0].id);
+    .toBe("masked-a");
+  await store.patch(formToPatch(selected));
+  expect((scope === "codex" ? store.get().primary : store.get().claude.primary).base_url).toBe(url("a"));
+
+  await act(async () => root!.render(render()));
+  await press("ArrowDown");
+  await act(async () => root!.render(render("masked-a")));
+  expect(input.hasAttribute("aria-activedescendant")).toBe(false);
+  await press("Enter");
+  expect(change).toHaveBeenCalledOnce();
 });
 afterEach(async () => {
   await act(async () => root?.unmount());

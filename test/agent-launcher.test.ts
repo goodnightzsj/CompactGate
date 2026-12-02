@@ -18,8 +18,9 @@ describe("agent launcher", () => {
     expect(buildCodexLaunch(options).args[3]).toContain('base_url = "http://gateway.invalid/prefix%3F%23/v1"');
     expect(JSON.parse(buildClaudeLaunch(options).args[1]).env.ANTHROPIC_BASE_URL).toBe("http://gateway.invalid/prefix%3F%23/anthropic");
   });
-  it.skipIf(process.platform === "win32").each(["terminal", "pipe", "redirected", "background"])(
-    "delivers a %s interrupt once and keeps the child's exit code", (mode) => {
+  it.skipIf(process.platform === "win32").each(["codex", "claude"].flatMap(kind =>
+    ["terminal", "pipe", "redirected", "background", "directed"].map(mode => [kind, mode])))(
+    "%s delivers a %s interrupt once and keeps the agent's exit code", (kind, mode) => {
       const agent = `
         let count = 0;
         process.on('SIGINT', () => {
@@ -27,19 +28,55 @@ describe("agent launcher", () => {
           if (count === 1) setTimeout(() => { console.log('DONE'); process.exit(37); }, 300);
         });
         console.log('READY');
-        setTimeout(() => process.exit(5), 8000);
+        setTimeout(() => process.exit(5), 2000);
       `;
       const wrapper = `
         import { runAgentLauncher } from './src/server/agent-launcher.ts';
-        import { spawn } from 'node:child_process';
-        process.exitCode = await runAgentLauncher(['codex'], () =>
-          spawn(process.execPath, ['-e', process.argv[1]], { stdio: 'inherit', env: {} }));
+        process.exitCode = await runAgentLauncher([${JSON.stringify(kind)}]);
       `;
       const result = spawnSync("python3", ["test/helpers/agent-signal-probe.py", process.execPath, mode, wrapper, agent],
         { encoding: "utf8", timeout: 12_000 });
       expect(result.error).toBeUndefined();
       expect(result.status, result.stderr).toBe(37);
       expect(result.stdout.match(/INT \d+/g)).toEqual(["INT 1"]);
+    });
+  it.skipIf(process.platform === "win32").each([0, 7, "SIGINT", "SIGTERM", "SIGHUP"] as const)(
+    "preserves native process identity and exit status %s", status => {
+      const wrapper = `
+        import { runAgentLauncher } from './src/server/agent-launcher.ts';
+        process.env.COMPACTGATE_TEST_LAUNCH_PID = String(process.pid);
+        process.exitCode = await runAgentLauncher(['codex']);
+      `;
+      const agent = `
+        if (String(process.pid) !== process.env.COMPACTGATE_TEST_LAUNCH_PID) process.exit(99);
+        ${typeof status === "number" ? `process.exit(${status});` : `process.kill(process.pid, '${status}');`}
+      `;
+      const result = spawnSync("python3", ["test/helpers/agent-signal-probe.py", process.execPath, "exit", wrapper, agent],
+        { encoding: "utf8", timeout: 12_000 });
+      expect(result.error).toBeUndefined();
+      expect(result.status, result.stderr).toBe(typeof status === "number" ? status : 128 + constants.signals[status]);
+    });
+
+  it.skipIf(process.platform === "win32")("reports a missing native executable with the standard command-not-found status", () => {
+    const wrapper = `import { runAgentLauncher } from './src/server/agent-launcher.ts'; await runAgentLauncher(['codex']);`;
+    const result = spawnSync("python3", ["test/helpers/agent-signal-probe.py", process.execPath, "missing", wrapper, ""],
+      { encoding: "utf8", timeout: 12_000 });
+    expect(result.error).toBeUndefined();
+    expect(result.status, result.stderr).toBe(127);
+    expect(result.stderr).toContain("codex");
+  });
+  it.skipIf(process.platform === "win32" || !process.execve).each(["codex", "claude"].flatMap(kind =>
+    ["win32", "os400"].map(platform => [kind, platform])))(
+    "%s uses a child when execve is exposed but unsupported on %s", (kind, platform) => {
+      const wrapper = `
+        import { runAgentLauncher } from './src/server/agent-launcher.ts';
+        Object.defineProperty(process, 'platform', { value: ${JSON.stringify(platform)} });
+        process.exitCode = await runAgentLauncher([${JSON.stringify(kind)}]);
+      `;
+      const result = spawnSync("python3", ["test/helpers/agent-signal-probe.py", process.execPath, "exit", wrapper, "process.exit(37)"],
+        { encoding: "utf8", timeout: 12_000 });
+      expect(result.error).toBeUndefined();
+      expect(result.status, result.stderr).toBe(37);
     });
   it.each(["SIGINT", "SIGTERM", "SIGKILL"] as const)("preserves a real child's %s exit status", async signal => {
     const listeners = process.listenerCount("SIGINT");

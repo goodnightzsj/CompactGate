@@ -4,8 +4,10 @@ import { completeZstdFrames, ZstdFrameChecker } from "./zstd-frames.js";
 
 function decodingOrder(header: string): string[] {
   if (!header.trim()) return [];
-  const layers = header.toLowerCase().split(",").map(s => s.trim()).filter(s => s !== "identity").reverse();
-  if (layers.length > 8 || layers.some(s => !["gzip", "x-gzip", "br", "deflate", "zstd"].includes(s))) {
+  const members = header.toLowerCase().split(",").map(s => s.trim());
+  // Ignore empty HTTP list members within the same bound as real coding layers.
+  const layers = members.filter(s => s && s !== "identity").reverse();
+  if (members.filter(s => !s).length > 8 || layers.length > 8 || layers.some(s => !["gzip", "x-gzip", "br", "deflate", "zstd"].includes(s))) {
     throw new Error("Unsupported content-encoding chain.");
   }
   return layers;

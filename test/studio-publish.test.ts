@@ -8,7 +8,7 @@ import { describe, expect, it } from "vitest";
 
 const configFile = path.resolve(import.meta.dirname, "../vite.config.ts");
 describe("Studio release publication", () => {
-  it("adopts legacy assets and retains one different complete build across repeats and failure", async () => {
+  it("preserves unowned legacy assets and retains one different complete build across repeats and failure", async () => {
     const root = await realpath(await mkdtemp(path.join(os.tmpdir(), "compactgate-ui-release-")));
     const outDir = path.join(root, "dist/public");
     const assets = path.join(outDir, "assets");
@@ -35,8 +35,8 @@ describe("Studio release publication", () => {
       expect(await readdir(assets)).toContain("legacy.js");
       await input(2);
       await publish();
-      const second = (await readdir(assets)).filter(f => !first.includes(f));
-      expect(second).not.toContain("legacy.js");
+      const second = (await readdir(assets)).filter(f => f !== "legacy.js" && !first.includes(f));
+      expect(await readFile(path.join(assets, "legacy.js"), "utf8")).toBe("old");
       expect(await readdir(assets)).toEqual(expect.arrayContaining(first));
       const activeHtml = await readFile(path.join(outDir, "index.html"), "utf8");
       await input(3);
@@ -48,10 +48,11 @@ describe("Studio release publication", () => {
         writeBundle: { order: "post", sequential: true, handler() { throw new Error("synthetic last writer"); } } }] }))
         .rejects.toThrow("synthetic last writer");
       expect(await readFile(path.join(outDir, "index.html"), "utf8")).toBe(activeHtml);
-      expect((await readdir(assets)).sort()).toEqual([...first, ...second].sort());
+      expect((await readdir(assets)).sort()).toEqual([...first, ...second, "legacy.js"].sort());
       await publish();
       const final = await readdir(assets);
       expect(final).toEqual(expect.arrayContaining(second));
+      expect(final).toContain("legacy.js");
       for (const f of first) expect(final).not.toContain(f);
     } finally { await rm(root, { recursive: true, force: true }); }
   }, 20_000);
@@ -84,7 +85,7 @@ describe("Studio release publication", () => {
       } finally { db.close(); }
       await writeFile(path.join(root, "entry.js"), "console.log(2)");
       await build(opts);
-      await expect(readFile(old)).rejects.toMatchObject({ code: "ENOENT" });
+      expect(await readFile(old, "utf8")).toBe("pre-existing old tab");
       expect(await readFile(unrelated, "utf8")).toBe("untouched");
     } finally { await rm(root, { recursive: true, force: true }); }
   }, 20_000);

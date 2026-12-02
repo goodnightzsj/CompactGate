@@ -37,6 +37,8 @@ describe("web search capability evidence", () => {
     'unsupported for this wire format: server tool "web_search" (type "web_search_20250305") cannot run on this upstream',
     "Tool type web_search_preview is not supported with this model.",
     "Tool type web_search_preview_2025_03_11 is not supported with this model.",
+    "This model does not support the web_search tool.",
+    "Unsupported tool type: web_search for this model",
     "Unsupported tool type: web_search"
   ])("learns an explicit native search rejection: %s", message => {
     expect(isUnsupportedWebSearchError(400, { error: { message, type: "invalid_request_error" } })).toBe(true);
@@ -47,11 +49,22 @@ describe("web search capability evidence", () => {
     [429, "web_search is not supported"],
     [500, "web_search is not supported"],
     [400, "unsupported web_search allowed_domains parameter"],
+    [400, "Unsupported parameter 'external_web_access' for tool 'web_search'."],
+    [400, "Unsupported tool type: image_generation. Available tools: web_search."],
     [400, "web_search authentication is not supported"],
     [400, "invalid web_search arguments"],
+    [400, "Unsupported web_search arguments"],
+    [400, "Unsupported web_search.filters"],
     [400, "unsupported function calling"],
     [400, "模型服务调用失败"]
   ])("does not learn unrelated errors (%i, %s)", (status, message) => {
     expect(isUnsupportedWebSearchError(status as number, { error: { message } })).toBe(false);
+  });
+
+  it.each([
+    { param: "tools[0].external_web_access" }, { code: "unsupported_parameter" },
+    { code: "unsupported_argument" }, { code: "insufficient_quota" }
+  ])("honors structured error details even when prose blames the tool", detail => {
+    expect(isUnsupportedWebSearchError(400, { error: { message: "web_search is not supported", ...detail } })).toBe(false);
   });
 });

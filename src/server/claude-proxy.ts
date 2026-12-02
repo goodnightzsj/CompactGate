@@ -74,8 +74,10 @@ import {
 } from "./protocol-stream.js";
 import { assertAnthropicClientEndpoint, buildUpstreamUrl, isProtocolConversionRequest, upstreamPathForEndpoint } from "./routing.js";
 import { DEFAULT_MAX_BUFFERED_UPSTREAM_RESPONSE_BYTES } from "./upstream-response-buffer.js";
-import { prepareCrossProtocolSearch, sendWithWebSearch, webSearchConfigured, webSearchRequest } from "./web-search-fallback.js";
+import { prepareCrossProtocolSearch, sendWithWebSearch, sumRoundUsage, webSearchConfigured, webSearchRequest } from "./web-search-fallback.js";
 import { webSearchScopeHash } from "./web-search-capabilities.js";
+import { analyzeProviderState, lowerFidelity, type ProviderStateFidelity } from "./provider-state-portability.js";
+import { sendRecoveringResponsesRequest } from "./provider-state-request.js";
 
 export const ANTHROPIC_PROXY_PREFIX = "/anthropic";
 
@@ -113,6 +115,7 @@ export async function proxyClaudeRequest(
   let upstreamAttempted = false;
   let searchHealthResult: BufferedUpstreamResult | null = null;
   let searchUsage: TokenUsageMetrics | null = null;
+  let searchRecoveryFidelity: ProviderStateFidelity = "exact";
   // Resolved after the key selection below; must live at function scope so the
   // finalizer in `finally` can read it.
   let keyName: string | null = null;
@@ -302,6 +305,22 @@ export async function proxyClaudeRequest(
           onRecovery: value => { transaction.webSearchRecovery = value; },
           onModelResult: value => { searchHealthResult = value; },
           onModelRequest: value => { transaction.upstreamBody = value; searchHealthResult = null; },
+          sendModelRound: async (options, send) => {
+            if (upstreamProtocol !== "openai_responses" || config.primary_failover.state_portability !== "recover_on_error" ||
+                !analyzeProviderState(options.body).hasProviderOwnedState) return { result: await send(options), body: options.body };
+            const recovered = await sendRecoveringResponsesRequest({ ...options,
+              send: attempt => send({ ...options, ...attempt }), canonicalBody: options.body,
+              canonicalFidelity: searchRecoveryFidelity, targetStateDomain: upstream.origin,
+              proxyUrl: options.proxyUrl ?? "", writeResponse: false, visibleRetryMode: "turn", startGenericRecovery: () => null });
+            if (recovered.trigger) {
+              searchRecoveryFidelity = lowerFidelity(searchRecoveryFidelity, recovered.attempts.at(-1)?.compiled.fidelity ?? "exact");
+              Object.assign(options.extraResponseHeaders, {
+                "x-compactgate-state-recovery": recovered.unavailable ? "unavailable" : "recovered",
+                "x-compactgate-context-fidelity": searchRecoveryFidelity
+              });
+            }
+            return recovered;
+          },
           prepareModelRequest: async options => {
             const request = { upstream: options.upstream, upstreamBody: options.body, requestHeaders: options.requestHeaders };
             await prepareOAuthRequest(config.claude.primary, configStore.oauth, request, req.method,
@@ -309,7 +328,7 @@ export async function proxyClaudeRequest(
             options.body = request.upstreamBody;
             transaction.requestHeaders = request.requestHeaders;
           },
-          onUsage: value => { searchUsage = value; transaction.usage = value; }
+          onModelUsage: usage => { searchUsage = sumRoundUsage(searchUsage, usage); }
         }, sendBufferedUpstreamRequest)
       : sendBufferedUpstreamRequest(options);
     const completedResult = await send({
@@ -372,7 +391,6 @@ export async function proxyClaudeRequest(
     const clientResponseHeaders = responseWasTransformed ? completedResult.clientResponseHeaders! : transaction.responseHeaders;
     transaction.requestType = responseTransport(clientResponseHeaders) ?? transaction.requestType;
     transaction.usage = extractProxyUsage(completedResult, responseWasTransformed);
-    if (searchUsage) transaction.usage = searchUsage;
     if (transaction.requestMetadata.requestType === "stream" || transaction.requestType === "stream") {
       transaction.errorSummary ??= responseWasTransformed
         ? summarizeAnthropicStreamFailure(clientResult)
@@ -405,6 +423,7 @@ export async function proxyClaudeRequest(
       res.destroy(error instanceof Error ? error : new Error(transaction.errorSummary));
     }
   } finally {
+    if (searchUsage) transaction.usage = searchUsage;
     if (claudeKeyPool && routing && !modelList) {
       if (searchHealthResult && transaction.webSearchRecovery?.outcome === "failed") {
         const health = searchHealthResult as BufferedUpstreamResult;

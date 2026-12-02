@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
-import { copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmdirSync, rmSync, unlinkSync } from "node:fs";
+import { copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmdirSync, rmSync, unlinkSync } from "node:fs";
 import path from "node:path";
 import { createRequire } from "node:module";
 import type { Plugin } from "vite";
@@ -56,9 +56,23 @@ function entryId(entry: string) {
   return createHash("sha256").update(readFileSync(entry)).digest("hex");
 }
 
+// Keep the disk's spelling on case-insensitive volumes, including existing parent directories.
+function existingPathName(output: string, name: string): string {
+  const parts = name.split(path.sep);
+  if (path.isAbsolute(name) || parts.some(part => !part || part === "." || part === "..")) return name;
+  let dir = output;
+  for (const [i, part] of parts.entries()) {
+    const target = path.join(dir, part), stat = lstatSync(target, { throwIfNoEntry: false });
+    if (!stat || !stat.isDirectory() && !stat.isFile()) return path.join(path.relative(output, dir), ...parts.slice(i));
+    dir = path.join(output, path.relative(realpathSync.native(output), realpathSync.native(target)));
+    if (!stat.isDirectory()) return path.join(path.relative(output, dir), ...parts.slice(i + 1));
+  }
+  return path.relative(output, dir);
+}
+
 // Check all paths before changing any live name. A directory can only give way
 // if every entry belongs to the publisher and no retained immutable asset is lost.
-function publicationConflicts(stage: string, output: string, assets: string[], owned: Set<string>, adoptIdentical: boolean,
+function publicationConflicts(output: string, sources: Map<string, string>, owned: Set<string>, adoptIdentical: boolean,
   retained: Set<string>, immutable: Set<string>, knownImmutable: Set<string>, directories: Map<string, string>): Set<string> {
   const blockers = new Set<string>();
   function checkOwned(name: string) {
@@ -69,7 +83,7 @@ function publicationConflicts(stage: string, output: string, assets: string[], o
     } else if (stat.isFile() && owned.has(name) && !retained.has(name)) return;
     throw new Error(`Unowned or retained Studio path blocks publication: ${name}`);
   }
-  for (const file of assets) {
+  for (const [file, src] of sources) {
     let name = "";
     for (const part of file.split(path.sep)) {
       name = path.join(name, part);
@@ -80,10 +94,10 @@ function publicationConflicts(stage: string, output: string, assets: string[], o
       if (stat.isFile() && name === file) {
         if (!owned.has(file)) {
           // A matching older build may lack an inventory for its public files.
-          if (!adoptIdentical || !readFileSync(dst).equals(readFileSync(path.join(stage, file)))) {
+          if (!adoptIdentical || !readFileSync(dst).equals(readFileSync(src))) {
             throw new Error(`Unowned Studio path blocks publication: ${file}`);
           }
-        } else if ((immutable.has(file) || knownImmutable.has(file)) && !readFileSync(dst).equals(readFileSync(path.join(stage, file)))) {
+        } else if ((immutable.has(file) || knownImmutable.has(file)) && !readFileSync(dst).equals(readFileSync(src))) {
           throw new Error(`Conflicting immutable Studio asset: ${file}`);
         }
       } else {
@@ -98,9 +112,6 @@ function publicationConflicts(stage: string, output: string, assets: string[], o
 
 function publish(stage: string, output: string, emitted: Set<string>, warn: (message: string) => void) {
   const files = filesUnder(stage);
-  const assets = files.filter(file => file !== "index.html");
-  // Vite copies publicDir verbatim; only Rollup's generated assets are content-addressed.
-  const immutable = new Set(assets.filter(file => file.startsWith("assets" + path.sep) && emitted.has(file)));
   const nextEntry = path.join(stage, "index.html"), liveEntry = path.join(output, "index.html");
   const id = entryId(nextEntry);
   const { DatabaseSync } = createRequire(import.meta.url)("node:sqlite") as typeof import("node:sqlite");
@@ -134,41 +145,47 @@ function publish(stage: string, output: string, emitted: Set<string>, warn: (mes
     db.exec("CREATE TABLE IF NOT EXISTS owned_directory (name TEXT PRIMARY KEY, identity TEXT NOT NULL)");
     if (recorded) for (const row of db.prepare("SELECT name, identity FROM owned_directory").all()) {
       const name = String(row.name);
-      if (directoryId(output, name) === row.identity) directories.set(name, String(row.identity));
+      if (directoryId(output, name) === row.identity) directories.set(existingPathName(output, name), String(row.identity));
     }
-    const assetDir = path.join(output, "assets");
-    // A legacy output (or an interrupted index/ledger switch) has no matching inventory.
-    const current: string[] = recorded ? JSON.parse(String(last.assets))
-      : liveId && existsSync(assetDir) ? filesUnder(assetDir).map(f => path.join("assets", f)) : [];
-    const prior: string[] = recorded ? JSON.parse(String(last.previous)) : [];
-    const knownImmutable = new Set(db.prepare("SELECT name FROM immutable_asset").all().map(row => String(row.name)));
+    // A missing or mismatched inventory cannot prove ownership of existing files.
+    const current = recorded ? (JSON.parse(String(last.assets)) as string[]).map(file => existingPathName(output, file)) : [];
+    const prior = recorded ? (JSON.parse(String(last.previous)) as string[]).map(file => existingPathName(output, file)) : [];
+    const knownImmutable = new Set(db.prepare("SELECT name FROM immutable_asset").all().map(row => existingPathName(output, String(row.name))));
+    const sources = new Map<string, string>(), immutable = new Set<string>();
+    for (const file of files) if (file !== "index.html") {
+      const name = existingPathName(output, file);
+      sources.set(name, path.join(stage, file));
+      // Vite copies publicDir verbatim; only Rollup's generated assets are content-addressed.
+      if (file.startsWith("assets" + path.sep) && emitted.has(file)) immutable.add(name);
+    }
+    const assets = [...sources.keys()].sort();
     // Only a different app build ages old tabs. The v1 ledger tracked every path under assets/.
-    const before = legacy ? current : current.filter(file => knownImmutable.has(file));
-    const after = legacy ? assets.filter(file => file.startsWith("assets" + path.sep)) : [...immutable];
-    const previous = recorded && liveId === id && JSON.stringify(before) === JSON.stringify(after) ? prior : current;
+    const sameBuild = recorded && liveId === id && (legacy ? [...immutable].every(file => current.includes(file))
+      : JSON.stringify(current.filter(file => knownImmutable.has(file)).sort()) === JSON.stringify([...immutable].sort()));
+    // The legacy inventory cannot distinguish removed bundles from removed public files.
+    const previous = sameBuild ? legacy ? [...new Set([...prior, ...current])] : prior : current;
     const keep = new Set([...assets, ...previous]);
     mkdirSync(output, { recursive: true });
     const owned = new Set(recorded ? [...prior, ...current] : []);
     const retained = new Set(previous.filter(file => legacy ? file.startsWith("assets" + path.sep) : knownImmutable.has(file)));
     const adoptIdentical = liveId !== null && (legacy || !recorded);
-    for (const file of publicationConflicts(stage, output, assets, owned, adoptIdentical, retained, immutable, knownImmutable, directories)) {
+    for (const file of publicationConflicts(output, sources, owned, adoptIdentical, retained, immutable, knownImmutable, directories)) {
       const dst = path.join(output, file), old = backupPath();
       renameSync(dst, old);
       undo.push(() => renameSync(old, dst));
       for (const name of directories.keys()) if (name === file || name.startsWith(file + path.sep)) directories.delete(name);
     }
-    for (const file of assets) {
-      const dst = path.join(output, file), src = path.join(stage, file);
+    for (const [file, src] of sources) {
+      const dst = path.join(output, file);
       if (immutable.has(file) && existsSync(dst)) continue;
       ensureDir(path.dirname(dst));
       replaceFile(src, dst);
     }
     db.prepare("INSERT OR REPLACE INTO release VALUES (1,?,?,?)").run(id, JSON.stringify(assets), JSON.stringify(previous));
-    const remove = db.prepare("DELETE FROM immutable_asset WHERE name=?");
+    db.exec("DELETE FROM immutable_asset");
     const add = db.prepare("INSERT OR IGNORE INTO immutable_asset VALUES (?)");
     const fixed = new Set(assets.filter(file => !immutable.has(file)));
-    for (const file of knownImmutable) if (!keep.has(file) || fixed.has(file)) remove.run(file);
-    for (const file of immutable) if (!knownImmutable.has(file)) add.run(file);
+    for (const file of new Set([...knownImmutable, ...immutable])) if (keep.has(file) && !fixed.has(file)) add.run(file);
     replaceFile(nextEntry, liveEntry);
     // Only retire files recorded by this publisher, never arbitrary output files.
     const expired = new Set([...prior, ...current].filter(file => !keep.has(file)));

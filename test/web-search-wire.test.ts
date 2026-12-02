@@ -152,6 +152,20 @@ describe("search fallback final wire fidelity", () => {
     }
   });
 
+  it("keeps known cache writes in prompt totals when another round omits its cache counters", () => {
+    const encoded = encodeSearchResponse(message, "anthropic_messages", "openai_responses", false, [
+      { input_tokens: 2, output_tokens: 3, cache_creation_input_tokens: 10 }, { input_tokens: 2, output_tokens: 3 }
+    ]);
+    expect(JSON.parse(encoded.body.toString()).usage).toEqual({ input_tokens: 14, output_tokens: 6, total_tokens: 20 });
+  });
+
+  it("converts inclusive Responses prompts before summing fresh Messages input", () => {
+    const encoded = encodeSearchResponse(responses, "openai_responses", "anthropic_messages", false, [
+      { input_tokens: 10, output_tokens: 3, input_tokens_details: { cached_tokens: 6 } }, { input_tokens: 10, output_tokens: 3 }
+    ]);
+    expect(JSON.parse(encoded.body.toString()).usage).toEqual({ input_tokens: 14, output_tokens: 6 });
+  });
+
   it.each([
     ["openai_responses", { ...responses, usage: { input_tokens: 12 } }],
     ["anthropic_messages", { ...message, usage: { input_tokens: 12 } }],

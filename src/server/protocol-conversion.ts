@@ -407,7 +407,7 @@ function responsesRecordToChat(body: Record<string, unknown>, inputGroups?: unkn
   rejectResponsesBackground(body.background);
   rejectUnsupportedResponsesChatFields(body);
 
-  // Keep original Messages boundaries through the otherwise flat Responses input.
+  // Preserve logical Messages turns through the otherwise flat Responses input.
   const inputs = inputGroups
     ? inputGroups.map(group => responsesInputToChatMessages(undefined, group, true))
     : [responsesInputToChatMessages(body.instructions, body.input)];
@@ -965,8 +965,8 @@ function responsesInputToChatMessages(
       }
       const content = responsesContentToChat(item.content, item.role === "user" || item.role === "assistant" ? item.role : "text");
       const previous = messages.at(-1);
-      if (item.role === "assistant" && previous?.role === "assistant" &&
-        (singleMessage || Array.isArray(previous.tool_calls))) {
+      if (previous && item.role === previous.role &&
+        (singleMessage || item.role === "assistant" && Array.isArray(previous.tool_calls))) {
         if (previous.content == null) previous.content = content;
         else if (typeof previous.content === "string" && typeof content === "string") previous.content += content;
         else previous.content = [
@@ -1255,6 +1255,7 @@ function anthropicMessagesToResponsesGroups(
   // beta puts it there — Claude Code sends hook output as a positional system
   // message, and it has to stay at its position rather than be folded into the
   // top-level `system` field. Responses input takes a system message anywhere.
+  let previousRole: string | undefined;
   for (const message of messages) {
     if (
       !isRecord(message) ||
@@ -1262,9 +1263,10 @@ function anthropicMessagesToResponsesGroups(
     ) {
       throw new ProtocolConversionError("Anthropic messages require user, assistant, or system roles.", 400);
     }
-    const input: unknown[] = [];
-    appendAnthropicMessageToResponses(input, message.role, message.content, includeCompaction);
-    groups.push(input);
+    // Anthropic combines consecutive user/assistant messages into one turn.
+    if (message.role !== previousRole || message.role === "system") groups.push([]);
+    appendAnthropicMessageToResponses(groups.at(-1)!, message.role, message.content, includeCompaction);
+    previousRole = message.role;
   }
   return groups;
 }

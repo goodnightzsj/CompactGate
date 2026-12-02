@@ -221,14 +221,20 @@ export function applyOpenAiProxyUpstreamResult(
   state.generationSample = result.streamSummary?.generationSample ?? null;
 }
 
+export function extractUpstreamUsage(
+  result: Pick<OpenAiProxyUpstreamResult, "responseBodyTruncated" | "streamSummary" | "responseBody" | "responseHeaders">
+): TokenUsageMetrics {
+  // A retained prefix is older than the incremental observation, not a final reading.
+  return result.responseBodyTruncated
+    ? result.streamSummary?.usage ?? emptyUsageMetrics()
+    : mergeUsage(result.streamSummary?.usage ?? null, extractResponseUsage(result.responseBody, result.responseHeaders));
+}
+
 export function extractProxyUsage(
   result: OpenAiProxyUpstreamResult,
   responseWasTransformed: boolean
 ): TokenUsageMetrics {
-  // A retained prefix is older than the incremental observation, not a final reading.
-  const sourceUsage = result.responseBodyTruncated
-    ? result.streamSummary?.usage ?? emptyUsageMetrics()
-    : mergeUsage(result.streamSummary?.usage ?? null, extractResponseUsage(result.responseBody, result.responseHeaders));
+  const sourceUsage = extractUpstreamUsage(result);
   // A partial source cannot justify the zeroes required by some client envelopes.
   if (!responseWasTransformed || result.errorSummary || sourceUsage.inputTokens === null || sourceUsage.outputTokens === null) return sourceUsage;
   const clientUsage = result.clientResponseBodyTruncated
