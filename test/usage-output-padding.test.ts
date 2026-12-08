@@ -78,4 +78,3 @@ it.each(["candidate_tokens", "candidatesTokenCount"].flatMap(field =>
     expect(mergeUsage(usage, normalizeUsageRecord({ thinking_tokens: 3 })))
       .toMatchObject({ outputTokens: 9, reasoningTokens: 3, totalTokens: 19 });
   });
-

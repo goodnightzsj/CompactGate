@@ -153,4 +153,3 @@ it("cancels catalogue focus recovery when focus leaves the select", async () => 
   expect(document.activeElement).toBe(outside);
   expect(document.querySelector('[role="listbox"]')).toBeNull();
 });
-
