@@ -2,7 +2,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import { DEFAULT_CONFIG } from "../src/server/config.js";
 import * as routingCandidates from "../src/server/primary-failover-candidates.js";
 import { RequestLogger } from "../src/server/logger.js";
-import { hashStateDomain } from "../src/server/provider-state-domain.js";
+import { hashStateDomain, stateDomainForPrimary } from "../src/server/provider-state-domain.js";
 import { captureRequest, startApp, startUpstream, JSON_HEADERS, writeJsonResponse, waitForLogEntry } from "./helpers/server-test-utils.js";
 
 afterEach(() => vi.restoreAllMocks());
@@ -40,7 +40,7 @@ it("resolves an in-memory pooled continuation to its raw profile and actual key 
   expect(enumerate).toHaveBeenCalledTimes(1);
   expect(log.provider_state_portability?.source_profile_id).toBe(profileId);
   expect(log.provider_state_portability?.source_state_domain_hash).toBe(hashStateDomain(
-    `profile:profile%0023special#key%0023second:${new URL(upstream.url).origin}`
+    stateDomainForPrimary({ ...DEFAULT_CONFIG.primary, base_url: upstream.url, api_key: "synthetic-second" }, profileId, "key#second")
   ));
   enumerate.mockClear();
   binding.mockReturnValue({ profileId: "saved", stateDomainId: "saved-domain", generation: 1, expiresAt: Date.now() + 60_000 });
@@ -64,7 +64,8 @@ it("binds an explicitly selected pooled profile to the credential actually sent"
   expect(reply.status).toBe(200); await reply.text();
   const log = await waitForLogEntry(app.url, entry => entry.status === 200);
   expect(log.provider_state_portability?.target_state_domain_hash).toBe(hashStateDomain(
-    `profile:profile%0023special#key%0023first:${new URL(upstream.url).origin}`
+    stateDomainForPrimary({ ...DEFAULT_CONFIG.primary, base_url: upstream.url, api_key: "synthetic-first" }, profileId, "key#first",
+      { headers: [["authorization", "Bearer synthetic-first"]], upstream: new URL(upstream.url) })
   ));
   expect(enumerate).not.toHaveBeenCalled();
   expect(app.config.get().profile_scopes?.codex?.active_profile_id).toBe(profileId);

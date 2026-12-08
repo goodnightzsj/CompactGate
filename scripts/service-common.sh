@@ -67,13 +67,27 @@ list_listener_pids() {
   esac
 }
 
+job_pid() {
+  local job="$1" details status
+  if details="$(launchctl print "$job" 2>&1)"; then
+    awk '/^[[:space:]]*pid = [1-9][0-9]*$/ && !seen++ { print $3 }' <<<"$details"
+  else
+    status=$?
+    [[ "$status" == 113 ]] && return 0  # launchctl: could not find specified service
+    echo "Could not inspect $job: $details" >&2
+    return "$status"
+  fi
+}
+
 # HEALTHCHECK_RETRIES is the existing total seconds budget; poll every half second.
+# while-listening returns 2 when the caller must resume waiting for process exit.
 wait_for_server() {
   local retries="${HEALTHCHECK_RETRIES:-60}"
   local deadline=$((SECONDS + retries))
   local remaining pid label="${1:-}"
 
   while [[ $SECONDS -lt $deadline ]]; do
+    if [[ "${2:-}" == while-listening && -z "$(list_listener_pids)" ]]; then return 2; fi
     remaining=$((deadline - SECONDS))
     [[ $remaining -gt 0 ]] || return 1
     if curl --noproxy '*' -fsS --connect-timeout "$remaining" --max-time "$remaining" "http://$HEALTHCHECK_HOST:$PORT/api/health" >/dev/null 2>&1; then

@@ -1,8 +1,9 @@
-import { isDeepStrictEqual } from "node:util";
 import type { IncomingHttpHeaders } from "node:http";
+import { decimalKey } from "../shared/json-number-tokens.js";
 import { isRecord, readTrimmedString } from "../shared/records.js";
 import type { UpstreamProtocol } from "../shared/types.js";
 import { parseJsonRecord } from "./http-utils.js";
+import { parseProtocolRecord, sameToolInput } from "./protocol-json.js";
 import { decodeResponseText } from "./usage-utils.js";
 import { synthesizeAssistantMessage } from "./compaction-bridge.js";
 import type { BufferedUpstreamResult } from "./upstream-client.js";
@@ -14,14 +15,14 @@ import { decodeCompactGateState } from "./protocol-conversion.js";
 import { explicitSessionKey } from "./primary-failover-context.js";
 
 export function confirmedWindowEvidenceKey(scope: string, body: Buffer, headers: IncomingHttpHeaders): string | null {
-  const parsed = parseJsonRecord(body);
+  const parsed = parseProtocolRecord(body);
   if (!parsed || parsed.store !== false || !Array.isArray(parsed.input) || hasStoredProviderStateReferences(parsed)) return null;
   const session = explicitSessionKey(parsed, headers);
   const windows = parsed.input.filter(item => isRecord(item) && item.type === "compaction");
   if (!session || windows.length !== 1 || typeof windows[0].encrypted_content !== "string" || !windows[0].encrypted_content) return null;
   // Bind the whole ordered prefix including the seal, but let the next turn append new input.
   try {
-    return recoveryHash("confirmed-window-v2", scope, session, sortedPrefixHash(parsed.input.slice(0, parsed.input.indexOf(windows[0]) + 1)));
+    return recoveryHash("confirmed-window-v2", scope, session, checkpointPrefixHash(parsed.input.slice(0, parsed.input.indexOf(windows[0]) + 1), true));
   } catch (error) {
     if (error instanceof RangeError) return null; // Too deeply nested to fingerprint; no evidence.
     throw error;
@@ -39,7 +40,7 @@ export function recoveryPlanKey(scope: string, body: Buffer): string {
 export function restoreProviderCheckpoint(
   store: ProviderStateRecoveryStore, conversationHash: string, body: Buffer, retentionHours: number
 ): { body: Buffer; fidelity: ProviderStateFidelity } | null {
-  const parsed = parseJsonRecord(body);
+  const parsed = parseProtocolRecord(body);
   if (!parsed || parsed.conversation != null) return null;
   const previous = parsed.previous_response_id ?? parsed.previousResponseId;
   if (typeof previous === "string") {
@@ -48,9 +49,11 @@ export function restoreProviderCheckpoint(
     const tail = typeof parsed.input === "string" ? [{ type: "message", role: "user", content: parsed.input }]
       : Array.isArray(parsed.input) ? parsed.input : parsed.input === undefined ? [] : null;
     if (!checkpoint || !tail) return null;
-    delete parsed.previous_response_id;
-    delete parsed.previousResponseId;
-    return { body: Buffer.from(JSON.stringify({ ...parsed, input: [...checkpoint.history, ...tail] })), fidelity: checkpoint.fidelity };
+    const restored = { ...parsed };
+    delete restored.previous_response_id;
+    delete restored.previousResponseId;
+    return { body: Buffer.from(JSON.stringify({ ...restored,
+      input: [...checkpoint.history, ...(Array.isArray(restored.input) ? restored.input : tail)] })), fidelity: checkpoint.fidelity };
   }
   if (!Array.isArray(parsed.input)) return null;
   const inputItems = parsed.input;
@@ -68,7 +71,7 @@ export function restoreProviderCheckpoint(
     if (checkpoint.prefixHash !== null) {
       if (index !== 0) {
         const prefix = inputItems.slice(0, index);
-        const prefixHash = checkpoint.prefixHashFormat === "sorted-keys-v1" ? sortedPrefixHash(prefix) : recoveryHash(JSON.stringify(prefix));
+        const prefixHash = checkpointPrefixHash(prefix, checkpoint.prefixHashFormat === "sorted-keys-v1");
         // Only recorded ID removals are equivalent, and references anywhere in the replay forbid them.
         const canReplayWithoutIds = parsed.store === false && !hasStoredProviderStateReferences(parsed);
         if (prefixHash !== checkpoint.prefixHash &&
@@ -78,7 +81,7 @@ export function restoreProviderCheckpoint(
       tailStart = index + 1;
     } else {
       // Compare against the same stateless replay cleanup, including reference guards in the tail.
-      const normalized = parseJsonRecord(stripResponsesInputItemIds(Buffer.from(JSON.stringify({
+      const normalized = parseProtocolRecord(stripResponsesInputItemIds(Buffer.from(JSON.stringify({
         ...parsed, input: [...checkpoint.window, ...inputItems.slice(checkpoint.window.length)]
       }))))?.input;
       if (parsed.input.length < checkpoint.window.length ||
@@ -86,7 +89,8 @@ export function restoreProviderCheckpoint(
           Array.isArray(normalized) && sameWindowItem(inputItems[i], normalized[i]))) return null;
       tailStart = checkpoint.window.length;
     }
-    return { body: Buffer.from(JSON.stringify({ ...parsed, input: [...checkpoint.history, ...parsed.input.slice(tailStart)] })), fidelity: checkpoint.fidelity };
+    return { body: Buffer.from(JSON.stringify({ ...parsed,
+      input: [...checkpoint.history, ...inputItems.slice(tailStart)] })), fidelity: checkpoint.fidelity };
   }
   return null;
 }
@@ -122,13 +126,13 @@ export function rememberProviderCheckpoint(input: {
     const output = completedResponseOutput(result);
     if (!output) return false;
     // JSON adaptation can hide missing/contradictory SSE items; validate the source window too.
-    if (!translated && input.result.clientResponseHeaders && !isDeepStrictEqual(output, completedResponseOutput(input.result, true))) return false;
+    if (!translated && input.result.clientResponseHeaders && !sameJsonValue(output, completedResponseOutput(input.result, true))) return false;
     let compactionIndex = -1;
     output.forEach((item, index) => { if (isRecord(item) && item.type === "compaction") compactionIndex = index; });
     const compaction = output[compactionIndex];
     const restored = restoreProviderCheckpoint(input.store, input.conversationHash, input.requestBody, input.retentionHours);
     const requestFidelity = lowerFidelity(input.requestFidelity ?? "exact", restored?.fidelity ?? "exact");
-    const request = parseJsonRecord(restored?.body ?? input.requestBody);
+    const request = parseProtocolRecord(restored?.body ?? input.requestBody);
     if (!request || hasStoredProviderStateReferences(request)) return false;
     const history = typeof request.input === "string" ? [{ type: "message", role: "user", content: request.input }]
       : Array.isArray(request.input) ? request.input : request.input === undefined ? [] : null;
@@ -136,7 +140,7 @@ export function rememberProviderCheckpoint(input: {
     const prefix = input.mode === "remote_v2" && compactionIndex >= 0 ? [...history, ...output.slice(0, compactionIndex)] : history;
     const portable = portableHistory(prefix);
     if (!portable) return false;
-    const observedInput = parseJsonRecord(input.clientRequestBody ?? input.requestBody)?.input;
+    const observedInput = parseProtocolRecord(input.clientRequestBody ?? input.requestBody)?.input;
     const observedHistory = typeof observedInput === "string" ? [{ type: "message", role: "user", content: observedInput }]
       : Array.isArray(observedInput) ? observedInput : [];
     let saved = false;
@@ -146,7 +150,7 @@ export function rememberProviderCheckpoint(input: {
         window: input.mode === "remote_v1" ? output : [compaction],
         history: portable.items,
         fidelity: lowerFidelity(requestFidelity, portable.fidelity),
-        ...(input.mode === "remote_v2" ? { prefixHashFormat: "sorted-keys-v1", prefixHash: sortedPrefixHash(observedPrefix),
+        ...(input.mode === "remote_v2" ? { prefixHashFormat: "sorted-keys-v1", prefixHash: checkpointPrefixHash(observedPrefix, true),
           replayPrefixHashes: replayPrefixHashes(observedPrefix) } : { prefixHash: null })
       }, input.retentionHours);
     }
@@ -166,9 +170,20 @@ export function rememberProviderCheckpoint(input: {
   }
 }
 
-function sortedPrefixHash(prefix: unknown[]): string {
-  return recoveryHash(JSON.stringify(prefix, (_key, value: unknown) => isRecord(value)
-    ? Object.fromEntries(Object.keys(value).sort().map(key => [key, value[key]])) : value));
+function checkpointPrefixHash(prefix: unknown[], sortKeys: boolean): string {
+  const { isRawJSON, rawJSON } = JSON as JSON & {
+    isRawJSON: (value: unknown) => value is { rawJSON: string };
+    rawJSON: (source: string) => unknown;
+  };
+  return recoveryHash(JSON.stringify(prefix, (_key, value: unknown) => {
+    if (isRawJSON(value)) {
+      const key = decimalKey(value.rawJSON);
+      const number = Number(value.rawJSON);
+      // Keep existing finite-number hashes when decimal serialization is lossless.
+      return Number.isFinite(number) && decimalKey(String(number)) === key ? number : rawJSON(key);
+    }
+    return sortKeys && isRecord(value) ? Object.fromEntries(Object.keys(value).sort().map(key => [key, value[key]])) : value;
+  }));
 }
 
 function replayPrefixHashes(prefix: unknown[]): string[] {
@@ -176,7 +191,7 @@ function replayPrefixHashes(prefix: unknown[]): string[] {
   const hostCleaned = stripResponsesInputItemIds(body);
   const variants = [hostCleaned, stripCompactionItemIds(body).body, stripCompactionItemIds(hostCleaned).body];
   return [...new Set(variants.filter(variant => !variant.equals(body))
-    .map(variant => sortedPrefixHash(JSON.parse(variant.toString()).input)))];
+    .map(variant => checkpointPrefixHash(parseProtocolRecord(variant)!.input as unknown[], true)))];
 }
 
 export function completedResponseOutput(result: BufferedUpstreamResult, allowDoneEvent = false): unknown[] | null {
@@ -185,7 +200,7 @@ export function completedResponseOutput(result: BufferedUpstreamResult, allowDon
   const text = decodeResponseText(result.responseBody, result.responseHeaders);
   if (text === null) return null;
   if (!String(result.responseHeaders["content-type"]).toLowerCase().includes("text/event-stream")) {
-    const parsed = parseJsonRecord(Buffer.from(text));
+    const parsed = parseProtocolRecord(Buffer.from(text));
     return parsed && !parsed.error && (parsed.status == null || parsed.status === "completed") && Array.isArray(parsed.output) ? parsed.output : null;
   }
   if (!result.streamSummary || !result.streamSummary.sawCompletedEvent && !allowDoneEvent || result.streamSummary.decodeError ||
@@ -197,7 +212,7 @@ export function completedResponseOutput(result: BufferedUpstreamResult, allowDon
   let responseId = result.streamSummary.responseId ?? null;
   let emptyCodexOutput = false;
   for (const data of sseDataFrames(text)) {
-    const event = parseJsonRecord(Buffer.from(data));
+    const event = parseProtocolRecord(Buffer.from(data));
     if (!event) return null;
     const eventResponseId = isRecord(event.response) ? readTrimmedString(event.response.id) : null;
     if (eventResponseId) {
@@ -212,7 +227,7 @@ export function completedResponseOutput(result: BufferedUpstreamResult, allowDon
     if (event.type === "response.output_item.done") {
       if (!Number.isSafeInteger(event.output_index) || Number(event.output_index) < 0 || !isRecord(event.item)) return null;
       const index = Number(event.output_index);
-      if (items.has(index) && !isDeepStrictEqual(items.get(index), event.item)) return null;
+      if (items.has(index) && !sameJsonValue(items.get(index), event.item)) return null;
       items.set(index, event.item);
     }
     if (event.type === "response.completed" || allowDoneEvent && event.type === "response.done") {
@@ -223,7 +238,7 @@ export function completedResponseOutput(result: BufferedUpstreamResult, allowDon
         const output = event.response.output;
         if (allowDoneEvent && output.length === 0) emptyCodexOutput = true;
         else {
-          if (completedOutput && !isDeepStrictEqual(completedOutput, output)) return null;
+          if (completedOutput && !sameJsonValue(completedOutput, output)) return null;
           completedOutput = output;
         }
       }
@@ -236,7 +251,7 @@ export function completedResponseOutput(result: BufferedUpstreamResult, allowDon
   }
   if (completedOutput) {
     const output = completedOutput;
-    return [...added].every(index => index < output.length) && [...items].every(([index, item]) => isDeepStrictEqual(output[index], item)) ? output : null;
+    return [...added].every(index => index < output.length) && [...items].every(([index, item]) => sameJsonValue(output[index], item)) ? output : null;
   }
   const ordered = [...items.entries()].sort(([left], [right]) => left - right);
   return completed && ordered.length > 0 && [...added].every(index => items.has(index)) && ordered.every(([index], i) => index === i)
@@ -280,5 +295,9 @@ function sameCompaction(left: unknown, right: unknown): boolean {
 }
 
 function sameWindowItem(left: unknown, right: unknown): boolean {
-  return isRecord(right) && right.type === "compaction" ? sameCompaction(left, right) : isDeepStrictEqual(left, right);
+  return isRecord(right) && right.type === "compaction" ? sameCompaction(left, right) : sameJsonValue(left, right);
+}
+
+function sameJsonValue(left: unknown, right: unknown): boolean {
+  return sameToolInput(JSON.stringify(left) ?? "", JSON.stringify(right) ?? "");
 }

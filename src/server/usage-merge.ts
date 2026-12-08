@@ -1,4 +1,4 @@
-import { reportedTotal, type TokenUsageMetrics } from "./usage-types.js";
+import { cacheCreationBreakdown, inputTokenBreakdown, outputTokenBreakdown, reportedTotal, type TokenUsageMetrics } from "./usage-types.js";
 import { effectiveUsageTotal, usageTotalFloor } from "../shared/usage-total.js";
 export { usageTotalFloor } from "../shared/usage-total.js";
 
@@ -9,20 +9,28 @@ export function mergeUsage(
   if (!previous) {
     return next;
   }
+  // Zero-only relay padding cannot turn unknown cache splits into measured zeroes.
+  if (next.totalTokens === 0 && previous.totalTokens !== null && previous.totalTokens > 0) {
+    return previous;
+  }
 
-  const inputTokens = mergeRequestScopedTokens(previous.inputTokens, next.inputTokens);
-  const outputTokens = mergeRequestScopedTokens(previous.outputTokens, next.outputTokens);
-  const cachedOutputTokens = mergeRequestScopedTokens(previous.cachedOutputTokens, next.cachedOutputTokens);
-  const cacheReadInputTokens = mergeCacheReadInputTokens(previous, next);
-  const cacheCreationInputTokens = mergeRequestScopedTokens(
-    previous.cacheCreationInputTokens,
-    next.cacheCreationInputTokens
-  );
+  const input = mergeInputTokens(previous, next);
+  const { inputTokens } = input;
   const reasoningTokens = mergeRequestScopedTokens(previous.reasoningTokens, next.reasoningTokens);
-  const additiveCachedInputTokens = Boolean(next.additiveCachedInputTokens || previous.additiveCachedInputTokens);
+  const output = mergeOutputTokens(previous, next, reasoningTokens);
+  const { outputTokens } = output;
+  const cachedOutputTokens = mergeRequestScopedTokens(previous.cachedOutputTokens, next.cachedOutputTokens);
+  const creation = mergeCacheCreation(previous, next);
+  const { cacheCreationInputTokens } = creation;
+  // A write-bearing frame identifies the dialect; a sparse read alias cannot override it.
+  const cacheWriteFrames = [previous, next].filter(usage => usage.cacheCreationInputTokens !== null);
+  const additiveCachedInputTokens = (cacheWriteFrames.length ? cacheWriteFrames : [previous, next])
+    .some(usage => usage.additiveCachedInputTokens === true);
+  const cacheReadInputTokens = mergeCacheReadInputTokens(previous, next, additiveCachedInputTokens);
   const additiveCachedOutputTokens = Boolean(next.additiveCachedOutputTokens || previous.additiveCachedOutputTokens);
-  const cachedInputTokens = additiveCachedInputTokens
-    ? sumNullableNumberList([cacheReadInputTokens, cacheCreationInputTokens]) ?? mergeCachedInputTokens(previous, next)
+  const cachedInputTokens = additiveCachedInputTokens && cacheCreationInputTokens !== null
+    ? cacheReadInputTokens !== null ? cacheReadInputTokens + cacheCreationInputTokens
+      : Math.max(mergeCachedInputTokens(previous, next) ?? 0, cacheCreationInputTokens)
     : mergeCachedInputTokens(previous, next);
   const totalFloor = usageTotalFloor({
     reasoningTokens,
@@ -40,16 +48,75 @@ export function mergeUsage(
     ? prior : latest;
 
   return {
-    inputTokens,
-    outputTokens,
+    ...input,
+    ...output,
     cachedInputTokens,
     cachedOutputTokens,
     cacheReadInputTokens,
-    cacheCreationInputTokens,
+    ...creation,
     reasoningTokens,
     ...usageTotal(explicitTotal, totalFloor),
     additiveCachedInputTokens,
     additiveCachedOutputTokens
+  };
+}
+
+function mergeOutputTokens(previous: TokenUsageMetrics, next: TokenUsageMetrics, reasoningTokens: number | null) {
+  const before = previous[outputTokenBreakdown];
+  const after = next[outputTokenBreakdown];
+  if (!before && !after) return { outputTokens: mergeRequestScopedTokens(previous.outputTokens, next.outputTokens) };
+  const beforeAggregate = before ? before.aggregate : previous.outputTokens;
+  const afterAggregate = after ? after.aggregate : next.outputTokens;
+  let aggregate = mergeRequestScopedTokens(beforeAggregate, afterAggregate);
+  if (afterAggregate === 0 && (previous.outputTokens ?? 0) > 0) aggregate = beforeAggregate;
+  else if (afterAggregate === null && beforeAggregate === 0 && (next.outputTokens ?? 0) > 0) aggregate = null;
+  let candidates = mergeRequestScopedTokens(before?.candidates ?? null, after?.candidates ?? null);
+  // A newer complete count supersedes old candidates, including on later thinking-only frames.
+  if ((afterAggregate ?? 0) > 0 && after?.candidates == null) candidates = null;
+  else if (after?.candidates === 0 && (previous.outputTokens ?? 0) > 0) candidates = before?.candidates ?? null;
+  return {
+    outputTokens: candidates !== null && reasoningTokens !== null ? candidates + reasoningTokens : aggregate ?? candidates,
+    [outputTokenBreakdown]: { aggregate, candidates }
+  };
+}
+
+function mergeInputTokens(previous: TokenUsageMetrics, next: TokenUsageMetrics) {
+  const before = previous[inputTokenBreakdown];
+  const after = next[inputTokenBreakdown];
+  if (!before && !after) return { inputTokens: mergeRequestScopedTokens(previous.inputTokens, next.inputTokens) };
+  const beforeAggregate = before ? before.aggregate : previous.inputTokens;
+  const afterAggregate = after ? after.aggregate : next.inputTokens;
+  let aggregate = mergeRequestScopedTokens(beforeAggregate, afterAggregate);
+  // A later partial counter cannot replace an explicit total; zero padding still yields to measured input.
+  if (afterAggregate === 0 && (previous.inputTokens ?? 0) > 0) aggregate = beforeAggregate;
+  else if (afterAggregate === null && beforeAggregate === 0 && (next.inputTokens ?? 0) > 0) aggregate = null;
+  const hit = mergeRequestScopedTokens(before?.hit ?? null, after?.hit ?? null);
+  const miss = mergeRequestScopedTokens(before?.miss ?? null, after?.miss ?? null);
+  return {
+    inputTokens: aggregate ?? sumNullableNumberList([hit, miss]),
+    [inputTokenBreakdown]: { aggregate, hit, miss }
+  };
+}
+
+function mergeCacheCreation(previous: TokenUsageMetrics, next: TokenUsageMetrics) {
+  const before = previous[cacheCreationBreakdown];
+  const after = next[cacheCreationBreakdown];
+  if (!before && !after) return {
+    cacheCreationInputTokens: mergeRequestScopedTokens(previous.cacheCreationInputTokens, next.cacheCreationInputTokens)
+  };
+  const beforeAggregate = before ? before.aggregate : previous.cacheCreationInputTokens;
+  const afterAggregate = after ? after.aggregate : next.cacheCreationInputTokens;
+  let aggregate = mergeRequestScopedTokens(beforeAggregate, afterAggregate);
+  // Preserve the usual zero-padding rule without overriding a frame's explicit zero with its own breakdown.
+  if (afterAggregate === 0 && (previous.cacheCreationInputTokens ?? 0) > 0) aggregate = beforeAggregate;
+  else if (afterAggregate === null && beforeAggregate === 0 && (next.cacheCreationInputTokens ?? 0) > 0) aggregate = null;
+  const fiveMinutes = mergeRequestScopedTokens(before?.fiveMinutes ?? null, after?.fiveMinutes ?? null);
+  const oneHour = mergeRequestScopedTokens(before?.oneHour ?? null, after?.oneHour ?? null);
+  const buckets = sumNullableNumberList([fiveMinutes, oneHour]);
+  // A partial breakdown cannot replace an aggregate.
+  return {
+    cacheCreationInputTokens: aggregate ?? buckets,
+    [cacheCreationBreakdown]: { aggregate, fiveMinutes, oneHour }
   };
 }
 
@@ -73,9 +140,14 @@ function mergeRequestScopedTokens(previous: number | null, next: number | null):
 
 function mergeCacheReadInputTokens(
   previous: TokenUsageMetrics,
-  next: TokenUsageMetrics
+  next: TokenUsageMetrics,
+  additive: boolean
 ): number | null {
   if (next.cacheReadInputTokens === null) {
+    // In the inclusive dialect cachedInputTokens is the read counter, not read + write.
+    if (!additive && previous.cacheReadInputTokens !== null) {
+      return mergeRequestScopedTokens(previous.cacheReadInputTokens, next.cachedInputTokens);
+    }
     return previous.cacheReadInputTokens;
   }
 
@@ -122,6 +194,12 @@ function mergeCachedInputTokens(
 
   if (nextCollapsedInputIntoCache) {
     return previous.cachedInputTokens;
+  }
+
+  // One known cache component is only a lower bound, not a replacement aggregate.
+  if (next.additiveCachedInputTokens && (next.cacheReadInputTokens === null || next.cacheCreationInputTokens === null) &&
+    next.cachedInputTokens === sumNullableNumberList([next.cacheReadInputTokens, next.cacheCreationInputTokens])) {
+    return Math.max(previous.cachedInputTokens, next.cachedInputTokens);
   }
 
   return next.cachedInputTokens === 0 && previous.cachedInputTokens > 0

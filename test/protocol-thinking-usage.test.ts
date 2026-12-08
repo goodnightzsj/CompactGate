@@ -99,7 +99,7 @@ describe("canonical Anthropic thinking usage", () => {
     }
   );
 
-  it.each([undefined, null, -1, 1.5, "26", NaN, Infinity])("does not invent a split for %s", count => {
+  it.each([undefined, null, -1, 1.5, NaN, Infinity])("does not invent a split for %s", count => {
     const value = { input_tokens: 11, output_tokens: 36, output_tokens_details: { thinking_tokens: count } };
     expect(anthropicUsageToResponses(value)).toEqual({ input_tokens: 11, output_tokens: 36, total_tokens: 47 });
     expect(anthropicUsageToResponses({ output_tokens_details: value.output_tokens_details })).toBeNull();
@@ -111,7 +111,9 @@ describe("canonical Anthropic thinking usage", () => {
     expect(anthropicUsageToResponses({ ...usage(0), reasoning_tokens: 26 }))
       .toMatchObject({ output_tokens_details: { reasoning_tokens: 0 } });
     expect(anthropicUsageToResponses({ output_tokens_details: { thinking_tokens: 26 } }))
-      .toEqual({ input_tokens: 0, output_tokens: 0, total_tokens: 0, output_tokens_details: { reasoning_tokens: 26 } });
+      .toEqual({ input_tokens: 0, output_tokens: 26, total_tokens: 26, output_tokens_details: { reasoning_tokens: 26 } });
+    expect(anthropicUsageToResponses({ input_tokens: 11, output_tokens: 36, output_tokens_details: { thinking_tokens: "26" } }))
+      .toMatchObject({ output_tokens_details: { reasoning_tokens: 26 } });
   });
 
   it.each([0, 26])("the reverse JSON and SSE directions emit canonical and legacy splits: %s", async count => {

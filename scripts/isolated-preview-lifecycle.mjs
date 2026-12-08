@@ -50,11 +50,12 @@ export function waitForShutdown(child) {
       child.off("exit", exited);
       resolve(code);
     };
-    const stop = () => finish(0);
+    // npm can forward a second terminal signal while stopServer is still awaiting the child.
+    const stop = () => resolve(0);
     const exited = (code, signal) => finish(code ?? 128 + constants.signals[signal]);
     if (child.exitCode !== null || child.signalCode !== null) return exited(child.exitCode, child.signalCode);
     child.once("exit", exited);
-    process.once("SIGINT", stop);
-    process.once("SIGTERM", stop);
+    process.on("SIGINT", stop);
+    process.on("SIGTERM", stop);
   });
 }

@@ -1,6 +1,7 @@
 import type { DatabaseSync } from "node:sqlite";
 import { createHash } from "node:crypto";
 import { isRecord } from "../shared/records.js";
+import { parseProtocolJson } from "./protocol-json.js";
 import type { ProviderStateFailure } from "./provider-state-errors.js";
 import type { ProviderStateBaseStrategy, ProviderStateFidelity } from "./provider-state-portability.js";
 
@@ -172,7 +173,7 @@ function storedFailure(failure: ProviderStateFailure): ProviderStateFailure {
 }
 
 function parseStoredJson(value: unknown, kind: string): unknown {
-  try { return JSON.parse(String(value)); }
+  try { return kind === "checkpoint" ? parseProtocolJson(String(value)) : JSON.parse(String(value)); }
   catch { throw new Error(`Invalid persisted provider-state ${kind}.`); }
 }
 

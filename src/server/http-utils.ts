@@ -1,8 +1,8 @@
 import type { IncomingHttpHeaders, IncomingMessage, ServerResponse } from "node:http";
-import { gunzipSync, zstdDecompressSync } from "node:zlib";
 import { ConfigError } from "./config.js";
 import type { LogStatusKind, RouteKind } from "../shared/types.js";
 import { isRecord, readTrimmedString } from "../shared/records.js";
+import { decodeContentBody } from "./content-coding.js";
 export { isRecord, readTrimmedString };
 
 const DEFAULT_MAX_DECODED_BODY_BYTES = 32 * 1024 * 1024;
@@ -197,6 +197,26 @@ export function sendJson(res: ServerResponse, status: number, payload: unknown):
   return body;
 }
 
+export async function withClientDisconnectSignal(
+  req: IncomingMessage,
+  res: ServerResponse,
+  operation: (signal: AbortSignal) => Promise<void>
+): Promise<void> {
+  if (req.aborted || res.destroyed) return;
+  const controller = new AbortController();
+  const abort = () => controller.abort();
+  req.once("aborted", abort);
+  res.once("close", abort);
+  try {
+    await operation(controller.signal);
+  } catch (error) {
+    if (!controller.signal.aborted) throw error;
+  } finally {
+    req.off("aborted", abort);
+    res.off("close", abort);
+  }
+}
+
 export function statusForError(error: unknown): number {
   if (error instanceof ConfigError) {
     // A lost write (409) and a missing profile (404) are not malformed payloads;
@@ -274,9 +294,7 @@ export function decodeBodyText(body: Buffer): string {
   }
 
   try {
-    const decoded = looksLikeGzip(body)
-      ? gunzipSync(body, { maxOutputLength: DEFAULT_MAX_DECODED_BODY_BYTES })
-      : zstdDecompressSync(body, { maxOutputLength: DEFAULT_MAX_DECODED_BODY_BYTES });
+    const decoded = decodeContentBody(body, looksLikeGzip(body) ? "gzip" : "zstd", DEFAULT_MAX_DECODED_BODY_BYTES);
     return decoded.toString("utf8");
   } catch {
     return "";
@@ -299,11 +317,9 @@ export function looksLikeGzip(buffer: Buffer): boolean {
 }
 
 export function looksLikeZstd(buffer: Buffer): boolean {
-  return buffer.length >= 4 &&
-    buffer[0] === 0x28 &&
-    buffer[1] === 0xb5 &&
-    buffer[2] === 0x2f &&
-    buffer[3] === 0xfd;
+  if (buffer.length < 4) return false;
+  const magic = buffer.readUInt32LE();
+  return magic === 0xfd2fb528 || (magic >= 0x184d2a50 && magic <= 0x184d2a5f);
 }
 
 export function appendHeaderToken(value: string | undefined, token: string): string {

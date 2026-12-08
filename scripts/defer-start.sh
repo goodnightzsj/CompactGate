@@ -35,24 +35,44 @@ if [[ "${1:-}" == "--fire" ]]; then
   exec >>"$DEFER_LOG" 2>&1
   echo "[$(timestamp)] Deferred start fired after ${2}s"
   resolve_listen_target
+  deadline=$((SECONDS + ${HEALTHCHECK_RETRIES:-60}))
 
   if [[ -n "$(list_listener_pids)" ]]; then
-    if wait_for_server "$LAUNCH_LABEL" >/dev/null; then
+    remaining=$((deadline - SECONDS))
+    if HEALTHCHECK_RETRIES="$remaining" wait_for_server "$LAUNCH_LABEL" while-listening >/dev/null; then
       echo "[$(timestamp)] $LAUNCH_LABEL is healthy and listening on $HOST:$PORT"
       exit 0
+    else
+      status=$?
+      if [[ "$status" != 2 ]]; then
+        echo "[$(timestamp)] Listener on $HOST:$PORT could not be verified as healthy $LAUNCH_LABEL"
+        exit 1
+      fi
     fi
-    echo "[$(timestamp)] Listener on $HOST:$PORT could not be verified as healthy $LAUNCH_LABEL"
-    exit 1
   fi
 
-  echo "[$(timestamp)] No listener on $HOST:$PORT; starting $LAUNCH_LABEL"
-  # bootstrap fails harmlessly when the agent is already registered, which is the
-  # usual case; RunAtLoad starts it then, and kickstart covers the case where it
-  # is registered but stopped.
-  launchctl bootstrap "gui/$(id -u)" "$LAUNCH_PLIST" 2>/dev/null || true
-  launchctl kickstart "gui/$(id -u)/$LAUNCH_LABEL" 2>/dev/null || true
+  job="gui/$(id -u)/$LAUNCH_LABEL"
+  pid="$(job_pid "$job")"
+  # Closing the listener precedes process exit; kickstart cannot restart a draining PID.
+  while [[ -n "$pid" && -z "$(list_listener_pids)" ]]; do
+    if [[ "$SECONDS" -ge "$deadline" ]]; then
+      echo "[$(timestamp)] Still waiting for $LAUNCH_LABEL PID $pid to exit"
+      exit 1
+    fi
+    sleep 0.5
+    pid="$(job_pid "$job")"
+  done
 
-  if wait_for_server "$LAUNCH_LABEL" >/dev/null; then
+  if [[ -z "$(list_listener_pids)" ]]; then
+    [[ "$SECONDS" -lt "$deadline" ]] || exit 1
+    echo "[$(timestamp)] No listener on $HOST:$PORT; starting $LAUNCH_LABEL"
+    # RunAtLoad starts a newly registered job; kickstart covers a registered but stopped job.
+    launchctl bootstrap "gui/$(id -u)" "$LAUNCH_PLIST" 2>/dev/null || true
+    launchctl kickstart "$job" 2>/dev/null || true
+  fi
+
+  remaining=$((deadline - SECONDS))
+  if [[ "$remaining" -gt 0 ]] && HEALTHCHECK_RETRIES="$remaining" wait_for_server "$LAUNCH_LABEL" >/dev/null; then
     echo "[$(timestamp)] Recovered; listening on $HOST:$PORT"
   else
     echo "[$(timestamp)] Still not listening after start attempt"

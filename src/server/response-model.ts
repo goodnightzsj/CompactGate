@@ -2,7 +2,7 @@ import type { IncomingHttpHeaders } from "node:http";
 import type { ResponseModelSource } from "../shared/types.js";
 import { decodeResponseText } from "./usage-utils.js";
 import { isRecord } from "../shared/records.js";
-import { createSseFrameDecoder, SSE_LINE_ENDING, sseDataFrames } from "./sse-frames.js";
+import { createSseFrameDecoder, SSE_LINE_ENDING, sseFrameData } from "./sse-frames.js";
 
 export function extractResponseModelFromBodies(
   upstreamResponseBody: Buffer,
@@ -43,7 +43,7 @@ export function extractResponseModelFromText(text: string): string | null {
     return jsonModel;
   }
 
-  return extractSseResponseModel(trimmed);
+  return extractSseResponseModel(text);
 }
 
 function extractJsonResponseModel(text: string): string | null {
@@ -61,16 +61,14 @@ function extractSseResponseModel(text: string): string | null {
   const decoder = createSseFrameDecoder(frame => {
     if (completed) return;
     const eventName = frame.split(SSE_LINE_ENDING).reverse().find(line => line.startsWith("event:"))?.slice(6).trim();
-    for (const data of sseDataFrames(frame)) {
-      try {
-        const event = JSON.parse(data) as unknown;
-        const model = extractModelFromResponseObject(event);
-        if (!model) continue;
-        lastModel = model;
-        completed = isRecord(event) && event.type === "response.completed" || eventName === "response.completed";
-      } catch {
-        continue;
-      }
+    try {
+      const event = JSON.parse(sseFrameData(frame)) as unknown;
+      const model = extractModelFromResponseObject(event);
+      if (!model) return;
+      lastModel = model;
+      completed = isRecord(event) && event.type === "response.completed" || eventName === "response.completed";
+    } catch {
+      return;
     }
   });
   decoder.write(Buffer.from(text));

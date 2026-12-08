@@ -70,7 +70,11 @@ export function cachedInputTotalTokens(entry: RequestLogEntry): number | null {
     return null;
   }
 
-  return (cacheReadTokens ?? 0) + (cacheCreationTokens ?? 0);
+  const splitTotal = (cacheReadTokens ?? 0) + (cacheCreationTokens ?? 0);
+  // A partial split is only a lower bound on an already known aggregate.
+  return entry.cache_read_input_tokens === null || cacheCreationTokens === null
+    ? Math.max(entry.cached_input_tokens ?? 0, splitTotal)
+    : splitTotal;
 }
 
 /** Old rows can store the read-only alias as their additive aggregate; use the recorded split. */

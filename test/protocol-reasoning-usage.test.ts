@@ -31,7 +31,7 @@ function terminal(sse: string) {
 }
 
 describe("Messages reasoning usage reaches downstream Responses", () => {
-  it.each([26, 0, undefined, null, -1, 1.5, "26", NaN, Infinity])("only carries observed integer counts: %s", (reasoning) => {
+  it.each([26, 0, undefined, null, -1, 1.5, NaN, Infinity])("only carries observed integer counts: %s", (reasoning) => {
     const converted = anthropicUsageToResponses({ ...usage, reasoning_tokens: reasoning });
     const details = typeof reasoning === "number" && Number.isInteger(reasoning) && reasoning >= 0
       ? { reasoning_tokens: reasoning }

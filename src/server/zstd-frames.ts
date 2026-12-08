@@ -12,7 +12,12 @@ export class ZstdFrameChecker {
   private frames = 0;
 
   write(chunk: Buffer): void {
+    for (const _part of this.split(chunk)) { /* Validate without decoding. */ }
+  }
+
+  *split(chunk: Buffer): Generator<Buffer> {
     let offset = 0;
+    let start = 0;
     while (offset < chunk.length && !this.invalid) {
       const length = Math.min(this.remaining, chunk.length - offset);
       if (this.part === "magic" || this.part === "descriptor" || this.part === "block" || this.part === "skip-size") {
@@ -21,8 +26,16 @@ export class ZstdFrameChecker {
       offset += length;
       this.remaining -= length;
       this.filled += length;
-      if (this.remaining === 0) this.advance();
+      if (this.remaining === 0) {
+        const frames = this.frames;
+        this.advance();
+        if (this.frames !== frames) {
+          yield chunk.subarray(start, offset);
+          start = offset;
+        }
+      }
     }
+    if (start < chunk.length) yield chunk.subarray(start);
   }
 
   complete(): boolean {

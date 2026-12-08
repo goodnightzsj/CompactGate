@@ -5,6 +5,7 @@ import type {
   CompactResponseSyntheticSource
 } from "../shared/types.js";
 import { isRecord, parseJsonRecord } from "./http-utils.js";
+import { parseProtocolRecord } from "./protocol-json.js";
 import { enforceMaxEntries, rememberMapEntry } from "./primary-failover-limits.js";
 import { decodeCompactGateCompactionSummary } from "./protocol-conversion.js";
 
@@ -81,6 +82,7 @@ const DEFAULT_BRIDGE_TTL_MS = 2 * 60 * 60 * 1000;
 const DEFAULT_MAX_BRIDGE_ENTRIES = 512;
 const DEFAULT_COMPACT_DEDUPE_TTL_MS = 2 * 60 * 1000;
 const DEFAULT_MAX_COMPACT_DEDUPE_ENTRIES = 128;
+const MAX_COMPACT_DEDUPE_BODY_BYTES = 64 * 1024 * 1024;
 
 export class CompactionBridgeStore {
   private readonly fallbackItemsByKey = new Map<string, CachedFallbackItems>();
@@ -132,7 +134,18 @@ export class CompactionBridgeStore {
 
     const now = this.now();
     this.pruneExpired(now);
-    rememberMapEntry(this.compactResponsesByKey, compactDedupeKey(input), {
+    const key = compactDedupeKey(input);
+    this.compactResponsesByKey.delete(key);
+    let bytes = response.responseBody.byteLength;
+    if (bytes > MAX_COMPACT_DEDUPE_BODY_BYTES || this.maxCompactDedupeEntries <= 0) return;
+    for (const entry of this.compactResponsesByKey.values()) bytes += entry.responseBody.byteLength;
+    // Evict before copying the new body so retained buffers stay within budget.
+    for (const [oldKey, entry] of this.compactResponsesByKey) {
+      if (bytes <= MAX_COMPACT_DEDUPE_BODY_BYTES) break;
+      this.compactResponsesByKey.delete(oldKey);
+      bytes -= entry.responseBody.byteLength;
+    }
+    this.compactResponsesByKey.set(key, {
       status: response.status,
       responseBody: Buffer.from(response.responseBody),
       responseHeaders: withoutSessionHeaders(response.responseHeaders),
@@ -185,7 +198,7 @@ export class CompactionBridgeStore {
     scope: CompactionBridgeScope,
     options: PrimaryBridgeRewriteOptions = {}
   ): PrimaryBridgeResult {
-    const parsed = parseJsonRecord(rawBody);
+    const parsed = parseProtocolRecord(rawBody);
     const input = Array.isArray(parsed?.input) ? parsed.input : null;
     this.pruneExpired(this.now());
     const includeStandardFallbacks = options.includeStandardFallbacks ?? true;

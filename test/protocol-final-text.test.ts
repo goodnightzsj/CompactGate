@@ -64,6 +64,39 @@ it.each([true, false])("text-only terminal matches JSON, prior prefix=%s", async
   expect(events.at(-1).type).toBe("message_stop");
 });
 
+it.each([
+  { type: "reasoning", summary: [{ type: "summary_text", text: "Internal summary." }], encrypted_content: "synthetic" },
+  { type: "reasoning", summary: [], encrypted_content: "synthetic" },
+  { type: "function_call", call_id: "call_fixture", name: "echo", arguments: "{}" }
+])("retains top-level answer text beside $type output", async companion => {
+  const response = { status: "completed", output: [companion], output_text: full };
+  const json = JSON.parse(openAiResponseToAnthropic(Buffer.from(JSON.stringify(response)), 200).toString());
+  expect(json.content.filter((block: { type: string }) => block.type === "text")).toEqual([{ type: "text", text: full }]);
+  const { events, text } = await read([terminal(response)]);
+  expect(text).toBe(full);
+  expect(events.at(-1).type).toBe("message_stop");
+});
+
+it.each([false, true])("delivers reasoning and top-level answer through HTTP (stream=%s)", async stream => {
+  const body = { status: "completed", output_text: full,
+    output: [{ type: "reasoning", summary: [{ type: "summary_text", text: "Internal summary." }] }] };
+  const upstream = await startUpstream((_req, res) => {
+    res.writeHead(200, { "content-type": stream ? "text/event-stream" : "application/json" });
+    res.end(stream ? `data: ${JSON.stringify(terminal(body))}\n\n` : JSON.stringify(body));
+  });
+  const app = await startApp(undefined, undefined, { claude: { primary: {
+    base_url: upstream.url, upstream_protocol: "openai_responses", api_key_env: ""
+  } } });
+  const response = await postJson(app.url, "/anthropic/v1/messages", { model: "synthetic", max_tokens: 32, stream,
+    messages: [{ role: "user", content: "hello" }] });
+  expect(response.status).toBe(200);
+  const text = await response.text();
+  const actual = stream ? sseDataFrames(text).map(frame => JSON.parse(frame))
+    .filter(event => event.delta?.type === "text_delta").map(event => event.delta.text).join("")
+    : JSON.parse(text).content.filter((block: { type: string }) => block.type === "text").map((block: { text: string }) => block.text).join("");
+  expect(actual).toBe(full);
+});
+
 it("does not repeat complete structured text or text already carried in separate blocks", async () => {
   const complete = await read([delta(full), done(full), item(full), terminal({ output: [message(full)], output_text: full })]);
   expect(complete.text).toBe(full);

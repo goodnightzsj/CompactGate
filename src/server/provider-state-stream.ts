@@ -59,7 +59,8 @@ export class ProviderStateStreamGate<T = ProviderStateFailure> extends Transform
     clearTimeout(this.timer);
     this.forwarding = true;
     this.chunks = [];
-    void this.finishObservation().then(() => callback(error), failure => callback(error ?? failure));
+    this.observer?.abort();
+    callback(error);
   }
 
   private finishObservation(): Promise<OpenAiStreamSummary | null> {

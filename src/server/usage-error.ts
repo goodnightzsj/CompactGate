@@ -1,4 +1,5 @@
 import type { IncomingHttpHeaders } from "node:http";
+import { classifyAccountFailure } from "./provider-state-errors.js";
 import {
   decodeResponseText,
   isRecord,
@@ -35,6 +36,14 @@ export function extractResponseErrorSummary(
 }
 
 /** Only protocol envelopes declare failure; output and metadata are user content. */
+export function responseAccountFailure(value: unknown): "auth" | "quota" | null {
+  if (!isRecord(value) || !responseFailureSummary(value)) return null;
+  const response = ["response.completed", "response.failed", "response.incomplete"].includes(String(value.type)) && isRecord(value.response)
+    ? value.response : value;
+  const error = isRecord(response.error) ? response.error : response;
+  return classifyAccountFailure(error.message, [error.code, error.type, response.code, response.type]);
+}
+
 export function responseFailureSummary(value: unknown): string | null {
   if (!isRecord(value)) return null;
   const response = (value.type === "response.completed" || value.type === "response.failed" || value.type === "response.incomplete") && isRecord(value.response)

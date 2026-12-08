@@ -8,6 +8,8 @@ import type { OAuthStore } from "./oauth-store.js";
 import { UpstreamStatusError } from "./upstream-json-client.js";
 import { catalogPageReader, extractModelIds, readAnthropicCatalog, type UpstreamModelsResponse } from "./upstream-models.js";
 import { waitForRequestPreparation, type RequestPreparationBudget } from "./request-preparation.js";
+import { UPSTREAM_ACCOUNT_HEADERS } from "./credentials.js";
+import { serializeModelRewrite } from "./model-rewrite-json.js";
 
 interface OAuthRequest {
   upstream: URL;
@@ -47,8 +49,7 @@ export async function prepareOAuthRequest(
   const headers = request.requestHeaders;
   // A caller's API key, tenant, or cookie must never accompany a different account.
   for (const name of Object.keys(headers)) {
-    if (["authorization", "api-key", "x-api-key", "anthropic-api-key", "x-anthropic-api-key", "x-goog-api-key",
-      "cookie", "openai-organization", "openai-project", "chatgpt-account-id", "x-goog-user-project"].includes(name.toLowerCase())) {
+    if (UPSTREAM_ACCOUNT_HEADERS.includes(name.toLowerCase())) {
       delete headers[name];
     }
   }
@@ -120,17 +121,18 @@ function codexRequestBody(raw: Buffer, compact: boolean): Buffer {
     const include = Array.isArray(body.include) ? body.include : [];
     body.include = [...new Set([...include, "reasoning.encrypted_content"])];
   }
-  return Buffer.from(JSON.stringify(body));
+  return serializeModelRewrite(raw, body);
 }
 
 export async function fetchOAuthModels(
   route: UpstreamConfig,
   oauth: OAuthStore | undefined,
   timeoutMs: number,
-  userAgent?: string | null
+  userAgent?: string | null,
+  signal?: AbortSignal
 ): Promise<UpstreamModelsResponse> {
   const upstreamHost = new URL(route.base_url).host;
-  const budget = { startedAt: performance.now(), timeoutMs: Math.min(timeoutMs, 30_000), timeoutMessage: "OAuth model request timed out." };
+  const budget = { startedAt: performance.now(), timeoutMs: Math.min(timeoutMs, 30_000), timeoutMessage: "OAuth model request timed out.", signal };
   try {
     const account = oauth?.get(route.oauth_account_id ?? "");
     if (!account) throw new OAuthProviderError("OAuth connection is missing. Reconnect it in Profiles.", true, 401);
@@ -147,7 +149,7 @@ export async function fetchOAuthModels(
       const version = /\/(\d+\.\d+\.\d+)/.exec(userAgent || factoryClientUserAgent("codex"))?.[1];
       if (version) upstream.searchParams.set("client_version", version);
     }
-    const fetchPage = catalogPageReader(request.requestHeaders, route.proxy_url, budget.startedAt + budget.timeoutMs);
+    const fetchPage = catalogPageReader(request.requestHeaders, route.proxy_url, budget.startedAt + budget.timeoutMs, signal);
     const readPage = async (url: URL) => {
       await prepareOAuthRequest(route, oauth, { ...request, upstream: url }, "GET", budget);
       return fetchPage(url);

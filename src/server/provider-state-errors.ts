@@ -15,6 +15,7 @@ export interface ProviderStateFailure {
   itemId: string | null;
   inputIndex: number | null;
   contentIndex?: number;
+  topLevelEncryptedContent?: true;
   nonSealParam?: true;
   encryptedContentHash: string | null;
   ciphertextHint?: { mask: string; param: unknown };
@@ -71,6 +72,8 @@ export function classifyProviderStateFailure(
   const base = { itemId: null, inputIndex: inputIndex(error.param), encryptedContentHash: null,
     ...(error.param != null && error.param !== "" && !(typeof error.param === "string" &&
       /^input\[\d{1,6}\](?:\.encrypted_content)?$/.test(error.param)) ? { nonSealParam: true as const } : {}),
+    ...(typeof error.param === "string" && /^input\[\d{1,6}\]\.encrypted_content$/.test(error.param)
+      ? { topLevelEncryptedContent: true as const } : {}),
     ...(block ? { contentIndex: Number(block[1]) } : {}) };
   const codes = [error.code, parsed.code, error.type, parsed.type]
     .filter((value): value is string => typeof value === "string")
@@ -100,7 +103,7 @@ export function classifyProviderStateFailure(
   return target ? { ...base, ...target, kind: "encrypted_content", code: "invalid_encrypted_content", evidence: "message" } : null;
 }
 
-function diagnosticCore(value: unknown): string | null {
+export function diagnosticCore(value: unknown): string | null {
   if (typeof value !== "string" || value.length > MAX_ERROR_MESSAGE_LENGTH) return null;
   let message = value.trim().replace(/\s+/g, " ");
   const diagnosticKeys = new Set<string>();
@@ -126,6 +129,19 @@ function diagnosticCore(value: unknown): string | null {
     message = wrapper.index === 0 ? message.slice(wrapper[0].length) : message.slice(0, wrapper.index);
   }
   return message;
+}
+
+/** Account failures require a verdict, not a mention of an authentication or billing service. */
+export function classifyAccountFailure(message: unknown, codes: unknown[] = []): "auth" | "quota" | null {
+  const normalized = codes.filter((code): code is string => typeof code === "string").map(code => code.trim().toLowerCase());
+  if (normalized.some(code => ["invalid_api_key", "invalid_token", "authentication_error", "authentication_failed", "unauthorized"].includes(code))) return "auth";
+  if (normalized.some(code => ["insufficient_quota", "insufficient_balance", "quota_exceeded", "billing_hard_limit_reached"].includes(code))) return "quota";
+  const summary = (diagnosticCore(message) ?? (typeof message === "string" ? message : "")).toLowerCase();
+  if (["invalid api key", "invalid token", "unauthorized", "authentication failed", "authentication error",
+    "invalid auth token", "api key is invalid"].some(pattern => summary.includes(pattern))) return "auth";
+  if (["insufficient balance", "insufficient_quota", "quota exceeded", "insufficient credit balance", "credit balance is too low",
+    "insufficient account balance", "billing hard limit reached", "out of credits"].some(pattern => summary.includes(pattern))) return "quota";
+  return null;
 }
 
 function encryptedTarget(core: string | null, param: unknown): Pick<ProviderStateFailure, "itemId" | "encryptedContentHash" | "ciphertextHint"> | null {

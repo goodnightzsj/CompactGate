@@ -405,6 +405,8 @@ function isSensitiveHeader(name: string): boolean {
     lowerName === "x-api-key" ||
     lowerName === "api-key" ||
     lowerName === "anthropic-api-key" ||
+    lowerName === "x-anthropic-api-key" ||
+    lowerName === "x-goog-api-key" ||
     lowerName === "cookie" ||
     lowerName === "set-cookie"
   );

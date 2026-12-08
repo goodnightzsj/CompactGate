@@ -32,7 +32,7 @@ describe("config profile persistence", () => {
       const makeActions = () => createConfigProfilePersistenceActions({ config, form, formRevision: config.revision,
         trackDraftWrite: write => write(),
         setConfig: vi.fn(), applyProfileConfig: vi.fn(), refreshHealthAfterWrite: async () => {},
-        setSaveError: vi.fn(), setSaveState: vi.fn(), scopedProfileAccessors: () => controls });
+        scopedProfileAccessors: () => controls });
       const submit = () => operation === "save" ? makeActions().saveConfigProfile(scope) : makeActions().updateSelectedProfile(scope, id);
       expect(await submit()).toBe(true);
       expect(form[otherPriority]).toBe(101);
@@ -87,8 +87,6 @@ describe("config profile persistence", () => {
       setConfig: vi.fn(),
       applyProfileConfig: vi.fn(),
       refreshHealthAfterWrite: async () => undefined,
-      setSaveError: vi.fn(),
-      setSaveState: vi.fn(),
       scopedProfileAccessors: () => accessors
     });
 
@@ -156,8 +154,6 @@ describe("config profile persistence", () => {
       setConfig: vi.fn(),
       applyProfileConfig: vi.fn(),
       refreshHealthAfterWrite: async () => undefined,
-      setSaveError: vi.fn(),
-      setSaveState: vi.fn(),
       scopedProfileAccessors: () => accessors
     });
 
@@ -228,8 +224,6 @@ describe("config profile persistence", () => {
       setConfig,
       applyProfileConfig,
       refreshHealthAfterWrite: async () => undefined,
-      setSaveError: vi.fn(),
-      setSaveState: vi.fn(),
       scopedProfileAccessors: () => accessors
     });
 

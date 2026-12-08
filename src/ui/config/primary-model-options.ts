@@ -35,8 +35,8 @@ export function primaryModelOptions(
 
   if (normalizedCurrent && !uniqueModels.includes(normalizedCurrent)) {
     options.push({
-      value: currentModel,
-      label: currentModel,
+      value: normalizedCurrent,
+      label: normalizedCurrent,
       meta: models.length > 0 ? "当前自定义值" : "拉取后可从上游列表选择"
     });
   }

@@ -21,6 +21,46 @@ function deferred() {
 }
 
 describe("server resource shutdown", () => {
+  it.each([false, true])("awaits resource cleanup before listening (cleanup fails=%s)", async fails => {
+    const dir = await makeConfigDir();
+    const config = await ConfigStore.load(path.join(dir, "config.json"));
+    const identity = new ClientIdentityStore({ statePath: path.join(dir, "identity.json"), fetchLatestVersion: async () => null });
+    const logger = createRequestLogger(config);
+    const writer = DebugCaptureWriter.fromConfig(path.join(dir, "captures"), 1024, 1024 * 1024);
+    const server = await createCompactGateServer(config, logger, writer, undefined, undefined,
+      new CodexVersionMonitor({ probe: () => null }), identity);
+    const entered = deferred();
+    const release = deferred();
+    const failure = new Error("synthetic flush failure");
+    const flush = writer.flush.bind(writer);
+    vi.spyOn(writer, "flush").mockImplementation(async () => {
+      entered.resolve();
+      await release.promise;
+      await flush();
+      if (fails) throw failure;
+    });
+    const closeLogger = vi.spyOn(logger, "close");
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    let settled = false;
+    const shutdown = server.shutdown(20);
+    void shutdown.then(() => { settled = true; }, () => { settled = true; });
+    try {
+      await entered.promise;
+      await new Promise(resolve => setImmediate(resolve));
+      expect(settled).toBe(false);
+      expect(closeLogger).not.toHaveBeenCalled();
+      expect(server.shutdown(20)).toBe(shutdown);
+      release.resolve();
+      if (fails) await expect(shutdown).rejects.toBe(failure);
+      else await expect(shutdown).resolves.toBeUndefined();
+      expect(closeLogger).toHaveBeenCalledOnce();
+    } finally {
+      release.resolve();
+      await shutdown.catch(() => undefined);
+      await logger.close();
+    }
+  });
+
   it.each([false, true])("closes the logger even when identity persistence failed (OAuth also fails=%s)", async oauthAlsoFails => {
     const dir = await makeConfigDir();
     const config = await ConfigStore.load(path.join(dir, "config.json"));

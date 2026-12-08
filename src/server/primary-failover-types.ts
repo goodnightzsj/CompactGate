@@ -43,6 +43,7 @@ export interface PrimaryRouteSelection {
 
 export interface PrimaryRouteResult {
   status: number;
+  accountFailure?: "auth" | "quota" | null;
   errorSummary: string | null;
   streamOutcome?: StreamOutcome | null;
   responseHeaders?: IncomingHttpHeaders;

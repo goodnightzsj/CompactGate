@@ -3,7 +3,7 @@ import { Duplex, Transform } from "node:stream";
 import { isRecord, parseJsonRecord, readHeaderString } from "./http-utils.js";
 import { openAiResponseToAnthropic } from "./protocol-conversion.js";
 import { createResponsesToAnthropicStream } from "./protocol-stream.js";
-import { createSseFrameDecoder, sseDataFrames } from "./sse-frames.js";
+import { createSseFrameDecoder, sseFrameData } from "./sse-frames.js";
 import type { UpstreamResponseTransform } from "./upstream-client.js";
 import { responseFailureSummary } from "./usage-error.js";
 
@@ -63,49 +63,49 @@ export function createCodexResponseTransform(
   }
 
   function frame(stream: Transform, raw: string): void {
-    for (const data of sseDataFrames(raw)) {
-      if (result.sawTerminalEvent) {
-        // Retain late failure evidence without emitting another terminal or replaying output.
-        const late = parseJsonRecord(Buffer.from(data));
-        if (late && ["response.done", "response.completed", "response.failed", "response.incomplete", "error"].includes(String(late.type))) {
-          result.translationError ??= responseFailureSummary(
-            late.type === "response.done" || late.type === "response.completed" ? late.response : late
-          ) ?? undefined;
-        }
-        continue;
+    const data = sseFrameData(raw);
+    if (!data || data === "[DONE]") return;
+    if (result.sawTerminalEvent) {
+      // Retain late failure evidence without emitting another terminal or replaying output.
+      const late = parseJsonRecord(Buffer.from(data));
+      if (late && ["response.done", "response.completed", "response.failed", "response.incomplete", "error"].includes(String(late.type))) {
+        result.translationError ??= responseFailureSummary(
+          late.type === "response.done" || late.type === "response.completed" ? late.response : late
+        ) ?? undefined;
       }
-      let parsed: unknown;
-      try { parsed = JSON.parse(data); } catch { throw new Error("Codex returned an invalid SSE event."); }
-      if (!isRecord(parsed) || typeof parsed.type !== "string") throw new Error("Codex returned a malformed SSE event.");
-      const event = parsed;
-      if (event.type === "response.output_item.done" && Number.isSafeInteger(event.output_index) && isRecord(event.item)) {
-        outputBytes += Buffer.byteLength(JSON.stringify(event.item));
-        if (outputBytes > limit) throw new Error("Codex response exceeded the aggregation limit.");
-        items.set(event.output_index as number, event.item);
-      }
-      if (event.type === "response.done") event.type = "response.completed";
-      if (event.type === "error") {
-        event.type = "response.failed";
-        event.response = { status: "failed", error: event.error ?? {
-          code: event.code,
-          message: typeof event.message === "string" ? event.message : "Codex rejected the request.",
-          param: event.param
-        } };
-      }
-      if (["response.completed", "response.incomplete", "response.failed"].includes(String(event.type))) {
-        if (!isRecord(event.response)) throw new Error("Codex terminal event has no response object.");
-        const response = event.response;
-        if (!Array.isArray(response.output) || response.output.length === 0) {
-          response.output = [...items.entries()].sort(([a], [b]) => a - b).map(([, item]) => item);
-        }
-        if (response.status === "failed" || response.status === "incomplete") event.type = `response.${response.status}`;
-        response.status ??= String(event.type).slice("response.".length);
-        if (!["completed", "failed", "incomplete"].includes(String(response.status))) throw new Error("Codex returned an invalid terminal status.");
-        if (event.type !== "response.completed") result.translationError = `Codex ended with ${event.type}.`;
-        result.sawTerminalEvent = true;
-      }
-      emit(stream, event);
+      return;
     }
+    let parsed: unknown;
+    try { parsed = JSON.parse(data); } catch { throw new Error("Codex returned an invalid SSE event."); }
+    if (!isRecord(parsed) || typeof parsed.type !== "string") throw new Error("Codex returned a malformed SSE event.");
+    const event = parsed;
+    if (event.type === "response.output_item.done" && Number.isSafeInteger(event.output_index) && isRecord(event.item)) {
+      outputBytes += Buffer.byteLength(JSON.stringify(event.item));
+      if (outputBytes > limit) throw new Error("Codex response exceeded the aggregation limit.");
+      items.set(event.output_index as number, event.item);
+    }
+    if (event.type === "response.done") event.type = "response.completed";
+    if (event.type === "error") {
+      event.type = "response.failed";
+      event.response = { status: "failed", error: event.error ?? {
+        code: event.code,
+        message: typeof event.message === "string" ? event.message : "Codex rejected the request.",
+        param: event.param
+      } };
+    }
+    if (["response.completed", "response.incomplete", "response.failed"].includes(String(event.type))) {
+      if (!isRecord(event.response)) throw new Error("Codex terminal event has no response object.");
+      const response = event.response;
+      if (!Array.isArray(response.output) || response.output.length === 0) {
+        response.output = [...items.entries()].sort(([a], [b]) => a - b).map(([, item]) => item);
+      }
+      if (response.status === "failed" || response.status === "incomplete") event.type = `response.${response.status}`;
+      response.status ??= String(event.type).slice("response.".length);
+      if (!["completed", "failed", "incomplete"].includes(String(response.status))) throw new Error("Codex returned an invalid terminal status.");
+      if (event.type !== "response.completed") result.translationError = `Codex ended with ${event.type}.`;
+      result.sawTerminalEvent = true;
+    }
+    emit(stream, event);
   }
 
 }

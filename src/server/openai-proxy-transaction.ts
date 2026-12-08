@@ -36,6 +36,8 @@ import { mergeUsage } from "./usage-merge.js";
 import { reportedTotal } from "./usage-types.js";
 import { buildCompactionDiagnostics } from "./compaction-diagnostics.js";
 import { readResponseId } from "./primary-failover-result.js";
+import { responseAccountFailure } from "./usage-error.js";
+import { parseJsonRecord } from "./usage-utils.js";
 
 function serializeObservedBody(writer: DebugCaptureWriter, body: Buffer, byteLength?: number, truncated = false) {
   const serialized = writer.serializeBody(body);
@@ -56,6 +58,7 @@ export interface OpenAiProxyTransactionState {
   streamOversizedEventCount: number;
   responseBodyTruncated: boolean;
   errorSummary: string | null;
+  accountFailure?: "auth" | "quota" | null;
   webSearchRecovery?: WebSearchRecoveryLog | null;
   rawBody: Buffer;
   upstreamBody: Buffer;
@@ -209,6 +212,7 @@ export function applyOpenAiProxyUpstreamResult(
   state.responseId = result.streamSummary?.responseId ?? readResponseId(result);
   state.responseModel = result.streamSummary?.responseModel ?? state.responseModel;
   state.errorSummary = result.errorSummary;
+  state.accountFailure = extractUpstreamAccountFailure(result);
   state.responseBody = result.responseBody;
   state.responseBodyBytes = result.responseBodyBytes;
   state.clientResponseBodyBytes = result.clientResponseBodyBytes;
@@ -219,6 +223,14 @@ export function applyOpenAiProxyUpstreamResult(
   state.firstTokenMs = result.firstTokenMs;
   // The source sample owns its token count; translated client usage must not replace it.
   state.generationSample = result.streamSummary?.generationSample ?? null;
+}
+
+export function extractUpstreamAccountFailure(
+  result: Pick<OpenAiProxyUpstreamResult, "responseBodyTruncated" | "streamSummary" | "responseBody" | "responseHeaders">
+): "auth" | "quota" | null {
+  if (result.streamSummary) return result.streamSummary.accountFailure ?? null;
+  return result.responseBodyTruncated ? null
+    : responseAccountFailure(parseJsonRecord(result.responseBody, result.responseHeaders));
 }
 
 export function extractUpstreamUsage(
@@ -278,6 +290,7 @@ export function applyUpstreamFailureToTransaction(
   state.firstTokenMs = details.firstTokenMs;
   state.generationSample = null;
   state.streamTerminalEvent = details.streamSummary?.terminalEvent ?? null;
+  state.accountFailure = extractUpstreamAccountFailure(details);
   state.clientDisconnectPhase = details.clientDisconnectPhase;
   state.streamOversizedEventCount = details.streamSummary?.oversizedEventCount ?? 0;
   state.responseBodyTruncated = details.responseBodyTruncated;

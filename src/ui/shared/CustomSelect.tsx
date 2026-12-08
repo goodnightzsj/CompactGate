@@ -61,6 +61,7 @@ export function CustomSelect({
   const triggerRef = useRef<HTMLButtonElement | null>(null);
   const menuRef = useRef<HTMLDivElement | null>(null);
   const optionRefs = useRef<Array<HTMLButtonElement | null>>([]);
+  const focusedValueRef = useRef<string | null>(null);
   const [menuStyle, setMenuStyle] = useState<CSSProperties | null>(null);
   const rafRef = useRef<number | null>(null);
 
@@ -71,16 +72,20 @@ export function CustomSelect({
   }, []);
 
   useLayoutEffect(() => {
-    if (!open) {
+    if (!open || disabled) {
+      focusedValueRef.current = null;
       return;
     }
 
     updateMenuPlacement();
     const frame = window.requestAnimationFrame(() => {
-      focusOption(selectedIndex);
+      if (optionRefs.current.some(option => option === document.activeElement && !option?.disabled)) return;
+      // Catalogue refreshes may remove or move the focused node without changing the option count.
+      const focusedIndex = options.findIndex(option => option.value === focusedValueRef.current && !option.disabled);
+      focusOption(focusedIndex < 0 ? selectedIndex : focusedIndex);
     });
     return () => window.cancelAnimationFrame(frame);
-  }, [open, selectedIndex, wide, compact, options.length]);
+  }, [open, disabled, selectedIndex, wide, compact, options]);
 
   useEffect(() => {
     if (!open) {
@@ -266,6 +271,7 @@ export function CustomSelect({
               disabled={option.disabled}
               aria-disabled={option.disabled || undefined}
               aria-selected={option.value === value}
+              onFocus={() => { focusedValueRef.current = option.value; }}
               onClick={() => {
                 onChange(option.value);
                 // Closing unmounts the portal together with the focused option,

@@ -25,7 +25,7 @@ import {
   isNativeClaudeUserAgent,
   isNativeCliRequest
 } from "./client-identity.js";
-import { DIRECT_API_KEY_ID, enabledApiKeyPool } from "./credentials.js";
+import { DIRECT_API_KEY_ID, enabledApiKeyPool, upstreamResourceHeaderIdentity } from "./credentials.js";
 import { applyHostQuirks, resolveHostShortCircuit } from "./host-quirks.js";
 import {
   buildUpstreamHeaders,
@@ -41,6 +41,7 @@ import {
   applyUpstreamFailureToTransaction,
   createOpenAiProxyTransactionState,
   extractProxyUsage,
+  extractUpstreamAccountFailure,
   finalizeFromTransaction,
   sendTransactionJson
 } from "./openai-proxy-transaction.js";
@@ -297,10 +298,8 @@ export async function proxyClaudeRequest(
           request: searchRequest, config: config.web_search_fallback, protocol: upstreamProtocol,
           scopeHash: webSearchScopeHash(["claude", routing?.profileId ?? "", upstreamProtocol, searchRequest.tool.type,
             upstream.toString(), transaction.targetModel, config.claude.primary.proxy_url,
-            config.claude.primary.oauth_account_id ?? "", Object.entries(transaction.requestHeaders)
-              .filter(([name]) => ["authorization", "x-api-key", "chatgpt-account-id", "openai-project", "openai-organization",
-                ...transaction.sensitiveHeaderNames].includes(name) && !(oauthProvider && name === "authorization"))
-              .sort(([a], [b]) => a.localeCompare(b))]),
+            config.claude.primary.oauth_account_id ?? "",
+            upstreamResourceHeaderIdentity(transaction.requestHeaders, transaction.sensitiveHeaderNames, Boolean(oauthProvider))]),
           capabilities: logger.webSearchCapabilities, codexOAuth: oauthProvider === "openai-codex",
           onRecovery: value => { transaction.webSearchRecovery = value; },
           onModelResult: value => { searchHealthResult = value; },
@@ -428,6 +427,7 @@ export async function proxyClaudeRequest(
       if (searchHealthResult && transaction.webSearchRecovery?.outcome === "failed") {
         const health = searchHealthResult as BufferedUpstreamResult;
         claudeKeyPool.recordResult(claudeKeySelection, { status: health.status, errorSummary: health.errorSummary,
+          accountFailure: extractUpstreamAccountFailure(health),
           responseHeaders: health.responseHeaders, firstTokenMs: health.firstTokenMs,
           streamOutcome: config.claude.primary.upstream_protocol === "anthropic_messages"
             ? classifyAnthropicUpstreamResult(health) : classifyOpenAiUpstreamResult(health) });
@@ -436,6 +436,7 @@ export async function proxyClaudeRequest(
         claudeKeySelection,
         upstreamAttempted ? {
           status: transaction.status,
+          accountFailure: transaction.accountFailure,
           responseHeaders: transaction.responseHeaders ?? {},
           firstTokenMs: transaction.firstTokenMs ?? null,
           streamOutcome: transaction.streamOutcome,

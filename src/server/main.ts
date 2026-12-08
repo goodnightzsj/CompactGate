@@ -36,12 +36,11 @@ server.on("error", (error: NodeJS.ErrnoException) => {
       console.error(`Inspect it with: lsof -nP -iTCP:${port} -sTCP:LISTEN`);
     }
     console.error("Use `npm restart` to replace the existing CompactGate service.");
-    process.exit(1);
+  } else {
+    console.error("CompactGate failed to start.");
+    console.error(error);
   }
-
-  console.error("CompactGate failed to start.");
-  console.error(error);
-  process.exit(1);
+  shutdown("Startup failure", 1);
 });
 
 server.listen(port, host, () => {
@@ -64,15 +63,15 @@ server.listen(port, host, () => {
  * for the next boot to recover.
  */
 let shuttingDown = false;
-function shutdown(signal: NodeJS.Signals): void {
+function shutdown(reason: string, exitCode = 0): void {
   // A second signal skips the remaining asynchronous drain. Like the deadline,
   // it can only run once any synchronous database work returns to the event loop.
   if (shuttingDown) {
-    console.error(`Received ${signal} again during shutdown; exiting immediately.`);
+    console.error(`${reason} again during shutdown; exiting immediately.`);
     process.exit(1);
   }
   shuttingDown = true;
-  console.log(`Received ${signal}; shutting down.`);
+  console.log(`${reason}; shutting down.`);
 
   const deadline = setTimeout(() => {
     console.error("CompactGate shutdown timed out before persistence drained.");
@@ -80,15 +79,15 @@ function shutdown(signal: NodeJS.Signals): void {
   }, 10_000);
   void server.shutdown(SHUTDOWN_GRACE_MS).then(() => {
     clearTimeout(deadline);
-    process.exit(0);
+    process.exit(exitCode);
   }, (error) => {
     console.error("CompactGate failed to shut down cleanly.", error);
     process.exit(1);
   });
 }
 
-process.on("SIGTERM", () => shutdown("SIGTERM"));
-process.on("SIGINT", () => shutdown("SIGINT"));
+process.on("SIGTERM", () => shutdown("Received SIGTERM"));
+process.on("SIGINT", () => shutdown("Received SIGINT"));
 
 function describeListener(port: number): string | null {  const result = spawnSync("lsof", ["-nP", `-iTCP:${port}`, "-sTCP:LISTEN"], {
     encoding: "utf8"

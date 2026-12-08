@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { constants, tmpdir } from "node:os";
 import path from "node:path";
 import { expect, it } from "vitest";
@@ -27,8 +27,10 @@ it.each([
   expect(result.status, result.stderr).toBe(expected);
 });
 
-it.skipIf(process.platform === "win32").each(["parent", "terminal"])(
-  "delivers one shutdown to a preview when notified via %s", (mode) => {
+it.skipIf(process.platform === "win32").each([
+  ...["node", "npm"].flatMap(launcher => ["parent", "terminal"].map(mode => ({ launcher, mode }))),
+  { launcher: "npm", mode: "ordered" }
+])("delivers one shutdown and waits for cleanup through $launcher via $mode", ({ launcher, mode }) => {
     const dir = mkdtempSync(path.join(tmpdir(), "compactgate-preview-signals-"));
     try {
       const server = path.join(dir, "synthetic.mjs");
@@ -49,19 +51,28 @@ it.skipIf(process.platform === "win32").each(["parent", "terminal"])(
       const wrapper = `
         import { once } from 'node:events';
         import { startServer, stopServer, waitForShutdown } from './scripts/isolated-preview-lifecycle.mjs';
-        const child = startServer(process.argv[1], process.argv[2], process.argv[3], '', true);
+        const before = ['SIGINT', 'SIGTERM'].map(s => process.listenerCount(s));
+        const child = startServer(${JSON.stringify(server)}, ${JSON.stringify(dir)}, ${JSON.stringify(record)}, '', true);
         const shutdown = waitForShutdown(child);
-        await once(child.stdout, 'data');
-        console.log('READY ' + child.pid);
+        const [port] = await once(child.stdout, 'data');
+        console.log('READY ' + child.pid + ' ' + process.pid + ' ' + port.toString().trim());
         process.exitCode = await shutdown;
         const stopped = stopServer(child);
         console.log('STOPPING');
         await stopped;
+        if (before.some((count, i) => count !== process.listenerCount(['SIGINT', 'SIGTERM'][i]))) process.exitCode = 98;
+        console.log('STOPPED');
       `;
-      const result = spawnSync("python3", ["test/helpers/isolated-preview-signal.py", mode, process.execPath,
-        "--input-type=module", "-e", wrapper, server, dir, record], { encoding: "utf8", timeout: 8000 });
+      writeFileSync(path.join(dir, "supervisor.mjs"), wrapper.replace("'./scripts/isolated-preview-lifecycle.mjs'",
+        JSON.stringify(path.resolve("scripts/isolated-preview-lifecycle.mjs"))));
+      writeFileSync(path.join(dir, "package.json"), JSON.stringify({ scripts: { preview: "node supervisor.mjs" } }));
+      writeFileSync(path.join(dir, "user.npmrc"), "");
+      writeFileSync(path.join(dir, "global.npmrc"), "");
+      const npmCli = process.env.npm_execpath ?? realpathSync(path.join(path.dirname(realpathSync(process.execPath)), "npm"));
+      const result = spawnSync("python3", ["test/helpers/isolated-preview-signal.py", mode, launcher,
+        process.execPath, npmCli, dir], { encoding: "utf8", timeout: 8000 });
       expect(result.error).toBeUndefined();
-      expect(result.status, result.stderr).toBe(0);
+      expect(result.status, result.stderr + result.stdout).toBe(0);
       expect(readFileSync(record, "utf8").trim().split("\n")).toEqual(["SIGTERM"]);
     } finally { rmSync(dir, { recursive: true, force: true }); }
   });

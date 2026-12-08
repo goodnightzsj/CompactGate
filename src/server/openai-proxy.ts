@@ -15,7 +15,7 @@ import {
 } from "./compaction-bridge.js";
 import { ConfigError, ConfigRevisionError, type ConfigStore } from "./config.js";
 import { FileCommitError } from "./config-file-repository.js";
-import { credentialCandidateId, DIRECT_API_KEY_ID, enabledApiKeyPool } from "./credentials.js";
+import { credentialCandidateId, DIRECT_API_KEY_ID, enabledApiKeyPool, upstreamResourceHeaderIdentity } from "./credentials.js";
 import { codexPrimaryCandidates } from "./primary-failover-candidates.js";
 import type { OAuthProviderId } from "../shared/oauth.js";
 import { prepareOAuthRequest } from "./oauth-transport.js";
@@ -111,6 +111,7 @@ import {
 } from "./provider-state-binding.js";
 import {
   hashStateDomain,
+  isLegacyDefaultStateDomain,
   stateDomainForPrimary
 } from "./provider-state-domain.js";
 import {
@@ -416,20 +417,24 @@ async function proxyPrimaryRequest(
     const sourceStateDomain = persistedBinding?.stateDomainId ??
       (inMemorySourceCandidate ? stateDomainForPrimary(inMemorySourceCandidate.primary,
         inMemorySourceCandidate.profileId, inMemorySourceCandidate.keyId) : null);
+    const headerIdentity = upstreamResourceHeaderIdentity(transaction.requestHeaders, plan.sensitiveHeaderNames, Boolean(oauthProvider));
     const targetStateDomain = primarySelection
       ? stateDomainForPrimary(
           primarySelection.config.primary,
           primarySelection.profileId,
-          primarySelection.keyId
+          primarySelection.keyId,
+          { headers: headerIdentity, upstream }
         )
-      : stateDomainForPrimary(config.primary);
-    const resourceHeaders = new Set(["authorization", "api-key", "x-api-key", "openai-project", "openai-organization", "chatgpt-account-id",
-      ...plan.sensitiveHeaderNames.map(name => name.toLowerCase())]);
-    const headerIdentity = Object.entries(transaction.requestHeaders)
-      .filter(([name]) => resourceHeaders.has(name.toLowerCase()) && !(oauthProvider && name.toLowerCase() === "authorization"))
-      .sort(([left], [right]) => left.localeCompare(right));
+      : stateDomainForPrimary(config.primary, null, null, { headers: headerIdentity, upstream });
+    // Old/default in-memory hints do not prove the source's effective account.
+    const sourceProfile = config.profile_scopes?.codex?.profiles?.find(profile => profile.id === sourceProfileId);
+    const explicitSourceDomain = sourceProfile && "primary" in sourceProfile.config
+      ? sourceProfile.config.primary?.state_domain_id?.trim() : undefined;
+    const legacySourceDomain = sourceStateDomain != null && isLegacyDefaultStateDomain(sourceStateDomain) &&
+      sourceStateDomain !== explicitSourceDomain;
     // Evidence and successful repairs must describe the same effective resource.
-    const resourceIdentity = [upstream.toString(), transaction.targetModel ?? "", JSON.stringify(headerIdentity), plan.proxyUrl,
+    // Version the resource so evidence that omitted credential aliases cannot authorize a repair.
+    const resourceIdentity = ["upstream-resource-v2", upstream.toString(), transaction.targetModel ?? "", JSON.stringify(headerIdentity), plan.proxyUrl,
       (primarySelection?.config.primary ?? config.primary).oauth_account_id ?? ""];
     const searchRequest = classification.route === "primary" && plan.translateResponses
       ? webSearchRequest(transaction.rawBody, "openai_responses") : null;
@@ -481,7 +486,8 @@ async function proxyPrimaryRequest(
     const legacyEvidenceCounts = new Map<string, number>();
     const startGenericRecovery: Parameters<typeof sendRecoveringResponsesRequest>[0]["startGenericRecovery"] = (result, afterErrorSpecificRepair) => {
       if (!targetStateFreeSuccess || !isEligibleGenericProviderStateFailure(result, afterErrorSpecificRepair)) return null;
-      if (sourceStateDomain) return sourceStateDomain === targetStateDomain ? null : "profile_switch_failure";
+      if (sourceStateDomain === targetStateDomain) return null;
+      if (sourceStateDomain && !legacySourceDomain) return "profile_switch_failure";
       if (!conversationIdentityHash) return null;
       const key = providerStateLegacyFailureKey(targetScope, conversationIdentityHash, result);
       // Multiple model rounds of one request provide only one failure observation for this key.
@@ -653,7 +659,7 @@ async function proxyPrimaryRequest(
     }
     if (
       primarySelection?.profileId &&
-      completedSuccessfully && !modelList
+      completedSuccessfully && !modelList && primarySelection.context.method !== "DELETE"
     ) {
       const responseId = readResponseId({
         responseId: transaction.responseId,
@@ -668,10 +674,13 @@ async function proxyPrimaryRequest(
           : primarySelection.context,
         responseId
       );
+      // Earlier requests may have advanced a shared identity while this request was in flight.
+      const committedGeneration = Math.max(persistedBinding?.generation ?? 0,
+        ...committedIdentityHashes.map(identity => logger.findProviderStateBinding([identity])?.generation ?? 0));
       logger.rememberProviderStateBinding(committedIdentityHashes, {
         stateDomainId: targetStateDomain,
         profileId: primarySelection.profileId,
-        generation: (persistedBinding?.generation ?? 0) + (recovery?.trigger ? 1 : 0)
+        generation: committedGeneration + (recovery?.trigger ? 1 : 0)
       }, Date.now(), Math.round((performance.timeOrigin + startedAt) * 1_000));
     }
   } catch (error) {
@@ -715,12 +724,14 @@ async function proxyPrimaryRequest(
       if (searchHealthResult && transaction.webSearchRecovery?.outcome === "failed") {
         const health = searchHealthResult as BufferedUpstreamResult;
         primaryFailover.recordResult(primarySelection, { status: health.status, errorSummary: health.errorSummary,
+          accountFailure: health.streamSummary?.accountFailure,
           streamOutcome: searchContext?.protocol === "anthropic_messages" ? classifyAnthropicUpstreamResult(health) : classifyOpenAiUpstreamResult(health),
           responseBody: health.responseBody, responseHeaders: health.responseHeaders, firstTokenMs: health.firstTokenMs });
       } else {
       primaryFailover.recordResult(primarySelection, attemptedUpstream ? {
         responseId: transaction.responseId,
         status: transaction.status,
+        accountFailure: transaction.accountFailure,
         errorSummary: transaction.errorSummary,
         streamOutcome: transaction.streamOutcome,
         responseBody: transaction.responseBody,
@@ -1032,7 +1043,8 @@ async function proxyCompactRequest(
       } : {})
     };
     const targetStateDomain = selectedConfig.compact.upstream_mode === "primary"
-      ? stateDomainForPrimary(selectedConfig.primary, primarySelection?.profileId ?? requestProfile?.profileId, primarySelection?.keyId)
+      ? stateDomainForPrimary(selectedConfig.primary, primarySelection?.profileId ?? requestProfile?.profileId, primarySelection?.keyId,
+          { headers: upstreamResourceHeaderIdentity(transaction.requestHeaders, plan.sensitiveHeaderNames, Boolean(oauthProvider)), upstream })
       : upstream.origin;
     const stateAnalysis = analyzeProviderState(transaction.upstreamBody);
     const recoveryEnabled = config.primary_failover.state_portability === "recover_on_error" && plan.upstreamProtocol === "openai_responses";
@@ -1177,6 +1189,7 @@ async function proxyCompactRequest(
     if (primarySelection && !requestProfile) {
       primaryFailover.recordResult(primarySelection, attemptedUpstream ? {
         status: transaction.status,
+        accountFailure: transaction.accountFailure,
         errorSummary: transaction.errorSummary,
         streamOutcome: transaction.streamOutcome,
         responseBody: transaction.responseBody,

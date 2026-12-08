@@ -47,8 +47,8 @@ export class WebSearchCapabilityStore {
 }
 
 export function webSearchScopeHash(parts: readonly unknown[]): string {
-  // Older evidence did not distinguish rejected options from rejected tools.
-  return createHash("sha256").update(JSON.stringify(["web-search-v2", ...parts])).digest("hex");
+  // Older evidence may have merged accounts whose forwarded credential aliases were omitted.
+  return createHash("sha256").update(JSON.stringify(["web-search-v3", ...parts])).digest("hex");
 }
 
 const SEARCH_TYPE = String.raw`\bweb[_ -]search(?:_preview)?(?:_\d{8}|_\d{4}_\d{2}_\d{2})?\b`;

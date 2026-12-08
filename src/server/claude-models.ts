@@ -98,14 +98,15 @@ const CLAUDE_CLIENT_IDENTITY: Record<string, string> = {
 export async function fetchClaudeModels(
   config: CompactGateConfig,
   clientIdentity?: ClientIdentityStore,
-  oauth?: OAuthStore
+  oauth?: OAuthStore,
+  signal?: AbortSignal
 ): Promise<UpstreamModelsResponse> {
   const auth = resolveClaudeCredential(config);
   const identityKind = config.claude.primary.upstream_protocol === "anthropic_messages" ? "claude" : "codex";
   const userAgent = clientIdentity
     ? clientIdentity.userAgentFor(identityKind)
     : factoryClientUserAgent(identityKind);
-  if (config.claude.primary.oauth_account_id) return fetchOAuthModels(config.claude.primary, oauth, config.timeouts.claude_ms, userAgent);
+  if (config.claude.primary.oauth_account_id) return fetchOAuthModels(config.claude.primary, oauth, config.timeouts.claude_ms, userAgent, signal);
   const anthropic = identityKind === "claude";
   const buildHeaders = anthropic ? buildAnthropicUpstreamHeaders : buildUpstreamHeaders;
   const headers = buildHeaders(
@@ -121,7 +122,8 @@ export async function fetchClaudeModels(
     protocol: config.claude.primary.upstream_protocol,
     headers,
     proxyUrl: config.claude.primary.proxy_url,
-    timeoutMs: config.timeouts.claude_ms
+    timeoutMs: config.timeouts.claude_ms,
+    signal
   });
 }
 
@@ -240,7 +242,7 @@ export function stripClaudeToolReferenceBlocks(body: Buffer): Buffer {
     return body;
   }
 
-  return Buffer.from(JSON.stringify({ ...parsed, messages }));
+  return serializeModelRewrite(body, { ...parsed, messages });
 }
 
 /**
@@ -535,24 +537,30 @@ function countClaudeTextBytes(value: unknown): number {
  * payloads and structural keys, and sums whatever `measure` reports.
  */
 export function measureClaudeText(value: unknown, measure: (text: string) => number): number {
-  if (typeof value === "string") {
-    return measure(value);
+  if (typeof value === "string") return measure(value);
+  // Preserve grouped sums: flattening fractional token estimates can change rounding.
+  const pending = [{ items: [value], index: 0, total: 0 }];
+  while (pending.length) {
+    const frame = pending[pending.length - 1];
+    if (frame.index === frame.items.length) {
+      pending.pop();
+      if (!pending.length) return frame.total;
+      pending[pending.length - 1].total += frame.total;
+      continue;
+    }
+    const current = frame.items[frame.index++];
+    if (typeof current === "string") {
+      frame.total += measure(current);
+      continue;
+    }
+    const items = Array.isArray(current) ? current
+      : isRecord(current) && readTrimmedString(current.type)?.toLowerCase() !== "image"
+        ? Object.entries(current).filter(([key]) => key !== "data" && key !== "type" && key !== "role" && key !== "media_type")
+          .map(([, item]) => item)
+        : [];
+    if (items.length) pending.push({ items, index: 0, total: 0 });
   }
-  if (Array.isArray(value)) {
-    return value.reduce((total, item) => total + measureClaudeText(item, measure), 0);
-  }
-  if (!isRecord(value) || readTrimmedString(value.type)?.toLowerCase() === "image") {
-    return 0;
-  }
-
-  return Object.entries(value).reduce(
-    (total, [key, item]) => total + (
-      key === "data" || key === "type" || key === "role" || key === "media_type"
-        ? 0
-        : measureClaudeText(item, measure)
-    ),
-    0
-  );
+  return 0;
 }
 
 function containsClaudeImageContent(value: unknown): boolean {

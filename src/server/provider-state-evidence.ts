@@ -3,7 +3,7 @@ import type { BufferedUpstreamResult } from "./upstream-client.js";
 import { isRecord } from "./http-utils.js";
 import { decodeResponseText } from "./usage-utils.js";
 import { providerStateErrorCode } from "./provider-state-portability.js";
-import { classifyProviderStateFailure } from "./provider-state-errors.js";
+import { classifyAccountFailure, classifyProviderStateFailure, diagnosticCore } from "./provider-state-errors.js";
 
 export interface ProviderStateTargetScope {
   targetStateDomain: string;
@@ -68,22 +68,16 @@ export function isEligibleGenericProviderStateFailure(
 
   const text = decodeResponseText(result.responseBody, result.responseHeaders);
   if (text === null) return false;
-  const summary = `${result.errorSummary ?? ""}\n${text}`.toLowerCase();
+  const body = readUpstreamError(text);
+  const error = isRecord(body?.error) ? body.error : body;
+  const codes = [error?.code, error?.type, body?.code, body?.type]
+    .filter((code): code is string => typeof code === "string").map(code => code.trim().toLowerCase());
+  const message = typeof error?.message === "string" ? error.message : typeof body?.error === "string" ? body.error
+    : body ? "" : result.errorSummary ?? text;
+  const summary = (diagnosticCore(message) ?? message).toLowerCase();
+  if (classifyAccountFailure(summary, codes) || codes.some(code =>
+    /^(?:rate_limit(?:_error|_exceeded)?|too_many_requests|method_not_allowed)$/.test(code))) return false;
   if ([
-    "invalid api key",
-    "invalid_api_key",
-    "invalid token",
-    "unauthorized",
-    "authentication",
-    "auth token",
-    "api key is invalid",
-    "insufficient balance",
-    "insufficient_quota",
-    "quota exceeded",
-    "credit balance",
-    "billing",
-    "account balance",
-    "out of credits",
     "rate_limit",
     "rate limit",
     "too many requests",
@@ -92,7 +86,7 @@ export function isEligibleGenericProviderStateFailure(
     return false;
   }
 
-  return !isUnavailableResourceFailure(summary, text);
+  return !codes.some(code => RESOURCE_UNAVAILABLE_CODE.test(code)) && !RESOURCE_UNAVAILABLE_PHRASE.test(summary);
 }
 
 /**
@@ -133,26 +127,10 @@ const RESOURCE_UNAVAILABLE_PHRASE = new RegExp([
   "|(?:no such|unknown|unsupported|invalid|nonexistent)\\s+(?:model|endpoint)"
 ].join(""));
 
-function isUnavailableResourceFailure(summary: string, text: string): boolean {
-  const code = readUpstreamErrorCode(text);
-  if (code && RESOURCE_UNAVAILABLE_CODE.test(code)) {
-    return true;
-  }
-
-  return RESOURCE_UNAVAILABLE_PHRASE.test(summary);
-}
-
-function readUpstreamErrorCode(text: string): string | null {
+function readUpstreamError(text: string): Record<string, unknown> | null {
   let parsed: unknown;
   try { parsed = JSON.parse(text); } catch { return null; }
-  if (!isRecord(parsed)) return null;
-  const error = isRecord(parsed?.error) ? parsed.error : null;
-  for (const candidate of [error?.code, error?.type, parsed?.code, parsed?.type]) {
-    if (typeof candidate === "string" && candidate.trim().length > 0) {
-      return candidate.trim().toLowerCase();
-    }
-  }
-  return null;
+  return isRecord(parsed) ? parsed : null;
 }
 
 function hashEvidenceKey(kind: string, parts: string[]): string {

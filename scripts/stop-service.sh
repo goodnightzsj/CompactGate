@@ -37,19 +37,7 @@ fi
 # handler's exit 0 in src/server/main.ts as a clean stop and does not relaunch.
 #
 # To uninstall instead: launchctl bootout gui/$(id -u) "$LAUNCH_PLIST"
-job_pid() {
-  local details status
-  if details="$(launchctl print "$job" 2>&1)"; then
-    awk '/^[[:space:]]*pid = [1-9][0-9]*$/ && !seen++ { print $3 }' <<<"$details"
-  else
-    status=$?
-    [[ "$status" == 113 ]] && return 0  # launchctl: could not find specified service
-    echo "Could not inspect $job: $details" >&2
-    return "$status"
-  fi
-}
-
-pid="$(job_pid)"
+pid="$(job_pid "$job")"
 if [[ -z "$pid" ]]; then
   echo "[$(timestamp)] $job has no running process; nothing to stop"
   exit 0
@@ -64,7 +52,7 @@ while kill -0 "$pid" 2>/dev/null; do
   fi
   sleep 0.2
 done
-replacement="$(job_pid)"
+replacement="$(job_pid "$job")"
 if [[ -n "$replacement" ]]; then
   echo "[$(timestamp)] PID $pid exited but $job is running again (PID $replacement)" >&2
   exit 1

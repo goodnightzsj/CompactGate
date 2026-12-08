@@ -1,4 +1,4 @@
-import type { TokenUsageMetrics } from "./usage-types.js";
+import { cacheCreationBreakdown, inputTokenBreakdown, outputTokenBreakdown, type TokenUsageMetrics } from "./usage-types.js";
 import {
   isRecord,
   readFirstNumber,
@@ -10,6 +10,46 @@ import {
   usageTotal,
   usageTotalFloor
 } from "./usage-merge.js";
+
+const CACHE_READ_INPUT_FIELDS = [
+  "cache_read_input_tokens", "cache_read_tokens", "cacheReadInputTokens", "cacheReadTokens", "input_cache_read_tokens"
+];
+const CACHE_CREATION_INPUT_FIELDS = [
+  "cache_creation_input_tokens", "cache_creation_tokens", "cache_write_tokens", "cacheCreationInputTokens",
+  "cacheCreationTokens", "cacheWriteTokens", "input_cache_creation_tokens"
+];
+const CACHE_CREATION_5M_FIELDS = ["cache_creation_5m_tokens", "cache_creation_5m_input_tokens"];
+const CACHE_CREATION_1H_FIELDS = ["cache_creation_1h_tokens", "cache_creation_1h_input_tokens"];
+export const CACHE_CREATION_5M_DETAILS = ["ephemeral_5m_input_tokens", "ephemeral5mInputTokens"];
+export const CACHE_CREATION_1H_DETAILS = ["ephemeral_1h_input_tokens", "ephemeral1hInputTokens"];
+export const CANDIDATE_OUTPUT_FIELDS = ["candidatesTokenCount", "candidate_tokens"];
+
+// Wire normalization must remove the same additive aliases that this parser recognizes.
+export const ADDITIVE_INPUT_CACHE_FIELDS = [
+  ...CACHE_READ_INPUT_FIELDS, ...CACHE_CREATION_INPUT_FIELDS, ...CACHE_CREATION_5M_FIELDS, ...CACHE_CREATION_1H_FIELDS, "cache_creation"
+];
+export const ADDITIVE_OUTPUT_CACHE_FIELDS = ["cache_read_output_tokens", "cache_read_output", "output_cache_read_tokens"];
+export const CACHED_INPUT_FIELDS = [
+  "prompt_cache_hit_tokens", "cachedContentTokenCount", "cached_content_token_count", "cached_input_tokens", "cached_tokens"
+];
+export const CACHED_INPUT_DETAILS = [
+  ["input_tokens_details", "cached_tokens"], ["prompt_tokens_details", "cached_tokens"],
+  ["inputTokensDetails", "cachedTokens"], ["promptTokensDetails", "cachedTokens"]
+];
+export const CACHED_OUTPUT_FIELDS = ["completion_cache_hit_tokens", "cached_output_tokens"];
+export const CACHED_OUTPUT_DETAILS = [
+  ["output_tokens_details", "cached_tokens"], ["completion_tokens_details", "cached_tokens"],
+  ["outputTokensDetails", "cachedTokens"], ["completionTokensDetails", "cachedTokens"]
+];
+export const REASONING_FIELDS = [
+  "reasoning_output_tokens", "reasoning_tokens", "reasoningTokens", "thinking_tokens", "thinkingTokens", "thoughtsTokenCount", "thoughtTokens"
+];
+export const REASONING_DETAILS = [
+  ["output_tokens_details", "reasoning_tokens"], ["completion_tokens_details", "reasoning_tokens"],
+  ["output_tokens_details", "thinking_tokens"], ["completion_tokens_details", "thinking_tokens"],
+  ["outputTokensDetails", "reasoningTokens"], ["completionTokensDetails", "reasoningTokens"],
+  ["outputTokensDetails", "thinkingTokens"], ["completionTokensDetails", "thinkingTokens"]
+];
 
 export function extractUsageFromJsonText(text: string): TokenUsageMetrics | null {
   try {
@@ -23,12 +63,16 @@ export function extractUsageFromJsonText(text: string): TokenUsageMetrics | null
 
 export function normalizeUsageRecord(usage: Record<string, unknown>): TokenUsageMetrics {
   const reasoningTokens = readReasoningTokens(usage);
-  const inputTokens = readInputTokens(usage);
-  const outputTokens = readOutputTokens(usage, reasoningTokens);
+  const input = readInputBreakdown(usage);
+  const inputTokens = input.aggregate ?? sumNullableNumberList([input.hit, input.miss]);
+  const output = readOutputBreakdown(usage);
+  const outputTokens = output.candidates !== null && reasoningTokens !== null
+    ? output.candidates + reasoningTokens : output.aggregate ?? output.candidates;
   const cacheReadInputTokens = readCacheReadInputTokens(usage);
   // Anthropic-shaped sources only: in that dialect the cache counters are *additive*
   // to input_tokens, which is what `additiveCachedInputTokens` signals downstream.
-  const additiveCacheCreationInputTokens = readCacheCreationInputTokens(usage);
+  const creation = readCacheCreationBreakdown(usage);
+  const additiveCacheCreationInputTokens = creation.aggregate ?? sumNullableNumberList([creation.fiveMinutes, creation.oneHour]);
   // OpenAI-shaped, and therefore already counted *inside* input_tokens — exactly
   // like `input_tokens_details.cached_tokens`, which feeds the non-additive channel
   // below. Cache writes were only ever looked for at the root, which is not where
@@ -43,36 +87,17 @@ export function normalizeUsageRecord(usage: Record<string, unknown>): TokenUsage
     cacheReadInputTokens,
     additiveCacheCreationInputTokens
   ]);
-  const additiveCachedOutputTokens = readFirstNumber(usage, [
-    "cache_read_output_tokens",
-    "cache_read_output",
-    "output_cache_read_tokens"
-  ]);
+  const additiveCachedOutputTokens = readFirstNumber(usage, ADDITIVE_OUTPUT_CACHE_FIELDS);
   const cachedInputTokens =
     // A relay may repeat the cache read as an OpenAI alias; it is not the read+write aggregate.
     (cacheReadInputTokens !== null && additiveCacheCreationInputTokens !== null ? cacheReadInputTokens + additiveCacheCreationInputTokens : null) ??
-    readNestedNumber(usage.input_tokens_details, "cached_tokens") ??
-    readNestedNumber(usage.prompt_tokens_details, "cached_tokens") ??
-    readNestedNumber(usage.inputTokensDetails, "cachedTokens") ??
-    readNestedNumber(usage.promptTokensDetails, "cachedTokens") ??
-    readFirstNumber(usage, [
-      "prompt_cache_hit_tokens",
-      "cachedContentTokenCount",
-      "cached_content_token_count",
-      "cached_input_tokens",
-      "cached_tokens"
-    ]) ??
+    CACHED_INPUT_DETAILS.map(([field, key]) => readNestedNumber(usage[field], key)).find(value => value !== null) ??
+    readFirstNumber(usage, CACHED_INPUT_FIELDS) ??
     readNumber(usage.cached_tokens) ??
     additiveCachedInputTokens;
   const cachedOutputTokens =
-    readNestedNumber(usage.output_tokens_details, "cached_tokens") ??
-    readNestedNumber(usage.completion_tokens_details, "cached_tokens") ??
-    readNestedNumber(usage.outputTokensDetails, "cachedTokens") ??
-    readNestedNumber(usage.completionTokensDetails, "cachedTokens") ??
-    readFirstNumber(usage, [
-      "completion_cache_hit_tokens",
-      "cached_output_tokens"
-    ]) ??
+    CACHED_OUTPUT_DETAILS.map(([field, key]) => readNestedNumber(usage[field], key)).find(value => value !== null) ??
+    readFirstNumber(usage, CACHED_OUTPUT_FIELDS) ??
     additiveCachedOutputTokens;
   // Nested writes identify inclusive input unless an additive write counter is also present.
   const inputCacheIsAdditive = additiveCacheCreationInputTokens !== null ||
@@ -98,53 +123,35 @@ export function normalizeUsageRecord(usage: Record<string, unknown>): TokenUsage
     cacheReadInputTokens,
     cacheCreationInputTokens,
     reasoningTokens,
+    ...(input.hit !== null || input.miss !== null ? { [inputTokenBreakdown]: input } : {}),
+    ...(output.candidates !== null ? { [outputTokenBreakdown]: output } : {}),
+    ...(creation.fiveMinutes !== null || creation.oneHour !== null ? { [cacheCreationBreakdown]: creation } : {}),
     ...usageTotal(explicitTotal, totalFloor),
     additiveCachedInputTokens: inputCacheIsAdditive,
     additiveCachedOutputTokens: outputCacheIsAdditive
   };
 }
 
-function readInputTokens(usage: Record<string, unknown>): number | null {
-  const direct = readFirstNumber(usage, [
-    "input_tokens",
-    "prompt_tokens",
-    "inputTokens",
-    "promptTokens",
-    "promptTokenCount"
-  ]);
-  if (direct !== null) {
-    return direct;
-  }
-
-  return sumNullableNumberList([
-    readFirstNumber(usage, ["prompt_cache_hit_tokens", "cachedContentTokenCount", "cached_content_token_count"]),
-    readFirstNumber(usage, ["prompt_cache_miss_tokens", "prompt_cache_miss_input_tokens"])
-  ]);
+function readInputBreakdown(usage: Record<string, unknown>) {
+  return {
+    aggregate: readFirstNumber(usage, ["input_tokens", "prompt_tokens", "inputTokens", "promptTokens", "promptTokenCount"]),
+    hit: readFirstNumber(usage, ["prompt_cache_hit_tokens", "cachedContentTokenCount", "cached_content_token_count"]),
+    miss: readFirstNumber(usage, ["prompt_cache_miss_tokens", "prompt_cache_miss_input_tokens"])
+  };
 }
 
-function readOutputTokens(usage: Record<string, unknown>, reasoningTokens: number | null): number | null {
-  const candidateTokens = readFirstNumber(usage, ["candidatesTokenCount", "candidate_tokens"]);
-  if (candidateTokens !== null && reasoningTokens !== null) {
-    return candidateTokens + reasoningTokens;
-  }
-
-  return readFirstNumber(usage, [
-    "output_tokens",
-    "completion_tokens",
-    "outputTokens",
-    "completionTokens",
-    "candidatesTokenCount"
-  ]);
+function readOutputBreakdown(usage: Record<string, unknown>) {
+  const aggregate = readFirstNumber(usage, ["output_tokens", "completion_tokens", "outputTokens", "completionTokens"]);
+  const candidates = readFirstNumber(usage, CANDIDATE_OUTPUT_FIELDS);
+  return {
+    aggregate,
+    // Relay padding beside a complete count must not retain candidate provenance.
+    candidates: (aggregate ?? 0) > 0 && candidates === 0 ? null : candidates
+  };
 }
 
 function readCacheReadInputTokens(usage: Record<string, unknown>): number | null {
-  return readFirstNumber(usage, [
-    "cache_read_input_tokens",
-    "cache_read_tokens",
-    "cacheReadInputTokens",
-    "cacheReadTokens",
-    "input_cache_read_tokens"
-  ]);
+  return readFirstNumber(usage, CACHE_READ_INPUT_FIELDS);
 }
 
 /**
@@ -153,60 +160,22 @@ function readCacheReadInputTokens(usage: Record<string, unknown>): number | null
  * and only add the TTL buckets up when it is missing.
  */
 export function readCacheCreationInputTokens(usage: Record<string, unknown>): number | null {
-  const aggregate = readFirstNumber(usage, [
-    "cache_creation_input_tokens",
-    "cache_creation_tokens",
-    "cache_write_tokens",
-    "cacheCreationInputTokens",
-    "cacheCreationTokens",
-    "cacheWriteTokens",
-    "input_cache_creation_tokens"
-  ]);
-  if (aggregate !== null) {
-    return aggregate;
-  }
-
-  return sumNullableNumberList([
-    readFirstNumber(usage, ["cache_creation_5m_tokens", "cache_creation_5m_input_tokens"]),
-    readFirstNumber(usage, ["cache_creation_1h_tokens", "cache_creation_1h_input_tokens"])
-  ]) ?? readAnthropicCacheCreationInputTokens(usage.cache_creation);
+  const creation = readCacheCreationBreakdown(usage);
+  return creation.aggregate ?? sumNullableNumberList([creation.fiveMinutes, creation.oneHour]);
 }
 
-/**
- * Sum the per-TTL cache-creation buckets. The two spellings of each bucket are
- * aliases, so first-match-wins within a bucket and only the distinct TTLs add
- * up — matching {@link readCacheCreationInputTokens}, which learned the same
- * lesson from double counting the aggregate against its own breakdown.
- */
-function readAnthropicCacheCreationInputTokens(value: unknown): number | null {
-  if (!isRecord(value)) {
-    return null;
-  }
-
-  return sumNullableNumberList([
-    readNumber(value.ephemeral_5m_input_tokens) ?? readNumber(value.ephemeral5mInputTokens),
-    readNumber(value.ephemeral_1h_input_tokens) ?? readNumber(value.ephemeral1hInputTokens)
-  ]);
+function readCacheCreationBreakdown(usage: Record<string, unknown>) {
+  const nested = isRecord(usage.cache_creation) ? usage.cache_creation : {};
+  return {
+    aggregate: readFirstNumber(usage, CACHE_CREATION_INPUT_FIELDS),
+    fiveMinutes: readFirstNumber(usage, CACHE_CREATION_5M_FIELDS) ?? readFirstNumber(nested, CACHE_CREATION_5M_DETAILS),
+    oneHour: readFirstNumber(usage, CACHE_CREATION_1H_FIELDS) ?? readFirstNumber(nested, CACHE_CREATION_1H_DETAILS)
+  };
 }
 
 function readReasoningTokens(usage: Record<string, unknown>): number | null {
-  return readNestedNumber(usage.output_tokens_details, "reasoning_tokens") ??
-    readNestedNumber(usage.completion_tokens_details, "reasoning_tokens") ??
-    readNestedNumber(usage.output_tokens_details, "thinking_tokens") ??
-    readNestedNumber(usage.completion_tokens_details, "thinking_tokens") ??
-    readNestedNumber(usage.outputTokensDetails, "reasoningTokens") ??
-    readNestedNumber(usage.completionTokensDetails, "reasoningTokens") ??
-    readNestedNumber(usage.outputTokensDetails, "thinkingTokens") ??
-    readNestedNumber(usage.completionTokensDetails, "thinkingTokens") ??
-    readFirstNumber(usage, [
-      "reasoning_output_tokens",
-      "reasoning_tokens",
-      "reasoningTokens",
-      "thinking_tokens",
-      "thinkingTokens",
-      "thoughtsTokenCount",
-      "thoughtTokens"
-    ]);
+  return REASONING_DETAILS.map(([field, key]) => readNestedNumber(usage[field], key)).find(value => value !== null) ??
+    readFirstNumber(usage, REASONING_FIELDS);
 }
 
 export function findUsageRecord(value: unknown, depth = 0): Record<string, unknown> | null {
@@ -248,7 +217,7 @@ function looksLikeUsageRecord(value: Record<string, unknown>): boolean {
     "completionTokens",
     "totalTokens",
     "promptTokenCount",
-    "candidatesTokenCount",
+    ...CANDIDATE_OUTPUT_FIELDS,
     "totalTokenCount",
     "cache_read_input_tokens",
     "cache_creation_input_tokens",

@@ -24,6 +24,7 @@ type FetchUpstreamModelsOptions = {
   headers: Record<string, string>;
   proxyUrl?: string;
   timeoutMs: number;
+  signal?: AbortSignal;
 };
 
 const MAX_CATALOG_PAGES = 100;
@@ -45,11 +46,12 @@ export async function fetchUpstreamModels({
   protocol,
   headers,
   proxyUrl,
-  timeoutMs
+  timeoutMs,
+  signal
 }: FetchUpstreamModelsOptions): Promise<UpstreamModelsResponse> {
   const upstreams = buildModelListUrls(baseUrl);
   const attempts: string[] = [];
-  const readPage = catalogPageReader(headers, proxyUrl, performance.now() + timeoutMs);
+  const readPage = catalogPageReader(headers, proxyUrl, performance.now() + timeoutMs, signal);
 
   for (const upstream of upstreams) {
     let found = false;
@@ -84,11 +86,12 @@ export async function fetchUpstreamModels({
   };
 }
 
-export function catalogPageReader(headers: Record<string, string>, proxyUrl: string | undefined, deadline: number) {
+export function catalogPageReader(headers: Record<string, string>, proxyUrl: string | undefined, deadline: number, signal?: AbortSignal) {
   return (url: URL) => {
+    signal?.throwIfAborted();
     const remaining = Math.ceil(deadline - performance.now());
     if (remaining <= 0) throw new Error("Upstream JSON request timed out.");
-    return requestJson(url, headers, remaining, { proxyUrl });
+    return requestJson(url, headers, remaining, { proxyUrl, signal });
   };
 }
 
@@ -219,6 +222,7 @@ function isMissingModelEndpoint(error: unknown): boolean {
 }
 
 function modelFetchError(error: unknown): string {
+  if (error instanceof SyntaxError) return "Upstream model catalog was not valid JSON.";
   if (error instanceof UpstreamStatusError) {
     if (error.status === 401 || error.status === 403) {
       return `认证失败，状态码 ${error.status}`;

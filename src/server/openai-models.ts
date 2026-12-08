@@ -29,14 +29,15 @@ export type OpenAiModelsResponse = UpstreamModelsResponse;
 export async function fetchOpenAiModels(
   config: CompactGateConfig,
   clientIdentity?: ClientIdentityStore,
-  oauth?: OAuthStore
+  oauth?: OAuthStore,
+  signal?: AbortSignal
 ): Promise<OpenAiModelsResponse> {
   const credential = resolveRouteCredential("primary", config);
   const identityKind = config.primary.upstream_protocol === "anthropic_messages" ? "claude" : "codex";
   const userAgent = clientIdentity
     ? clientIdentity.userAgentFor(identityKind)
     : factoryClientUserAgent(identityKind);
-  if (config.primary.oauth_account_id) return fetchOAuthModels(config.primary, oauth, config.timeouts.primary_ms, userAgent);
+  if (config.primary.oauth_account_id) return fetchOAuthModels(config.primary, oauth, config.timeouts.primary_ms, userAgent, signal);
   const anthropic = config.primary.upstream_protocol === "anthropic_messages";
   const buildHeaders = anthropic ? buildAnthropicUpstreamHeaders : buildUpstreamHeaders;
   return fetchUpstreamModels({
@@ -53,6 +54,7 @@ export async function fetchOpenAiModels(
       config.primary.extra_headers
     ),
     proxyUrl: config.primary.proxy_url,
-    timeoutMs: config.timeouts.primary_ms
+    timeoutMs: config.timeouts.primary_ms,
+    signal
   });
 }

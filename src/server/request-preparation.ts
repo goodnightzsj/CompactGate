@@ -7,6 +7,7 @@ export interface RequestPreparationBudget {
   timeoutMessage: string;
   req?: IncomingMessage;
   res?: ServerResponse;
+  signal?: AbortSignal;
 }
 
 /** Stop this request's wait without cancelling work shared by other requests. */
@@ -22,7 +23,7 @@ export async function waitForRequestPreparation<T>(
       clientDisconnectPhase: cancelled ? "before_terminal" : "none" }
   );
   const remaining = budget.startedAt + budget.timeoutMs - performance.now();
-  if (budget.res?.destroyed) throw failure(true);
+  if (budget.res?.destroyed || budget.signal?.aborted) throw failure(true);
   if (remaining <= 0) throw failure(false);
   let rejectWait!: (error: Error) => void;
   const interrupted = new Promise<never>((_resolve, reject) => { rejectWait = reject; });
@@ -39,10 +40,12 @@ export async function waitForRequestPreparation<T>(
   const onClose = () => abort(true);
   const timer = setTimeout(() => abort(false), remaining);
   budget.res?.once("close", onClose);
+  budget.signal?.addEventListener("abort", onClose, { once: true });
   try {
     return await Promise.race([operation(controller.signal), interrupted]);
   } finally {
     clearTimeout(timer);
     budget.res?.off("close", onClose);
+    budget.signal?.removeEventListener("abort", onClose);
   }
 }

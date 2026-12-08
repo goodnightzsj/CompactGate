@@ -1,6 +1,7 @@
 import type { UpstreamProtocol, WebSearchFallbackConfig, WebSearchRecoveryLog } from "../shared/types.js";
-import { isRecord, parseJsonRecord } from "./http-utils.js";
+import { decodeBodyText, isRecord, parseJsonRecord, readTrimmedString } from "./http-utils.js";
 import { ProtocolConversionError } from "./protocol-conversion.js";
+import { parseProtocolJson } from "./protocol-json.js";
 import { createCodexResponseTransform } from "./oauth-response.js";
 import { extractUpstreamUsage } from "./openai-proxy-transaction.js";
 import { waitForRequestPreparation } from "./request-preparation.js";
@@ -12,7 +13,7 @@ import { isUnsupportedWebSearchError, type WebSearchCapabilityStore } from "./we
 import { searchMcp, type SearchQuery } from "./web-search-mcp.js";
 import { encodeSearchResponse, readRetriedSearchUsage, readSearchResponse } from "./web-search-wire.js";
 import type { TokenUsageMetrics } from "./usage.js";
-import { reportedTotal } from "./usage-types.js";
+import { cacheCreationBreakdown, inputTokenBreakdown, outputTokenBreakdown, reportedTotal } from "./usage-types.js";
 
 export const SEARCH_FUNCTION = "compactgate_web_search";
 type JsonObject = Record<string, unknown>;
@@ -92,10 +93,18 @@ export async function sendWithWebSearch(options: OpenAiUpstreamOptions, context:
   const recovery: WebSearchRecovery = { reason: wireFallback ? "wire_format" : remembered ? "remembered" : "unsupported",
     native_status: original?.status ?? null, providers: [], searches: 0, model_rounds: 0, outcome: "running" };
   context.onRecovery(recovery);
+  const usages: JsonObject[] = [];
+  if (original) {
+    const nativeUsage = readRetriedSearchUsage(original);
+    if (Object.keys(nativeUsage).length > 0) {
+      usages.push(nativeUsage);
+      context.onModelUsage?.(extractUpstreamUsage(original));
+    }
+  }
+  let unvalidatedModelResult: BufferedUpstreamResult | null = null;
   try {
     let body = fallbackBody(options.body, context.protocol, context.request);
     const maxSearches = searchLimit(context.request.tool);
-    const usages: JsonObject[] = [];
     for (let round = 0; round <= maxSearches; round++) {
       const modelOptions: OpenAiUpstreamOptions = { ...options, body, writeResponse: false, deferHttpErrors: false,
         deferProviderStateStreamErrors: false, deferSearchStreamErrors: false, retryEmptyStreamError: false,
@@ -124,7 +133,7 @@ export async function sendWithWebSearch(options: OpenAiUpstreamOptions, context:
       const attempt = context.sendModelRound ? await context.sendModelRound(modelOptions, sendModel)
         : { result: await sendModel(modelOptions), body: modelOptions.body };
       const { result } = attempt;
-      const current = parseJsonRecord(attempt.body)!;
+      const current = parseSearchBody(attempt.body)!;
       const modelResult = context.codexOAuth && result.clientResponseHeaders && result.clientResponseBody
         ? { ...result, responseBody: result.clientResponseBody, responseHeaders: result.clientResponseHeaders,
             responseBodyTruncated: result.clientResponseBodyTruncated !== false, streamSummary: result.clientStreamSummary ?? null }
@@ -140,6 +149,7 @@ export async function sendWithWebSearch(options: OpenAiUpstreamOptions, context:
         writeResult(options, result);
         return result;
       }
+      unvalidatedModelResult = result;
       const response = readSearchResponse(modelResult, context.protocol);
       usages.push(isRecord(response.usage) ? response.usage : {});
       const output = responseItems(response, context.protocol);
@@ -175,6 +185,7 @@ export async function sendWithWebSearch(options: OpenAiUpstreamOptions, context:
       const callId = context.protocol === "openai_responses" ? call.call_id : call.id;
       if (typeof callId !== "string" || !callId.trim()) throw new ProtocolConversionError("Search call has no call identifier.", 502);
       const query = queryForCall(call, context.protocol, context.request.tool);
+      unvalidatedModelResult = null;
       const found = await waitForRequestPreparation(signal => searchMcp(context.config, query, signal), {
         req: options.req, res: options.res, startedAt: options.startedAt, timeoutMs: options.timeoutMs,
         timeoutMessage: "Search fallback timed out."
@@ -187,6 +198,10 @@ export async function sendWithWebSearch(options: OpenAiUpstreamOptions, context:
   } catch (error) {
     recovery.outcome = "failed";
     context.onRecovery(recovery);
+    // A model validation failure is health evidence; MCP and client constraint failures are not.
+    if (unvalidatedModelResult && error instanceof ProtocolConversionError && error.status >= 500) {
+      context.onModelResult?.({ ...unvalidatedModelResult, errorSummary: error.message });
+    }
     if (error instanceof UpstreamRequestError) throw error;
     if (original && !options.res.destroyed && !options.res.headersSent) {
       const summary = error instanceof Error ? error.message : "Search fallback failed.";
@@ -201,8 +216,18 @@ export async function sendWithWebSearch(options: OpenAiUpstreamOptions, context:
   }
 }
 
+function parseSearchBody(raw: Buffer): JsonObject | null {
+  try {
+    // Keep numeric literals with their values when search removal shifts tool array indices.
+    const body = parseProtocolJson(decodeBodyText(raw), true);
+    return isRecord(body) ? body : null;
+  } catch {
+    return null;
+  }
+}
+
 function fallbackBody(raw: Buffer, protocol: UpstreamProtocol, request: WebSearchRequest): Buffer {
-  const body = parseJsonRecord(raw);
+  const body = parseSearchBody(raw);
   if (!body || !Array.isArray(body.tools)) throw new ProtocolConversionError("Search fallback requires JSON tools.");
   searchLimit(request.tool);
   if (request.tool.user_location != null || request.tool.external_web_access === false) {
@@ -305,7 +330,10 @@ function searchLimit(tool: JsonObject): number {
 function continueSearch(body: JsonObject, response: JsonObject, output: unknown[], callId: string, text: string, protocol: UpstreamProtocol, exhausted: boolean): Buffer {
   if (protocol === "openai_responses") {
     const input = typeof body.input === "string" ? [{ role: "user", content: body.input }] : Array.isArray(body.input) ? body.input : [];
-    body.input = [...input, ...output, { type: "function_call_output", call_id: callId, output: text }];
+    const conversation = readTrimmedString(isRecord(body.conversation) ? body.conversation.id : body.conversation);
+    const result = { type: "function_call_output", call_id: callId, output: text };
+    // A completed Responses round has already appended its input and output to the conversation.
+    body.input = conversation ? [result] : [...input, ...output, result];
   } else if (protocol === "anthropic_messages") {
     body.messages = [...body.messages as unknown[], { role: "assistant", content: output },
       { role: "user", content: [{ type: "tool_result", tool_use_id: callId, content: text }] }];
@@ -326,12 +354,29 @@ function continueSearch(body: JsonObject, response: JsonObject, output: unknown[
 export function sumRoundUsage(previous: TokenUsageMetrics | null, next: TokenUsageMetrics): TokenUsageMetrics {
   if (!previous) return next;
   const sum = { ...next };
+  delete sum[cacheCreationBreakdown];
+  delete sum[inputTokenBreakdown];
+  delete sum[outputTokenBreakdown];
   for (const key of ["inputTokens", "outputTokens", "cachedInputTokens", "cachedOutputTokens", "cacheReadInputTokens",
     "cacheCreationInputTokens", "reasoningTokens", "totalTokens"] as const) {
     sum[key] = previous[key] === null || next[key] === null ? null : previous[key] + next[key];
   }
-  sum.additiveCachedInputTokens ||= previous.additiveCachedInputTokens;
-  sum.additiveCachedOutputTokens ||= previous.additiveCachedOutputTokens;
+  // Mixed rounds need inclusive counters; one additive flag cannot describe both shapes.
+  if (Boolean(previous.additiveCachedInputTokens) !== Boolean(next.additiveCachedInputTokens)) {
+    const additive = previous.additiveCachedInputTokens ? previous : next;
+    const inclusive = previous.additiveCachedInputTokens ? next : previous;
+    sum.inputTokens = sum.inputTokens === null || additive.cachedInputTokens === null
+      ? null : sum.inputTokens + additive.cachedInputTokens;
+    sum.cachedInputTokens = additive.cacheReadInputTokens === null || inclusive.cachedInputTokens === null
+      ? null : additive.cacheReadInputTokens + inclusive.cachedInputTokens;
+  }
+  if (Boolean(previous.additiveCachedOutputTokens) !== Boolean(next.additiveCachedOutputTokens)) {
+    const additive = previous.additiveCachedOutputTokens ? previous : next;
+    sum.outputTokens = sum.outputTokens === null || additive.cachedOutputTokens === null
+      ? null : sum.outputTokens + additive.cachedOutputTokens;
+  }
+  sum.additiveCachedInputTokens = Boolean(previous.additiveCachedInputTokens && next.additiveCachedInputTokens);
+  sum.additiveCachedOutputTokens = Boolean(previous.additiveCachedOutputTokens && next.additiveCachedOutputTokens);
   const priorReported = previous[reportedTotal] === undefined ? previous.totalTokens : previous[reportedTotal];
   const nextReported = next[reportedTotal] === undefined ? next.totalTokens : next[reportedTotal];
   sum[reportedTotal] = priorReported === null || nextReported === null ? null : priorReported + nextReported;

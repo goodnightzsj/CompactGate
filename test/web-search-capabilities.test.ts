@@ -2,10 +2,24 @@ import { mkdtemp, rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import { createHash } from "node:crypto";
 import { describe, expect, it } from "vitest";
 import { isUnsupportedWebSearchError, WebSearchCapabilityStore, webSearchScopeHash } from "../src/server/web-search-capabilities.js";
 
 describe("web search capability evidence", () => {
+  it("does not reuse evidence written before all account headers were isolated", () => {
+    const db = new DatabaseSync(":memory:");
+    try {
+      const store = new WebSearchCapabilityStore(db);
+      const parts = ["codex", "synthetic-profile", "openai_responses", "web_search", "https://upstream.invalid/v1"];
+      const legacy = createHash("sha256").update(JSON.stringify(["web-search-v2", ...parts])).digest("hex");
+      store.rememberUnsupported(legacy);
+      expect(store.unsupported(webSearchScopeHash(parts))).toBe(false);
+      store.rememberUnsupported(webSearchScopeHash(parts));
+      expect(store.unsupported(webSearchScopeHash(parts))).toBe(true);
+    } finally { db.close(); }
+  });
+
   it("survives reopening without persisting connection credentials", async () => {
     const dir = await mkdtemp(path.join(os.tmpdir(), "cg-search-capability-"));
     const file = path.join(dir, "state.sqlite");

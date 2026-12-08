@@ -8,6 +8,7 @@ import type {
 } from "./primary-failover-types.js";
 import { sseDataFrames } from "./sse-frames.js";
 import { decodeResponseText, parseJsonRecord } from "./usage-utils.js";
+import { classifyAccountFailure } from "./provider-state-errors.js";
 
 const RATE_LIMIT_FALLBACK_MS = 60 * 1000;
 const RATE_LIMIT_MAX_MS = 10 * 60 * 1000;
@@ -28,7 +29,9 @@ export function classifyPrimaryRouteResult(
     return "client_cancel";
   }
 
-  if (result.status >= 200 && result.status < 300 && !result.errorSummary) {
+  const failed = Boolean(result.errorSummary || result.accountFailure) ||
+    (result.streamOutcome != null && result.streamOutcome !== "success");
+  if (result.status >= 200 && result.status < 300 && !failed) {
     return "success";
   }
 
@@ -45,11 +48,14 @@ export function classifyPrimaryRouteResult(
     return "rate_limit";
   }
 
-  if (result.status === 401 || isAuthFailureSummary(summary)) {
+  const body = result.responseBody && parseJsonRecord(result.responseBody, result.responseHeaders);
+  const error = isRecord(body?.error) ? body.error : body;
+  const accountFailure = result.accountFailure ?? classifyAccountFailure(error?.message ?? summary, [error?.code, error?.type, body?.code, body?.type]);
+  if (result.status === 401 || accountFailure === "auth") {
     return "auth";
   }
 
-  if (result.status === 402 || result.status === 403 || isQuotaFailureSummary(summary)) {
+  if (result.status === 402 || result.status === 403 || accountFailure === "quota") {
     return "quota";
   }
 
@@ -57,15 +63,7 @@ export function classifyPrimaryRouteResult(
     return "request_shape";
   }
 
-  if (
-    result.status === 408 ||
-    result.status >= 500 ||
-    isReconnectLikePrimaryFailure(result.status, result.errorSummary)
-  ) {
-    return "transient";
-  }
-
-  return result.status >= 400 || result.errorSummary ? "transient" : "success";
+  return "transient";
 }
 
 export function isReconnectLikePrimaryFailure(status: number, errorSummary: string | null): boolean {
@@ -202,28 +200,6 @@ function isClientCancelSummary(summary: string): boolean {
     summary.includes("client canceled") ||
     summary.includes("client cancelled")
   );
-}
-
-function isAuthFailureSummary(summary: string): boolean {
-  return [
-    "invalid api key",
-    "invalid token",
-    "unauthorized",
-    "authentication",
-    "auth token",
-    "api key is invalid"
-  ].some((pattern) => summary.includes(pattern));
-}
-
-function isQuotaFailureSummary(summary: string): boolean {
-  return [
-    "insufficient balance",
-    "insufficient_quota",
-    "quota exceeded",
-    "credit balance",
-    "billing",
-    "account balance"
-  ].some((pattern) => summary.includes(pattern));
 }
 
 function classifyModelFailure(result: PrimaryRouteResult, summary: string, targetModel: string | null): "request_shape" | "model_incompatible" | null {

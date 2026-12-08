@@ -1,6 +1,7 @@
 import type { UpstreamProtocol } from "../shared/types.js";
 import { appendHeaderToken, isRecord, parseJsonRecord } from "./http-utils.js";
 import { measureClaudeText } from "./claude-models.js";
+import { serializeModelRewrite } from "./model-rewrite-json.js";
 
 /**
  * Per-upstream-host request fixups.
@@ -154,7 +155,7 @@ export function stripResponsesInputItemIds(body: Buffer): Buffer {
     next.push(item);
   }
 
-  return changed ? Buffer.from(JSON.stringify({ ...parsed, input: next })) : body;
+  return changed ? serializeModelRewrite(body, { ...parsed, input: next }) : body;
 }
 
 /**

@@ -1,6 +1,7 @@
 import type { BufferedUpstreamResult } from "./upstream-client.js";
 import type { ProviderStatePortabilityLog } from "../shared/types.js";
 import { isRecord, parseJsonRecord } from "./http-utils.js";
+import { parseProtocolRecord } from "./protocol-json.js";
 import { classifyProviderStateFailure, type ProviderStateFailure } from "./provider-state-errors.js";
 import {
   analyzeProviderState,
@@ -130,6 +131,7 @@ export async function runProviderStateMigration(
       continue;
     }
     compiled.fidelity = lowerFidelity(options.canonicalFidelity ?? "exact", compiled.fidelity);
+    const bodyBeforeIdRepair = compiled.body;
     // Validate checkpoint windows against canonical history before changing outbound IDs.
     if (resourceRepair) {
       const repaired = stripCompactionItemIds(compiled.body, resourceRepair === "all" ? undefined : resourceRepair);
@@ -238,8 +240,9 @@ export async function runProviderStateMigration(
       else if (!exactPosition && !target.sole) return finish(true);
       responseFailure = { ...responseFailure, ciphertextHint: undefined, encryptedContentHash: target.hash };
     }
-    const located = locateFailure(compiled.body, responseFailure);
-    if (responseFailure?.contentIndex !== undefined && located.length === 0) return finish();
+    // Upstream may still name an ID we removed; its position and ciphertext are unchanged.
+    const located = locateFailure(bodyBeforeIdRepair, responseFailure);
+    if (located === null) return finish();
     const probe = probeHash ? stripCompactionItemIds(compiled.body, new Set([probeHash])) : null;
     const idRepair = probe ? (probe.removedIds ? { ...probe, targetHash: probeHash } : null) : recoverCompactionItemIds(compiled.body, responseFailure);
     if (idRepair) {
@@ -377,23 +380,32 @@ function resolveReportedSeal(body: Buffer, failure: ProviderStateFailure) {
   return matches === 1 && value ? { hash: hashProviderStateBody(Buffer.from(value)), compaction, sole: count === 1 } : null;
 }
 
-function locateFailure(body: Buffer, failure: ProviderStateFailure | null): ProviderStateFailure[] {
+function locateFailure(body: Buffer, failure: ProviderStateFailure | null): ProviderStateFailure[] | null {
   if (!failure) return [];
-  const stable = { ...failure, itemId: null, inputIndex: null, contentIndex: undefined };
-  const input = parseJsonRecord(body)?.input;
+  const stable = { ...failure, itemId: null, inputIndex: null, contentIndex: undefined, topLevelEncryptedContent: undefined };
+  const input = parseProtocolRecord(body)?.input;
   const item = Array.isArray(input) ? failure.inputIndex !== null ? input[failure.inputIndex]
     : input.find(item => isRecord(item) && failure.itemId !== null && item.id === failure.itemId) : null;
+  // Conflicting evidence must stop before either coordinate-based ID repair or hash-based cleanup.
+  if (failure.kind === "encrypted_content" && (
+    failure.nonSealParam && failure.contentIndex === undefined ||
+    (failure.inputIndex !== null || failure.itemId !== null) &&
+      (!isRecord(item) || failure.itemId !== null && item.id !== failure.itemId ||
+        failure.topLevelEncryptedContent && !Object.hasOwn(item, "encrypted_content"))
+  )) return null;
   if (failure.contentIndex !== undefined) {
     const block = isRecord(item) && item.type === "agent_message" && Array.isArray(item.content) ? item.content[failure.contentIndex] : null;
-    if (!isRecord(block) || block.type !== "encrypted_content" || typeof block.encrypted_content !== "string") return [];
+    if (!isRecord(block) || block.type !== "encrypted_content" || typeof block.encrypted_content !== "string") return null;
   }
-  if (failure.encryptedContentHash) return [stable];
-  if (!isRecord(item)) return [failure];
-  const blocks = item.type === "agent_message" && Array.isArray(item.content)
+  if (!isRecord(item)) return [failure.encryptedContentHash ? stable : failure];
+  const blocks = !failure.topLevelEncryptedContent && item.type === "agent_message" && Array.isArray(item.content)
     ? failure.contentIndex === undefined ? item.content : [item.content[failure.contentIndex]] : [];
   const ciphertexts = blocks.filter(block => isRecord(block) && block.type === "encrypted_content")
     .map(block => block.encrypted_content).filter((value): value is string => typeof value === "string");
   if (failure.contentIndex === undefined && typeof item.encrypted_content === "string") ciphertexts.push(item.encrypted_content);
+  if (failure.encryptedContentHash) {
+    return ciphertexts.some(value => hashProviderStateBody(Buffer.from(value)) === failure.encryptedContentHash) ? [stable] : null;
+  }
   // Resolve coordinates against the sent body before rebuilding from the immutable original.
   return ciphertexts.length ? ciphertexts.map(value => ({ ...stable, encryptedContentHash: hashProviderStateBody(Buffer.from(value)) }))
     : [typeof item.id === "string" ? { ...failure, itemId: item.id, inputIndex: null }

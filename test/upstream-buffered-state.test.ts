@@ -87,3 +87,17 @@ it.each(["timeout", "size", "cancel"])("releases buffered observation on %s", as
   expect(result).toMatchObject({ details: { kind: boundary === "cancel" ? "client_cancel"
     : boundary === "timeout" ? "timeout" : "upstream_stream_incomplete" } });
 });
+
+it.each([false, true].flatMap(delimited => ["eof", "reset"].map(ending => ({ delimited, ending }))))(
+  "finishes both buffered gate and adapter after $ending, delimited=$delimited", async ({ delimited, ending }) => {
+    const payload = frame("response.output_text.delta", { delta: "Synthetic answer" }) + (delimited ? completed : completed.trimEnd());
+    const { result, text } = await buffered((_req, res) => {
+      res.writeHead(200, { "content-type": "text/event-stream" });
+      if (ending === "eof") res.end(payload);
+      else res.write(payload, () => setImmediate(() => res.destroy()));
+    }, { timeoutMs: 1000, responseTransform: (status, headers) => createCodexResponseTransform(status, headers, false) });
+    expect(result).toMatchObject({ status: 200, errorSummary: null, streamSummary: { sawCompletedEvent: true } });
+    expect(JSON.parse((result as BufferedUpstreamResult).clientResponseBody!.toString())).toMatchObject({ status: "completed" });
+    expect(text).toBe("buffered caller finished");
+  }
+);

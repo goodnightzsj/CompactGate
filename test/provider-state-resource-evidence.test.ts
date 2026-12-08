@@ -45,9 +45,10 @@ it.each(["none", "openai_responses", "openai_chat", "anthropic_messages"] as con
 );
 
 
-it.each(["same", "base-path", "project", "credential"] as const)(
+it.each(["same", "base-path", "project", "credential", "api-key", "anthropic-api-key", "x-anthropic-api-key"] as const)(
   "does not reuse generic-recovery health after changing the target %s", async change => {
-    const seen: Array<{ url: string; project?: string; authorization?: string; strategy: string }> = [];
+    const resourceHeaders: Record<string, string> = { "api-key": "synthetic-a", "anthropic-api-key": "synthetic-a", "x-anthropic-api-key": "synthetic-a" };
+    const seen: Array<{ url: string; project?: string; authorization?: string; credentialAlias?: string; strategy: string }> = [];
     const upstream = await startUpstream(async (req, res) => {
       const body = JSON.parse((await captureRequest(req)).body);
       if (body.metadata?.fixture_seed) {
@@ -56,7 +57,7 @@ it.each(["same", "base-path", "project", "credential"] as const)(
       }
       const reasoning = body.input.find((item: { type?: string }) => item.type === "reasoning");
       seen.push({ url: req.url ?? "", project: req.headers["openai-project"] as string | undefined,
-        authorization: req.headers.authorization,
+        authorization: req.headers.authorization, credentialAlias: req.headers[change] as string | undefined,
         strategy: reasoning ? Object.hasOwn(reasoning, "encrypted_content") ? "original" : "cpa" : "cross_domain" });
       writeJsonResponse(res, { error: { message: "Synthetic resource failed before generation." } }, 502);
     });
@@ -65,23 +66,25 @@ it.each(["same", "base-path", "project", "credential"] as const)(
       primary_failover: { auto_schedule: false }
     });
     const seed = await postJson(app.url, "/v1/responses", { model: "synthetic", input: "Check the first resource.", metadata: { fixture_seed: true } },
-      { "x-compactgate-session": "health-resource-seed" });
+      { ...resourceHeaders, "x-compactgate-session": "health-resource-seed" });
     expect(seed.status, await seed.text()).toBe(200);
     await waitForLogEntry(app.url, row => row.request_id === seed.headers.get("x-compactgate-request-id"));
     if (change === "base-path") await app.config.patch({ primary: { base_url: `${upstream.url}/tenant-b` } });
     if (change === "project") await app.config.patch({ primary: { extra_headers: { "openai-project": "synthetic-project-b" } } });
     if (change === "credential") await app.config.patch({ primary: { api_key: "synthetic-key-b" } });
+    if (Object.hasOwn(resourceHeaders, change)) resourceHeaders[change] = "synthetic-b";
     for (let index = 0; index < 2; index++) {
       const response = await postJson(app.url, "/v1/responses", { model: "synthetic", store: false, input: [
         { type: "reasoning", id: "rs_fixture", encrypted_content: "opaque-synthetic-r20", summary: [] },
         { type: "message", role: "user", content: "Continue." }
-      ] }, { "x-compactgate-session": "health-resource-unknown" });
+      ] }, { ...resourceHeaders, "x-compactgate-session": "health-resource-unknown" });
       expect(response.status, await response.text()).toBe(502);
       await waitForLogEntry(app.url, row => row.request_id === response.headers.get("x-compactgate-request-id"));
     }
     if (change === "base-path") expect(seen.every(item => item.url === `${new URL(upstream.url).pathname}/tenant-b/responses`), JSON.stringify(seen)).toBe(true);
     if (change === "project") expect(seen.every(item => item.project === "synthetic-project-b")).toBe(true);
     if (change === "credential") expect(seen.every(item => item.authorization === "Bearer synthetic-key-b")).toBe(true);
+    if (Object.hasOwn(resourceHeaders, change)) expect(seen.every(item => item.credentialAlias === "synthetic-b")).toBe(true);
     expect(seen.map(item => item.strategy), JSON.stringify(seen)).toEqual(change === "same"
       ? ["original", "original", "cpa", "cross_domain"] : ["original", "original"]);
   }

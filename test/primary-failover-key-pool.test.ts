@@ -546,7 +546,9 @@ describe("key pool state domains", () => {
       pooledProfile("codex-a", "A", [key("k1", "", "sk-1"), key("k2", "", "sk-2")])
     ]);
 
-    expect(stateDomainForProfile(config, "codex-a")).toBe("profile:codex-a#k1:https://api.example.test");
+    expect(stateDomainForProfile(config, "codex-a")).toBe(stateDomainForPrimary(
+      { ...DEFAULT_CONFIG.primary, base_url: "https://api.example.test/v1", api_key: "sk-1" }, "codex-a", "k1"
+    ));
   });
 });
 

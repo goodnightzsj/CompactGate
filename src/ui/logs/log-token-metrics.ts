@@ -1,5 +1,5 @@
 import type { RequestLogEntry } from "../../shared/types.js";
-import { hasAdditiveCachedInput, cacheReadInputTokens } from "../../shared/usage-total.js";
+import { hasAdditiveCachedInput, cacheReadInputTokens, cachedInputTotalTokens } from "../../shared/usage-total.js";
 export { hasAdditiveCachedInput, cacheReadInputTokens, cachedInputTotalTokens, effectiveLogTotal as displayTotalTokens } from "../../shared/usage-total.js";
 
 export function hasTokenDetails(entry: RequestLogEntry): boolean {
@@ -46,7 +46,7 @@ export function totalInputTokens(entry: RequestLogEntry): number | null {
   }
 
   return hasAdditiveCachedInput(entry)
-    ? (entry.input_tokens ?? 0) + (cacheReadInputTokens(entry) ?? 0) + (entry.cache_creation_input_tokens ?? 0)
+    ? (entry.input_tokens ?? 0) + (cachedInputTotalTokens(entry) ?? 0)
     : entry.input_tokens;
 }
 

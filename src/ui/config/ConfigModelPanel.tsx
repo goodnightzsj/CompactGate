@@ -115,7 +115,7 @@ export function ConfigModelPanel({
           <div className="primary-model-controls">
             {models.length > 0 && <CustomSelect
               label="上游模型"
-              value={form.primaryModelOverride}
+              value={form.primaryModelOverride.trim()}
               options={primaryModelOptions(models, form.primaryModelOverride)}
               onChange={(primaryModelOverride) => onFormChange((previous) => ({ ...previous, primaryModelOverride }))}
               wide

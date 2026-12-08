@@ -162,6 +162,7 @@ export function sendBufferedUpstreamRequest(
     const connectionAbort = new AbortController();
     let deadlineTimer: ReturnType<typeof setTimeout> | undefined;
     let diagnostics: ReturnType<typeof createUpstreamTransportDiagnostics> = null;
+    let interruption: Promise<void> | undefined;
 
     const cleanup = () => {
       clearTimeout(deadlineTimer);
@@ -192,6 +193,8 @@ export function sendBufferedUpstreamRequest(
       diagnostics?.closing(kind);
       diagnostics?.settle(kind);
       connectionAbort.abort();
+      activeResponse?.streamObserver?.abort();
+      activeResponse?.clientStreamObserver?.abort();
       activeResponse?.providerStateGate?.destroy();
       if (activeResponse?.responseTransform) {
         const transform = activeResponse.responseTransform.stream;
@@ -261,31 +264,49 @@ export function sendBufferedUpstreamRequest(
         handleTimeout(error);
         return;
       }
-      if (settleAfterTerminal("upstream")) {
-        return;
-      }
-      rejectOnce(new UpstreamRequestError(error.message, responseDetails("upstream_request_error", "none"), { cause: error }));
+      handleUpstreamInterruption(error.message, "upstream_request_error", error);
     }
 
     function handleUpstreamResponseAborted() {
-      if (settleAfterTerminal("upstream")) {
-        return;
-      }
-      rejectOnce(new UpstreamRequestError(
-        "Upstream response aborted before completion.",
-        responseDetails("upstream_stream_incomplete", "before_terminal")
-      ));
+      handleUpstreamInterruption("Upstream response aborted before completion.", "upstream_stream_incomplete");
     }
 
     function handleUpstreamResponseError(error: Error) {
-      if (settleAfterTerminal("upstream")) {
-        return;
-      }
-      rejectOnce(new UpstreamRequestError(
-        error.message,
-        responseDetails("upstream_stream_incomplete", "before_terminal"),
-        { cause: error }
-      ));
+      handleUpstreamInterruption(error.message, "upstream_stream_incomplete", error);
+    }
+
+    function handleUpstreamInterruption(message: string, kind: UpstreamFailureKind, cause?: Error) {
+      if (settled || interruption || settleAfterTerminal("upstream")) return;
+      const responseState = activeResponse;
+      const rejectInterrupted = () => rejectOnce(new UpstreamRequestError(message,
+        responseDetails(kind, kind === "upstream_request_error" ? "none" : "before_terminal"), cause ? { cause } : undefined));
+      if (!responseState?.streamObserver) { rejectInterrupted(); return; }
+      interruption = (async () => {
+        // The transport is closed; finish decoding accepted bytes before judging its terminal.
+        if (responseState.streamObserver!.input) responseState.response.unpipe(responseState.streamObserver!.input);
+        const summary = await responseState.streamObserver!.finish();
+        if (settled || responseState.responseResolutionStarted) return;
+        if (!summary.sawTerminalEvent || summary.decodeError) { rejectInterrupted(); return; }
+        responseState.responseResolutionStarted = true;
+        diagnostics?.closing("upstream_after_terminal");
+        if (responseState.providerStateGate) {
+          responseState.response.unpipe(responseState.providerStateGate);
+          // Keep the gate's output attached so pending bytes and classification still reach their owner.
+          responseState.providerStateGate.end();
+        }
+        // Buffered recovery feeds the gate and adapter independently.
+        if (!responseState.providerStateGate || options.writeResponse === false) {
+          if (responseState.responseTransform) {
+            responseState.response.unpipe(responseState.responseTransform.stream);
+            responseState.responseTransform.stream.end();
+          } else {
+            responseState.response.unpipe(options.res);
+            if (options.res.headersSent && !options.res.destroyed) options.res.end();
+          }
+        }
+        await resolveUpstreamResponse(responseState);
+      })().catch(error => rejectOnce(new UpstreamRequestError(error instanceof Error ? error.message : message,
+        responseDetails(kind, "before_terminal"), { cause: error })));
     }
 
     const remainingMs = options.startedAt + options.timeoutMs - performance.now();
@@ -371,12 +392,19 @@ export function sendBufferedUpstreamRequest(
           : null;
         let responseTransformCompletion: Promise<void> | null = null;
         if (responseTransform) {
+          if (clientStreamObserver?.input) {
+            responseTransform.stream.pipe(clientStreamObserver.input, { end: false });
+            clientStreamObserver.input.once("close", () => {
+              // A failed observer can be the buffered adapter's only pipe destination.
+              if (!settled && (!shouldWriteResponse || options.res.destroyed)) responseTransform!.stream.resume();
+            });
+          }
           responseTransform.stream.on("data", (chunk: Buffer) => {
             responseState.clientResponseBodyBytes += chunk.byteLength;
             const previousBytes = clientResponseBytes;
             clientResponseBytes = appendBufferedResponseChunk(clientResponseChunks, clientResponseBytes, chunk, maxBufferedResponseBytes);
             responseState.clientResponseBodyTruncated ||= clientResponseBytes - previousBytes < chunk.byteLength;
-            clientStreamObserver?.observe(chunk);
+            if (!clientStreamObserver?.input) clientStreamObserver?.observe(chunk);
             if (requireCompleteResponse && responseState.clientResponseBodyTruncated) {
               const cause = new UpstreamResponseLimitError(maxBufferedResponseBytes);
               rejectOnce(new UpstreamRequestError(cause.message, responseDetails("upstream_stream_incomplete", "before_terminal"), { cause }));
@@ -446,6 +474,14 @@ export function sendBufferedUpstreamRequest(
           }
         };
         if (shouldWriteResponse && !providerStateGate && !writeHeaders()) return;
+        if (streamObserver?.input) {
+          response.pipe(streamObserver.input, { end: false });
+          streamObserver.input.once("close", () => {
+            // Keep retaining raw bytes when a failed decoder was the only pipe destination.
+            if (!settled && !responseState.responseResolutionStarted && !shouldWriteResponse &&
+              !responseTransform && !providerStateGate) response.resume();
+          });
+        }
         response.on("data", (chunk: Buffer) => {
           // Transport draining must not mutate a settled response or its usage.
           if (responseState.responseResolutionStarted) return;
@@ -462,7 +498,7 @@ export function sendBufferedUpstreamRequest(
           if (bufferedBytes - previousBufferedBytes < chunk.byteLength) {
             responseState.responseBodyTruncated = true;
           }
-          streamObserver?.observe(chunk);
+          if (!streamObserver?.input) streamObserver?.observe(chunk);
           if (requireCompleteResponse && responseState.responseBodyTruncated) {
             const cause = new UpstreamResponseLimitError(maxBufferedResponseBytes);
             rejectOnce(new UpstreamRequestError(cause.message, responseDetails("upstream_stream_incomplete", "before_terminal"), { cause }));
@@ -522,6 +558,7 @@ export function sendBufferedUpstreamRequest(
     );
 
     async function resolveUpstreamResponse(responseState: ActiveUpstreamResponse) {
+      if (responseState.streamObserver?.input) responseState.response.unpipe(responseState.streamObserver.input);
       const responseBody = Buffer.concat(responseState.responseChunks);
       await responseState.providerStateGateCompletion;
       if (responseState.responseTransformCompletion) {
@@ -592,7 +629,7 @@ export function sendBufferedUpstreamRequest(
           // The broken sink no longer drains the adapter. Let its pending flush
           // finish so the existing resolution can observe its result or error.
           responseState.responseTransform.stream.unpipe(options.res);
-          responseState.responseTransform.stream.resume();
+          if (!responseState.clientStreamObserver?.input || responseState.clientStreamObserver.input.destroyed) responseState.responseTransform.stream.resume();
         }
         return true;
       }
@@ -617,7 +654,7 @@ export function sendBufferedUpstreamRequest(
         responseState.response.unpipe(responseState.responseTransform.stream);
         if (disconnected === "client") {
           responseState.responseTransform.stream.unpipe(options.res);
-          responseState.responseTransform.stream.resume();
+          if (!responseState.clientStreamObserver?.input || responseState.clientStreamObserver.input.destroyed) responseState.responseTransform.stream.resume();
         }
         if (disconnected === "client" && !responseState.response.readableEnded &&
           responseState.responseTransform.cancelAfterTerminal) {

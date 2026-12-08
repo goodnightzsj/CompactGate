@@ -21,7 +21,7 @@ describe("usage conversion preserves the token total", () => {
     };
     const count = aggregate ?? 130;
     expect(anthropicUsageToResponses(value)).toEqual({ input_tokens: count, output_tokens: 0, total_tokens: count,
-      ...(count > 0 ? { input_tokens_details: { cached_tokens: 0, cache_write_tokens: count } } : {}) });
+      input_tokens_details: { cache_write_tokens: count } });
   });
 
   it("subtracts cached tokens from the Anthropic input when coming from OpenAI", () => {

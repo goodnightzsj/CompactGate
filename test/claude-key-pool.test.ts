@@ -215,15 +215,14 @@ describe("Claude key pool selection", () => {
     expect(state.select(config, "claude-a", HEADERS)?.keyId).toBe("k2");
   });
 
-  it("broadens the transient window before cooling on repeated 5xx", () => {
+  it.each([301, 302, 303, 304, 307, 308, 502])("cools repeated HTTP %i after three failures and recovers after the timer", status => {
     const { state, config, advance } = setup([key("k1", "sk-1"), key("k2", "sk-2")]);
 
-    // Two 502s: no cooldown yet — 5xx is ambiguous, it needs a window.
-    state.recordResult(state.select(config, "claude-a", HEADERS), { status: 502, responseHeaders: {} });
-    state.recordResult(state.select(config, "claude-a", HEADERS), { status: 502, responseHeaders: {} });
+    state.recordResult(state.select(config, "claude-a", HEADERS), { status, responseHeaders: {} });
+    state.recordResult(state.select(config, "claude-a", HEADERS), { status, responseHeaders: {} });
     expect(state.select(config, "claude-a", HEADERS)?.keyId).toBe("k1");
 
-    state.recordResult(state.select(config, "claude-a", HEADERS), { status: 502, responseHeaders: {} });
+    state.recordResult(state.select(config, "claude-a", HEADERS), { status, responseHeaders: {} });
     expect(state.select(config, "claude-a", HEADERS)?.keyId).toBe("k2");
 
     advance(60_100);

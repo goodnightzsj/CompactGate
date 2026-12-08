@@ -1,5 +1,5 @@
 import type { IncomingHttpHeaders } from "node:http";
-import { StringDecoder } from "node:string_decoder";
+import type { Writable } from "node:stream";
 import { contentDecoder } from "./content-coding.js";
 import { extractResponseModelFromText } from "./response-model.js";
 import { normalizeMaxObservedStreamEventBytes } from "./upstream-response-buffer.js";
@@ -11,7 +11,7 @@ import { isRecord, readTrimmedString } from "../shared/records.js";
 import type { GenerationSample } from "../shared/types.js";
 import { readGenerationSample } from "../shared/generation-metrics.js";
 import { SSE_LINE_ENDING } from "./sse-frames.js";
-import { responseFailureSummary } from "./usage-error.js";
+import { responseAccountFailure, responseFailureSummary } from "./usage-error.js";
 
 export interface OpenAiStreamSummary {
   sawTerminalEvent: boolean;
@@ -25,6 +25,7 @@ export interface OpenAiStreamSummary {
   oversizedEventCount: number;
   decodeError: boolean;
   errorSummary: string | null;
+  accountFailure?: "auth" | "quota" | null;
   responseModel: string | null;
   responseId?: string | null;
   usage: TokenUsageMetrics | null;
@@ -43,8 +44,11 @@ export interface OpenAiStreamObserverOptions {
 type StreamProtocol = "openai" | "anthropic" | "codex";
 
 export interface OpenAiStreamObserverHandle {
+  /** Pipe live compressed input with end:false; finish owns EOF versus cancellation. */
+  readonly input?: Writable;
   observe(chunk: Buffer): void;
   snapshot(): OpenAiStreamSummary;
+  abort(): void;
   finish(reason?: "eof" | "cancel"): Promise<OpenAiStreamSummary>;
 }
 
@@ -85,11 +89,12 @@ function createProtocolStreamObserver(
     return decoder ? new CompressedOpenAiStreamObserver(observer, decoder) : observer;
   } catch {
     observer.markDecodeError();
-    return { observe() {}, snapshot: () => observer.snapshot(), finish: () => observer.finish() };
+    return { observe() {}, snapshot: () => observer.snapshot(), abort: () => observer.abort(), finish: () => observer.finish() };
   }
 }
 
 class OpenAiStreamObserver implements OpenAiStreamObserverHandle {
+  private aborted = false;
   private pending = "";
   private pendingBytes = 0;
   private eventName: string | null = null;
@@ -133,13 +138,14 @@ class OpenAiStreamObserver implements OpenAiStreamObserverHandle {
    * still parsed, so usage and terminal detection survived — the damage was to the
    * text CompactGate reports.
    */
-  private readonly decoder = new StringDecoder("utf8");
+  private readonly decoder = new TextDecoder();
   private readonly lineEnding = new RegExp(SSE_LINE_ENDING, "g");
   private skipLF = false;
 
   observe(chunk: Buffer): void {
+    if (this.aborted) return;
     if (this.requestStartedAt !== undefined && !this.summary.sawTerminalEvent) this.observedAt = performance.now();
-    const text = this.decoder.write(chunk);
+    const text = this.decoder.decode(chunk, { stream: true });
     if (!text) return;
     let offset = this.skipLF && text.startsWith("\n") ? 1 : 0;
     this.skipLF = false;
@@ -159,6 +165,7 @@ class OpenAiStreamObserver implements OpenAiStreamObserverHandle {
   }
 
   async finish(): Promise<OpenAiStreamSummary> {
+    if (this.aborted) return this.snapshot();
     if (this.pending.length > 0) {
       this.observeLine(this.pending);
       this.pending = "";
@@ -168,8 +175,15 @@ class OpenAiStreamObserver implements OpenAiStreamObserverHandle {
     return { ...this.summary };
   }
 
+  abort(): void {
+    this.aborted = true;
+    this.pending = "";
+    this.pendingBytes = 0;
+    this.resetEvent();
+  }
+
   markDecodeError(): void {
-    if (this.summary.decodeError) return;
+    if (this.aborted || this.summary.decodeError) return;
     this.summary.decodeError = true;
     this.summary.generationSample = null;
     this.generationInvalid = true;
@@ -222,6 +236,20 @@ class OpenAiStreamObserver implements OpenAiStreamObserverHandle {
     if (!wasTerminal && this.eventName && eventType && this.eventName !== eventType) this.generationInvalid = true;
     const normalizedName = this.normalizeEventType(this.eventName);
     const normalizedType = this.normalizeEventType(eventType);
+    const isCompletion = this.protocol === "anthropic" ? isAnthropicCompletedEvent : isOpenAiCompletedEvent;
+    if ((isCompletion(normalizedName) || isCompletion(normalizedType)) &&
+      (!record || normalizedName && normalizedType && normalizedName !== normalizedType)) {
+      this.recordMetadata(data, false);
+      this.summary.sawTerminalEvent = true;
+      this.summary.sawFailedEvent = true;
+      this.summary.terminalEvent = "error";
+      this.summary.errorSummary ??= "Upstream completion event contained invalid JSON or conflicting event types.";
+      this.summary.generationSample = null;
+      this.generationInvalid = true;
+      this.notifyTerminal();
+      this.resetEvent();
+      return;
+    }
     this.recordEvent(normalizedName, normalizedType, data);
     if (!wasTerminal) this.recordGeneration(record, normalizedType ?? normalizedName, data);
     this.notifyTerminal();
@@ -243,13 +271,14 @@ class OpenAiStreamObserver implements OpenAiStreamObserverHandle {
 
   private recordEvent(eventName: string | null, eventType: string | null, data: string): void {
     this.recordMetadata(data, eventName === "response.completed" || eventType === "response.completed");
+    const record = this.readEventRecord(data);
+    if (record) this.summary.accountFailure ??= responseAccountFailure({ ...record, type: eventType ?? eventName });
 
     if (this.protocol === "anthropic") {
       this.recordAnthropicEvent(eventName, eventType, data);
       return;
     }
 
-    const record = this.readEventRecord(data);
     if (record?.error != null) {
       this.summary.sawTerminalEvent = true;
       this.summary.sawFailedEvent = true;
@@ -275,7 +304,8 @@ class OpenAiStreamObserver implements OpenAiStreamObserverHandle {
     if (isOpenAiCompletedEvent(eventName) || isOpenAiCompletedEvent(eventType)) {
       const record = this.readEventRecord(data);
       const response = isRecord(record?.response) ? record.response : record;
-      const failure = responseFailureSummary(response);
+      const failure = responseFailureSummary(response) ?? (response?.status != null && response.status !== "completed"
+        ? `Upstream completion event declared a non-completed status: ${typeof response.status === "string" ? response.status.slice(0, 80) : "invalid"}.` : null);
       if (failure) {
         this.summary.errorSummary ??= failure;
         if (response?.status === "incomplete") this.summary.sawIncompleteEvent = true;
@@ -428,7 +458,7 @@ class OpenAiStreamObserver implements OpenAiStreamObserverHandle {
       return;
     }
 
-    // StringDecoder preserves code points, so counting each segment avoids rescanning the growing line.
+    // UTF-8 decoding preserves code points, so count each segment without rescanning the growing line.
     const nextBytes = this.pendingBytes + Buffer.byteLength(segment, "utf8");
     if (this.retainedEventBytes + nextBytes > this.maxEventBytes) {
       this.markEventOversized();
@@ -513,6 +543,8 @@ function hasGenerationOutput(protocol: StreamProtocol, type: string | null, reco
 class CompressedOpenAiStreamObserver implements OpenAiStreamObserverHandle {
   private readonly completion: Promise<void>;
 
+  get input(): Writable { return this.decoding.stream; }
+
   constructor(
     private readonly observer: OpenAiStreamObserver,
     private readonly decoding: NonNullable<ReturnType<typeof contentDecoder>>
@@ -529,11 +561,16 @@ class CompressedOpenAiStreamObserver implements OpenAiStreamObserverHandle {
   }
 
   observe(chunk: Buffer): void {
-    this.decoding.stream.write(chunk);
+    if (!this.decoding.stream.destroyed) this.decoding.stream.write(chunk);
   }
 
   snapshot(): OpenAiStreamSummary {
     return this.observer.snapshot();
+  }
+
+  abort(): void {
+    this.observer.abort();
+    this.decoding.stream.destroy();
   }
 
   async finish(reason: "eof" | "cancel" = "eof"): Promise<OpenAiStreamSummary> {

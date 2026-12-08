@@ -8,6 +8,7 @@ import { MAX_COMPLETE_UPSTREAM_RESPONSE_BYTES, normalizeMaxJsonResponseBytes } f
 export interface RequestJsonOptions {
   maxResponseBytes?: number;
   proxyUrl?: string;
+  signal?: AbortSignal;
 }
 
 export function requestJson(
@@ -16,6 +17,7 @@ export function requestJson(
   timeoutMs: number,
   options: RequestJsonOptions = {}
 ): Promise<unknown> {
+  if (options.signal?.aborted) return Promise.reject(options.signal.reason);
   const client = upstream.protocol === "https:" ? https : http;
   const connectionAbort = new AbortController();
   const requestOptions: UpstreamRequestOptions = {
@@ -41,6 +43,7 @@ export function requestJson(
 
       settled = true;
       clearTimeout(deadlineTimer);
+      options.signal?.removeEventListener("abort", abort);
       resolve(value);
     };
 
@@ -51,8 +54,14 @@ export function requestJson(
 
       settled = true;
       clearTimeout(deadlineTimer);
+      options.signal?.removeEventListener("abort", abort);
       connectionAbort.abort();
       reject(error);
+    };
+
+    const abort = () => {
+      rejectOnce(options.signal!.reason);
+      upstreamReq.destroy(options.signal!.reason);
     };
 
     const upstreamReq = client.request(upstream, requestOptions, (response) => {
@@ -86,7 +95,7 @@ export function requestJson(
           let text: string;
           if (encoding && encoding !== "identity") {
             const decoded = decodeEncodedBody(body, encoding, MAX_COMPLETE_UPSTREAM_RESPONSE_BYTES);
-            if (!decoded) throw new Error(`Failed to decode upstream JSON response (${encoding}): invalid encoding or decoded body exceeds ${MAX_COMPLETE_UPSTREAM_RESPONSE_BYTES} bytes.`);
+            if (!decoded) throw new Error(`Failed to decode upstream JSON response: invalid encoding or decoded body exceeds ${MAX_COMPLETE_UPSTREAM_RESPONSE_BYTES} bytes.`);
             text = decoded.toString("utf8");
           } else text = decodeBodyText(body);
           resolveOnce(JSON.parse(text) as unknown);
@@ -100,6 +109,11 @@ export function requestJson(
 
     upstreamReq.once("timeout", () => upstreamReq.destroy(new Error("Upstream JSON request timed out.")));
     upstreamReq.once("error", rejectOnce);
+    options.signal?.addEventListener("abort", abort, { once: true });
+    if (options.signal?.aborted) {
+      abort();
+      return;
+    }
     deadlineTimer = setTimeout(() => upstreamReq.destroy(new Error("Upstream JSON request timed out.")), timeoutMs);
     upstreamReq.end();
   });

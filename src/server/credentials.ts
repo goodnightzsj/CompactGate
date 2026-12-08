@@ -8,6 +8,22 @@ import type {
 import { DIRECT_API_KEY_ID } from "../shared/api-key-priority.js";
 export { DIRECT_API_KEY_ID } from "../shared/api-key-priority.js";
 
+export const UPSTREAM_ACCOUNT_HEADERS = [
+  "authorization", "api-key", "x-api-key", "anthropic-api-key", "x-anthropic-api-key", "x-goog-api-key",
+  "cookie", "openai-organization", "openai-project", "chatgpt-account-id", "x-goog-user-project"
+];
+
+/** Project only the effective upstream identity; OAuth callers supply the stable account separately. */
+export function upstreamResourceHeaderIdentity(
+  headers: Record<string, string>, sensitiveHeaderNames: readonly string[], oauth = false
+): [string, string][] {
+  const names = new Set([...UPSTREAM_ACCOUNT_HEADERS, ...sensitiveHeaderNames.map(name => name.toLowerCase())]);
+  return Object.entries(headers)
+    .map(([name, value]): [string, string] => [name.toLowerCase(), value])
+    .filter(([name]) => names.has(name) && !(oauth && name === "authorization"))
+    .sort(([left], [right]) => left.localeCompare(right));
+}
+
 export interface ResolvedCredential {
   apiKey: string | null;
   apiKeyConfigured: boolean;

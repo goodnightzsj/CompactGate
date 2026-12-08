@@ -52,6 +52,7 @@ interface ClaudeSessionPin {
 
 export interface ClaudeKeyPoolResult {
   status: number;
+  accountFailure?: "auth" | "quota" | null;
   responseHeaders: IncomingHttpHeaders;
   firstTokenMs?: number | null;
   streamOutcome?: StreamOutcome | null;
@@ -187,7 +188,7 @@ export class ClaudeKeyPoolState {
     const now = this.elapsedNow();
     const status = result.status;
     if (result.streamOutcome === "client_cancel" || result.streamOutcome === "client_cancel_after_terminal") return;
-    const streamFailed = Boolean(result.errorSummary) ||
+    const streamFailed = Boolean(result.errorSummary || result.accountFailure) ||
       (result.streamOutcome != null && result.streamOutcome !== "success");
 
     if (status >= 200 && status < 300 && !streamFailed) {
@@ -209,7 +210,8 @@ export class ClaudeKeyPoolState {
       return;
     }
 
-    if (status === 401 || status === 402 || status === 403) {
+    const accountFailure = status === 400 || status === 422 || status === 429 ? null : result.accountFailure;
+    if (status === 401 || status === 402 || status === 403 || accountFailure) {
       health.version += 1;
       // Self-describing: the upstream says this credential — or its budget, in
       // one-api's "Budget pool quota has been exhausted" 402 — is no good.
@@ -238,7 +240,7 @@ export class ClaudeKeyPoolState {
       return;
     }
 
-    if (status === 408 || status >= 500 || (status >= 200 && status < 300 && streamFailed)) {
+    if ((status >= 300 && status < 400) || status === 408 || status >= 500 || (status >= 200 && status < 300 && streamFailed)) {
       health.version += 1;
       health.transientFailures += 1;
       if (health.transientFailures >= TRANSIENT_THRESHOLD) {

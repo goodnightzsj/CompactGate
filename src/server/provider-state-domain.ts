@@ -1,28 +1,47 @@
 import { createHash } from "node:crypto";
+import { urlToHttpOptions } from "node:url";
 import type { CompactGateConfig, PrimaryUpstreamConfig } from "../shared/types.js";
 import { codexPrimaryCandidates } from "./primary-failover-candidates.js";
-import { credentialCandidateId } from "./credentials.js";
+import { credentialCandidateId, resolveUpstreamCredential, upstreamResourceHeaderIdentity } from "./credentials.js";
 
 /**
- * The default domain must isolate by key, not just by profile: each key in a
- * pool is a distinct upstream account, and provider state (Codex encrypted
- * turn state, prompt caches) is account-bound. An explicit `state_domain_id`
- * still overrides, for the case where several keys really do share one account.
+ * Bind successful requests to the effective account and base path. Config-only
+ * domains lack passthrough identity and are diagnostic hints, not source proof.
+ * An explicit state_domain_id can declare that several resources share state.
  */
 export function stateDomainForPrimary(
   primary: PrimaryUpstreamConfig,
   profileId: string | null = null,
-  keyId: string | null = null
+  keyId: string | null = null,
+  resource?: { headers: readonly [string, string][]; upstream: URL }
 ): string {
   const explicit = primary.state_domain_id.trim();
   if (explicit) {
     return explicit;
   }
-  const origin = new URL(primary.base_url).origin;
-  if (primary.oauth_account_id) {
-    return `oauth:${primary.oauth_account_id}:${origin}`;
+  const base = new URL(primary.base_url);
+  const domain = primary.oauth_account_id ? `oauth:${primary.oauth_account_id}:${base.origin}`
+    : profileId ? `profile:${credentialCandidateId(profileId, keyId)}:${base.origin}` : base.origin;
+  if (resource) {
+    // Node generates Basic authorization from URL userinfo only without an explicit header.
+    const urlAuth = !primary.oauth_account_id && !resource.headers.some(([name, value]) => name === "authorization" && value)
+      ? urlToHttpOptions(resource.upstream).auth ?? "" : "";
+    const headers = urlAuth ? upstreamResourceHeaderIdentity({ ...Object.fromEntries(resource.headers),
+      authorization: `Basic ${Buffer.from(urlAuth).toString("base64")}` }, resource.headers.map(([name]) => name)) : resource.headers;
+    return `provider-state-v2:${hashStateDomain(JSON.stringify([
+      domain, base.pathname.replace(/\/+$/, ""), resource.upstream.search, headers
+    ]))}`;
   }
-  return profileId ? `profile:${credentialCandidateId(profileId, keyId)}:${origin}` : origin;
+  if (primary.oauth_account_id) {
+    return domain;
+  }
+  const credential = resolveUpstreamCredential("primary", primary).apiKey;
+  return credential ? `${domain}:credential:${hashStateDomain(credential)}` : domain;
+}
+
+/** Pre-resource bindings cannot prove which passthrough account created state. */
+export function isLegacyDefaultStateDomain(domain: string): boolean {
+  return /^(?:profile:[^:]+:|oauth:[^:]+:)?https?:\/\/[^/]+$/.test(domain);
 }
 
 export function stateDomainForProfile(

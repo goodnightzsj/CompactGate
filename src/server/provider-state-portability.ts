@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import type { IncomingHttpHeaders } from "node:http";
 import { synthesizeAssistantMessage } from "./compaction-bridge.js";
 import { isRecord, parseJsonRecord } from "./http-utils.js";
+import { parseProtocolRecord } from "./protocol-json.js";
 import { classifyProviderStateFailure, type ProviderStateErrorCode, type ProviderStateFailure } from "./provider-state-errors.js";
 export type { ProviderStateErrorCode } from "./provider-state-errors.js";
 
@@ -162,7 +163,7 @@ export function compileProviderStateAttempt(
     return unchangedResult(canonicalBody);
   }
 
-  let parsed = parseJsonRecord(canonicalBody);
+  let parsed = parseProtocolRecord(canonicalBody);
   if (!parsed) {
     return unchangedResult(canonicalBody);
   }
@@ -182,7 +183,7 @@ export function compileProviderStateAttempt(
     const recovered = options.recoverCompaction?.(canonicalBody);
     if (!recovered && options.requiredCheckpointSeal) throw new ProviderStateRecoveryUnavailableError();
     if (recovered) {
-      const restored = parseJsonRecord(recovered.body);
+      const restored = parseProtocolRecord(recovered.body);
       if (!restored) throw new ProviderStateRecoveryUnavailableError();
       if (options.requiredCheckpointSeal && (!Array.isArray(restored.input) || restored.input.some(item =>
         isRecord(item) && item.type === "compaction" && ciphertextMatches(item.encrypted_content, options.requiredCheckpointSeal)))) {
@@ -195,7 +196,8 @@ export function compileProviderStateAttempt(
       fidelity = recovered.fidelity;
     }
   }
-  if (requiresContinuation && (parsed.previous_response_id != null || parsed.previousResponseId != null)) throw new ProviderStateRecoveryUnavailableError();
+  if (requiresContinuation && (parsed.previous_response_id != null || parsed.previousResponseId != null) ||
+    crossDomain && parsed.conversation != null) throw new ProviderStateRecoveryUnavailableError();
 
   if (options.strategy === "cpa") {
     applyCpaCleanup(parsed, metrics);
@@ -282,7 +284,7 @@ export function recoverCompactionItemIds(
 
 export function stripCompactionItemIds(body: Buffer, targetHashes?: ReadonlySet<string>): { body: Buffer; removedIds: number } {
   const unchanged = { body, removedIds: 0 };
-  const parsed = parseJsonRecord(body);
+  const parsed = parseProtocolRecord(body);
   if (!parsed || parsed.store !== false || !Array.isArray(parsed.input) || hasStoredProviderStateReferences(parsed)) {
     return unchanged;
   }

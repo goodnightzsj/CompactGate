@@ -11,7 +11,8 @@ import {
   parseSearchFilter,
   parseStatusFilter,
   readJsonBody,
-  sendJson
+  sendJson,
+  withClientDisconnectSignal
 } from "./http-utils.js";
 import type { RequestLogger } from "./logger.js";
 import type { LogStatsOptions } from "./logger-analytics.js";
@@ -176,12 +177,18 @@ export async function handleRuntimeApi(
   }
 
   if (req.method === "GET" && url.pathname === "/api/claude/models") {
-    sendJson(res, 200, await fetchClaudeModels(configStore.get(), clientIdentity, configStore.oauth));
+    await withClientDisconnectSignal(req, res, async signal => {
+      const models = await fetchClaudeModels(configStore.get(), clientIdentity, configStore.oauth, signal);
+      if (!signal.aborted) sendJson(res, 200, models);
+    });
     return true;
   }
 
   if (req.method === "GET" && url.pathname === "/api/openai/models") {
-    sendJson(res, 200, await fetchOpenAiModels(configStore.get(), clientIdentity, configStore.oauth));
+    await withClientDisconnectSignal(req, res, async signal => {
+      const models = await fetchOpenAiModels(configStore.get(), clientIdentity, configStore.oauth, signal);
+      if (!signal.aborted) sendJson(res, 200, models);
+    });
     return true;
   }
 
@@ -273,22 +280,16 @@ async function withLogReadSignal(
   res: ServerResponse,
   send: (signal: AbortSignal) => Promise<void>
 ): Promise<void> {
-  if (req.aborted || res.destroyed) return;
-  const controller = new AbortController();
-  const abort = () => controller.abort();
-  req.once("aborted", abort);
-  res.once("close", abort);
-  try {
-    await send(controller.signal);
-  } catch (error) {
-    if (controller.signal.aborted) return;
-    if (!(error instanceof LogStatsBusyError)) throw error;
-    res.setHeader("retry-after", "1");
-    sendJson(res, 503, { error: error.message });
-  } finally {
-    req.off("aborted", abort);
-    res.off("close", abort);
-  }
+  await withClientDisconnectSignal(req, res, async signal => {
+    try {
+      await send(signal);
+    } catch (error) {
+      if (signal.aborted) return;
+      if (!(error instanceof LogStatsBusyError)) throw error;
+      res.setHeader("retry-after", "1");
+      sendJson(res, 503, { error: error.message });
+    }
+  });
 }
 
 async function sendCaptureResponse(

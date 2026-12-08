@@ -53,6 +53,7 @@ export function useConfigActions({
   const bodyMaintenance = useLogBodyMaintenance();
   const [saveState, setSaveState] = useState<SaveState>("idle");
   const [saveError, setSaveError] = useState<string | null>(null);
+  const saveRequest = useRef(0);
   const [exportError, setExportError] = useState<string | null>(null);
   const exportRequest = useRef(0);
   const exportWithDraft = useRef(true);
@@ -86,8 +87,6 @@ export function useConfigActions({
     trackDraftWrite,
     applyProfileConfig,
     refreshHealthAfterWrite,
-    setSaveError,
-    setSaveState,
     scopedProfileAccessors
   });
   const collectionActions = createConfigProfileCollectionActions({
@@ -133,6 +132,7 @@ export function useConfigActions({
   }
 
   async function importConfig(payload: unknown) {
+    const request = saveRequest.current;
     const submittedDraft = form;
     await trackDraftWrite(async () => {
       const nextConfig = await api<PublicConfig>("/api/config/import", {
@@ -141,14 +141,19 @@ export function useConfigActions({
       await setConfig(nextConfig, (current, adopted) => adopted && nextConfig.revision !== config?.revision
         ? current : formAfterConfigImport(current, submittedDraft, nextConfig));
     });
-    setSaveError(null);
-    setSaveConflict(false);
-    setSaveState("idle");
+    if (request === saveRequest.current) {
+      // A completed import supersedes earlier saves, but never a later save attempt.
+      saveRequest.current++;
+      setSaveError(null);
+      setSaveConflict(false);
+      setSaveState("idle");
+    }
     // The follow-up owns clearing prior errors together with its health result.
     await refreshHealthAfterWrite();
   }
 
   async function submitConfigPatch(revision: string | null | undefined, resolveConflict = false) {
+    const request = ++saveRequest.current;
     const submittedRevision = draftRevision;
     setSaveState("saving");
     setSaveError(null);
@@ -167,13 +172,19 @@ export function useConfigActions({
           current => formAfterConfigConflict(current, formBaseline, config, { submitted: form, result: nextConfig }));
         else await commitConfig(nextConfig, submittedRevision, form);
       });
-      setSaveState("saved");
-      window.setTimeout(() => setSaveState((current) => current === "saved" ? "idle" : current), 1400);
+      if (request === saveRequest.current) {
+        setSaveState("saved");
+        window.setTimeout(() => {
+          if (request === saveRequest.current) setSaveState("idle");
+        }, 1400);
+      }
     } catch (error) {
       const summary = errorSummary(error);
-      setSaveState("error");
-      setSaveError(summary);
-      setSaveConflict(/superseded revision/i.test(summary));
+      if (request === saveRequest.current) {
+        setSaveState("error");
+        setSaveError(summary);
+        setSaveConflict(/superseded revision/i.test(summary));
+      }
       return;
     }
     await refreshHealthAfterWrite();

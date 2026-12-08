@@ -7,11 +7,9 @@ import {
   anthropicIncompleteDetails,
   anthropicMessageToResponses,
   anthropicMessageToResponsesCompaction,
-  anthropicUsageToResponses,
   chatCompletionToAnthropic,
   chatCompletionToResponses,
   chatCompletionToResponsesCompaction,
-  chatUsageToResponses,
   encodeCompactGateCompactionSummary,
   encodeCompactGateState,
   openAiErrorToAnthropic,
@@ -20,13 +18,17 @@ import {
   openAiReasoningToAnthropic,
   openAiResponseToAnthropic,
   openAiStopReason,
-  openAiUsageToAnthropic,
+  usageMetricsToAnthropic,
+  usageMetricsToResponses,
+  parseToolArguments,
+  serializeAnthropicToolInput,
   ProtocolConversionError
 } from "./protocol-conversion.js";
 import { isRecord, parseJsonRecord } from "./http-utils.js";
+import { parseProtocolJson, sameToolInput } from "./protocol-json.js";
 import type { UpstreamResponseTransform } from "./upstream-client.js";
 import { DEFAULT_MAX_BUFFERED_UPSTREAM_RESPONSE_BYTES, MAX_COMPLETE_UPSTREAM_RESPONSE_BYTES, UpstreamResponseLimitError } from "./upstream-response-buffer.js";
-import { createSseFrameDecoder, SSE_LINE_ENDING } from "./sse-frames.js";
+import { createSseFrameDecoder, sseFrameData } from "./sse-frames.js";
 import { mergeUsage } from "./usage-merge.js";
 import { normalizeUsageRecord } from "./usage-record.js";
 import { responseFailureSummary } from "./usage-error.js";
@@ -41,6 +43,7 @@ interface StreamBlock {
   arguments: string;
   text: string;
   signature: string;
+  stopped?: boolean;
 }
 
 interface AnthropicStreamBlock {
@@ -57,10 +60,13 @@ interface AnthropicStreamBlock {
   name?: string;
   customTool?: boolean;
   inputEmitted?: boolean;
+  inputDone?: boolean;
   emittedArgumentsLength?: number;
   refusal?: boolean;
   summaryParts?: Map<number, { text: string; sent: number; done: boolean }>;
   summaryCursor?: number;
+  rawParts?: Map<number, { text: string; sent: number; done: boolean }>;
+  rawContent?: Array<{ type: "reasoning_text"; text: string }>;
 }
 
 interface ChatStreamToolCall {
@@ -74,23 +80,10 @@ interface ChatStreamToolCall {
   done: boolean;
 }
 
-function mergeAnthropicStreamUsage(previous: Record<string, number>, value: unknown): void {
-  if (!isRecord(value)) return;
-  // Merge cumulative fields before conversion; omitted cache counts must not become zero.
-  const merged = mergeUsage(normalizeUsageRecord(previous), normalizeUsageRecord(value));
-  for (const [key, count] of Object.entries({
-    input_tokens: merged.inputTokens, output_tokens: merged.outputTokens,
-    cache_read_input_tokens: merged.cacheReadInputTokens, cache_creation_input_tokens: merged.cacheCreationInputTokens,
-    reasoning_tokens: merged.reasoningTokens
-  })) {
-    if (count !== null) previous[key] = count;
-  }
-}
-
 export function createAnthropicToResponsesStream(): Transform {
   let responseId = `resp_${randomUUID()}`;
   let model: string | null = null;
-  const usage: Record<string, number> = {};
+  let usage: TokenUsageMetrics | null = null;
   let nextOutputIndex = 0;
   let completed = false;
   let stopReason: string | null = null;
@@ -122,7 +115,7 @@ export function createAnthropicToResponsesStream(): Transform {
     if (event.type === "message_start" && isRecord(event.message)) {
       responseId = typeof event.message.id === "string" ? event.message.id : responseId;
       model = typeof event.message.model === "string" ? event.message.model : model;
-      mergeAnthropicStreamUsage(usage, event.message.usage);
+      if (isRecord(event.message.usage)) usage = mergeUsage(usage, normalizeUsageRecord(event.message.usage));
       emit(transform, "response.created", {
         type: "response.created",
         response: responseEnvelope("in_progress")
@@ -212,15 +205,19 @@ export function createAnthropicToResponsesStream(): Transform {
           item: { id: state.itemId, type: "reasoning", summary: [] }
         });
       } else if (block.type === "tool_use" && typeof block.id === "string" && typeof block.name === "string") {
+        let input: string;
+        try { input = serializeAnthropicToolInput(block.input, 502); }
+        catch (error) {
+          if (!(error instanceof ProtocolConversionError)) throw error;
+          return failToolInput(transform, error.message);
+        }
         const state: StreamBlock = {
           itemId: `fc_${randomUUID()}`,
           outputIndex: nextOutputIndex++,
           type: "tool_use",
           callId: block.id,
           name: block.name,
-          arguments: isRecord(block.input) && Object.keys(block.input).length > 0
-            ? JSON.stringify(block.input)
-            : "",
+          arguments: input === "{}" ? "" : input,
           text: "",
           signature: ""
         };
@@ -243,7 +240,7 @@ export function createAnthropicToResponsesStream(): Transform {
 
     if (event.type === "content_block_delta" && typeof event.index === "number" && isRecord(event.delta)) {
       const state = blocks.get(event.index);
-      if (!state) {
+      if (!state || state.stopped) {
         return;
       }
       if (state.type === "text" && event.delta.type === "text_delta" && typeof event.delta.text === "string") {
@@ -269,9 +266,9 @@ export function createAnthropicToResponsesStream(): Transform {
         state.signature += event.delta.signature;
       } else if (
         state.type === "tool_use" &&
-        event.delta.type === "input_json_delta" &&
-        typeof event.delta.partial_json === "string"
+        event.delta.type === "input_json_delta"
       ) {
+        if (typeof event.delta.partial_json !== "string") return failToolInput(transform, "Anthropic tool input delta must be text.");
         state.arguments += event.delta.partial_json;
         emit(transform, "response.function_call_arguments.delta", {
           type: "response.function_call_arguments.delta",
@@ -285,7 +282,12 @@ export function createAnthropicToResponsesStream(): Transform {
 
     if (event.type === "content_block_stop" && typeof event.index === "number") {
       const state = blocks.get(event.index);
-      if (!state) {
+      if (!state || state.stopped) {
+        return;
+      }
+      // The later message_delta decides whether a tool's arguments were truncated.
+      if (state.type === "tool_use") {
+        state.stopped = true;
         return;
       }
       if (state.type === "text") {
@@ -363,27 +365,6 @@ export function createAnthropicToResponsesStream(): Transform {
           output_index: state.outputIndex,
           item
         });
-      } else {
-        const item = {
-          id: state.itemId,
-          type: "function_call",
-          status: "completed",
-          call_id: state.callId,
-          name: state.name,
-          arguments: state.arguments || "{}"
-        };
-        outputItems[state.outputIndex] = item;
-        emit(transform, "response.function_call_arguments.done", {
-          type: "response.function_call_arguments.done",
-          item_id: state.itemId,
-          output_index: state.outputIndex,
-          arguments: state.arguments || "{}"
-        });
-        emit(transform, "response.output_item.done", {
-          type: "response.output_item.done",
-          output_index: state.outputIndex,
-          item
-        });
       }
       blocks.delete(event.index);
       return;
@@ -393,7 +374,7 @@ export function createAnthropicToResponsesStream(): Transform {
       if (isRecord(event.delta) && typeof event.delta.stop_reason === "string") {
         stopReason = event.delta.stop_reason;
       }
-      mergeAnthropicStreamUsage(usage, event.usage);
+      if (isRecord(event.usage)) usage = mergeUsage(usage, normalizeUsageRecord(event.usage));
       return;
     }
 
@@ -409,12 +390,52 @@ export function createAnthropicToResponsesStream(): Transform {
     if (event.type === "message_stop") {
       completed = true;
       const incomplete = anthropicIncompleteDetails(stopReason);
+      if (!incomplete && [...blocks.values()].some(state => !state.stopped)) {
+        emit(transform, "response.failed", {
+          type: "response.failed",
+          response: responseEnvelope("failed", {
+            error: { message: "Anthropic stream stopped before its content blocks finished.", type: "upstream_stream_incomplete" }
+          })
+        });
+        return;
+      }
       const status = incomplete ? "incomplete" : "completed";
+      if (!incomplete) {
+        try {
+          for (const state of blocks.values()) if (state.type === "tool_use") {
+            parseToolArguments(state.arguments, 502, "Anthropic tool input was not valid JSON.", "Anthropic tool input was not a JSON object.");
+          }
+        } catch (error) {
+          if (!(error instanceof ProtocolConversionError)) throw error;
+          return failToolInput(transform, error.message);
+        }
+      }
+      for (const state of blocks.values()) {
+        if (state.type !== "tool_use") continue;
+        const item = { id: state.itemId, type: "function_call", status,
+          call_id: state.callId, name: state.name, arguments: incomplete ? state.arguments : state.arguments || "{}" };
+        outputItems[state.outputIndex] = item;
+        if (!incomplete) {
+          emit(transform, "response.function_call_arguments.done", {
+            type: "response.function_call_arguments.done", item_id: state.itemId,
+            output_index: state.outputIndex, arguments: item.arguments
+          });
+          emit(transform, "response.output_item.done", {
+            type: "response.output_item.done", output_index: state.outputIndex, item
+          });
+        }
+      }
       emit(transform, `response.${status}`, {
         type: `response.${status}`,
         response: responseEnvelope(status, incomplete ? { incomplete_details: incomplete } : {})
       });
     }
+  }
+
+  function failToolInput(transform: Transform, message: string): void {
+    completed = true;
+    emit(transform, "response.failed", { type: "response.failed",
+      response: responseEnvelope("failed", { error: { type: "upstream_stream_error", message } }) });
   }
 
   function emitThinking(transform: Transform, state: StreamBlock, delta: string) {
@@ -434,7 +455,7 @@ export function createAnthropicToResponsesStream(): Transform {
       status,
       model,
       output: outputItems.filter((item) => item !== undefined),
-      usage: anthropicUsageToResponses(usage),
+      usage: usageMetricsToResponses(usage),
       ...extra
     };
   }
@@ -466,7 +487,7 @@ export function createAnthropicToResponsesResponseTransform(
 export function createAnthropicToResponsesCompactionStream(): Transform {
   let responseId = `resp_${randomUUID()}`;
   let model: string | null = null;
-  const usage: Record<string, number> = {};
+  let usage: TokenUsageMetrics | null = null;
   const summaries = new Map<number, string>();
   let outputItem: Record<string, unknown> | null = null;
   let completed = false;
@@ -500,7 +521,7 @@ export function createAnthropicToResponsesCompactionStream(): Transform {
     if (event.type === "message_start" && isRecord(event.message)) {
       responseId = typeof event.message.id === "string" ? event.message.id : responseId;
       model = typeof event.message.model === "string" ? event.message.model : model;
-      mergeAnthropicStreamUsage(usage, event.message.usage);
+      if (isRecord(event.message.usage)) usage = mergeUsage(usage, normalizeUsageRecord(event.message.usage));
       emit(transform, "response.created", {
         type: "response.created",
         response: responseEnvelope("in_progress")
@@ -532,7 +553,7 @@ export function createAnthropicToResponsesCompactionStream(): Transform {
     }
 
     if (event.type === "message_delta") {
-      mergeAnthropicStreamUsage(usage, event.usage);
+      if (isRecord(event.usage)) usage = mergeUsage(usage, normalizeUsageRecord(event.usage));
       return;
     }
 
@@ -594,7 +615,7 @@ export function createAnthropicToResponsesCompactionStream(): Transform {
       status,
       model,
       output: outputItem ? [outputItem] : [],
-      usage: anthropicUsageToResponses(usage),
+      usage: usageMetricsToResponses(usage),
       ...extra
     };
   }
@@ -630,7 +651,7 @@ export function createResponsesToAnthropicStream(): Transform {
   let messageStarted = false;
   let completed = false;
   let nextBlockIndex = 0;
-  let highestStartedOutputIndex = -1;
+  let lastStartedBlock: AnthropicStreamBlock | null = null;
   let pendingReasoning: AnthropicStreamBlock | null = null;
   let sawToolUse = false;
   const blocks = new Map<string, AnthropicStreamBlock>();
@@ -667,10 +688,12 @@ export function createResponsesToAnthropicStream(): Transform {
 
     if (event.type === "response.output_item.added" && isRecord(event.item)) {
       const outputIndex = readIndex(event.output_index);
-      if (event.item.type === "function_call") {
-        ensureToolBlock(transform, outputIndex, event.item);
-      } else if (event.item.type === "custom_tool_call") {
-        ensureToolBlock(transform, outputIndex, event.item, true);
+      if (event.item.type === "function_call" || event.item.type === "custom_tool_call") {
+        const custom = event.item.type === "custom_tool_call";
+        const block = ensureToolBlock(transform, outputIndex, event.item, custom);
+        const input = custom ? event.item.input : event.item.arguments;
+        updateToolInput(transform, block, input, "snapshot");
+        if (!custom) emitFunctionArguments(transform, block);
       } else if (event.item.type === "reasoning") {
         ensureBlock(outputIndex, -1, "reasoning");
       }
@@ -706,44 +729,49 @@ export function createResponsesToAnthropicStream(): Transform {
         event.type === "response.reasoning.delta") &&
       typeof event.delta === "string"
     ) {
-      summaryPart(transform, readIndex(event.output_index), readIndex(event.summary_index), event.delta, "delta");
+      const raw = event.type === "response.reasoning_text.delta";
+      summaryPart(transform, readIndex(event.output_index), readIndex(raw ? event.content_index : event.summary_index), event.delta, "delta", raw);
       return;
     }
 
-    if (event.type === "response.reasoning_summary_text.done" || event.type === "response.reasoning_summary_part.done" ||
+    if (event.type === "response.reasoning_text.done" || event.type === "response.reasoning_summary_text.done" || event.type === "response.reasoning_summary_part.done" ||
       event.type === "response.reasoning_summary_part.added") {
       const text = isRecord(event.part) ? event.part.text : event.text;
-      if (typeof text === "string") summaryPart(transform, readIndex(event.output_index), readIndex(event.summary_index),
-        text, event.type.endsWith(".done") ? "done" : "snapshot");
+      const raw = event.type === "response.reasoning_text.done";
+      if (typeof text === "string") summaryPart(transform, readIndex(event.output_index), readIndex(raw ? event.content_index : event.summary_index),
+        text, event.type.endsWith(".done") ? "done" : "snapshot", raw);
       return;
     }
 
-    if (event.type === "response.function_call_arguments.delta" && typeof event.delta === "string") {
+    if (event.type === "response.function_call_arguments.delta") {
       const block = ensureToolBlock(transform, readIndex(event.output_index), event);
-      block.arguments += event.delta;
+      updateToolInput(transform, block, event.delta, "delta");
       emitFunctionArguments(transform, block);
       return;
     }
 
     if (event.type === "response.function_call_arguments.done") {
       const block = ensureToolBlock(transform, readIndex(event.output_index), event);
-      emitFunctionArguments(transform, block, event.arguments);
+      updateToolInput(transform, block, event.arguments, "done");
+      emitFunctionArguments(transform, block);
       stopBlock(transform, block);
       return;
     }
 
-    if (event.type === "response.custom_tool_call_input.delta" && typeof event.delta === "string") {
+    if (event.type === "response.custom_tool_call_input.delta") {
       // Accumulated but not forwarded: the fragments of a JSON string are not
       // themselves valid JSON, and a custom tool's freeform text has to be
       // wrapped into an object before it can go out as `input_json_delta`. The
       // whole input is emitted once the item closes.
-      ensureToolBlock(transform, readIndex(event.output_index), event, true).arguments += event.delta;
+      const block = ensureToolBlock(transform, readIndex(event.output_index), event, true);
+      updateToolInput(transform, block, event.delta, "delta");
       return;
     }
 
     if (event.type === "response.custom_tool_call_input.done") {
       const block = ensureToolBlock(transform, readIndex(event.output_index), event, true);
-      emitCustomToolInput(transform, block, event.input);
+      updateToolInput(transform, block, event.input, "done");
+      emitCustomToolInput(transform, block);
       stopBlock(transform, block);
       return;
     }
@@ -782,7 +810,7 @@ export function createResponsesToAnthropicStream(): Transform {
       return;
     }
     messageStarted = true;
-    const usage = messageUsage();
+    const usage = usageMetricsToAnthropic(sourceUsage);
     usage.output_tokens = 0;
     emit(transform, "message_start", {
       type: "message_start",
@@ -807,21 +835,9 @@ export function createResponsesToAnthropicStream(): Transform {
       model = response.model;
     }
     if (isRecord(response.usage)) {
-      // Merge source counters before subtracting caches from the prompt total.
+      // Merge source counters before projecting their cache dialect to Messages.
       sourceUsage = mergeUsage(sourceUsage, normalizeUsageRecord(response.usage));
     }
-  }
-
-  function messageUsage(): Record<string, unknown> {
-    return openAiUsageToAnthropic(sourceUsage && {
-      input_tokens: sourceUsage.inputTokens,
-      output_tokens: sourceUsage.outputTokens,
-      input_tokens_details: {
-        cached_tokens: sourceUsage.cachedInputTokens,
-        cache_write_tokens: sourceUsage.cacheCreationInputTokens
-      },
-      output_tokens_details: { reasoning_tokens: sourceUsage.reasoningTokens }
-    });
   }
 
   function ensureBlock(
@@ -860,15 +876,27 @@ export function createResponsesToAnthropicStream(): Transform {
     transform: Transform,
     block: AnthropicStreamBlock,
     contentBlock: Record<string, unknown>
-  ): void {
+  ): boolean {
+    if (completed) return false;
+    if (block.outputIndex >= 0 && lastStartedBlock && (block.outputIndex < lastStartedBlock.outputIndex ||
+      block.outputIndex === lastStartedBlock.outputIndex && block.contentIndex < lastStartedBlock.contentIndex)) {
+      completed = true;
+      emit(transform, "error", { type: "error", error: { type: "api_error",
+        message: block.type === "reasoning"
+          ? "OpenAI reasoning state cannot be reconciled with the blocks already delivered."
+          : "OpenAI content order cannot be reconciled with the blocks already delivered." } });
+      return false;
+    }
     block.started = true;
     block.blockIndex = nextBlockIndex++;
-    highestStartedOutputIndex = Math.max(highestStartedOutputIndex, block.outputIndex);
+    // The unindexed output_text fallback follows the structured output.
+    if (block.outputIndex >= 0) lastStartedBlock = block;
     emit(transform, "content_block_start", {
       type: "content_block_start",
       index: block.blockIndex,
       content_block: contentBlock
     });
+    return true;
   }
 
   function ensureTextBlock(transform: Transform, outputIndex: number, contentIndex: number, refusal = false): AnthropicStreamBlock {
@@ -882,7 +910,7 @@ export function createResponsesToAnthropicStream(): Transform {
   }
 
   function emitTextDelta(transform: Transform, block: AnthropicStreamBlock, text: string): void {
-    if (!text) return;
+    if (completed || !text) return;
     if (block.stopped) return failText(transform);
     block.text += text;
     emit(transform, "content_block_delta", {
@@ -899,6 +927,7 @@ export function createResponsesToAnthropicStream(): Transform {
   }
 
   function reconcileText(transform: Transform, block: AnthropicStreamBlock, snapshot: string): void {
+    if (completed) return;
     if (!snapshot.startsWith(block.text)) return failText(transform);
     emitTextDelta(transform, block, snapshot.slice(block.text.length));
   }
@@ -915,9 +944,14 @@ export function createResponsesToAnthropicStream(): Transform {
     customTool = false
   ): AnthropicStreamBlock {
     const block = ensureBlock(outputIndex, -1, "tool_use");
-    if (customTool) {
-      block.customTool = true;
+    if (block.customTool !== undefined && block.customTool !== customTool || block.started && (
+      typeof item.call_id === "string" && item.call_id !== block.callId ||
+      typeof item.name === "string" && item.name !== block.name
+    )) {
+      failTool(transform);
+      return block;
     }
+    block.customTool = customTool;
     if (typeof item.call_id === "string") {
       block.callId = item.call_id;
     }
@@ -938,18 +972,52 @@ export function createResponsesToAnthropicStream(): Transform {
     return block;
   }
 
-  function emitFunctionArguments(transform: Transform, block: AnthropicStreamBlock, snapshot?: unknown): void {
-    if (typeof snapshot === "string" && snapshot.startsWith(block.arguments)) block.arguments = snapshot;
-    if (!block.started || block.stopped || block.arguments.length === (block.emittedArgumentsLength ?? 0)) return;
+  function failTool(transform: Transform, message = "OpenAI tool identity or input cannot be reconciled with the tool already received."): void {
+    completed = true;
+    emit(transform, "error", { type: "error", error: { type: "api_error",
+      message } });
+  }
+
+  function updateToolInput(transform: Transform, block: AnthropicStreamBlock, value: unknown, kind: "delta" | "snapshot" | "done"): void {
+    if (completed) return;
+    if (kind !== "delta" && !block.customTool && isRecord(value)) {
+      const snapshot = JSON.stringify(value);
+      value = block.arguments && sameToolInput(block.arguments, snapshot) ? block.arguments : snapshot;
+    }
+    if (typeof value !== "string" && (value != null || kind === "delta")) {
+      return failTool(transform, "OpenAI tool input must be text or a function argument object.");
+    }
+    if (typeof value === "string") {
+      if (kind === "snapshot" && !block.inputDone && !block.stopped && block.arguments.startsWith(value)) return;
+      if (kind !== "delta" && (kind === "snapshot" || !block.customTool) && !value.startsWith(block.arguments) ||
+        (block.inputDone || block.stopped) && (kind === "delta" ? Boolean(value) : value !== block.arguments)) {
+        return failTool(transform);
+      }
+      block.arguments = kind === "delta" ? block.arguments + value : value;
+    }
+    if (kind === "done" && !block.customTool) {
+      try {
+        parseToolArguments(block.arguments, 502, "OpenAI function call arguments were not valid JSON.",
+          "OpenAI function call arguments were not a JSON object.");
+      } catch (error) {
+        if (!(error instanceof ProtocolConversionError)) throw error;
+        return failTool(transform, error.message);
+      }
+    }
+    // Input completion is independent of whether a late identity has opened the client block yet.
+    if (kind === "done") block.inputDone = true;
+  }
+
+  function emitFunctionArguments(transform: Transform, block: AnthropicStreamBlock): void {
+    if (completed || !block.started || block.stopped || block.arguments.length === (block.emittedArgumentsLength ?? 0)) return;
     const partial_json = block.arguments.slice(block.emittedArgumentsLength ?? 0);
     block.emittedArgumentsLength = block.arguments.length;
     emit(transform, "content_block_delta", { type: "content_block_delta", index: block.blockIndex,
       delta: { type: "input_json_delta", partial_json } });
   }
 
-  function emitCustomToolInput(transform: Transform, block: AnthropicStreamBlock, snapshot: unknown): void {
-    if (typeof snapshot === "string") block.arguments = snapshot;
-    if (!block.started || block.inputEmitted) return;
+  function emitCustomToolInput(transform: Transform, block: AnthropicStreamBlock): void {
+    if (completed || !block.started || block.inputEmitted) return;
     block.inputEmitted = true;
     emit(transform, "content_block_delta", {
       type: "content_block_delta",
@@ -975,21 +1043,24 @@ export function createResponsesToAnthropicStream(): Transform {
   }
 
   function summaryPart(transform: Transform, outputIndex: number, index: number, value: string,
-    kind: "delta" | "snapshot" | "done"): void {
+    kind: "delta" | "snapshot" | "done", raw = false): void {
     const block = ensureBlock(outputIndex, -1, "reasoning");
-    const parts = block.summaryParts ??= new Map();
+    const parts = raw ? block.rawParts ??= new Map() : block.summaryParts ??= new Map();
     const part = parts.get(index) ?? { text: "", sent: 0, done: false };
     if (kind !== "delta" && !value.startsWith(part.text) ||
       (part.done || block.stopped) && (kind === "delta" ? Boolean(value) : value !== part.text)) return failText(transform);
     part.text = kind === "delta" ? part.text + value : value;
     part.done ||= kind === "done";
     parts.set(index, part);
+    // A public summary can accompany raw content; select one at item completion, as JSON does.
+    if (raw) return;
     // Later parts cannot be sent until the preceding part's final length is known.
     let cursor = block.summaryCursor ?? 0;
     for (let ready = parts.get(cursor); ready; ready = parts.get(++cursor)) {
       const thinking = ready.text.slice(ready.sent);
       if (thinking) {
         ensureReasoningBlock(transform, outputIndex);
+        if (completed) return;
         emit(transform, "content_block_delta", { type: "content_block_delta", index: block.blockIndex,
           delta: { type: "thinking_delta", thinking } });
         block.text += thinking;
@@ -1004,7 +1075,7 @@ export function createResponsesToAnthropicStream(): Transform {
     transform: Transform,
     outputIndex: number,
     item: Record<string, unknown>,
-    terminal = false
+    terminal: false | "completed" | "incomplete" = false
   ): boolean {
     if (item.type === "message") {
       const content = Array.isArray(item.content) ? item.content : [];
@@ -1024,23 +1095,26 @@ export function createResponsesToAnthropicStream(): Transform {
     if (item.type === "function_call" || item.type === "custom_tool_call") {
       const customTool = item.type === "custom_tool_call";
       const block = ensureToolBlock(transform, outputIndex, item, customTool);
+      if (completed) return false;
       if (!block.started) {
         throw new ProtocolConversionError("OpenAI tool call stream item was missing call_id or name.", 502);
       }
       // A custom tool names its payload `input`, a function names it `arguments`.
       // Refusing the item instead killed the whole stream, while the request
       // direction has always translated the matching input item.
-      if (customTool) emitCustomToolInput(transform, block, item.input);
-      else emitFunctionArguments(transform, block, item.arguments);
-      stopBlock(transform, block);
+      const incomplete = terminal === "incomplete" || !terminal && item.status === "incomplete";
+      updateToolInput(transform, block, customTool ? item.input : item.arguments, incomplete ? "snapshot" : "done");
+      if (completed) return false;
+      if (customTool) emitCustomToolInput(transform, block);
+      else emitFunctionArguments(transform, block);
+      if (terminal || !incomplete) stopBlock(transform, block);
       return true;
     }
     if (item.type === "reasoning") {
       const block = ensureBlock(outputIndex, -1, "reasoning");
       const state = item.encrypted_content;
       if (typeof state === "string" && state) {
-        if (((block.stopped || block.encryptedContent !== undefined) && state !== block.encryptedContent) ||
-          (!block.started && outputIndex < highestStartedOutputIndex)) {
+        if ((block.stopped || block.encryptedContent !== undefined) && state !== block.encryptedContent) {
           completed = true;
           emit(transform, "error", { type: "error", error: { type: "api_error",
             message: "OpenAI reasoning state cannot be reconciled with the blocks already delivered." } });
@@ -1048,7 +1122,43 @@ export function createResponsesToAnthropicStream(): Transform {
         }
         block.encryptedContent = state;
       }
+      const rawContent = item.content;
+      if (Array.isArray(rawContent)) {
+        if (block.rawParts && [...block.rawParts.keys()].some(index => index >= rawContent.length)) {
+          failText(transform);
+          return false;
+        }
+        for (const [index, part] of rawContent.entries()) {
+          summaryPart(transform, outputIndex, index, isRecord(part) && typeof part.text === "string" ? part.text : "", "done", true);
+          if (completed) return false;
+        }
+      }
       const summary = item.summary;
+      const hasSummary = Array.isArray(summary) && summary.some(part => isRecord(part) && typeof part.text === "string" && part.text);
+      if (block.rawParts?.size) {
+        const content: Array<{ type: "reasoning_text"; text: string }> = [];
+        for (let i = 0; i < block.rawParts.size; i++) {
+          const part = block.rawParts.get(i);
+          if (!part) { failText(transform); return false; }
+          content.push({ type: "reasoning_text", text: part.text });
+        }
+        block.rawContent = content;
+      }
+      if (block.rawContent && !hasSummary && ![...(block.summaryParts?.values() ?? [])].some(part => part.text)) {
+        const text = block.rawContent.map(part => part.text).join("");
+        if (!text.startsWith(block.text) || block.stopped && text !== block.text) {
+          failText(transform);
+          return false;
+        }
+        const thinking = text.slice(block.text.length);
+        if (thinking) {
+          ensureReasoningBlock(transform, outputIndex);
+          if (completed) return false;
+          emit(transform, "content_block_delta", { type: "content_block_delta", index: block.blockIndex,
+            delta: { type: "thinking_delta", thinking } });
+          block.text = text;
+        }
+      }
       if (Array.isArray(summary)) {
         if (block.summaryParts && [...block.summaryParts.keys()].some(index => index >= summary.length)) {
           failText(transform);
@@ -1078,11 +1188,13 @@ export function createResponsesToAnthropicStream(): Transform {
 
   function closeReasoning(transform: Transform, block: AnthropicStreamBlock): boolean {
     if (pendingReasoning === block) pendingReasoning = null;
-    const anthropic = openAiReasoningToAnthropic({ encrypted_content: block.encryptedContent, summary: [{ text: block.text }] });
+    const anthropic = openAiReasoningToAnthropic({ encrypted_content: block.encryptedContent,
+      summary: [...(block.summaryParts?.values() ?? [])].some(part => part.text) ? [{ text: block.text }] : [],
+      content: block.rawContent });
     if (!anthropic) return false;
     if (anthropic.type === "redacted_thinking") {
       ensureMessageStart(transform, null);
-      startBlock(transform, block, anthropic);
+      if (!startBlock(transform, block, anthropic)) return false;
     } else {
       emit(transform, "content_block_delta", { type: "content_block_delta", index: block.blockIndex,
         delta: { type: "signature_delta", signature: anthropic.signature } });
@@ -1092,7 +1204,7 @@ export function createResponsesToAnthropicStream(): Transform {
   }
 
   function stopBlock(transform: Transform, block: AnthropicStreamBlock): void {
-    if (!block.started || block.stopped) {
+    if (completed || !block.started || block.stopped) {
       return;
     }
     block.stopped = true;
@@ -1108,11 +1220,14 @@ export function createResponsesToAnthropicStream(): Transform {
     }
     updateResponse(response);
     ensureMessageStart(transform, response);
+    const upstreamStopReason = openAiStopReason(response);
+    const terminal = upstreamStopReason === "max_tokens" || upstreamStopReason === "refusal" ? "incomplete" : "completed";
     const output = Array.isArray(response.output) ? response.output : [];
     let hasContent = false;
     for (let outputIndex = 0; outputIndex < output.length; outputIndex += 1) {
       if (isRecord(output[outputIndex])) {
-        if (finishOutputItem(transform, outputIndex, output[outputIndex], true)) hasContent = true;
+        const delivered = finishOutputItem(transform, outputIndex, output[outputIndex], terminal);
+        if (output[outputIndex].type === "message" && delivered) hasContent = true;
         if (completed) return;
       }
     }
@@ -1127,20 +1242,26 @@ export function createResponsesToAnthropicStream(): Transform {
       if (completed) return;
     }
     for (const block of blocks.values()) {
-      if (block.type === "reasoning" && block.summaryParts && !block.stopped) {
-        finishOutputItem(transform, block.outputIndex, { type: "reasoning" }, true);
+      if (block.type === "tool_use" && !block.stopped) {
+        if (!block.started) return failTool(transform, "OpenAI tool call stream item was missing call_id or name.");
+        updateToolInput(transform, block, block.arguments, terminal === "incomplete" ? "snapshot" : "done");
+        if (completed) return;
+        if (block.customTool) emitCustomToolInput(transform, block);
+        else emitFunctionArguments(transform, block);
+        stopBlock(transform, block);
+      } else if (block.type === "reasoning" && (block.summaryParts || block.rawParts) && !block.stopped) {
+        finishOutputItem(transform, block.outputIndex, { type: "reasoning" }, terminal);
         if (completed) return;
       } else stopBlock(transform, block);
     }
     // Refusal and truncation outrank tools, even when the final output omits them.
-    const upstreamStopReason = openAiStopReason(response);
     const stopReason = upstreamStopReason === "end_turn" && sawToolUse
       ? "tool_use"
       : upstreamStopReason;
     emit(transform, "message_delta", {
       type: "message_delta",
       delta: { stop_reason: stopReason, stop_sequence: null },
-      usage: sourceUsage ? messageUsage() : { output_tokens: 0 }
+      usage: sourceUsage ? usageMetricsToAnthropic(sourceUsage) : { output_tokens: 0 }
     });
     emit(transform, "message_stop", { type: "message_stop" });
     completed = true;
@@ -1197,14 +1318,14 @@ export function createChatToResponsesStream(): Transform {
   let createdAt = Math.floor(Date.now() / 1000);
   let completed = false;
   let created = false;
-  let textStarted = false;
-  const messageParts: Array<{ type: "output_text" | "refusal"; text: string }> = [];
-  let textItemId: string | null = null;
+  const messages: Array<{ itemId: string; outputIndex: number;
+    parts: Array<{ type: "output_text" | "refusal"; text: string }> }> = [];
   let nextOutputIndex = 0;
-  let textOutputIndex: number | null = null;
   let finishReason: string | null = null;
   let usage: TokenUsageMetrics | null = null;
-  const emit = createSequencedEmitter();
+  const emitEvent = createSequencedEmitter();
+  let nextPublishedOutputIndex = 0;
+  const pendingOutput = new Map<number, Array<{ event: string; payload: Record<string, unknown> }>>();
   const toolCalls = new Map<number, ChatStreamToolCall>();
   const toolCallSlotsById = new Map<string, number>();
   const toolCallSlotsByIndex = new Map<number, number>();
@@ -1268,15 +1389,15 @@ export function createChatToResponsesStream(): Transform {
     for (const kind of ["output_text", "refusal"] as const) {
       const value = kind === "output_text" ? delta.content : delta.refusal;
       if (typeof value !== "string" || !value) continue;
-      const contentIndex = startText(transform, kind);
-      messageParts[contentIndex].text += value;
+      const { message, contentIndex } = startText(transform, kind);
+      message.parts[contentIndex].text += value;
       const eventType = `response.${kind}.delta`;
       emit(transform, eventType, {
         type: eventType,
         // Present on every other emitter in this module and on the real Responses
         // API; a client that keys deltas by item_id saw undefined here.
-        item_id: textItemId,
-        output_index: textOutputIndex,
+        item_id: message.itemId,
+        output_index: message.outputIndex,
         content_index: contentIndex,
         delta: value
       });
@@ -1293,7 +1414,7 @@ export function createChatToResponsesStream(): Transform {
           throw new ProtocolConversionError("Only OpenAI Chat function tool calls can be translated.", 502);
         }
         const fn = isRecord(item.function) ? item.function : null;
-        if (typeof fn?.name === "string" && fn.name.length > 0 && call.name !== fn.name) {
+        if (typeof fn?.name === "string" && fn.name.length > 0 && (!call.started || call.name !== fn.name)) {
           if (call.started) {
             fail(transform, "OpenAI Chat tool name changed after its arguments started.");
             return;
@@ -1330,29 +1451,49 @@ export function createChatToResponsesStream(): Transform {
     });
   }
 
-  function startText(transform: Transform, kind: "output_text" | "refusal"): number {
-    const existing = messageParts.findIndex(part => part.type === kind);
-    if (existing !== -1) return existing;
-    if (!textStarted) {
-      textStarted = true;
-      textOutputIndex = nextOutputIndex++;
-      textItemId = `msg_${randomUUID()}`;
+  function emit(transform: Transform, event: string, payload: Record<string, unknown>): void {
+    const index = payload.output_index;
+    if (typeof index !== "number" || index < nextPublishedOutputIndex) {
+      emitEvent(transform, event, payload);
+      return;
+    }
+    const pending = pendingOutput.get(index) ?? [];
+    pending.push({ event, payload });
+    pendingOutput.set(index, pending);
+    // A tool's name/identity can arrive after later output; publish its reserved slot first.
+    for (let ready = pendingOutput.get(nextPublishedOutputIndex); ready?.[0]?.event === "response.output_item.added";
+      ready = pendingOutput.get(nextPublishedOutputIndex)) {
+      pendingOutput.delete(nextPublishedOutputIndex++);
+      for (const item of ready) emitEvent(transform, item.event, item.payload);
+    }
+  }
+
+  function startText(transform: Transform, kind: "output_text" | "refusal") {
+    for (const message of messages) {
+      const contentIndex = message.parts.findIndex(part => part.type === kind);
+      if (contentIndex !== -1) return { message, contentIndex };
+    }
+    let message = messages.at(-1);
+    // A new part after a reserved tool belongs after that tool, even if its identity is still pending.
+    if (!message || message.outputIndex !== nextOutputIndex - 1) {
+      message = { itemId: `msg_${randomUUID()}`, outputIndex: nextOutputIndex++, parts: [] };
+      messages.push(message);
       emit(transform, "response.output_item.added", {
         type: "response.output_item.added",
-        output_index: textOutputIndex,
-        item: { id: textItemId, type: "message", role: "assistant", status: "in_progress", content: [] }
+        output_index: message.outputIndex,
+        item: { id: message.itemId, type: "message", role: "assistant", status: "in_progress", content: [] }
       });
     }
-    const contentIndex = messageParts.length;
-    messageParts.push({ type: kind, text: "" });
+    const contentIndex = message.parts.length;
+    message.parts.push({ type: kind, text: "" });
     emit(transform, "response.content_part.added", {
       type: "response.content_part.added",
-      item_id: textItemId,
-      output_index: textOutputIndex,
+      item_id: message.itemId,
+      output_index: message.outputIndex,
       content_index: contentIndex,
       part: kind === "refusal" ? { type: kind, refusal: "" } : { type: kind, text: "", annotations: [] }
     });
-    return contentIndex;
+    return { message, contentIndex };
   }
 
   function toolCallSlot(item: Record<string, unknown>): number {
@@ -1419,30 +1560,32 @@ export function createChatToResponsesStream(): Transform {
     }
     completed = true;
     ensureCreated(transform);
+    const terminalReason = finishReason ?? "stop";
+    const incomplete = terminalReason === "length" || terminalReason === "content_filter";
     const output: unknown[] = [];
-    if (textStarted && textOutputIndex !== null) {
-      const content = messageParts.map((part, contentIndex) => {
+    for (const message of messages) {
+      const content = message.parts.map((part, contentIndex) => {
         const eventType = `response.${part.type}.done`;
         const value = part.type === "refusal" ? { refusal: part.text } : { text: part.text };
         const completedPart = { type: part.type, ...value, ...(part.type === "output_text" ? { annotations: [] } : {}) };
         emit(transform, eventType, {
           type: eventType,
-          item_id: textItemId,
-          output_index: textOutputIndex,
+          item_id: message.itemId,
+          output_index: message.outputIndex,
           content_index: contentIndex,
           ...value
         });
         emit(transform, "response.content_part.done", {
           type: "response.content_part.done",
-          item_id: textItemId,
-          output_index: textOutputIndex,
+          item_id: message.itemId,
+          output_index: message.outputIndex,
           content_index: contentIndex,
           part: completedPart
         });
         return completedPart;
       });
       const item = {
-        id: textItemId,
+        id: message.itemId,
         type: "message",
         role: "assistant",
         status: "completed",
@@ -1450,10 +1593,10 @@ export function createChatToResponsesStream(): Transform {
       };
       emit(transform, "response.output_item.done", {
         type: "response.output_item.done",
-        output_index: textOutputIndex,
+        output_index: message.outputIndex,
         item
       });
-      output[textOutputIndex] = item;
+      output[message.outputIndex] = item;
     }
     for (const call of toolCalls.values()) {
       startToolCallIfReady(transform, call);
@@ -1461,31 +1604,32 @@ export function createChatToResponsesStream(): Transform {
         throw new ProtocolConversionError("OpenAI Chat stream tool call was missing an id or function name.", 502);
       }
       if (!call.done) {
-        emit(transform, "response.function_call_arguments.done", {
-          type: "response.function_call_arguments.done",
-          output_index: call.outputIndex,
-          item_id: call.itemId,
-          arguments: call.arguments
-        });
         const item = {
           id: call.itemId,
           type: "function_call",
-          status: "completed",
+          status: incomplete ? "incomplete" : "completed",
           call_id: call.callId,
           name: call.name,
           arguments: call.arguments
         };
-        emit(transform, "response.output_item.done", {
-          type: "response.output_item.done",
-          output_index: call.outputIndex,
-          item
-        });
+        // Truncated arguments are finalized by response.incomplete, not a successful tool done event.
+        if (!incomplete) {
+          emit(transform, "response.function_call_arguments.done", {
+            type: "response.function_call_arguments.done",
+            output_index: call.outputIndex,
+            item_id: call.itemId,
+            arguments: call.arguments
+          });
+          emit(transform, "response.output_item.done", {
+            type: "response.output_item.done",
+            output_index: call.outputIndex,
+            item
+          });
+        }
         output[call.outputIndex] = item;
         call.done = true;
       }
     }
-    const terminalReason = finishReason ?? "stop";
-    const incomplete = terminalReason === "length" || terminalReason === "content_filter";
     emit(transform, incomplete ? "response.incomplete" : "response.completed", {
       type: incomplete ? "response.incomplete" : "response.completed",
       response: responseEnvelope(incomplete ? "incomplete" : "completed", output.filter(Boolean), incomplete
@@ -1503,6 +1647,7 @@ export function createChatToResponsesStream(): Transform {
       return;
     }
     completed = true;
+    pendingOutput.clear();
     ensureCreated(transform);
     emit(transform, "response.failed", {
       type: "response.failed",
@@ -1525,13 +1670,7 @@ export function createChatToResponsesStream(): Transform {
       status,
       model,
       output,
-      usage: usage ? chatUsageToResponses({
-        prompt_tokens: usage.inputTokens,
-        completion_tokens: usage.outputTokens,
-        total_tokens: usage.totalTokens,
-        prompt_tokens_details: { cached_tokens: usage.cachedInputTokens },
-        completion_tokens_details: { reasoning_tokens: usage.reasoningTokens }
-      }) : null,
+      usage: usageMetricsToResponses(usage),
       ...extra
     };
   }
@@ -1584,6 +1723,9 @@ export function createChatToResponsesCompactionResponseTransform(
 
 function compactionJsonToSse(body: Buffer): Buffer {
   const response = parseJsonRecord(body);
+  if (response?.error != null) {
+    return Buffer.from(`event: error\ndata: ${JSON.stringify({ ...response, type: "error" })}\n\n`);
+  }
   if (!response || !Array.isArray(response.output)) {
     return body;
   }
@@ -1695,11 +1837,7 @@ function createAnthropicTerminatorRepairStream(): Transform {
   }
 
   const observeFrame = (frame: string): void => {
-    const data = frame
-      .split(SSE_LINE_ENDING)
-      .filter((line) => line.startsWith("data:"))
-      .map((line) => line.slice(5).trimStart())
-      .join("\n");
+    const data = sseFrameData(frame);
     if (!data) {
       return;
     }
@@ -1818,7 +1956,7 @@ function sseFrame(event: string, payload: unknown): string {
  */
 function readSseEventRecord(data: string): Record<string, unknown> | null {
   try {
-    const event = JSON.parse(data) as unknown;
+    const event = parseProtocolJson(data);
     return isRecord(event) ? event : null;
   } catch {
     return null;
@@ -1838,11 +1976,7 @@ function createSseTransform(options: {
   let inputBytes = 0;
 
   const convertFrame = (frame: string, transform: Transform): void => {
-    const data = frame
-      .split(SSE_LINE_ENDING)
-      .filter((line) => line.startsWith("data:"))
-      .map((line) => line.slice(5).trimStart())
-      .join("\n");
+    const data = sseFrameData(frame);
     if (!data) {
       return;
     }

@@ -269,6 +269,7 @@ class HttpConnectHttpsAgent extends HttpsAgent {
       tlsSocket = tls.connect(
         {
           socket: proxySocket,
+          host: targetHost,
           servername: typeof options.servername === "string" ? options.servername : targetHost,
           ALPNProtocols: ["http/1.1"]
         },

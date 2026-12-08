@@ -3,16 +3,24 @@ import type { IncomingHttpHeaders } from "node:http";
 import type { UpstreamProtocol } from "../shared/types.js";
 import { isRecord } from "../shared/records.js";
 import { parseJsonRecord } from "./http-utils.js";
+import { parseProtocolJson } from "./protocol-json.js";
 import {
-  anthropicMessageToResponses, anthropicUsageToResponses, chatCompletionToAnthropic, chatCompletionToResponses,
-  chatUsageToResponses, openAiResponseToAnthropic, openAiUsageToAnthropic, ProtocolConversionError
+  anthropicMessageToResponses, chatCompletionToAnthropic, chatCompletionToResponses,
+  openAiResponseToAnthropic, openAiUsageToAnthropic, parseToolArguments, ProtocolConversionError
 } from "./protocol-conversion.js";
 import { completedResponseOutput } from "./provider-state-checkpoints.js";
 import { sseDataFrames } from "./sse-frames.js";
 import type { BufferedUpstreamResult } from "./upstream-client.js";
 import { MAX_COMPLETE_UPSTREAM_RESPONSE_BYTES } from "./upstream-response-buffer.js";
 import { decodeResponseText } from "./usage-utils.js";
-import { findUsageRecord, readCacheCreationInputTokens } from "./usage-record.js";
+import {
+  ADDITIVE_INPUT_CACHE_FIELDS, ADDITIVE_OUTPUT_CACHE_FIELDS, CACHED_INPUT_FIELDS, CACHED_INPUT_DETAILS,
+  CACHED_OUTPUT_FIELDS, CACHED_OUTPUT_DETAILS, REASONING_FIELDS, REASONING_DETAILS,
+  CACHE_CREATION_5M_DETAILS, CACHE_CREATION_1H_DETAILS, CANDIDATE_OUTPUT_FIELDS,
+  findUsageRecord, normalizeUsageRecord
+} from "./usage-record.js";
+import { mergeUsage } from "./usage-merge.js";
+import { cacheCreationBreakdown, reportedTotal, type TokenUsageMetrics } from "./usage-types.js";
 
 type ClientProtocol = Exclude<UpstreamProtocol, "openai_chat">;
 type RecordValue = Record<string, unknown>;
@@ -24,11 +32,15 @@ export function readRetriedSearchUsage(result: BufferedUpstreamResult): RecordVa
   if (!text) return {};
   const frames = String(result.responseHeaders["content-type"]).toLowerCase().includes("text/event-stream") ? sseDataFrames(text) : [text];
   let usage: RecordValue = {};
+  let metrics: TokenUsageMetrics | null = null;
   for (const frame of frames) {
     const record = findUsageRecord(parseJsonRecord(Buffer.from(frame)));
-    if (record) usage = mergeRecords(usage, record);
+    if (record) {
+      usage = mergeRecords(usage, record);
+      metrics = mergeUsage(metrics, normalizeUsageRecord(record));
+    }
   }
-  return usage;
+  return normalizeStreamUsage(usage, metrics);
 }
 
 export function readSearchResponse(result: BufferedUpstreamResult, protocol: UpstreamProtocol): RecordValue {
@@ -50,15 +62,25 @@ export function readSearchResponse(result: BufferedUpstreamResult, protocol: Ups
       if (!output) invalid("did not include consistent completed Responses output");
       response = {};
       let completed = false;
+      let usage: TokenUsageMetrics | null = null;
       for (const event of events) {
         const terminal = event.type === "response.completed";
         if (["response.created", "response.in_progress", "response.completed"].includes(String(event.type)) &&
-          isRecord(event.response)) response = { ...response, ...event.response,
+          isRecord(event.response)) {
+          const previousUsage = response.usage;
+          response = { ...response, ...event.response,
             ...(terminal ? { status: event.response.status ?? "completed" } : {}) };
+          // Sparse terminal usage must not erase counters observed earlier in this round.
+          if (isRecord(previousUsage) || isRecord(event.response.usage)) response.usage = mergeRecords(
+            isRecord(previousUsage) ? previousUsage : {}, isRecord(event.response.usage) ? event.response.usage : {}
+          );
+          if (isRecord(event.response.usage)) usage = mergeUsage(usage, normalizeUsageRecord(event.response.usage));
+        }
         if (terminal) completed = true;
       }
       if (!completed) invalid("closed before the Responses terminal event");
       response.output = output;
+      if (isRecord(response.usage)) response.usage = normalizeStreamUsage(response.usage, usage);
     } else if (protocol === "anthropic_messages") response = readAnthropicStream(events);
     else invalid("returned streaming Chat output although the search round requested JSON");
   }
@@ -110,6 +132,8 @@ function validateResponse(response: RecordValue, protocol: UpstreamProtocol): vo
       } else if (item.type === "function_call" || item.type === "custom_tool_call") {
         if (typeof item.call_id !== "string" || typeof item.name !== "string" ||
           typeof item[item.type === "function_call" ? "arguments" : "input"] !== "string") invalid("returned an invalid client tool call");
+        if (item.type === "function_call") parseToolArguments(item.arguments, 502,
+          "Search fallback client tool arguments were not valid JSON.", "Search fallback client tool arguments were not a JSON object.");
       } else invalid(`returned unsupported output item ${String(item.type)}`);
     }
   } else if (protocol === "anthropic_messages") {
@@ -144,6 +168,7 @@ function readAnthropicStream(events: RecordValue[]): RecordValue {
   let stopped = false;
   let stopReason: unknown = null;
   let usage: RecordValue | null = null;
+  let metrics: TokenUsageMetrics | null = null;
   for (const event of events) {
     if (event.type === "ping") continue;
     if (stopped) invalid("included data after message_stop");
@@ -154,6 +179,7 @@ function readAnthropicStream(events: RecordValue[]): RecordValue {
       }
       message = { ...event.message };
       usage = isRecord(message.usage) ? { ...message.usage } : null;
+      if (usage) metrics = mergeUsage(metrics, normalizeUsageRecord(usage));
       continue;
     }
     if (!message) invalid("included content before message_start");
@@ -164,7 +190,10 @@ function readAnthropicStream(events: RecordValue[]): RecordValue {
         stopReason = event.delta.stop_reason;
       }
       if (event.delta.stop_sequence !== undefined) message.stop_sequence = event.delta.stop_sequence;
-      if (isRecord(event.usage)) usage = mergeRecords(usage ?? {}, event.usage);
+      if (isRecord(event.usage)) {
+        usage = mergeRecords(usage ?? {}, event.usage);
+        metrics = mergeUsage(metrics, normalizeUsageRecord(event.usage));
+      }
       continue;
     }
     if (event.type === "message_stop") {
@@ -198,17 +227,24 @@ function readAnthropicStream(events: RecordValue[]): RecordValue {
     } else if (event.type === "content_block_stop") {
       if (!open.delete(index)) invalid("closed a content block that was not open");
       const input = inputs.get(index);
-      if (input !== undefined) blocks[index].input = jsonRecord(input);
+      if (input !== undefined) blocks[index].input = parseToolArguments(input, 502,
+        "Search fallback returned invalid JSON tool input.", "Search fallback tool input was not a JSON object.");
     } else invalid(`included unsupported Anthropic event ${String(event.type)}`);
   }
   if (!message || !stopped) invalid("closed before message_stop");
-  return { ...message, content: blocks, stop_reason: stopReason, ...(usage ? { usage } : {}) };
+  return { ...message, content: blocks, stop_reason: stopReason,
+    ...(usage ? { usage: normalizeStreamUsage(usage, metrics) } : {}) };
 }
 
 function responsesSse(response: RecordValue): string {
   const frames: string[] = [];
   const emit = (type: string, fields: RecordValue) => frames.push(frame(type, { type, ...fields, sequence_number: frames.length }));
   const output: RecordValue[] = (response.output as RecordValue[]).map(item => ({ ...item, id: typeof item.id === "string" ? item.id : `item_${randomUUID()}` }));
+  if (typeof response.output_text === "string" && response.output_text && !output.some(item => item.type === "message" &&
+    (item.content as RecordValue[]).some(part => part.type === "output_text" || part.type === "refusal"))) {
+    output.push({ id: `msg_${randomUUID()}`, type: "message", status: "completed", role: "assistant",
+      content: [{ type: "output_text", text: response.output_text, annotations: [] }] });
+  }
   const completed: RecordValue = { ...response, id: typeof response.id === "string" ? response.id : `resp_${randomUUID()}`, output };
   const initial: RecordValue = { ...completed, status: "in_progress", output: [] };
   delete initial.usage;
@@ -285,7 +321,7 @@ function anthropicSse(message: RecordValue): string {
 
 function jsonRecord(text: string): RecordValue {
   try {
-    const value: unknown = JSON.parse(text);
+    const value = parseProtocolJson(text);
     if (isRecord(value)) return value;
   } catch { /* Report invalid upstream content through the protocol boundary. */ }
   return invalid("included invalid JSON");
@@ -300,26 +336,81 @@ function mergeRecords(previous: RecordValue, current: RecordValue): RecordValue 
   })) };
 }
 
-function searchRoundUsage(source: RecordValue, protocol: UpstreamProtocol, client: ClientProtocol): RecordValue {
-  // Messages cache writes can be reported as an aggregate or as TTL buckets in different rounds.
-  const cacheWrite = protocol === "anthropic_messages" ? readCacheCreationInputTokens(source) : null;
-  if (protocol === client) return cacheWrite === null ? source : { ...source, cache_creation_input_tokens: cacheWrite };
-  const responses = protocol === "anthropic_messages" ? anthropicUsageToResponses(source)
-    : protocol === "openai_chat" ? chatUsageToResponses(source) : source;
-  const usage = (client === "anthropic_messages" ? openAiUsageToAnthropic(responses) : responses) ?? {};
-  const observed = (value: unknown) => typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
-  const input = source[protocol === "openai_chat" ? "prompt_tokens" : "input_tokens"];
-  const output = source[protocol === "openai_chat" ? "completion_tokens" : "output_tokens"];
-  // Shared converters fill absent counters with zero; a buffered search must not report invented usage.
-  if (!observed(input)) delete usage.input_tokens;
-  if (!observed(output)) delete usage.output_tokens;
-  if (!observed(source.total_tokens) && (!observed(input) || !observed(output))) delete usage.total_tokens;
-  if (protocol === "anthropic_messages" && (observed(source.cache_read_input_tokens) || cacheWrite !== null)) {
-    usage.input_tokens_details = {
-      ...(observed(source.cache_read_input_tokens) ? { cached_tokens: source.cache_read_input_tokens } : {}),
-      ...(cacheWrite !== null ? { cache_write_tokens: cacheWrite } : {})
-    };
+function normalizeStreamUsage(source: RecordValue, metrics: TokenUsageMetrics | null): RecordValue {
+  if (!metrics) return source;
+  // Preserve extensions, but let the shared merger own cache folding and sparse counters.
+  const dialect = metrics.additiveCachedInputTokens ? "anthropic_messages" : "openai_responses";
+  const usage = searchRoundUsage(source, dialect, dialect, metrics);
+  // Reconstruction need not add totals or redundant aliases absent from the source.
+  if ((metrics[reportedTotal] === undefined ? metrics.totalTokens : metrics[reportedTotal]) === null) delete usage.total_tokens;
+  if (!Object.hasOwn(source, "cached_input_tokens") && metrics.cachedInputTokens ===
+      (metrics.cacheReadInputTokens ?? 0) + (metrics.cacheCreationInputTokens ?? 0)) delete usage.cached_input_tokens;
+  return usage;
+}
+
+function searchRoundUsage(source: RecordValue, protocol: UpstreamProtocol, client: ClientProtocol,
+  metrics = normalizeUsageRecord(source)): RecordValue {
+  // Relays can change usage dialect between rounds without changing the wire protocol.
+  const cacheRead = metrics.additiveCachedInputTokens ? metrics.cacheReadInputTokens : metrics.cachedInputTokens;
+  const cacheWrite = metrics.cacheCreationInputTokens;
+  const extensions = protocol === client ? { ...source } : {};
+  const creation: RecordValue = isRecord(extensions.cache_creation) ? { ...extensions.cache_creation } : {};
+  for (const key of ADDITIVE_INPUT_CACHE_FIELDS) delete extensions[key];
+  for (const key of [...CACHE_CREATION_5M_DETAILS, ...CACHE_CREATION_1H_DETAILS]) delete creation[key];
+  if (client === "anthropic_messages") {
+    const buckets = metrics[cacheCreationBreakdown];
+    if (buckets?.fiveMinutes != null) creation.ephemeral_5m_input_tokens = buckets.fiveMinutes;
+    if (buckets?.oneHour != null) creation.ephemeral_1h_input_tokens = buckets.oneHour;
   }
+  if (Object.keys(creation).length) extensions.cache_creation = creation;
+  // Known detail fields belong to metrics, including when zero padding was ignored.
+  for (const key of [...CACHED_INPUT_FIELDS, ...CACHED_OUTPUT_FIELDS, ...REASONING_FIELDS, ...CANDIDATE_OUTPUT_FIELDS]) delete extensions[key];
+  for (const [field, key] of [...CACHED_INPUT_DETAILS, ["input_tokens_details", "cache_write_tokens"],
+    ...CACHED_OUTPUT_DETAILS, ...REASONING_DETAILS]) {
+    if (isRecord(extensions[field])) {
+      extensions[field] = { ...extensions[field] };
+      delete (extensions[field] as RecordValue)[key];
+    }
+  }
+  for (const key of ADDITIVE_OUTPUT_CACHE_FIELDS) delete extensions[key];
+  const responses: RecordValue = {
+    input_tokens: metrics.inputTokens === null ? undefined
+      : metrics.inputTokens + (metrics.additiveCachedInputTokens ? metrics.cachedInputTokens ?? 0 : 0),
+    output_tokens: metrics.outputTokens === null ? undefined
+      : metrics.outputTokens + (metrics.additiveCachedOutputTokens ? metrics.cachedOutputTokens ?? 0 : 0)
+  };
+  if (cacheRead !== null || cacheWrite !== null) responses.input_tokens_details = {
+    ...(client === "openai_responses" && isRecord(extensions.input_tokens_details) ? extensions.input_tokens_details : {}),
+    ...(cacheRead !== null ? { cached_tokens: cacheRead } : {}),
+    ...(cacheWrite !== null ? { cache_write_tokens: cacheWrite } : {})
+  };
+  if (metrics.reasoningTokens !== null || metrics.cachedOutputTokens !== null) responses.output_tokens_details = {
+    ...(isRecord(extensions.output_tokens_details) ? extensions.output_tokens_details : {}),
+    ...(metrics.cachedOutputTokens !== null ? { cached_tokens: metrics.cachedOutputTokens } : {}),
+    ...(metrics.reasoningTokens !== null ? { reasoning_tokens: metrics.reasoningTokens } : {})
+  };
+  const converted = client === "anthropic_messages" ? openAiUsageToAnthropic(responses) : responses;
+  const usage = { ...extensions, ...converted };
+  // An additive source already reports fresh input even if its cache read/write split is unknown.
+  if (client === "anthropic_messages" && metrics.additiveCachedInputTokens) usage.input_tokens = metrics.inputTokens;
+  if (client === "anthropic_messages") {
+    const aggregate = metrics.additiveCachedInputTokens ? metrics.cachedInputTokens
+      : cacheRead !== null && cacheWrite !== null ? cacheRead + cacheWrite : null;
+    if (aggregate !== null) usage.cached_input_tokens = aggregate;
+  }
+  if (client === "anthropic_messages" && (isRecord(extensions.output_tokens_details) || metrics.cachedOutputTokens !== null ||
+    isRecord(converted.output_tokens_details))) usage.output_tokens_details = {
+    ...(isRecord(extensions.output_tokens_details) ? extensions.output_tokens_details : {}),
+    ...(isRecord(converted.output_tokens_details) ? converted.output_tokens_details : {}),
+    ...(metrics.cachedOutputTokens !== null ? { cached_tokens: metrics.cachedOutputTokens } : {})
+  };
+  // Shared converters fill absent counters with zero; retain unknown round totals as unknown.
+  if (metrics.inputTokens === null) delete usage.input_tokens;
+  if (metrics.outputTokens === null) delete usage.output_tokens;
+  const explicitTotal = metrics[reportedTotal] === undefined ? metrics.totalTokens : metrics[reportedTotal];
+  if (explicitTotal !== null || metrics.inputTokens !== null && metrics.outputTokens !== null) {
+    usage.total_tokens = metrics.totalTokens;
+  } else delete usage.total_tokens;
   return usage;
 }
 

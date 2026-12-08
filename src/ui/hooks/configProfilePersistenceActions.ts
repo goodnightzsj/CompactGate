@@ -1,11 +1,11 @@
-import type { Dispatch, SetStateAction } from "react";
+import type { SetStateAction } from "react";
 import type { ConfigProfileScope, PublicConfig, PublicConfigProfile } from "../../shared/types.js";
 import {
   formAfterScopedProfileChange,
   formToProfilePatch
 } from "../config/config-form-state.js";
 import { profileScopeState } from "../config/profile-utils.js";
-import type { ConfigFormState, SaveState } from "../config/types.js";
+import type { ConfigFormState } from "../config/types.js";
 import { api, errorSummary } from "../shared/api.js";
 import type { ScopedProfileAccessors } from "./useScopedProfileControls.js";
 
@@ -17,8 +17,6 @@ export function createConfigProfilePersistenceActions({
   trackDraftWrite,
   applyProfileConfig,
   refreshHealthAfterWrite,
-  setSaveError,
-  setSaveState,
   scopedProfileAccessors
 }: {
   config: PublicConfig | null;
@@ -28,8 +26,6 @@ export function createConfigProfilePersistenceActions({
   trackDraftWrite: <T>(write: () => Promise<T>) => Promise<T>;
   applyProfileConfig: (config: PublicConfig, scope: ConfigProfileScope) => Promise<void>;
   refreshHealthAfterWrite: () => Promise<void>;
-  setSaveError: Dispatch<SetStateAction<string | null>>;
-  setSaveState: Dispatch<SetStateAction<SaveState>>;
   scopedProfileAccessors: (scope: ConfigProfileScope) => ScopedProfileAccessors;
 }) {
   function writeProfile(scope: ConfigProfileScope, method: "POST" | "PATCH", fields: { name?: string; profile_id?: string },
@@ -67,14 +63,6 @@ export function createConfigProfilePersistenceActions({
     try {
       const { profile: savedProfile, active: savedProfileIsActive, activeId } = await writeProfile(
         scope, "POST", { name: trimmedName }, profiles => [...profiles].reverse().find(profile => profile.name === trimmedName));
-      if (savedProfileIsActive) {
-        setSaveError(null);
-        setSaveState("saved");
-        window.setTimeout(
-          () => setSaveState((current) => current === "saved" ? "idle" : current),
-          1600
-        );
-      }
       accessors.commitSavedName(submittedName, savedProfile?.id ?? activeId ?? "", savedProfile?.name ?? trimmedName);
       accessors.setState("saved");
       window.setTimeout(
@@ -110,13 +98,10 @@ export function createConfigProfilePersistenceActions({
         await applyProfileConfig(nextConfig, scope);
       });
       // The click already selected the target; keep later selection and rename edits.
-      setSaveError(null);
-      setSaveState("saved");
       accessors.setState("applied");
       // Each reset only clears the badge this call set, so a timer from an earlier
       // action cannot land mid-flight on the next one and drop its spinner.
       window.setTimeout(() => {
-        setSaveState((current) => current === "saved" ? "idle" : current);
         accessors.setState((current) => current === "applied" ? "idle" : current);
       }, 1600);
       await refreshHealthAfterWrite();
@@ -155,14 +140,6 @@ export function createConfigProfilePersistenceActions({
       const { profile, active: profileIsActive } = await writeProfile(scope, "PATCH",
         { profile_id: targetProfileId, ...(trimmedName ? { name: trimmedName } : {}) },
         profiles => profiles.find(profile => profile.id === targetProfileId));
-      if (profileIsActive) {
-        setSaveError(null);
-        setSaveState("saved");
-        window.setTimeout(
-          () => setSaveState((current) => current === "saved" ? "idle" : current),
-          1600
-        );
-      }
       accessors.commitSavedName(submittedName, targetProfileId, profile?.name ?? trimmedName);
       accessors.setState("updated");
       window.setTimeout(

@@ -1,4 +1,4 @@
-import { execFile } from "node:child_process";
+import { spawn } from "node:child_process";
 import type {
   CodexClientInfo,
   CodexVersionStatus,
@@ -253,18 +253,44 @@ function normalizeInterval(value: number | undefined, fallback: number): number 
 
 function probeCodexVersion(command: string, timeoutMs: number, signal: AbortSignal): Promise<string | null> {
   if (signal.aborted) return Promise.resolve(null);
-  return new Promise(resolve => {
-    let output: string | null = null;
-    const child = execFile(command, ["--version"], {
-      encoding: "utf8", timeout: timeoutMs, maxBuffer: 1024 * 1024, killSignal: "SIGKILL"
-    }, (error, stdout, stderr) => { output = error ? null : `${stdout}\n${stderr}`; });
-    // execFile's timeout uses killSignal; its AbortSignal path can still send SIGTERM.
-    const cancel = () => { child.kill("SIGKILL"); };
+  return new Promise((resolve, reject) => {
+    const processGroup = process.platform !== "win32";
+    const child = spawn(command, ["--version"], { detached: processGroup, stdio: ["ignore", "pipe", "pipe"] });
+    const output: Buffer[][] = [[], []];
+    let stopped = false;
+    let failed = false;
+    let cleanupError: unknown;
+    const cancel = () => {
+      if (stopped) return;
+      stopped = true;
+      try {
+        // CLI launchers can exit while their executable still owns these pipes.
+        if (processGroup && child.pid) process.kill(-child.pid, "SIGKILL");
+        else child.kill("SIGKILL");
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== "ESRCH") { cleanupError = error; child.kill("SIGKILL"); }
+      }
+      child.stdout.destroy();
+      child.stderr.destroy();
+    };
+    const timeout = setTimeout(cancel, timeoutMs);
     signal.addEventListener("abort", cancel, { once: true });
-    child.once("close", () => {
+    for (const [index, pipe] of [child.stdout, child.stderr].entries()) {
+      let bytes = 0;
+      pipe.on("data", (chunk: Buffer) => {
+        if (stopped) return;
+        bytes += chunk.length;
+        if (bytes > 1024 * 1024) { cancel(); return; }
+        output[index].push(chunk);
+      });
+      pipe.once("error", () => { failed = true; cancel(); });
+    }
+    child.once("error", () => { failed = true; cancel(); });
+    child.once("close", code => {
+      clearTimeout(timeout);
       signal.removeEventListener("abort", cancel);
-      resolve(output);
+      if (cleanupError) reject(cleanupError);
+      else resolve(stopped || failed || code !== 0 ? null : output.map(chunks => Buffer.concat(chunks).toString("utf8")).join("\n"));
     });
-    child.stdin?.end();
   });
 }

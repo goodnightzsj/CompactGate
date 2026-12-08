@@ -221,10 +221,13 @@ export async function createCompactGateServer(
   });
   server.on("listening", () => { studioEvents.listen = tcpListenAddress(server); });
   server.on("upgrade", (_req, socket) => {
+    // HTTP no longer owns upgraded sockets, including half-open peers rejected here.
+    socket.once("error", () => socket.destroy());
     socket.end(
       "HTTP/1.1 426 Upgrade Required\r\n" +
       "Connection: close\r\n" +
-      "Content-Length: 0\r\n\r\n"
+      "Content-Length: 0\r\n\r\n",
+      () => socket.destroy()
     );
   });
   let resourceClose: Promise<void> | undefined;
@@ -260,7 +263,10 @@ export async function createCompactGateServer(
     shutdown(graceMs = 3_000): Promise<void> {
       shutdown ??= (async () => {
         const closed = new Promise<void>((resolve, reject) => {
-          server.close((error) => error ? reject(error) : resolve());
+          server.close((error) => {
+            if (error && (error as NodeJS.ErrnoException).code !== "ERR_SERVER_NOT_RUNNING") reject(error);
+            else resolve();
+          });
         });
         studioEvents.close();
         server.closeIdleConnections();

@@ -132,7 +132,8 @@ describe("search fallback final wire fidelity", () => {
       const encoded = encodeSearchResponse(source, protocol, client, stream);
       const decoded = readSearchResponse(stream ? await streamed(encoded.body, client) : result({}, { responseBody: encoded.body }), client);
       expect(JSON.stringify(client === "openai_responses" ? decoded.output : decoded.content)).toContain("https://example.test/article");
-      expect(decoded.usage).toEqual(client === "openai_responses" ? responses.usage : message.usage);
+      expect(decoded.usage).toEqual(client === "openai_responses" ? responses.usage
+        : protocol === client ? message.usage : { ...message.usage, total_tokens: 21 });
     }
   });
 
@@ -163,7 +164,7 @@ describe("search fallback final wire fidelity", () => {
     const encoded = encodeSearchResponse(responses, "openai_responses", "anthropic_messages", false, [
       { input_tokens: 10, output_tokens: 3, input_tokens_details: { cached_tokens: 6 } }, { input_tokens: 10, output_tokens: 3 }
     ]);
-    expect(JSON.parse(encoded.body.toString()).usage).toEqual({ input_tokens: 14, output_tokens: 6 });
+    expect(JSON.parse(encoded.body.toString()).usage).toEqual({ input_tokens: 14, output_tokens: 6, total_tokens: 26 });
   });
 
   it.each([

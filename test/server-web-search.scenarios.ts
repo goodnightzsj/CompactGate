@@ -177,6 +177,81 @@ async function providers(firstResult: unknown = searchResult, secondResult: unkn
 }
 
 describe("native search MCP fallback HTTP contract", () => {
+  for (const client of clients) it.each(["zero", "partial", "cache", "missing"])(
+    `${client} retains reported native usage without inventing counters or charging remembered requests: %s`, async mode => {
+      const nativeUsage = mode === "zero" ? { input_tokens: 0, output_tokens: 0 }
+        : mode === "partial" ? { input_tokens: 2 }
+          : { input_tokens: 4, output_tokens: 0, total_tokens: 12, cache_read_input_tokens: 6, cache_creation_input_tokens: 2 };
+      const mcp = await providers();
+      const model = await startModel({ error: { ...unsupported, ...(mode === "missing" ? {} : { usage: nativeUsage }) } });
+      const app = await appFor(model.url, mcp.config, client);
+      for (const remembered of [false, true]) {
+        const response = await send(app.url, client);
+        expect(response.status).toBe(200);
+        const body = await response.json();
+        const log = await waitForLogEntry(app.url, row => row.request_id === response.headers.get("x-compactgate-request-id"));
+        const partial = !remembered && mode === "partial";
+        const cache = !remembered && mode === "cache";
+        expect(body.usage.input_tokens).toBe(cache ? client === "openai_responses" ? 16 : 8 : partial ? 6 : 4);
+        expect(body.usage.output_tokens).toBe(partial ? undefined : 6);
+        expect(log.input_tokens).toBe(cache ? 16 : partial ? 6 : 4);
+        expect(log.output_tokens).toBe(partial ? null : 6);
+        if (!partial) expect(log.total_tokens).toBe(cache ? 22 : 10);
+      }
+      expect(model.requests.filter(request => hasNativeSearch(request.body))).toHaveLength(1);
+      expect(model.requests).toHaveLength(5);
+    });
+
+  for (const client of clients) for (const native of ["reject", "early_stream_error"] as const) {
+    if (native === "early_stream_error" && client === "openai_responses") continue;
+    it.each([false, true])(`counts reported native usage before ${native} fallback on ${client} (stream=%s)`, async stream => {
+      const mcp = await providers();
+      const model = await startModel({ native, error: { ...unsupported, usage: { input_tokens: 2, output_tokens: 0 } } });
+      const app = await appFor(model.url, mcp.config, client);
+      const reply = await send(app.url, client, requestBody(client, stream));
+      expect(reply.status).toBe(200);
+      const text = await reply.text();
+      const frames = stream ? sseDataFrames(text).map(frame => JSON.parse(frame)) : [];
+      const usage = !stream ? JSON.parse(text).usage : client === "openai_responses"
+        ? frames.at(-1).response.usage : frames.find(frame => frame.type === "message_delta").usage;
+      const log = await waitForLogEntry(app.url, row => row.request_id === reply.headers.get("x-compactgate-request-id"));
+      expect(model.requests).toHaveLength(3);
+      expect(mcp.order).toEqual(["mysearch"]);
+      expect.soft(usage).toMatchObject({ input_tokens: 6, output_tokens: 6 });
+      expect.soft(log).toMatchObject({ input_tokens: 6, output_tokens: 6, total_tokens: 12 });
+      const stats = await fetchJson<{ summary: { total_tokens: number } }>(app.url + "/api/logs/stats?view=usage", "GET");
+      expect.soft(stats.body.summary.total_tokens).toBe(12);
+    });
+  }
+  for (const client of clients) it.each([false, true].flatMap(reverse => [false, true].map(stream => ({ reverse, stream }))))(
+    `${client} keeps cache accounting consistent on the wire and in logs (reverse=$reverse, stream=$stream)`, async ({ reverse, stream }) => {
+      const mcp = await providers();
+      const model = await startModel({ transform: (response, body, protocol) => ({ ...response,
+        usage: hasSearchResult(body, protocol) !== reverse
+          ? { input_tokens: 12, output_tokens: 3, total_tokens: 15, cache_read_input_tokens: 6,
+              input_tokens_details: { cached_tokens: 6, cache_write_tokens: 2 } }
+          : { input_tokens: 4, output_tokens: 3, total_tokens: 15, cache_read_input_tokens: 6, cache_creation_input_tokens: 2 }
+      }) });
+      const app = await appFor(model.url, mcp.config, client);
+      const reply = await send(app.url, client, requestBody(client, stream));
+      expect(reply.status).toBe(200);
+      const body = await reply.text();
+      const frames = stream ? sseDataFrames(body).map(frame => JSON.parse(frame)) : [];
+      const usage = !stream ? JSON.parse(body).usage : client === "openai_responses"
+        ? frames.at(-1).response.usage : frames.find(frame => frame.type === "message_delta").usage;
+      expect(usage).toMatchObject(client === "openai_responses"
+        ? { input_tokens: 24, output_tokens: 6, total_tokens: 30,
+            input_tokens_details: { cached_tokens: 12, cache_write_tokens: 4 } }
+        : { input_tokens: 8, output_tokens: 6, total_tokens: 30, cache_read_input_tokens: 12, cache_creation_input_tokens: 4 });
+      const log = await waitForLogEntry(app.url, entry => entry.web_search_recovery?.outcome === "success");
+      expect(log).toMatchObject({ input_tokens: 24, output_tokens: 6, cached_input_tokens: 12,
+        cache_read_input_tokens: 12, cache_creation_input_tokens: 4, total_tokens: 30, additive_cached_input_tokens: false });
+      const stats = await fetchJson<{ summary: { requests: number; total_tokens: number } }>(app.url + "/api/logs/stats?view=usage", "GET");
+      expect(stats.response.status).toBe(200);
+      expect(stats.body.summary).toMatchObject({ requests: 1, total_tokens: 30 });
+      expect(mcp.order).toEqual(["mysearch"]);
+    });
+
   it.each([
     ["openai_responses", "openai_responses"], ["anthropic_messages", "anthropic_messages"],
     ["openai_responses", "openai_chat"], ["anthropic_messages", "openai_responses"]

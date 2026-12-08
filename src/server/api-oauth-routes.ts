@@ -1,7 +1,7 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { OAUTH_PROVIDERS } from "../shared/oauth.js";
 import { ConfigError, type ConfigStore } from "./config.js";
-import { isRecord, readJsonBody, sendJson } from "./http-utils.js";
+import { isRecord, readJsonBody, sendJson, withClientDisconnectSignal } from "./http-utils.js";
 import { sendOAuthCallbackPage } from "./oauth-store.js";
 import { DEFAULT_CONFIG } from "./config-defaults.js";
 import { fetchOAuthModels } from "./oauth-transport.js";
@@ -65,10 +65,13 @@ export async function handleOAuthApi(
     if (req.method === "GET" && account[2] === "models") {
       const connection = oauth.get(account[1]);
       if (!connection) throw new ConfigError("OAuth connection was not found.", 404);
-      sendJson(res, 200, await fetchOAuthModels({
-        ...DEFAULT_CONFIG.primary, base_url: connection.base_url,
-        upstream_protocol: connection.upstream_protocol, oauth_account_id: connection.id
-      }, oauth, 30_000));
+      await withClientDisconnectSignal(req, res, async signal => {
+        const models = await fetchOAuthModels({
+          ...DEFAULT_CONFIG.primary, base_url: connection.base_url,
+          upstream_protocol: connection.upstream_protocol, oauth_account_id: connection.id
+        }, oauth, 30_000, undefined, signal);
+        if (!signal.aborted) sendJson(res, 200, models);
+      });
       return true;
     }
     if (req.method === "POST" && account[2] === "refresh") {
