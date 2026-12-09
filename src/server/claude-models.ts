@@ -27,6 +27,7 @@ import type { OAuthStore } from "./oauth-store.js";
 import { fetchOAuthModels } from "./oauth-transport.js";
 import { ProtocolConversionError } from "./protocol-conversion.js";
 import { serializeModelRewrite } from "./model-rewrite-json.js";
+import { parseProtocolRecord } from "./protocol-json.js";
 
 export const MIMO_IMAGE_INPUT_MODEL = "mimo-v2.5";
 const MIMO_IMAGE_INPUT_HOSTNAME = "token-plan-sgp.xiaomimimo.com";
@@ -232,7 +233,8 @@ export function rewriteClaudeModelBody(
  * is not re-serialised.
  */
 export function stripClaudeToolReferenceBlocks(body: Buffer): Buffer {
-  const parsed = parseJsonRecord(body);
+  // Filtering content moves numeric fields, so preserve literals before changing their paths.
+  const parsed = parseProtocolRecord(body, true);
   if (!parsed) {
     return body;
   }
@@ -242,7 +244,7 @@ export function stripClaudeToolReferenceBlocks(body: Buffer): Buffer {
     return body;
   }
 
-  return serializeModelRewrite(body, { ...parsed, messages });
+  return Buffer.from(JSON.stringify({ ...parsed, messages }));
 }
 
 /**

@@ -127,7 +127,8 @@ function walkDiff(
     } else {
       const keys = [...new Set([...Object.keys(before), ...Object.keys(after)])].sort();
       for (const key of keys) {
-        walkDiff(child(before, key), child(after, key), `${path}.${key}`, result, maxEntries, depth + 1, numbers);
+        const childPath = /^[A-Za-z_][A-Za-z0-9_]*$/.test(key) ? `${path}.${key}` : `${path}[${JSON.stringify(key)}]`;
+        walkDiff(child(before, key), child(after, key), childPath, result, maxEntries, depth + 1, numbers);
         if (result.reason === "diff_limit") break;
       }
       return;

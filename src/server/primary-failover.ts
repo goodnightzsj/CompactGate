@@ -95,12 +95,10 @@ export class PrimaryFailoverState {
     }
     if (this.reservations.has(selection)) throw new Error("Primary route selection was already reserved.");
 
-    const now = this.elapsedNow();
     if (candidateId === this.forcedProfileId || selection.profileId === this.forcedProfileId) {
       this.forcedProfileId = null;
     }
     health.inFlight += 1;
-    health.lastSelectedAt = now;
     if (rememberRequestStickiness) {
       this.stickiness.rememberRequest(selection.context, candidateId, this.now());
     }
@@ -367,46 +365,19 @@ export class PrimaryFailoverState {
         context: normalizedContext
       };
     }
-    if (forcedCandidate) {
-      const health = this.health.forProfile(forcedCandidate.id);
-      return {
-        config: forcedCandidate.config,
-        profileId: forcedCandidate.profileId,
-        keyId: forcedCandidate.keyId,
-        keyLabel: forcedCandidate.keyLabel,
-        candidateId: forcedCandidate.id,
-        profileName: forcedCandidate.name,
-        generation: this.generation,
-        healthVersion: health.version,
-        healthFailures: health.failures,
-        context: normalizedContext
-      };
-    }
-
     // Applying an opted-out profile pins the route until the operator changes
     // it again, including new sessions and process restarts. The one-shot force
     // above only overrides old stickiness/health; it is not the saved choice.
-    if (!config.primary_failover.auto_schedule || candidates.some((candidate) => candidate.active && candidate.rotationOptOut)) {
-      const selected = candidates.find((candidate) => candidate.active) ?? candidates[0];
-      const health = this.health.forProfile(selected.id);
-      return {
-        config: selected.config,
-        profileId: selected.profileId,
-        keyId: selected.keyId,
-        keyLabel: selected.keyLabel,
-        candidateId: selected.id,
-        profileName: selected.name,
-        generation: this.generation,
-        healthVersion: health.version,
-        healthFailures: health.failures,
-        context: normalizedContext
-      };
+    let selected = forcedCandidate;
+    if (!selected) {
+      if (!config.primary_failover.auto_schedule || candidates.some(candidate => candidate.active && candidate.rotationOptOut)) {
+        selected = candidates.find(candidate => candidate.active) ?? candidates[0];
+      } else {
+        const now = this.elapsedNow();
+        this.cleanupExpiredState(now);
+        selected = this.selectCandidate(candidates, normalizedContext, now);
+      }
     }
-
-    const now = this.elapsedNow();
-    this.cleanupExpiredState(now);
-
-    const selected = this.selectCandidate(candidates, normalizedContext, now);
     const health = this.health.forProfile(selected.id);
     return {
       config: selected.config,

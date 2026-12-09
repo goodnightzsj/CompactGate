@@ -2,8 +2,7 @@ import { cacheCreationBreakdown, inputTokenBreakdown, outputTokenBreakdown, type
 import {
   isRecord,
   readFirstNumber,
-  readNestedNumber,
-  readNumber
+  readNestedNumber
 } from "./usage-utils.js";
 import {
   sumNullableNumberList,
@@ -11,6 +10,11 @@ import {
   usageTotalFloor
 } from "./usage-merge.js";
 
+const INPUT_FIELDS = ["input_tokens", "prompt_tokens", "inputTokens", "promptTokens", "promptTokenCount"];
+const INPUT_HIT_FIELDS = ["prompt_cache_hit_tokens", "cachedContentTokenCount", "cached_content_token_count"];
+const INPUT_MISS_FIELDS = ["prompt_cache_miss_tokens", "prompt_cache_miss_input_tokens"];
+const OUTPUT_FIELDS = ["output_tokens", "completion_tokens", "outputTokens", "completionTokens"];
+const TOTAL_FIELDS = ["total_tokens", "totalTokens", "totalTokenCount"];
 const CACHE_READ_INPUT_FIELDS = [
   "cache_read_input_tokens", "cache_read_tokens", "cacheReadInputTokens", "cacheReadTokens", "input_cache_read_tokens"
 ];
@@ -30,7 +34,7 @@ export const ADDITIVE_INPUT_CACHE_FIELDS = [
 ];
 export const ADDITIVE_OUTPUT_CACHE_FIELDS = ["cache_read_output_tokens", "cache_read_output", "output_cache_read_tokens"];
 export const CACHED_INPUT_FIELDS = [
-  "prompt_cache_hit_tokens", "cachedContentTokenCount", "cached_content_token_count", "cached_input_tokens", "cached_tokens"
+  ...INPUT_HIT_FIELDS, "cached_input_tokens", "cached_tokens"
 ];
 export const CACHED_INPUT_DETAILS = [
   ["input_tokens_details", "cached_tokens"], ["prompt_tokens_details", "cached_tokens"],
@@ -50,6 +54,12 @@ export const REASONING_DETAILS = [
   ["outputTokensDetails", "reasoningTokens"], ["completionTokensDetails", "reasoningTokens"],
   ["outputTokensDetails", "thinkingTokens"], ["completionTokensDetails", "thinkingTokens"]
 ];
+const ROOT_USAGE_FIELDS = new Set([
+  ...INPUT_FIELDS, ...INPUT_MISS_FIELDS, ...OUTPUT_FIELDS, ...TOTAL_FIELDS, ...CANDIDATE_OUTPUT_FIELDS,
+  ...ADDITIVE_INPUT_CACHE_FIELDS, ...ADDITIVE_OUTPUT_CACHE_FIELDS,
+  ...CACHED_INPUT_FIELDS, ...CACHED_OUTPUT_FIELDS, ...REASONING_FIELDS,
+  ...[...CACHED_INPUT_DETAILS, ...CACHED_OUTPUT_DETAILS, ...REASONING_DETAILS].map(([field]) => field)
+]);
 
 export function extractUsageFromJsonText(text: string): TokenUsageMetrics | null {
   try {
@@ -68,7 +78,7 @@ export function normalizeUsageRecord(usage: Record<string, unknown>): TokenUsage
   const output = readOutputBreakdown(usage);
   const outputTokens = output.candidates !== null && reasoningTokens !== null
     ? output.candidates + reasoningTokens : output.aggregate ?? output.candidates;
-  const cacheReadInputTokens = readCacheReadInputTokens(usage);
+  const cacheReadInputTokens = readFirstNumber(usage, CACHE_READ_INPUT_FIELDS);
   // Anthropic-shaped sources only: in that dialect the cache counters are *additive*
   // to input_tokens, which is what `additiveCachedInputTokens` signals downstream.
   const creation = readCacheCreationBreakdown(usage);
@@ -93,7 +103,6 @@ export function normalizeUsageRecord(usage: Record<string, unknown>): TokenUsage
     (cacheReadInputTokens !== null && additiveCacheCreationInputTokens !== null ? cacheReadInputTokens + additiveCacheCreationInputTokens : null) ??
     CACHED_INPUT_DETAILS.map(([field, key]) => readNestedNumber(usage[field], key)).find(value => value !== null) ??
     readFirstNumber(usage, CACHED_INPUT_FIELDS) ??
-    readNumber(usage.cached_tokens) ??
     additiveCachedInputTokens;
   const cachedOutputTokens =
     CACHED_OUTPUT_DETAILS.map(([field, key]) => readNestedNumber(usage[field], key)).find(value => value !== null) ??
@@ -113,7 +122,7 @@ export function normalizeUsageRecord(usage: Record<string, unknown>): TokenUsage
     additiveCachedInputTokens: inputCacheIsAdditive,
     additiveCachedOutputTokens: outputCacheIsAdditive
   });
-  const explicitTotal = readFirstNumber(usage, ["total_tokens", "totalTokens", "totalTokenCount"]);
+  const explicitTotal = readFirstNumber(usage, TOTAL_FIELDS);
 
   return {
     inputTokens,
@@ -134,34 +143,20 @@ export function normalizeUsageRecord(usage: Record<string, unknown>): TokenUsage
 
 function readInputBreakdown(usage: Record<string, unknown>) {
   return {
-    aggregate: readFirstNumber(usage, ["input_tokens", "prompt_tokens", "inputTokens", "promptTokens", "promptTokenCount"]),
-    hit: readFirstNumber(usage, ["prompt_cache_hit_tokens", "cachedContentTokenCount", "cached_content_token_count"]),
-    miss: readFirstNumber(usage, ["prompt_cache_miss_tokens", "prompt_cache_miss_input_tokens"])
+    aggregate: readFirstNumber(usage, INPUT_FIELDS),
+    hit: readFirstNumber(usage, INPUT_HIT_FIELDS),
+    miss: readFirstNumber(usage, INPUT_MISS_FIELDS)
   };
 }
 
 function readOutputBreakdown(usage: Record<string, unknown>) {
-  const aggregate = readFirstNumber(usage, ["output_tokens", "completion_tokens", "outputTokens", "completionTokens"]);
+  const aggregate = readFirstNumber(usage, OUTPUT_FIELDS);
   const candidates = readFirstNumber(usage, CANDIDATE_OUTPUT_FIELDS);
   return {
     aggregate,
     // Relay padding beside a complete count must not retain candidate provenance.
     candidates: (aggregate ?? 0) > 0 && candidates === 0 ? null : candidates
   };
-}
-
-function readCacheReadInputTokens(usage: Record<string, unknown>): number | null {
-  return readFirstNumber(usage, CACHE_READ_INPUT_FIELDS);
-}
-
-/**
- * The aggregate field is the total written to cache; the per-TTL fields are
- * its breakdown, not additional tokens. Read the aggregate when it is there
- * and only add the TTL buckets up when it is missing.
- */
-export function readCacheCreationInputTokens(usage: Record<string, unknown>): number | null {
-  const creation = readCacheCreationBreakdown(usage);
-  return creation.aggregate ?? sumNullableNumberList([creation.fiveMinutes, creation.oneHour]);
 }
 
 function readCacheCreationBreakdown(usage: Record<string, unknown>) {
@@ -197,34 +192,9 @@ export function findUsageRecord(value: unknown, depth = 0): Record<string, unkno
     return value.usageMetadata;
   }
 
-  if (depth === 0 && looksLikeUsageRecord(value)) {
+  if (depth === 0 && Object.keys(value).some(key => ROOT_USAGE_FIELDS.has(key))) {
     return value;
   }
 
   return null;
-}
-
-function looksLikeUsageRecord(value: Record<string, unknown>): boolean {
-  return [
-    "input_tokens",
-    "prompt_tokens",
-    "output_tokens",
-    "completion_tokens",
-    "total_tokens",
-    "inputTokens",
-    "promptTokens",
-    "outputTokens",
-    "completionTokens",
-    "totalTokens",
-    "promptTokenCount",
-    ...CANDIDATE_OUTPUT_FIELDS,
-    "totalTokenCount",
-    "cache_read_input_tokens",
-    "cache_creation_input_tokens",
-    "cache_read_tokens",
-    "cache_creation_tokens",
-    "prompt_cache_hit_tokens",
-    "cachedContentTokenCount",
-    "thoughtsTokenCount"
-  ].some((key) => Object.hasOwn(value, key));
 }

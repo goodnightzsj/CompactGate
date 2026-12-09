@@ -30,7 +30,8 @@ it.each([
   { input: {}, delta: '{"value":' },
   { input: {}, delta: '[1]' },
   { input: {}, delta: '42' },
-  { input: {}, delta: true }
+  { input: {}, delta: true },
+  { input: { query: "initial", scope: "keep" }, delta: '{"query":"replacement"}' }
 ])("does not finalize corrupt Anthropic streamed arguments as a completed tool: %j", async ({ input, delta }) => {
   const stream = createAnthropicToResponsesStream();
   stream.end(wire(streamEvents(input, delta)));
@@ -69,4 +70,36 @@ it("keeps valid objects and explicit truncation usable", async () => {
   for await (const chunk of stream) output += chunk;
   const events = sseDataFrames(output).map(frame => JSON.parse(frame));
   expect(events.at(-1)).toMatchObject({ type: "response.incomplete", response: { output: [{ arguments: '{"value":', status: "incomplete" }] } });
+});
+
+it.each([{ id: undefined }, { name: undefined }, { id: 42 }, { name: false }])(
+  "rejects malformed tool identity in JSON and SSE: %j", async identity => {
+    expect(() => anthropicMessageToResponses(bytes({ ...message({}), content: [{ ...tool({}), ...identity }] }), 200)).toThrow();
+    const stream = createAnthropicToResponsesStream();
+    stream.end(wire(streamEvents({}, undefined).map(event => event.type === "content_block_start"
+      ? { ...event, content_block: { ...tool({}), ...identity } } : event)));
+    let output = "";
+    for await (const chunk of stream) output += chunk;
+    const events = sseDataFrames(output).map(frame => JSON.parse(frame));
+    expect(events.at(-1)?.type).toBe("response.failed");
+    expect(events.some(event => event.type === "response.completed")).toBe(false);
+  }
+);
+
+it.each([false, true])("reports missing upstream tool names through HTTP and logs (stream=%s)", async stream => {
+  const upstream = await startUpstream(async (req, res) => {
+    await captureBody(req);
+    if (stream) {
+      res.writeHead(200, { "content-type": "text/event-stream" });
+      res.end(wire(streamEvents({}, undefined).map(event => event.type === "content_block_start"
+        ? { ...event, content_block: { ...tool({}), name: undefined } } : event)));
+    } else writeJsonResponse(res, { ...message({}), content: [{ ...tool({}), name: undefined }] });
+  });
+  const app = await startApp(upstream.url, undefined, { primary: { upstream_protocol: "anthropic_messages" } });
+  const response = await postJson(app.url, "/v1/responses", { model: "fixture", input: "Call echo", stream });
+  const text = await response.text();
+  const log = await waitForLogEntry(app.url, row => row.request_id === response.headers.get("x-compactgate-request-id"));
+  if (stream) expect(sseDataFrames(text).map(frame => JSON.parse(frame)).at(-1)?.type).toBe("response.failed");
+  else expect(JSON.parse(text).error).toBeTruthy();
+  expect(log.error_summary).toBeTruthy();
 });

@@ -64,6 +64,16 @@ export class ProviderStateRecoveryUnavailableError extends Error {
   }
 }
 
+/** A locally unrepresentable candidate must not replace the last upstream result. */
+export function serializeRecoveryState(value: unknown, replacer?: (key: string, value: unknown) => unknown): string {
+  try {
+    return JSON.stringify(value, replacer);
+  } catch (error) {
+    if (!(error instanceof RangeError)) throw error;
+    throw new ProviderStateRecoveryUnavailableError();
+  }
+}
+
 export interface CompiledProviderStateAttempt {
   body: Buffer;
   bodyHash: string;
@@ -235,7 +245,7 @@ export function compileProviderStateAttempt(
     return unchangedResult(canonicalBody, metrics, fidelity);
   }
 
-  const body = Buffer.from(JSON.stringify(parsed));
+  const body = Buffer.from(serializeRecoveryState(parsed));
   return {
     body,
     bodyHash: hashProviderStateBody(body),
@@ -300,7 +310,7 @@ export function stripCompactionItemIds(body: Buffer, targetHashes?: ReadonlySet<
       removedIds += 1;
     }
   }
-  return removedIds > 0 ? { body: Buffer.from(JSON.stringify(parsed)), removedIds } : unchanged;
+  return removedIds > 0 ? { body: Buffer.from(serializeRecoveryState(parsed)), removedIds } : unchanged;
 }
 
 function applyCpaCleanup(
@@ -626,7 +636,7 @@ function hasFailureLocator(failure?: ProviderStateFailure): boolean {
 function matchesFailureTarget(item: unknown, index: number, failure?: ProviderStateFailure): boolean {
   if (!hasFailureLocator(failure)) return true;
   if (!isRecord(item)) return false;
-  if (failure?.inputItemHash) return hashProviderStateBody(Buffer.from(JSON.stringify(item))) === failure.inputItemHash;
+  if (failure?.inputItemHash) return hashProviderStateBody(Buffer.from(serializeRecoveryState(item))) === failure.inputItemHash;
   if (failure?.inputIndex != null) return index === failure.inputIndex;
   if (failure?.itemId != null) return item.id === failure.itemId;
   return ciphertextMatches(item.encrypted_content, failure?.encryptedContentHash) || item.type === "agent_message" &&

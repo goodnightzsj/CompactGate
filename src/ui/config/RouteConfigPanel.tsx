@@ -40,67 +40,58 @@ export function RouteConfigPanel({
   const activity = config ? keyActivity.find((entry) => entry.scope === scope &&
     entry.profile_id === profileScopeState(config, scope).active_profile_id &&
     entry.config_revision === config.revision) : undefined;
+  const prefix = scope === "codex" ? "codexPrimary" : "claudePrimary";
+  const clearKey = scope === "codex" ? "clearCodexPrimaryApiKey" : "clearClaudePrimaryApiKey";
+  const route = scope === "codex" ? config?.primary : config?.claude.primary;
+  const label = scope === "codex" ? "Codex" : "Claude";
+  const primaryFields = (
+    <RouteCredentialFields
+      key={`${scope}:${config ? profileScopeState(config, scope).active_profile_id : ""}`}
+      title={`${label} 主路由`} badge={label} tone={scope === "codex" ? "primary" : "claude"}
+      onManageOAuth={onManageOAuth}
+      oauthAccountId={form[`${prefix}OAuthAccountId`]} oauthAccounts={oauth.accounts}
+      onOAuthAccountChange={account => onFormChange(previous => formWithOAuthAccount(previous, `${scope}_primary`, account))}
+      baseUrlLabel="基础地址" baseUrlHint={scope === "codex"
+        ? "填写完整 API 根（如 /v1 或 /v4）；本地 /v1 会被替换。" : "填写主机或供应商前缀；末尾 /v1 会自动避免重复。"}
+      apiKeyLabel="访问密钥" apiKeyHint={directApiKeyHint(`${label} 主路由`, route)}
+      upstreamProtocol={form[`${prefix}UpstreamProtocol`]}
+      baseUrl={form[`${prefix}BaseUrl`]} apiKey={form[`${prefix}ApiKey`]}
+      storedApiKey={route?.stored_api_key ?? false} storedApiKeyTail={route?.stored_api_key_tail ?? ""}
+      clearApiKey={form[clearKey]}
+      routeUrlSuggestions={routeUrlSuggestions(config, `${scope}_primary`)}
+      onBaseUrlChange={value => onFormChange(previous => ({
+        ...previous, [`${prefix}BaseUrl`]: value, [`${prefix}CredentialPresetId`]: ""
+      }))}
+      onSuggestionSelect={suggestion => onFormChange(previous => ({
+        ...previous,
+        [`${prefix}BaseUrl`]: suggestion.baseUrl,
+        [`${prefix}CredentialPresetId`]: suggestion.credentialPresetId,
+        [`${prefix}ApiKeys`]: suggestion.credentialPresetId && !suggestionMatchesRoute(config, previous, scope, suggestion)
+          ? previous[`${prefix}ApiKeys`].filter(entry => entry.apiKey.trim()) : previous[`${prefix}ApiKeys`]
+      }))}
+      onApiKeyChange={value => onFormChange(previous => ({ ...previous, [`${prefix}ApiKey`]: value, [clearKey]: false }))}
+      onUpstreamProtocolChange={value => onFormChange(previous => ({ ...previous, [`${prefix}UpstreamProtocol`]: value }))}
+      onToggleClearApiKey={() => onFormChange(previous => ({ ...previous, [`${prefix}ApiKey`]: "", [clearKey]: !previous[clearKey] }))}
+      keyPool={form[`${prefix}ApiKeys`]}
+      keyActivity={form[`${prefix}BaseUrl`] === route?.base_url &&
+        !form[`${prefix}ApiKey`] && !form[clearKey] && !form[`${prefix}CredentialPresetId`] ? activity : undefined}
+      credentialPresetId={form[`${prefix}CredentialPresetId`]}
+      apiKeyPriority={form[`${prefix}ApiKeyPriority`]}
+      onApiKeyPriorityChange={value => onFormChange(previous => ({ ...previous, [`${prefix}ApiKeyPriority`]: value }))}
+      keyRotationEnabled={(scope === "claude" || form.autoSchedulePrimaryFailover) && Boolean(config && profileScopeState(config, scope).active_profile_id)}
+      keyStrategy={form[`${prefix}KeyStrategy`]} rotationOptOut={form[`${prefix}RotationOptOut`]}
+      stickyReserveSeconds={form[`${prefix}StickyReserveSeconds`]}
+      onKeyPoolChange={value => onFormChange(previous => ({ ...previous, [`${prefix}ApiKeys`]: value }))}
+      onKeyStrategyChange={value => onFormChange(previous => ({ ...previous, [`${prefix}KeyStrategy`]: value }))}
+      onRotationOptOutChange={value => onFormChange(previous => ({ ...previous, [`${prefix}RotationOptOut`]: value }))}
+      onStickyReserveChange={value => onFormChange(previous => ({ ...previous, [`${prefix}StickyReserveSeconds`]: value }))}
+    />
+  );
   return (
     <div className="route-config-stack">
       {oauth.error && <p role="alert" className="error-note">{oauth.error} <button className="ghost-button" type="button" onClick={oauth.reload}>重试授权连接</button></p>}
       {scope === "codex" && <div className="route-connection-sections">
-        <RouteCredentialFields
-          key={`codex:${config ? profileScopeState(config, "codex").active_profile_id : ""}`}
-          title="Codex 主路由" badge="Codex" tone="primary"
-          onManageOAuth={onManageOAuth}
-          oauthAccountId={form.codexPrimaryOAuthAccountId} oauthAccounts={oauth.accounts}
-          onOAuthAccountChange={(account) => onFormChange((previous) => formWithOAuthAccount(previous, "codex_primary", account))}
-          baseUrlLabel="基础地址" baseUrlHint="填写完整 API 根（如 /v1 或 /v4）；本地 /v1 会被替换。"
-          apiKeyLabel="访问密钥" apiKeyHint={directApiKeyHint("Codex 主路由", config?.primary ?? null)}
-          upstreamProtocol={form.codexPrimaryUpstreamProtocol}
-          baseUrl={form.codexPrimaryBaseUrl} apiKey={form.codexPrimaryApiKey}
-          storedApiKey={config?.primary.stored_api_key ?? false}
-          storedApiKeyTail={config?.primary.stored_api_key_tail ?? ""}
-          clearApiKey={form.clearCodexPrimaryApiKey}
-          routeUrlSuggestions={routeUrlSuggestions(config, "codex_primary")}
-          onBaseUrlChange={(value) => onFormChange((previous) => ({
-            ...previous,
-            codexPrimaryBaseUrl: value,
-            codexPrimaryCredentialPresetId: ""
-          }))}
-          onSuggestionSelect={(suggestion) => onFormChange((previous) => ({
-            ...previous,
-            codexPrimaryBaseUrl: suggestion.baseUrl,
-            codexPrimaryCredentialPresetId: suggestion.credentialPresetId,
-            codexPrimaryApiKeys: suggestion.credentialPresetId &&
-              !suggestionMatchesRoute(config, previous, "codex", suggestion)
-              ? previous.codexPrimaryApiKeys.filter(entry => entry.apiKey.trim()) : previous.codexPrimaryApiKeys
-          }))}
-          onApiKeyChange={(value) => onFormChange((previous) => ({
-            ...previous,
-            codexPrimaryApiKey: value,
-            clearCodexPrimaryApiKey: false
-          }))}
-          onUpstreamProtocolChange={(codexPrimaryUpstreamProtocol) => onFormChange((previous) => ({
-            ...previous,
-            codexPrimaryUpstreamProtocol
-          }))}
-          onToggleClearApiKey={() => onFormChange((previous) => ({
-            ...previous,
-            codexPrimaryApiKey: "",
-            clearCodexPrimaryApiKey: !previous.clearCodexPrimaryApiKey
-          }))}
-          keyPool={form.codexPrimaryApiKeys}
-          keyActivity={form.codexPrimaryBaseUrl === config?.primary.base_url &&
-            !form.codexPrimaryApiKey && !form.clearCodexPrimaryApiKey && !form.codexPrimaryCredentialPresetId
-            ? activity : undefined}
-          credentialPresetId={form.codexPrimaryCredentialPresetId}
-          apiKeyPriority={form.codexPrimaryApiKeyPriority}
-          onApiKeyPriorityChange={(codexPrimaryApiKeyPriority) => onFormChange((previous) => ({ ...previous, codexPrimaryApiKeyPriority }))}
-          keyRotationEnabled={form.autoSchedulePrimaryFailover && Boolean(config && profileScopeState(config, "codex").active_profile_id)}
-          keyStrategy={form.codexPrimaryKeyStrategy}
-          rotationOptOut={form.codexPrimaryRotationOptOut}
-          stickyReserveSeconds={form.codexPrimaryStickyReserveSeconds}
-          onKeyPoolChange={(codexPrimaryApiKeys) => onFormChange((previous) => ({ ...previous, codexPrimaryApiKeys }))}
-          onKeyStrategyChange={(codexPrimaryKeyStrategy) => onFormChange((previous) => ({ ...previous, codexPrimaryKeyStrategy }))}
-          onRotationOptOutChange={(codexPrimaryRotationOptOut) => onFormChange((previous) => ({ ...previous, codexPrimaryRotationOptOut }))}
-          onStickyReserveChange={(codexPrimaryStickyReserveSeconds) => onFormChange((previous) => ({ ...previous, codexPrimaryStickyReserveSeconds }))}
-        />
+        {primaryFields}
         <section className="route-config-stack route-compact-section" aria-label="Codex 压缩策略">
           <div>
             <h3>压缩策略</h3>
@@ -154,63 +145,7 @@ export function RouteConfigPanel({
         </section>
       </div>}
       {scope === "claude" && <div className="route-config-stack">
-        <RouteCredentialFields
-          key={`claude:${config ? profileScopeState(config, "claude").active_profile_id : ""}`}
-          title="Claude 主路由" badge="Claude" tone="claude"
-          onManageOAuth={onManageOAuth}
-          oauthAccountId={form.claudePrimaryOAuthAccountId} oauthAccounts={oauth.accounts}
-          onOAuthAccountChange={(account) => onFormChange((previous) => formWithOAuthAccount(previous, "claude_primary", account))}
-          baseUrlLabel="基础地址" baseUrlHint="填写主机或供应商前缀；末尾 /v1 会自动避免重复。"
-          apiKeyLabel="访问密钥" apiKeyHint={directApiKeyHint("Claude 主路由", config?.claude.primary ?? null)}
-          upstreamProtocol={form.claudePrimaryUpstreamProtocol}
-          baseUrl={form.claudePrimaryBaseUrl} apiKey={form.claudePrimaryApiKey}
-          storedApiKey={config?.claude.primary.stored_api_key ?? false}
-          storedApiKeyTail={config?.claude.primary.stored_api_key_tail ?? ""}
-          clearApiKey={form.clearClaudePrimaryApiKey}
-          routeUrlSuggestions={routeUrlSuggestions(config, "claude_primary")}
-          onBaseUrlChange={(value) => onFormChange((previous) => ({
-            ...previous,
-            claudePrimaryBaseUrl: value,
-            claudePrimaryCredentialPresetId: ""
-          }))}
-          onSuggestionSelect={(suggestion) => onFormChange((previous) => ({
-            ...previous,
-            claudePrimaryBaseUrl: suggestion.baseUrl,
-            claudePrimaryCredentialPresetId: suggestion.credentialPresetId,
-            claudePrimaryApiKeys: suggestion.credentialPresetId &&
-              !suggestionMatchesRoute(config, previous, "claude", suggestion)
-              ? previous.claudePrimaryApiKeys.filter(entry => entry.apiKey.trim()) : previous.claudePrimaryApiKeys
-          }))}
-          onApiKeyChange={(value) => onFormChange((previous) => ({
-            ...previous,
-            claudePrimaryApiKey: value,
-            clearClaudePrimaryApiKey: false
-          }))}
-          onUpstreamProtocolChange={(claudePrimaryUpstreamProtocol) => onFormChange((previous) => ({
-            ...previous,
-            claudePrimaryUpstreamProtocol
-          }))}
-          onToggleClearApiKey={() => onFormChange((previous) => ({
-            ...previous,
-            claudePrimaryApiKey: "",
-            clearClaudePrimaryApiKey: !previous.clearClaudePrimaryApiKey
-          }))}
-          keyPool={form.claudePrimaryApiKeys}
-          keyActivity={form.claudePrimaryBaseUrl === config?.claude.primary.base_url &&
-            !form.claudePrimaryApiKey && !form.clearClaudePrimaryApiKey && !form.claudePrimaryCredentialPresetId
-            ? activity : undefined}
-          credentialPresetId={form.claudePrimaryCredentialPresetId}
-          apiKeyPriority={form.claudePrimaryApiKeyPriority}
-          onApiKeyPriorityChange={(claudePrimaryApiKeyPriority) => onFormChange((previous) => ({ ...previous, claudePrimaryApiKeyPriority }))}
-          keyStrategy={form.claudePrimaryKeyStrategy}
-          keyRotationEnabled={Boolean(config && profileScopeState(config, "claude").active_profile_id)}
-          rotationOptOut={form.claudePrimaryRotationOptOut}
-          stickyReserveSeconds={form.claudePrimaryStickyReserveSeconds}
-          onKeyPoolChange={(claudePrimaryApiKeys) => onFormChange((previous) => ({ ...previous, claudePrimaryApiKeys }))}
-          onKeyStrategyChange={(claudePrimaryKeyStrategy) => onFormChange((previous) => ({ ...previous, claudePrimaryKeyStrategy }))}
-          onRotationOptOutChange={(claudePrimaryRotationOptOut) => onFormChange((previous) => ({ ...previous, claudePrimaryRotationOptOut }))}
-          onStickyReserveChange={(claudePrimaryStickyReserveSeconds) => onFormChange((previous) => ({ ...previous, claudePrimaryStickyReserveSeconds }))}
-        />
+        {primaryFields}
         <p className="field-hint">普通请求、手动 compact 和重连请求统一使用 Claude 主路由。旧备份中的独立压缩字段仍会保留，但不参与请求分流。</p>
       </div>}
       {scope === "codex" && <details className="config-advanced-settings">

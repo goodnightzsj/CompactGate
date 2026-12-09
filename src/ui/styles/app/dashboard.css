@@ -921,7 +921,7 @@
 
 .usage-date-presets {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 4rem), 1fr));
   gap: 4px;
   padding-bottom: 9px;
   border-bottom: 1px solid var(--hairline);

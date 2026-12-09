@@ -164,7 +164,10 @@ export function OAuthProfilesPanel({ config, onConfigChange, onProfileLocate }: 
       if (result.error) throw new Error(result.error);
       setNotice(`已读取 ${result.models.length} 个模型；模型调用尚未验证。`);
     })}>{action === "models" ? "读取中..." : "读取模型目录"}</button></div>
-    <div className="oauth-actions"><button className="solid-button" type="submit" disabled={busy || !config}>{action === "create" ? "创建中..." : "创建档案，不应用"}</button><button className="ghost-button" type="button" disabled={busy} onClick={() => setAccountId("")}>取消</button></div>
+    <div className="oauth-actions"><button className="solid-button" type="submit" disabled={busy || !config}>{action === "create" ? "创建中..." : "创建档案，不应用"}</button><button className="ghost-button" type="button" disabled={busy} onClick={() => {
+      document.querySelector<HTMLButtonElement>(`[aria-controls="${id}-profile-form"]`)?.focus({ preventScroll: true });
+      setAccountId("");
+    }}>取消</button></div>
   </form>;
 
   return (

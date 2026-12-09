@@ -1,8 +1,27 @@
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
+import { CodexVersionMonitor } from "../src/server/codex-version.js";
+import type { OpenAiCompactionMode } from "../src/shared/types.js";
 import { CodexProtocolStatus } from "../src/ui/routes/CodexProtocolStatus.js";
 
 describe("CodexProtocolStatus", () => {
+  it.each([
+    ["local", "remote_v1"],
+    ["local", "remote_v2"],
+    ["remote_v1", "remote_v2"]
+  ] satisfies [OpenAiCompactionMode, OpenAiCompactionMode][])("summarizes %s and %s without inventing a protocol", (first, second) => {
+    const monitor = new CodexVersionMonitor({ probe: () => null });
+    const status = monitor.snapshot([first, second].map((mode, index) => ({
+      time: `2026-12-08T00:0${index}:00.000Z`,
+      user_agent: "codex-tui/0.144.1-synthetic",
+      compaction_mode: mode
+    })));
+    expect(status.protocol_source).toBe("request");
+    const markup = renderToStaticMarkup(<CodexProtocolStatus status={status} />);
+    expect(markup).toContain('<h3 id="codex-protocol-status-title">混合协议</h3>');
+    expect(markup).toContain("实际观测");
+  });
+
   it("shows observed fork protocol and the V1/V2 comparison", () => {
     const markup = renderToStaticMarkup(
       <CodexProtocolStatus

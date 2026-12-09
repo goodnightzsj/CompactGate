@@ -728,20 +728,7 @@ export async function sendOpenAiUpstreamRequest(
         continue;
       }
 
-      const finalResult = result.status >= 500 && result.responseBodyTruncated
-        ? buildDeferredBufferLimitResult(result)
-        : result;
-      // ponytail: a deferred 5xx is written raw, so a non-retryable upstream
-      // error (Anthropic's 529, for one) reaches a Codex client in the
-      // upstream's own error shape while a retried 502 arrives translated.
-      // Routing it through options.responseTransform means driving a Duplex
-      // over an already-buffered body and needs a fallback for transforms that
-      // only handle success shapes — worth doing only alongside a test for the
-      // error path, since getting it wrong loses the error entirely.
-      if (result.status >= 500 && options.writeResponse !== false && !options.deferHttpErrors) {
-        writeBufferedUpstreamResult(options.res, finalResult, options.extraResponseHeaders);
-      }
-      return finalResult;
+      return finishDeferredResponse(result);
     }
 
     return sendBufferedUpstreamRequest(options);
@@ -757,14 +744,7 @@ export async function sendOpenAiUpstreamRequest(
   });
 
   if (!isRetryableEmptyStreamUpstreamError(firstResult)) {
-    const finalResult = firstResult.status >= 500 && firstResult.responseBodyTruncated
-      ? buildDeferredBufferLimitResult(firstResult)
-      : firstResult;
-    if (options.writeResponse !== false && !(options.deferHttpErrors && finalResult.status >= 400) &&
-      !finalResult.deferredSearchFailure && !finalResult.deferredProviderStateFailure) {
-      writeBufferedUpstreamResult(options.res, finalResult, options.extraResponseHeaders);
-    }
-    return finalResult;
+    return finishDeferredResponse(firstResult);
   }
 
   const retryResult = await sendBufferedUpstreamRequest(options);
@@ -773,6 +753,21 @@ export async function sendOpenAiUpstreamRequest(
   }
 
   return retryResult;
+
+  async function finishDeferredResponse(result: BufferedUpstreamResult): Promise<BufferedUpstreamResult> {
+    const finalResult = result.status >= 500 && result.responseBodyTruncated
+      ? buildDeferredBufferLimitResult(result) : result;
+    // Only held 5xx responses belong here; recovery owns other deferred errors.
+    if (result.status >= 500 && options.writeResponse !== false && !options.deferHttpErrors) {
+      await applyBufferedResponseTransform(options, finalResult);
+      writeBufferedUpstreamResult(options.res, {
+        status: finalResult.status,
+        responseBody: finalResult.clientResponseBody ?? finalResult.responseBody,
+        responseHeaders: finalResult.clientResponseHeaders ?? finalResult.responseHeaders
+      }, options.extraResponseHeaders);
+    }
+    return finalResult;
+  }
 }
 
 /**

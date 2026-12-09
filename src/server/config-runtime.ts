@@ -556,7 +556,7 @@ function readExtraHeaders(
     throw new ConfigError("extra_headers must be a JSON object containing string values.");
   }
 
-  const next: Record<string, string> = {};
+  const next: Record<string, string> = Object.create(null);
   for (const [name, headerValue] of Object.entries(value)) {
     if (typeof headerValue !== "string") {
       throw new ConfigError("extra_headers must be a JSON object containing string values.");
@@ -581,14 +581,7 @@ function mergePrimaryConfig(
       base.reasoning_effort
     ) as PrimaryReasoningEffort,
     state_domain_id: readString(patch.state_domain_id, base.state_domain_id),
-    key_strategy: readKeyStrategy(patch.key_strategy, base.key_strategy),
-    rotation_opt_out: typeof patch.rotation_opt_out === "boolean"
-      ? patch.rotation_opt_out
-      : base.rotation_opt_out,
-    sticky_reserve_seconds: readStickyReserveSeconds(
-      patch.sticky_reserve_seconds,
-      base.sticky_reserve_seconds
-    )
+    ...mergePrimaryPolicies(base, patch)
   };
 }
 
@@ -608,8 +601,8 @@ function readKeyStrategy(value: unknown, fallback: PrimaryKeyStrategy): PrimaryK
   return strategy;
 }
 
-function mergeClaudePrimaryPolicies(
-  base: ClaudePrimaryConfig,
+function mergePrimaryPolicies(
+  base: Pick<ClaudePrimaryConfig, "key_strategy" | "rotation_opt_out" | "sticky_reserve_seconds">,
   patch: Record<string, unknown>
 ): Pick<ClaudePrimaryConfig, "key_strategy" | "rotation_opt_out" | "sticky_reserve_seconds"> {
   return {
@@ -632,7 +625,6 @@ function mergeClaudeConfig(
   const compactPatch = readChild(patch.compact);
   const modelMapPatch = readChild(patch.model_map);
   const sceneMapPatch = readChild(patch.scene_map);
-  const hasModelMapPatch = Object.keys(modelMapPatch).length > 0;
   const sceneMap = mergeClaudeSceneMap(base.scene_map, sceneMapPatch);
   const longContextBytes = readNumber(patch.long_context_bytes, base.long_context_bytes);
 
@@ -645,7 +637,7 @@ function mergeClaudeConfig(
       primary: {
         ...mergeUpstreamConfig(base.primary, primaryPatch),
         model_override: modelMap.default,
-        ...mergeClaudePrimaryPolicies(base.primary, primaryPatch)
+        ...mergePrimaryPolicies(base.primary, primaryPatch)
       },
       compact: mergeClaudeCompactConfig(base.compact, compactPatch),
       model_map: modelMap,
@@ -667,7 +659,7 @@ function mergeClaudeConfig(
       primary: {
         ...legacy,
         model_override: modelMap.default,
-        ...mergeClaudePrimaryPolicies(base.primary, patch)
+        ...mergePrimaryPolicies(base.primary, patch)
       },
       compact: {
         ...legacy,
@@ -680,27 +672,14 @@ function mergeClaudeConfig(
     };
   }
 
-  if (hasModelMapPatch) {
-    const modelMap = mergeClaudeModelMap(base.model_map, modelMapPatch);
-    return {
-      primary: {
-        ...base.primary,
-        model_override: modelMap.default
-      },
-      compact: { ...base.compact },
-      model_map: modelMap,
-      scene_map: sceneMap,
-      long_context_bytes: longContextBytes
-    };
-  }
-
+  const modelMap = mergeClaudeModelMap(base.model_map, modelMapPatch);
   return {
     primary: {
       ...base.primary,
-      model_override: base.model_map.default
+      model_override: modelMap.default
     },
     compact: { ...base.compact },
-    model_map: { ...base.model_map },
+    model_map: modelMap,
     scene_map: sceneMap,
     long_context_bytes: longContextBytes
   };

@@ -224,4 +224,22 @@ describe("Anthropic SSE reconstruction", () => {
     ]), "anthropic_messages");
     expect(() => readSearchResponse(source, "anthropic_messages")).toThrow(ProtocolConversionError);
   });
+
+  it.each([
+    { input: { query: "initial", scope: "keep" }, part: '{"query":"replacement"}', valid: false },
+    { input: {}, part: '{"query":"replacement"}', valid: true },
+    { input: { query: "initial", scope: "keep" }, part: undefined, valid: true },
+    { input: { query: "initial", scope: "keep" }, part: "", valid: true },
+    { input: { query: "initial", scope: "keep" }, part: " \n", valid: true }
+  ])("preserves starting tool input instead of replacing it with deltas: %j", async ({ input, part, valid }) => {
+    const source = await streamed(wire([start,
+      { ...block, content_block: { type: "tool_use", id: "call_fixture", name: "search", input } },
+      ...(part === undefined ? [] : [{ ...delta, delta: { type: "input_json_delta", partial_json: part } }]),
+      stop, { ...usage, delta: { stop_reason: "tool_use" } }, done
+    ]), "anthropic_messages");
+    if (!valid) expect(() => readSearchResponse(source, "anthropic_messages")).toThrow(ProtocolConversionError);
+    else expect(readSearchResponse(source, "anthropic_messages").content).toEqual([
+      { type: "tool_use", id: "call_fixture", name: "search", input: Object.keys(input).length ? input : { query: "replacement" } }
+    ]);
+  });
 });

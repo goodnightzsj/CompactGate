@@ -24,6 +24,23 @@ import { effectiveLogTotal } from "../shared/usage-total.js";
 
 export { readNullableNumber };
 
+export const LOG_TOKEN_FIELDS = ["input_tokens", "output_tokens", "cached_input_tokens", "cached_output_tokens",
+  "cache_read_input_tokens", "cache_creation_input_tokens", "reasoning_tokens", "total_tokens"] as const;
+
+export function readLogUsage(row: Record<string, unknown>) {
+  const counters = Object.fromEntries(LOG_TOKEN_FIELDS.map(field => [field, readNullableNumber(row[field])])) as
+    Pick<RequestLogEntry, typeof LOG_TOKEN_FIELDS[number]>;
+  const usage = { ...counters, additive_cached_input_tokens: readBoolean(row.additive_cached_input_tokens),
+    additive_cached_output_tokens: readBoolean(row.additive_cached_output_tokens) };
+  // Retain the invalid-value evidence until projection; null alone also means an absent historical counter.
+  if (row.total_tokens != null && usage.total_tokens === null ||
+    LOG_TOKEN_FIELDS.some(field => Math.abs(Number(row[field])) > Number.MAX_SAFE_INTEGER)) {
+    return { ...usage, total_tokens: null };
+  }
+  const total = readNullableNumber(effectiveLogTotal(usage));
+  return total === usage.total_tokens ? usage : { ...usage, stored_total_tokens: usage.total_tokens, total_tokens: total };
+}
+
 export interface LogPageOptions {
   route?: RouteKind;
   status?: LogStatusKind;
@@ -206,16 +223,7 @@ export function rowToLogEntry(row: Record<string, unknown>): RequestLogEntry {
     duration_ms: readNullableNumber(row.duration_ms) ?? 0,
     first_token_ms: readNullableNumber(row.first_token_ms),
     generation_sample: readStoredGenerationSample(row.generation_sample),
-    input_tokens: readNullableNumber(row.input_tokens),
-    output_tokens: readNullableNumber(row.output_tokens),
-    cached_input_tokens: readNullableNumber(row.cached_input_tokens),
-    cached_output_tokens: readNullableNumber(row.cached_output_tokens),
-    cache_read_input_tokens: readNullableNumber(row.cache_read_input_tokens),
-    cache_creation_input_tokens: readNullableNumber(row.cache_creation_input_tokens),
-    reasoning_tokens: readNullableNumber(row.reasoning_tokens),
-    additive_cached_input_tokens: readBoolean(row.additive_cached_input_tokens),
-    additive_cached_output_tokens: readBoolean(row.additive_cached_output_tokens),
-    total_tokens: readNullableNumber(row.total_tokens),
+    ...readLogUsage(row),
     upstream_host: String(row.upstream_host),
     user_agent: userAgent,
     key_name: keyName,
@@ -226,13 +234,6 @@ export function rowToLogEntry(row: Record<string, unknown>): RequestLogEntry {
     capture_path: readNullableString(row.capture_path),
     capture_status: readCaptureStatus(row.capture_status)
   };
-  // A malformed stored counter remains invalid; only absent or valid historical totals are projected.
-  if (row.total_tokens != null && entry.total_tokens === null) return entry;
-  const total = effectiveLogTotal(entry);
-  if (total !== entry.total_tokens) {
-    entry.stored_total_tokens = entry.total_tokens;
-    entry.total_tokens = total;
-  }
   return entry;
 }
 

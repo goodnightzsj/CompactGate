@@ -286,7 +286,7 @@ export function groupTrend(
   const grouped = new Map<string, AnalyticsTrendPoint>();
   for (const point of snapshot.trend) {
     const date = new Date(point.bucket_start);
-    const key = granularity === "hour" ? point.bucket_start : localDateKey(date);
+    const key = granularity === "hour" ? point.bucket_start : inputDate(date);
     const current = grouped.get(key) ?? emptyTrendPoint(key, formatter.format(date));
     addMetric(current, point);
     grouped.set(key, current);
@@ -362,7 +362,7 @@ function filledDays(
   const end = Date.parse(range.to);
   const result: AnalyticsTrendPoint[] = [];
   while (cursor.getTime() < end) {
-    const key = localDateKey(cursor);
+    const key = inputDate(cursor);
     result.push(grouped.get(key) ?? emptyTrendPoint(key, formatter.format(cursor)));
     cursor.setDate(cursor.getDate() + 1);
   }
@@ -416,8 +416,4 @@ export function inputDate(date: Date): string {
   const month = String(date.getMonth() + 1).padStart(2, "0");
   const day = String(date.getDate()).padStart(2, "0");
   return `${year}-${month}-${day}`;
-}
-
-function localDateKey(date: Date): string {
-  return inputDate(date);
 }

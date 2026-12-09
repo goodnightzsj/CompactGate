@@ -4,13 +4,10 @@ import { mergeRuntimeConfig, validateRuntimeConfig } from "../src/server/config-
 import { resolveRouteCredential, DIRECT_API_KEY_ID } from "../src/server/credentials.js";
 import { PrimaryFailoverState } from "../src/server/primary-failover.js";
 import {
-  candidateSignature,
+  candidateSignatures,
   codexPrimaryCandidates
 } from "../src/server/primary-failover-candidates.js";
-import {
-  stateDomainForPrimary,
-  stateDomainForProfile
-} from "../src/server/provider-state-domain.js";
+import { stateDomainForPrimary } from "../src/server/provider-state-domain.js";
 import type {
   CompactGateConfig,
   PrimaryKeyStrategy,
@@ -233,7 +230,7 @@ describe("primary key pool isolation", () => {
     const rotated = cloneConfig(config);
     apiKeyEntry(rotated, "key-2").api_key = "sk-second-rotated";
     const signatures = (source: CompactGateConfig) =>
-      codexPrimaryCandidates(source).map((candidate) => candidateSignature([candidate]));
+      [...candidateSignatures(codexPrimaryCandidates(source)).values()];
     const before = signatures(config);
     const after = signatures(rotated);
     expect(after.map((signature, index) => signature !== before[index])).toEqual([
@@ -354,8 +351,8 @@ describe("primary key pool isolation", () => {
     // quarantine along with k1's.
     const rotated = cloneConfig(config);
     apiKeyEntry(rotated, "k1").api_key = "sk-rotated";
-    expect(candidateSignature(codexPrimaryCandidates(rotated))).not.toBe(
-      candidateSignature(codexPrimaryCandidates(config))
+    expect(candidateSignatures(codexPrimaryCandidates(rotated))).not.toEqual(
+      candidateSignatures(codexPrimaryCandidates(config))
     );
 
     // k1 is forgotten and selectable again; k2's quarantine survives.
@@ -541,12 +538,13 @@ describe("key pool state domains", () => {
     expect(stateDomainForPrimary(primary, "codex-a", "k1")).toBe("shared-account");
   });
 
-  it("resolves a pooled profile through its first key", () => {
+  it("resolves the selected pooled candidate through its actual key", () => {
     const config = configWithCodexProfiles([
       pooledProfile("codex-a", "A", [key("k1", "", "sk-1"), key("k2", "", "sk-2")])
     ]);
 
-    expect(stateDomainForProfile(config, "codex-a")).toBe(stateDomainForPrimary(
+    const selected = createState().state.preview(config);
+    expect(stateDomainForPrimary(selected.config.primary, selected.profileId, selected.keyId)).toBe(stateDomainForPrimary(
       { ...DEFAULT_CONFIG.primary, base_url: "https://api.example.test/v1", api_key: "sk-1" }, "codex-a", "k1"
     ));
   });

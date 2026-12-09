@@ -120,3 +120,35 @@ it("rejects a missing tool identity even if later output is ready", async () => 
     chatEvent({ content: "later" }), chatEvent({}, "tool_calls")
   ]))).rejects.toThrow("missing an id or function name");
 });
+
+it.each([42, false, [], {}].flatMap(args => [false, true].map(messages => ({ args, messages }))))(
+  "rejects non-text streamed tool arguments (messages=$messages, args=$args)", async ({ args, messages }) => {
+    const stream = messages ? createChatToAnthropicResponseTransform(200, { "content-type": "text/event-stream" }).stream
+      : createChatToResponsesStream();
+    const events = await readStream(stream, wire([
+      chatEvent({ tool_calls: [{ ...call(0, "echo", ""), function: { name: "echo", arguments: args } }] }),
+      chatEvent({}, "tool_calls")
+    ]) + "data: [DONE]\n\n");
+    expect(events.at(-1)?.type).toBe(messages ? "error" : "response.failed");
+    expect(events.some(event => event.type === "message_stop" || event.type === "response.completed")).toBe(false);
+  }
+);
+
+it.each([false, true])("records invalid Chat streamed arguments as failure (messages=%s)", async messages => {
+  const upstream = await startUpstream(async (req, res) => {
+    await captureBody(req);
+    res.writeHead(200, { "content-type": "text/event-stream" });
+    res.end(wire([chatEvent({ tool_calls: [{ ...call(0, "echo", ""), function: { name: "echo", arguments: 42 } }] }),
+      chatEvent({}, "tool_calls")]) + "data: [DONE]\n\n");
+  });
+  const route = { base_url: upstream.url, upstream_protocol: "openai_chat" as const, api_key: "synthetic", api_key_env: "" };
+  const app = await startApp(undefined, undefined, { primary: route, claude: { primary: route } });
+  const response = await postJson(app.url, messages ? "/anthropic/v1/messages" : "/v1/responses", {
+    model: "synthetic", stream: true, ...(messages ? { max_tokens: 32, messages: [{ role: "user", content: "Call echo" }] } : { input: "Call echo" })
+  });
+  const events = sseDataFrames(await response.text()).map(frame => JSON.parse(frame));
+  expect(events.at(-1)?.type).toBe(messages ? "error" : "response.failed");
+  const log = await waitForLogEntry(app.url, row => row.request_id === response.headers.get("x-compactgate-request-id"));
+  expect(log.error_summary).toBeTruthy();
+  expect(log.stream_outcome).not.toBe("success");
+});

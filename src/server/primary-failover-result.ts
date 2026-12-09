@@ -182,16 +182,16 @@ function readSseResponseId(text: string): string | null {
 
 export function readJsonResponseId(text: string): string | null {
   try {
-    const parsed = JSON.parse(text) as unknown;
-    if (!isRecord(parsed)) {
-      return null;
-    }
-
-    return readTrimmedString(parsed.id) ??
-      (isRecord(parsed.response) ? readTrimmedString(parsed.response.id) : null);
+    return readResponseIdFromRecord(JSON.parse(text));
   } catch {
     return null;
   }
+}
+
+export function readResponseIdFromRecord(value: unknown): string | null {
+  if (!isRecord(value)) return null;
+  return readTrimmedString(value.id) ??
+    (isRecord(value.response) ? readTrimmedString(value.response.id) : null);
 }
 
 function isClientCancelSummary(summary: string): boolean {

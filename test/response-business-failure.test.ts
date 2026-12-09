@@ -29,7 +29,7 @@ describe("response business failure handling", () => {
     expect(health).toBe(0);
   });
 
-  it.each(["failed", "incomplete"])("does not cache HTTP 200 %s JSON", async status => {
+  it.each(["failed", "incomplete", "cancelled"])("does not cache HTTP 200 %s JSON", async status => {
     let attempts = 0;
     const upstream = await startUpstream(async (req, res) => {
       await captureBody(req);

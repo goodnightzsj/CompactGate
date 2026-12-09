@@ -11,6 +11,7 @@ import {
   failureTargetsCompaction,
   hasStoredProviderStateReferences,
   recoverCompactionItemIds,
+  serializeRecoveryState,
   stripCompactionItemIds,
   ProviderStateRecoveryUnavailableError,
   type CompileProviderStateOptions,
@@ -108,6 +109,7 @@ export async function runProviderStateMigration(
 
   while (attempts.length < MAX_PROVIDER_STATE_ATTEMPTS) {
     let compiled: CompiledProviderStateAttempt;
+    let bodyBeforeIdRepair: Buffer;
     try {
       compiled = compileProviderStateAttempt(options.canonicalBody, {
         strategy, priorStrategy, errorCode, failure, rejectedCompaction, priorEncryptedFailures, checkpointRecovery, requiredCheckpointSeal,
@@ -116,6 +118,22 @@ export async function runProviderStateMigration(
         targetStateDomain: options.targetStateDomain,
         recoverCompaction: options.recoverCompaction
       });
+      compiled.fidelity = lowerFidelity(options.canonicalFidelity ?? "exact", compiled.fidelity);
+      bodyBeforeIdRepair = compiled.body;
+      // Validate checkpoint windows against canonical history before changing outbound IDs.
+      if (resourceRepair) {
+        const repaired = stripCompactionItemIds(compiled.body, resourceRepair === "all" ? undefined : resourceRepair);
+        if (repaired.removedIds) {
+          if (attempts.length === 0 && compactionCount === 1 && repaired.removedIds === 1) {
+            const target = parseJsonRecord(compiled.body)?.input;
+            const seal = Array.isArray(target) ? target.find(item => isRecord(item) && item.type === "compaction" && typeof item.id === "string")?.encrypted_content : null;
+            if (typeof seal === "string") pendingIdProbe = { hash: hashProviderStateBody(Buffer.from(seal)) };
+          }
+          compiled.body = repaired.body;
+          compiled.bodyHash = hashProviderStateBody(repaired.body);
+          compiled.metrics.providerItemIdsRemoved += repaired.removedIds;
+        }
+      }
     } catch (error) {
       if (!(error instanceof ProviderStateRecoveryUnavailableError)) throw error;
       if (finalResult) return finish(true);
@@ -129,22 +147,6 @@ export async function runProviderStateMigration(
       resourceRepair = null;
       trigger = null;
       continue;
-    }
-    compiled.fidelity = lowerFidelity(options.canonicalFidelity ?? "exact", compiled.fidelity);
-    const bodyBeforeIdRepair = compiled.body;
-    // Validate checkpoint windows against canonical history before changing outbound IDs.
-    if (resourceRepair) {
-      const repaired = stripCompactionItemIds(compiled.body, resourceRepair === "all" ? undefined : resourceRepair);
-      if (repaired.removedIds) {
-        if (attempts.length === 0 && compactionCount === 1 && repaired.removedIds === 1) {
-          const target = parseJsonRecord(compiled.body)?.input;
-          const seal = Array.isArray(target) ? target.find(item => isRecord(item) && item.type === "compaction" && typeof item.id === "string")?.encrypted_content : null;
-          if (typeof seal === "string") pendingIdProbe = { hash: hashProviderStateBody(Buffer.from(seal)) };
-        }
-        compiled.body = repaired.body;
-        compiled.bodyHash = hashProviderStateBody(repaired.body);
-        compiled.metrics.providerItemIdsRemoved += repaired.removedIds;
-      }
     }
     attemptedStrategies.add(strategy);
     if (attemptedBodyHashes.has(compiled.bodyHash)) {
@@ -241,10 +243,17 @@ export async function runProviderStateMigration(
       responseFailure = { ...responseFailure, ciphertextHint: undefined, encryptedContentHash: target.hash };
     }
     // Upstream may still name an ID we removed; its position and ciphertext are unchanged.
-    const located = locateFailure(bodyBeforeIdRepair, responseFailure);
-    if (located === null) return finish();
-    const probe = probeHash ? stripCompactionItemIds(compiled.body, new Set([probeHash])) : null;
-    const idRepair = probe ? (probe.removedIds ? { ...probe, targetHash: probeHash } : null) : recoverCompactionItemIds(compiled.body, responseFailure);
+    let located: ReturnType<typeof locateFailure>;
+    let idRepair: ReturnType<typeof recoverCompactionItemIds>;
+    try {
+      located = locateFailure(bodyBeforeIdRepair, responseFailure);
+      if (located === null) return finish();
+      const probe = probeHash ? stripCompactionItemIds(compiled.body, new Set([probeHash])) : null;
+      idRepair = probe ? (probe.removedIds ? { ...probe, targetHash: probeHash } : null) : recoverCompactionItemIds(compiled.body, responseFailure);
+    } catch (error) {
+      if (!(error instanceof ProviderStateRecoveryUnavailableError)) throw error;
+      return finish(true);
+    }
     if (idRepair) {
       if (idRepair.removedIds === 0 || resourceRepair === "all" ||
         (resourceRepair && (!idRepair.targetHash || resourceRepair.has(idRepair.targetHash))) ||
@@ -409,7 +418,7 @@ function locateFailure(body: Buffer, failure: ProviderStateFailure | null): Prov
   // Resolve coordinates against the sent body before rebuilding from the immutable original.
   return ciphertexts.length ? ciphertexts.map(value => ({ ...stable, encryptedContentHash: hashProviderStateBody(Buffer.from(value)) }))
     : [typeof item.id === "string" ? { ...failure, itemId: item.id, inputIndex: null }
-      : { ...stable, inputItemHash: hashProviderStateBody(Buffer.from(JSON.stringify(item))) }];
+      : { ...stable, inputItemHash: hashProviderStateBody(Buffer.from(serializeRecoveryState(item))) }];
 }
 
 function nextStrategyAfterFailure(

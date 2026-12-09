@@ -35,6 +35,7 @@ try {
   const shutdown = keepAlive ? waitForShutdown(child) : null;
   await waitForHealth(`http://${listen}`);
   const summary = await validateRuntime(`http://${listen}`, copiedProfile);
+  if (!keepAlive) await stopServer(child);
 
   const result = {
     ok: true,
@@ -49,7 +50,7 @@ try {
   if (shutdown) process.exitCode = await shutdown;
 } finally {
   try {
-    if (child) await stopServer(child);
+    if (child && child.exitCode === null && child.signalCode === null) await stopServer(child);
   } finally {
     if (!keepAlive) await rm(runtimeDir, { recursive: true, force: true });
   }

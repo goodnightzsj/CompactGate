@@ -21,9 +21,9 @@ import {
   addLog,
   emptyUsageMetrics,
   persistCapture,
-  redactUrlForStorage,
   storedPathForUrl
 } from "./proxy-support.js";
+import { redactRouteUrl } from "../shared/route-url.js";
 import { StudioEventBroadcaster } from "./studio-events.js";
 import { CODEX_PROTOCOL_LOG_LIMIT } from "./codex-version.js";
 import type { CodexVersionMonitor } from "./codex-version.js";
@@ -480,7 +480,7 @@ export async function finalizeOpenAiProxyTransaction(input: OpenAiProxyTransacti
       compaction_detection_source: input.compactionDetectionSource ?? null,
       method: input.req.method ?? "GET",
       path: storedPathForUrl(input.url),
-      upstream_url: redactUrlForStorage(input.upstream).toString(),
+      upstream_url: redactRouteUrl(input.upstream).toString(),
       upstream_host: input.upstream.host,
       source_model: input.sourceModel,
       target_model: input.targetModel,
@@ -519,8 +519,8 @@ export async function finalizeOpenAiProxyTransaction(input: OpenAiProxyTransacti
         : null
     }),
     (writtenPath) => {
-      captureRegistered = true;
       input.logger.updateCapture(input.requestId, writtenPath, "present");
+      captureRegistered = true;
     }
   );
 

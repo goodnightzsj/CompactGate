@@ -49,6 +49,14 @@ function configWithProfile(scope: "codex" | "claude"): CompactGateConfig {
 }
 
 describe("request-scoped profiles", () => {
+  it("retains extension headers whose names match Object prototype properties", () => {
+    const incoming = Object.fromEntries([["__proto__", "incoming"], ["constructor", "ordinary"]]);
+    expect(buildUpstreamHeaders(incoming, null)["__proto__"]).toBe("incoming");
+    const configured = Object.fromEntries([["__proto__", "configured"]]);
+    const result = buildUpstreamHeaders(incoming, null, configured);
+    expect(result["__proto__"]).toBe("configured");
+    expect(result.constructor).toBe("ordinary");
+  });
   it("round trips Unicode IDs without changing ASCII IDs or forwarding selection upstream", () => {
     const base = configWithProfile("claude");
     const id = "本地-🌙";

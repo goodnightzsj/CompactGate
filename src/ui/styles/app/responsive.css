@@ -274,7 +274,8 @@
   }
 
   .sidebar-footer .theme-switch {
-    width: 132px;
+    width: max-content;
+    min-width: 132px;
   }
 
   .claude-model-map-row {
@@ -436,8 +437,10 @@
   }
 
   .sidebar {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) auto;
+    display: flex;
+    flex-direction: row;
+    flex-wrap: wrap;
+    align-items: center;
     gap: 6px;
     padding: 8px;
     overflow: visible;
@@ -445,6 +448,7 @@
   }
 
   .sidebar-brand {
+    flex: 1 1 auto;
     padding: 0 2px;
     gap: 6px;
   }
@@ -455,8 +459,8 @@
 
   .sidebar-nav {
     display: flex;
-    grid-column: 1 / -1;
-    grid-row: 2;
+    flex: 1 0 100%;
+    order: 1;
     gap: 2px;
     min-width: 0;
     overflow-x: auto;
@@ -465,11 +469,11 @@
   }
 
   .sidebar-nav-item {
-    flex: 1 0 66px;
+    flex: 1 0 auto;
     flex-direction: row;
-    height: 44px;
+    height: auto;
     min-height: 44px;
-    min-width: 0;
+    min-width: 66px;
     gap: 2px;
     padding: 8px 5px;
     font-size: 0.75rem;
@@ -482,9 +486,9 @@
   }
 
   .sidebar-footer {
-    grid-column: 2;
-    grid-row: 1;
-    width: 132px;
+    width: max-content;
+    max-width: 100%;
+    margin-left: auto;
     padding: 0;
     border-top: 0;
   }
@@ -501,6 +505,11 @@
 
   .theme-switch button {
     width: 100%;
+  }
+
+  .sidebar .theme-switch button {
+    min-width: 44px;
+    min-height: 44px;
   }
 
   button,

@@ -241,11 +241,10 @@ export function anthropicMessageToResponses(rawBody: Buffer, status: number): Bu
         summary: [],
         encrypted_content: encodeCompactGateState({ kind: "anthropic_redacted_thinking", data: block.data })
       });
-    } else if (
-      block.type === "tool_use" &&
-      typeof block.id === "string" &&
-      typeof block.name === "string"
-    ) {
+    } else if (block.type === "tool_use") {
+      if (typeof block.id !== "string" || typeof block.name !== "string") {
+        throw new ProtocolConversionError("Anthropic tool use must include a string id and name.", 502);
+      }
       output.push({
         id: `fc_${randomUUID()}`,
         type: "function_call",
@@ -507,7 +506,7 @@ export function anthropicRequestToChat(
   if (!body) {
     throw new ProtocolConversionError("Anthropic request body must be a JSON object.", 400);
   }
-  rejectUnsupportedAnthropicChatFields(body);
+  rejectUnsupportedAnthropicRequestFields(body);
   const { request, inputGroups } = anthropicRecordToResponses(body);
   return Buffer.from(JSON.stringify(responsesRecordToChat(request, inputGroups)));
 }
@@ -1200,17 +1199,6 @@ function rejectUnsupportedAnthropicRequestFields(body: Record<string, unknown>):
       );
     }
   }
-}
-
-function rejectUnsupportedAnthropicChatFields(body: Record<string, unknown>): void {
-  rejectUnsupportedAnthropicRequestFields(body);
-  // Thinking and prior thinking/compaction blocks used to be refused here. They
-  // now translate through the same two hops the rest of this route takes —
-  // Anthropic → Responses turns the config into `reasoning.effort` and the blocks
-  // into reasoning items, and Responses → Chat maps the effort onto
-  // `reasoning_effort` and drops the opaque items Chat has no field for. Refusing
-  // them meant every Claude Code turn (which sends `thinking:{type:"adaptive"}`)
-  // failed with a 422 before the upstream was contacted.
 }
 
 function anthropicMessagesToResponsesGroups(

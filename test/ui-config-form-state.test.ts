@@ -31,6 +31,9 @@ describe("UI config form state", () => {
     const config = store.toPublicConfig();
     const form = formFromConfig(config);
     expect(changedConfigAreas(config, form)).toEqual([]);
+    const reordered = Object.fromEntries(Object.entries(form).reverse()) as typeof form;
+    expect(isFormDirty(config, reordered)).toBe(false);
+    expect(changedConfigAreas(config, reordered)).toEqual([]);
     expect(changedConfigAreas(config, { ...form, codexPrimaryApiKey: "  " })).toEqual([]);
 
     const draft = {

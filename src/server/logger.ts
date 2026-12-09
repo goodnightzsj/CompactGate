@@ -1,5 +1,6 @@
 import { existsSync, mkdirSync, statSync } from "node:fs";
 import path from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
 import { resolveConfigSidecarPath } from "./config-file-repository.js";
 import { DatabaseSync, type StatementSync } from "node:sqlite";
 import { WebSearchCapabilityStore } from "./web-search-capabilities.js";
@@ -57,7 +58,13 @@ const MAX_PROVIDER_STATE_RECOVERY_EVIDENCE = 8_192;
 const PROVIDER_STATE_EXPIRY_SWEEP_INTERVAL_MS = 60_000;
 const DATABASE_SIZE_CHECK_INTERVAL_MS = 30_000;
 const STORAGE_PRUNE_YIELD_MS = 5;
+const STORAGE_RECLAIM_PAGES = 256;
+const STORAGE_REPACK_ROWS = 200;
 const RESPONSE_MODEL_BACKFILL_BATCH_ROWS = 200;
+const STORED_BODIES_SQL = `incoming_request_body IS NOT NULL
+  OR upstream_request_body IS NOT NULL
+  OR upstream_response_body IS NOT NULL
+  OR client_response_body IS NOT NULL`;
 
 /**
  * Rows whose response_model_source is derivable as 'target_fallback'.
@@ -108,6 +115,8 @@ export class RequestLogger extends EventTarget {
 
   private storagePruneRequested = false;
 
+  private readonly bodyPurges = new Set<Promise<LogBodyPurgeResult>>();
+
   private persistErrorCount = 0;
 
   private lastPersistError: string | null = null;
@@ -138,6 +147,16 @@ export class RequestLogger extends EventTarget {
     this.db = new DatabaseSync(resolvedPath);
     this.db.exec("PRAGMA journal_mode = WAL;");
     this.db.exec("PRAGMA busy_timeout = 5000;");
+    try {
+      this.db.exec("PRAGMA auto_vacuum = INCREMENTAL;");
+      if (this.db.prepare("PRAGMA auto_vacuum;").get()?.auto_vacuum !== 2) {
+        // Existing NONE databases need one rebuild before accepting requests.
+        this.db.exec("VACUUM;");
+      }
+    } catch (error) {
+      this.db.close();
+      throw error;
+    }
     this.db.exec(LOG_TABLE_SQL);
     this.db.exec(PROVIDER_STATE_BINDING_SCHEMA_SQL);
     this.db.exec(PROVIDER_STATE_RECOVERY_EVIDENCE_SCHEMA_SQL);
@@ -627,41 +646,53 @@ export class RequestLogger extends EventTarget {
   }
 
   async purgeStoredBodies(): Promise<LogBodyPurgeResult> {
-    if (this.closed) throw new Error("Request logger is closed.");
-    return this.statsReader
-      ? this.statsReader.runMaintenance(() => this.purgeStoredBodiesSync())
-      : this.purgeStoredBodiesSync();
+    const purge = this.purgeStoredBodiesInSteps();
+    this.bodyPurges.add(purge);
+    try { return await purge; }
+    finally { this.bodyPurges.delete(purge); }
   }
 
-  private purgeStoredBodiesSync(): LogBodyPurgeResult {
-    const databaseBytesBefore = this.databaseFootprintBytes();
-    const rowCountBefore = this.persistedRowCount();
-    const rowsCleared = this.clearPersistedBodies();
+  private async runStorageStep<T>(operation: () => T): Promise<T> {
+    if (this.closed) throw new Error("Request logger is closed.");
+    return this.statsReader ? this.statsReader.runMaintenance(operation) : operation();
+  }
+
+  private async purgeStoredBodiesInSteps(): Promise<LogBodyPurgeResult> {
+    const { databaseBytesBefore, rowCountBefore, rowsCleared } = await this.runStorageStep(() => {
+      const databaseBytesBefore = this.databaseFootprintBytes();
+      const rowCountBefore = this.persistedRowCount();
+      const rowsCleared = this.clearPersistedBodies();
+      // Publish the committed change while observers can still read the open DB.
+      if (rowsCleared > 0) this.dispatchEvent(new Event("storage-pruned"));
+      return { databaseBytesBefore, rowCountBefore, rowsCleared };
+    });
+    const steps = this.reclaimSqliteStorage(true);
     try {
       // A retry must reclaim space even if the previous UPDATE already committed.
-      this.reclaimSqliteStorage();
+      await delay(STORAGE_PRUNE_YIELD_MS);
+      while (!(await this.runStorageStep(() => steps.next())).done) {
+        await delay(STORAGE_PRUNE_YIELD_MS);
+      }
+      return await this.runStorageStep(() => ({
+        rows_cleared: rowsCleared,
+        row_count_before: rowCountBefore,
+        row_count_after: this.persistedRowCount(),
+        database_bytes_before: databaseBytesBefore,
+        database_bytes_after: this.databaseFootprintBytes()
+      }));
     } catch (error) {
       throw new Error(
         `Cleared bodies from ${rowsCleared} log rows, but SQLite space reclamation failed: ${error instanceof Error ? error.message : String(error)}`,
         { cause: error }
       );
     } finally {
-      // The UPDATE committed even when checkpoint/VACUUM cannot reclaim space.
-      if (rowsCleared > 0) this.dispatchEvent(new Event("storage-pruned"));
+      steps.return(undefined);
     }
-
-    return {
-      rows_cleared: rowsCleared,
-      row_count_before: rowCountBefore,
-      row_count_after: this.persistedRowCount(),
-      database_bytes_before: databaseBytesBefore,
-      database_bytes_after: this.databaseFootprintBytes()
-    };
   }
 
   close(): Promise<void> {
     if (this.closed) {
-      return this.statsReader?.close() ?? Promise.resolve();
+      return this.waitForStorageClose();
     }
 
     this.closed = true;
@@ -673,9 +704,13 @@ export class RequestLogger extends EventTarget {
     if (!this.storagePruneInProgress) this.storagePruneSteps?.return(undefined);
     this.storagePruneSteps = null;
     this.storagePruneRequested = false;
-    const statsClosed = this.statsReader?.close() ?? Promise.resolve();
+    const closed = this.waitForStorageClose();
     this.db.close();
-    return statsClosed;
+    return closed;
+  }
+
+  private async waitForStorageClose(): Promise<void> {
+    await Promise.all([this.statsReader?.close(), Promise.allSettled(this.bodyPurges)]);
   }
 
   private requestStoragePrune(): void {
@@ -701,10 +736,13 @@ export class RequestLogger extends EventTarget {
       this.scheduledStoragePrune = null;
       if (this.closed) return;
       const steps = this.storagePruneSteps ??= this.prunePersistedStorageSteps();
-      this.storagePruneInProgress = true;
       let done = false;
       try {
-        const step = () => (this.maxDatabaseBytes === null ? steps.return(undefined) : steps.next()).done === true;
+        const step = () => {
+          this.storagePruneInProgress = true;
+          try { return (this.maxDatabaseBytes === null ? steps.return(undefined) : steps.next()).done === true; }
+          finally { this.storagePruneInProgress = false; }
+        };
         done = this.statsReader ? await this.statsReader.runMaintenance(step) : step();
       } catch (error) {
         steps.return(undefined);
@@ -713,8 +751,6 @@ export class RequestLogger extends EventTarget {
           this.recordPersistenceFailure("prune request log database", error);
           console.error("Failed to schedule request log database pruning.", error);
         }
-      } finally {
-        this.storagePruneInProgress = false;
       }
       if (this.closed) {
         steps.return(undefined);
@@ -764,12 +800,7 @@ export class RequestLogger extends EventTarget {
         `
           UPDATE request_logs
           SET body_status = 'present'
-          WHERE (
-            incoming_request_body IS NOT NULL OR
-            upstream_request_body IS NOT NULL OR
-            upstream_response_body IS NOT NULL OR
-            client_response_body IS NOT NULL
-          )
+          WHERE (${STORED_BODIES_SQL})
           AND body_status <> 'present'
         `
       )
@@ -963,8 +994,7 @@ export class RequestLogger extends EventTarget {
       yield;
       if (this.databaseFootprintBytes() > this.maxDatabaseBytes &&
         Number(this.db.prepare("PRAGMA freelist_count;").get()?.freelist_count) > 0) {
-        this.reclaimSqliteStorage();
-        yield;
+        yield* this.reclaimSqliteStorage();
       }
       // This body-first check includes every write made before resuming here.
       this.storagePruneRequested = false;
@@ -974,11 +1004,8 @@ export class RequestLogger extends EventTarget {
           changed = true;
           yield;
         }
-        // Checkpoint retention can free pages without clearing any log bodies.
-        if (rowsCleared > 0 || Number(this.db.prepare("PRAGMA freelist_count;").get()?.freelist_count) > 0) {
-          this.reclaimSqliteStorage();
-          yield;
-        }
+        // Also finish repacking bodies committed by an interrupted earlier pass.
+        yield* this.reclaimSqliteStorage(true);
       }
 
       let passes = 0;
@@ -994,19 +1021,17 @@ export class RequestLogger extends EventTarget {
           return;
         }
         // Writes during a pause need a fresh body-first pass before metadata deletion.
-        if (this.storagePruneRequested) return;
+        if (this.storagePruneRequested && this.db.prepare(
+          `SELECT 1 FROM request_logs WHERE ${STORED_BODIES_SQL} LIMIT 1`
+        ).get()) return;
 
         const rowCount = this.persistedRowCount();
         if (rowCount <= 1) {
-          this.reclaimSqliteStorage();
+          yield* this.reclaimSqliteStorage();
           return;
         }
 
-        // Size the delete from how far over the cap we are, so one reclaim does
-        // the work. A flat 10% per pass needed up to 20 passes, and every pass
-        // ran a VACUUM — which rewrites the whole database file synchronously on
-        // `node:sqlite`. At the 1 GiB default that was minutes of blocked event
-        // loop, i.e. minutes of stalled proxying, right when the disk is full.
+        // Include the measured overshoot so large reductions converge in few passes.
         const overshootFraction = 1 - this.maxDatabaseBytes / footprint;
         const rowsToDelete = Math.min(
           rowCount - 1,
@@ -1021,7 +1046,7 @@ export class RequestLogger extends EventTarget {
         this.deleteOldestPersistedRows(rowsToDelete);
         changed = true;
         yield;
-        this.reclaimSqliteStorage();
+        yield* this.reclaimSqliteStorage();
         passes += 1;
         yield;
       }
@@ -1032,7 +1057,7 @@ export class RequestLogger extends EventTarget {
         error
       );
     } finally {
-      // A later VACUUM/checkpoint can fail after rows were already changed.
+      // A later reclamation/checkpoint can fail after rows were already changed.
       // Studios must still invalidate their old window in that case.
       if (changed) this.dispatchEvent(new Event("storage-pruned"));
     }
@@ -1053,10 +1078,7 @@ export class RequestLogger extends EventTarget {
             upstream_response_body = NULL,
             client_response_body = NULL,
             body_status = 'purged'
-          WHERE incoming_request_body IS NOT NULL
-            OR upstream_request_body IS NOT NULL
-            OR upstream_response_body IS NOT NULL
-            OR client_response_body IS NOT NULL
+          WHERE ${STORED_BODIES_SQL}
         `
       )
       .run();
@@ -1079,10 +1101,43 @@ export class RequestLogger extends EventTarget {
       .run(limit);
   }
 
-  private reclaimSqliteStorage(): void {
+  private *reclaimSqliteStorage(repackLogs = false): Generator<void> {
     this.checkpointSqliteStorage();
-    this.db.exec("VACUUM;");
+    if (repackLogs) yield* this.repackPersistedRows();
+    // Bound this pass to the initial free pages; later writes request another pass.
+    const freePages = Number(this.db.prepare("PRAGMA freelist_count;").get()?.freelist_count);
+    for (let remaining = freePages; remaining > 0; remaining -= STORAGE_RECLAIM_PAGES) {
+      this.db.exec(`PRAGMA incremental_vacuum(${STORAGE_RECLAIM_PAGES});`);
+      this.checkpointSqliteStorage();
+      yield;
+    }
     this.checkpointSqliteStorage();
+  }
+
+  private *repackPersistedRows(): Generator<void> {
+    const lastId = Number(this.db.prepare("SELECT MAX(id) AS id FROM request_logs WHERE body_status = 'purged'").get()?.id ?? 0);
+    let afterId = 0;
+    while (afterId < lastId) {
+      this.db.exec("BEGIN IMMEDIATE;");
+      try {
+        // Incremental vacuum cannot reclaim holes inside pages left by body UPDATEs.
+        this.db.prepare(`CREATE TEMP TABLE body_purge_repack AS
+          SELECT * FROM request_logs WHERE id > ? AND id <= ? AND body_status = 'purged' ORDER BY id LIMIT ?`
+        ).run(afterId, lastId, STORAGE_REPACK_ROWS);
+        afterId = Number(this.db.prepare("SELECT MAX(id) AS id FROM body_purge_repack").get()?.id ?? lastId);
+        this.db.exec(`
+          DELETE FROM request_logs WHERE id IN (SELECT id FROM body_purge_repack);
+          INSERT INTO request_logs SELECT * FROM body_purge_repack ORDER BY id;
+          DROP TABLE body_purge_repack;
+          COMMIT;
+        `);
+      } catch (error) {
+        try { this.db.exec("ROLLBACK;"); }
+        catch { /* Preserve the original reclamation failure. */ }
+        throw error;
+      }
+      yield;
+    }
   }
 
   private checkpointSqliteStorage(): void {
@@ -1201,11 +1256,12 @@ export class RequestLogger extends EventTarget {
     try {
       this.db
         .prepare(
-          "UPDATE request_logs SET capture_path = ?, capture_status = ? WHERE request_id = ?"
+          "UPDATE request_logs SET capture_path = ?, capture_status = ? WHERE request_id = ? AND capture_status = 'pending'"
         )
         .run(capturePath, captureStatus, requestId);
     } catch (error) {
       this.recordPersistenceFailure("update request capture", error);
+      throw error;
     }
   }
 

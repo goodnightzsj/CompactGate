@@ -168,10 +168,6 @@
 .model-fetch-note,
 .config-portable-panel .inline-success { animation: panel-fade-in 160ms var(--ease-out); }
 
-.field-label-block {
-  margin-bottom: 4px;
-}
-
 .profile-scope-grid {
   display: grid;
   width: 100%;
@@ -1282,6 +1278,7 @@
 
 .confirm-panel {
   display: grid;
+  overflow-wrap: anywhere;
   grid-template-columns: 48px minmax(0, 1fr);
   gap: 12px;
   width: min(520px, 100%);
@@ -1337,6 +1334,10 @@
   justify-content: flex-end;
 }
 
+.confirm-panel button {
+  white-space: normal;
+}
+
 .confirm-overwrite-name {
   display: grid;
   grid-column: 2;
@@ -1361,9 +1362,8 @@
   font-size: 0.78rem;
 }
 
-/* Profile-write failures render inside the dialog that triggered them, and the
-   panel keeps its own children out of the 48px icon column. */
-.confirm-panel .error-note {
+/* The live region, including wrapped errors, occupies the content column. */
+.confirm-panel > [role="alert"] {
   grid-column: 2;
 }
 
@@ -1374,6 +1374,7 @@
 
 .scope-toggle-row {
   display: flex;
+  flex-wrap: wrap;
   grid-column: 2;
   gap: 8px;
 }

@@ -116,7 +116,9 @@ try {
     previousTick = now;
   }, 5);
   DatabaseSync.prototype.exec = function (sql) {
-    return /^VACUUM/i.test(sql.trim()) ? timed("vacuum", () => originalExec.call(this, sql)) : originalExec.call(this, sql);
+    const operation = /^VACUUM/i.test(sql.trim()) ? "vacuum" : /incremental_vacuum/i.test(sql) ? "incremental_vacuum"
+      : /INSERT INTO request_logs SELECT \* FROM body_purge_repack/.test(sql) ? "repack" : null;
+    return operation ? timed(operation, () => originalExec.call(this, sql)) : originalExec.call(this, sql);
   };
   DatabaseSync.prototype.prepare = function (sql) {
     const statement = originalPrepare.call(this, sql);

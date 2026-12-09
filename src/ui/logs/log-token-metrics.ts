@@ -1,6 +1,10 @@
 import type { RequestLogEntry } from "../../shared/types.js";
 import { hasAdditiveCachedInput, cacheReadInputTokens, cachedInputTotalTokens } from "../../shared/usage-total.js";
-export { hasAdditiveCachedInput, cacheReadInputTokens, cachedInputTotalTokens, effectiveLogTotal as displayTotalTokens } from "../../shared/usage-total.js";
+export { hasAdditiveCachedInput, cacheReadInputTokens, cachedInputTotalTokens } from "../../shared/usage-total.js";
+
+export function displayTotalTokens(entry: RequestLogEntry): number | null {
+  return entry.total_tokens;
+}
 
 export function hasTokenDetails(entry: RequestLogEntry): boolean {
   return (
@@ -61,7 +65,7 @@ export function formatCacheHitRate(entry: RequestLogEntry): string {
   const denominator = hasAdditiveCachedInput(entry)
     ? totalInputTokens(entry)
     : entry.input_tokens;
-  if (!denominator) {
+  if (!denominator || !Number.isSafeInteger(denominator)) {
     return "-";
   }
 

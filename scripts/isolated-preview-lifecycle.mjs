@@ -32,7 +32,10 @@ export function startServer(mainPath, runtimeDir, configPath, logDbPath, keepAli
 }
 
 export async function stopServer(serverProcess) {
-  if (serverProcess.exitCode !== null || serverProcess.signalCode !== null) return;
+  if (serverProcess.exitCode !== null || serverProcess.signalCode !== null) {
+    if (serverProcess.exitCode !== 0) throw new Error(`Isolated server shutdown failed (${serverProcess.exitCode ?? serverProcess.signalCode}).`);
+    return;
+  }
   const exited = new Promise((resolve) => serverProcess.once("exit", (code, signal) => resolve({ code, signal })));
   serverProcess.kill("SIGTERM");
   const deadline = setTimeout(() => serverProcess.kill("SIGKILL"), 12_000);

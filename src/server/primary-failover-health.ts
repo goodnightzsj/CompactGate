@@ -43,7 +43,6 @@ export interface ProfileHealth {
   stickyOnlyUntil: number;
   lastFirstTokenMs: number | null;
   lastResultAt: number | null;
-  lastSelectedAt: number;
   modelCooldowns: Map<string, ModelCooldown>;
 }
 
@@ -62,10 +61,6 @@ export class PrimaryProfileHealthStore {
       maxModelCooldownEntries,
       DEFAULT_MAX_MODEL_COOLDOWN_ENTRIES
     );
-  }
-
-  clear(): void {
-    this.health.clear();
   }
 
   forgetProfiles(profileIds: Iterable<string>): void {
@@ -101,7 +96,6 @@ export class PrimaryProfileHealthStore {
       stickyOnlyUntil: 0,
       lastFirstTokenMs: null,
       lastResultAt: null,
-      lastSelectedAt: 0,
       modelCooldowns: new Map()
     };
     this.health.set(profileId, created);

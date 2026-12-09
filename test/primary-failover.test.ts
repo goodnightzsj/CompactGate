@@ -4,7 +4,7 @@ import { DEFAULT_CONFIG } from "../src/server/config.js";
 import { CompactionBridgeStore } from "../src/server/compaction-bridge.js";
 import { buildPrimaryOpenAiProxyPlan } from "../src/server/openai-proxy-plan.js";
 import {
-  candidateSignature,
+  candidateSignatures,
   codexPrimaryCandidates
 } from "../src/server/primary-failover-candidates.js";
 import {
@@ -150,8 +150,8 @@ describe("PrimaryFailoverState", () => {
     profile.config.primary.extra_headers = { "x-route": "changed" };
     profile.config.primary.proxy_url = "http://127.0.0.1:8080";
 
-    expect(candidateSignature(codexPrimaryCandidates(changed))).not.toBe(
-      candidateSignature(codexPrimaryCandidates(base))
+    expect(candidateSignatures(codexPrimaryCandidates(changed))).not.toEqual(
+      candidateSignatures(codexPrimaryCandidates(base))
     );
   });
 

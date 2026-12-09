@@ -1101,6 +1101,11 @@ async function proxyCompactRequest(
 
     applyOpenAiProxyUpstreamResult(transaction, result);
     applyClientResult(transaction, result, plan);
+    if (canDedupeCompactResponse && transaction.streamOutcome === "success" && !result.streamSummary &&
+      parseResponseJson(result.responseBody, result.responseHeaders)?.status === "cancelled") {
+      transaction.streamOutcome = "upstream_stream_incomplete";
+      transaction.errorSummary = "Upstream compact response ended with cancelled.";
+    }
     if (transaction.streamOutcome === "success" && !transaction.errorSummary) {
       rememberProviderCheckpoint({ store: logger.providerStateRecovery, checkpointGeneration,
         conversationHash: providerStateConversationHash(primaryRouteRequestContextFromBody(transaction.rawBody, req.headers)),

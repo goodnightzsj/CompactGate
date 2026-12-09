@@ -130,7 +130,7 @@ function readStatsSnapshot(db: DatabaseSync, options: LogStatsOptions): LogAnaly
   ).get() as Record<string, unknown>;
 
   // One ephemeral projection per query, not a cache shared across snapshots.
-  const rows = db.prepare(`
+  const statement = db.prepare(`
     WITH analytics_rows AS MATERIALIZED (${ANALYTICS_ROWS_SQL})
     SELECT 'summary' AS dimension, NULL AS key1, NULL AS key2, NULL AS key3, NULL AS key4, ${METRIC_SQL} FROM analytics_rows
     UNION ALL SELECT 'trend', * FROM (
@@ -163,7 +163,9 @@ function readStatsSnapshot(db: DatabaseSync, options: LogStatsOptions): LogAnaly
       FROM analytics_rows GROUP BY upstream_host, source_model, target_model, response_model
       ORDER BY requests DESC, key1, key2, key3, key4 LIMIT 20
     )`}
-  `).all(...params, ...(calendar ? calendar.params : [])) as Array<Record<string, unknown>>;
+  `);
+  statement.setReadBigInts(true);
+  const rows = statement.all(...params, ...(calendar ? calendar.params : [])) as Array<Record<string, unknown>>;
   const trend = rows.filter(row => row.dimension === "trend");
   const routes = rows.filter(row => row.dimension === "route");
   const hosts = rows.filter(row => row.dimension === "host");
@@ -346,9 +348,11 @@ function readUsageSummary(db: DatabaseSync, options: LogStatsOptions,
 }
 
 function readSummaryMetric(db: DatabaseSync, from: string, to: string): LogStatsMetric {
-  const row = db.prepare(
+  const statement = db.prepare(
     `WITH analytics_rows AS (${ANALYTICS_ROWS_SQL}) SELECT ${METRIC_SQL} FROM analytics_rows`
-  ).get(from, to) as Record<string, unknown>;
+  );
+  statement.setReadBigInts(true);
+  const row = statement.get(from, to) as Record<string, unknown>;
   return readMetric(row);
 }
 
@@ -398,6 +402,15 @@ function readPercentiles(
 }
 
 function readNumber(value: unknown): number {
+  if (typeof value === "bigint") {
+    if (value > BigInt(Number.MAX_SAFE_INTEGER) || value < BigInt(Number.MIN_SAFE_INTEGER)) {
+      throw new RangeError("Log statistics exceed the safe integer range.");
+    }
+    value = Number(value);
+  }
+  if (typeof value === "number" && !Number.isSafeInteger(value)) {
+    throw new RangeError("Log statistics exceed the safe integer range.");
+  }
   return readNullableNumber(value) ?? 0;
 }
 

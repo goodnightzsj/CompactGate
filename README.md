@@ -2,6 +2,8 @@
 
 CompactGate 是一个给 Codex CLI 和 Claude Code 用的本地路由与协议适配代理。
 
+近期修复、验证范围与已知限制见 [CHANGELOG.md](CHANGELOG.md)。
+
 它的作用很简单：
 
 - 普通请求继续发到你的主上游
@@ -43,7 +45,7 @@ CompactGate 会按规则转发：
 /v1/responses + input[].type: "compaction_trigger"  -> primary 上游策略（逻辑记录为 remote_v2）
 ```
 
-新版 Codex 的上下文压缩有三种线上的请求形态：专用 `/responses/compact` 的 Remote V1、带 `compaction_trigger` 且仍走普通 `/responses` 的 Remote V2，以及由 `x-codex-turn-metadata` 标记为 `request_kind: "compaction"` 的本地摘要压缩。CompactGate 会识别三种形态；Remote V2 复用 primary 模型、凭据和协议，不要求上游提供 compact 模型。Responses 上游原生转发，Anthropic Messages 转成原生 compaction，Chat 上游转成普通摘要请求并返回 CompactGate 签名状态。没有这些精确信号的普通请求仍走 primary。
+新版 Codex 的上下文压缩有三种线上的请求形态：专用 `/responses/compact` 的 Remote V1、带 `compaction_trigger` 且仍走普通 `/responses` 的 Remote V2，以及由 `x-codex-turn-metadata` 标记为 `request_kind: "compaction"` 的本地摘要压缩。CompactGate 会识别三种形态；Remote V2 复用 primary 模型、凭据和协议，不要求上游提供 compact 模型。Responses 上游原生转发，Anthropic Messages 转成原生 compaction，Chat 上游转成普通摘要请求并返回 CompactGate 的 `cg1_` 编码状态。没有这些精确信号的普通请求仍走 primary。
 
 Remote V1 与 Remote V2 不是同一路径换了名字：
 
@@ -413,7 +415,9 @@ zstd 流式响应按帧边界送入解码器，同一网络数据块里的多个
 
 新生成的 `cg1_` 压缩摘要包含独立实例标识，相同摘要不会关联到另一轮的完整历史。旧版无实例标识的摘要仍可续聊，但只使用其可读摘要，不再凭相同文本恢复完整检查点；不新增留存或数据库迁移。
 
-自动容量维护在已提交的 SQLite 操作之间给网络 I/O 留出 5ms 调度窗口，保留现有 SQL 事务与删除顺序；期间的新写入会在必要时触发新的“正文优先”检查。关闭服务或禁用容量上限会取消尚未执行的阶段，已提交的正文/元数据变更仍通知 Studio。显式 `purge-bodies` 继续同步完成或明确报错。单次 UPDATE/VACUUM 仍同步，接近 1GiB 的元数据压力库实测可暂停约 5 秒，此调整不保证低尾延迟。
+SQLite 在线容量维护使用增量回收，每批最多释放 256 个空页，并在已提交操作之间给网络 I/O 留出 5ms 调度窗口。清正文仍先一次提交，再以每批 200 行的事务重排已清理记录，保留主键、全部元数据与分面计数，避免小正文留下的页内空洞导致过早删除历史。顺序仍为空页优先、正文优先、最后删除最旧元数据；持续无正文写入不会反复重启回收。关闭或禁用上限会取消自动维护的后续阶段，已经提交的变更仍通知 Studio。
+
+显式 `purge-bodies` 同样分批回收，HTTP 等待完成后返回结果或明确报错；正文提交后立即刷新 Studio，关闭中断或回收失败不撤销已提交的清除，重试可继续回收。旧的非自动回收数据库首次升级需在开始接收请求前执行一次全库转换，需要额外临时磁盘空间；新库和已转换库不再重复转换。增量回收不保证与全库 `VACUUM` 相同的页密度，容量按实际 DB/WAL/SHM 占用判断。单次正文 UPDATE、元数据 DELETE、checkpoint 与磁盘同步仍可能阻塞，不保证任意负载下的尾延迟。
 
 推荐使用分离存储：保持 `logging.persist_body = false`，再设置 `logging.capture_dir`。每个代理请求会写入一份独立 JSON，单段正文默认最多 8 MiB，受管抓包文件合计默认最多 20 GiB。目录超限时只删除最旧抓包，SQLite 元数据继续保留并把 `capture_status` 标为 `purged`。把 `capture_dir` 热更新为 `null` 可停止新抓包；`COMPACTGATE_CAPTURE_DIR` 和 `COMPACTGATE_CAPTURE_BODY_MAX_BYTES` 仍优先于配置文件。
 
@@ -587,7 +591,7 @@ Primary 健康只接受完整、无错误的 HTTP 2xx 为成功。生成请求�
 
 compact 请求走的上游。
 
-CompactGate 只在以下精确信号出现时标记为压缩流量：路径是 `/v1/responses/compact`（`remote_v1`）；`/v1/responses` 的 Codex turn metadata 中 `request_kind` 是 `compaction`（`local`，实现为 `responses_compaction_v2` 时为 `remote_v2`）；或者 input 中存在 `type: "compaction_trigger"`（`remote_v2`）。body 中的 `client_metadata` 优先于兼容请求头。压缩成功后的普通 `/v1/responses` 后续 turn 即使携带 `type: "compaction"` 和 V2 beta 标记，也保持普通 `primary` 日志；Responses provider state 原样保留，CompactGate 签名状态可还原为摘要消息。它不会根据提示词、模型名或 token 数猜测请求用途。Remote V2 的真实压缩动作仍使用 Primary 上游。
+CompactGate 只在以下精确信号出现时标记为压缩流量：路径是 `/v1/responses/compact`（`remote_v1`）；`/v1/responses` 的 Codex turn metadata 中 `request_kind` 是 `compaction`（`local`，实现为 `responses_compaction_v2` 时为 `remote_v2`）；或者 input 中存在 `type: "compaction_trigger"`（`remote_v2`）。body 中的 `client_metadata` 优先于兼容请求头。压缩成功后的普通 `/v1/responses` 后续 turn 即使携带 `type: "compaction"` 和 V2 beta 标记，也保持普通 `primary` 日志；Responses provider state 原样保留，CompactGate 的 `cg1_` 编码状态可还原为摘要消息。它不会根据提示词、模型名或 token 数猜测请求用途。Remote V2 的真实压缩动作仍使用 Primary 上游。
 
 ### `compact.upstream_mode`
 

@@ -32,6 +32,7 @@
 
 .sidebar-brand {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 10px;
   padding: 18px 16px 14px;
@@ -181,7 +182,8 @@
 }
 
 .sidebar .theme-switch button {
-  height: 24px;
+  min-height: 24px;
+  height: auto;
   font-size: 0.68rem;
 }
 

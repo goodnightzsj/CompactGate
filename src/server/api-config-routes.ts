@@ -5,7 +5,8 @@ import { FileCommitError } from "./config-file-repository.js";
 import {
   isRecord,
   readJsonBody,
-  sendJson
+  sendJson,
+  summaryForError
 } from "./http-utils.js";
 import type { RequestLogger } from "./logger.js";
 import { createStudioSnapshot, type StudioEventBroadcaster } from "./studio-events.js";
@@ -33,7 +34,7 @@ export async function handleConfigApi(
     )) return true;
   } catch (error) {
     if (error instanceof FileCommitError) {
-      broadcastConfigSnapshot(configStore, logger, captureWriter, studioEvents, codexVersionMonitor, clientIdentity);
+      broadcastConfigSnapshot(configStore, logger, captureWriter, studioEvents, codexVersionMonitor, clientIdentity, false, [error]);
     }
     throw error;
   }
@@ -42,16 +43,15 @@ export async function handleConfigApi(
     write: () => Promise<CompactGateConfig>,
     syncLogging = false
   ): Promise<void> {
-    let commitError: FileCommitError | undefined;
+    const failures: unknown[] = [];
     try {
       await write();
     } catch (error) {
       if (!(error instanceof FileCommitError) || error.filePath !== configStore.getConfigPath()) throw error;
-      commitError = error;
+      failures.push(error);
     }
     // Post-rename failure must not leave runtime consumers on the old config.
-    broadcastConfigSnapshot(configStore, logger, captureWriter, studioEvents, codexVersionMonitor, clientIdentity, syncLogging);
-    if (commitError) throw commitError;
+    broadcastConfigSnapshot(configStore, logger, captureWriter, studioEvents, codexVersionMonitor, clientIdentity, syncLogging, failures);
   }
 
   function applyManualProfileSwitch(next: CompactGateConfig, previous: CompactGateConfig): void {
@@ -227,23 +227,30 @@ function broadcastConfigSnapshot(
   studioEvents: StudioEventBroadcaster,
   codexVersionMonitor: CodexVersionMonitor,
   clientIdentity: ClientIdentityStore,
-  syncLogging = false
+  syncLogging = false,
+  failures: unknown[] = []
 ): void {
+  const synchronize = (action: () => void): void => {
+    try { action(); } catch (error) { failures.push(error); }
+  };
   if (syncLogging) {
     const config = configStore.get();
     const logging = config.logging;
-    logger.providerStateRecovery.configureRetention(config.primary_failover.state_recovery_retention_hours ?? 0);
-    logger.configure({
+    synchronize(() => logger.providerStateRecovery.configureRetention(config.primary_failover.state_recovery_retention_hours ?? 0));
+    synchronize(() => logger.configure({
       keepRecent: logging.keep_recent,
       maxDatabaseBytes: logging.max_database_bytes
-    });
-    captureWriter.configure(
+    }));
+    synchronize(() => captureWriter.configure(
       logging.capture_dir,
       logging.capture_body_max_bytes,
       logging.capture_dir_max_bytes
-    );
+    ));
   }
-  studioEvents.broadcastSnapshot(createStudioSnapshot(configStore, studioEvents.listen, logger, codexVersionMonitor, clientIdentity));
+  synchronize(() => studioEvents.broadcastSnapshot(createStudioSnapshot(configStore, studioEvents.listen, logger, codexVersionMonitor, clientIdentity)));
+  if (failures.length === 1) throw failures[0];
+  if (failures.length > 1) throw new AggregateError(failures,
+    `Changes were committed, but synchronization failed: ${failures.map(summaryForError).join("; ")}`, { cause: failures[0] });
 }
 
 function requireRecordBody(body: unknown, message: string): Record<string, unknown> {

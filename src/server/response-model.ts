@@ -77,7 +77,7 @@ function extractSseResponseModel(text: string): string | null {
   return lastModel;
 }
 
-function extractModelFromResponseObject(value: unknown): string | null {
+export function extractModelFromResponseObject(value: unknown): string | null {
   if (!isRecord(value)) {
     return null;
   }

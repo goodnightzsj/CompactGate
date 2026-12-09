@@ -75,7 +75,7 @@ function protocolStatusLabel(protocol: CodexVersionStatus["observed_protocol"]):
     case "local":
       return "Local 压缩";
     case "mixed":
-      return "V1 + V2 混合";
+      return "混合协议";
     default:
       return "协议未观测";
   }

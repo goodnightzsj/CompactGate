@@ -1,5 +1,6 @@
 import {
   LOG_STANDALONE_ERROR_SQL,
+  LOG_TOKEN_FIELDS,
   logStandaloneErrorSql
 } from "./logger-helpers.js";
 
@@ -186,16 +187,11 @@ export const RECENT_LOG_FIELDS = `
   duration_ms,
   first_token_ms,
   generation_sample,
-  input_tokens,
-  output_tokens,
-  cached_input_tokens,
-  cached_output_tokens,
-  cache_read_input_tokens,
-  cache_creation_input_tokens,
-  reasoning_tokens,
+  ${LOG_TOKEN_FIELDS.map(column => `CASE WHEN typeof(${column}) = 'integer' AND
+    (${column} > ${Number.MAX_SAFE_INTEGER} OR ${column} < ${Number.MIN_SAFE_INTEGER})
+    THEN CAST(${column} AS TEXT) ELSE ${column} END AS ${column}`).join(",\n  ")},
   additive_cached_input_tokens,
   additive_cached_output_tokens,
-  total_tokens,
   upstream_host,
   user_agent,
   key_name,

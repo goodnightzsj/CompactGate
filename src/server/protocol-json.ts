@@ -76,9 +76,9 @@ export function parseProtocolJson(text: string, toolArguments = false): unknown 
   return parsed;
 }
 
-export function parseProtocolRecord(body: Buffer): Record<string, unknown> | null {
+export function parseProtocolRecord(body: Buffer | string, preserveAllNumbers = false): Record<string, unknown> | null {
   try {
-    const parsed = parseProtocolJson(decodeBodyText(body));
+    const parsed = parseProtocolJson(typeof body === "string" ? body : decodeBodyText(body), preserveAllNumbers);
     return isRecord(parsed) ? parsed : null;
   } catch {
     return null;

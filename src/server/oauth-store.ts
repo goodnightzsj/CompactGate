@@ -415,6 +415,7 @@ export class OAuthStore {
     server.headersTimeout = 5000;
     session.callbackServer = server;
     await new Promise<void>((resolve, reject) => {
+      server.once("close", resolve);
       server.once("error", () => reject(new ConfigError("Codex callback port 1455 is unavailable. Finish the other login or use device code authorization.", 409)));
       server.listen(1455, "127.0.0.1", () => { server.unref(); resolve(); });
     });

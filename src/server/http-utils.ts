@@ -32,7 +32,7 @@ export function buildUpstreamHeaders(
   apiKey: string | null,
   extraHeaders: Record<string, string> = {}
 ): Record<string, string> {
-  const next: Record<string, string> = {};
+  const next: Record<string, string> = Object.create(null);
   const hopHeaders = hopByHopHeaders(headers);
 
   for (const [name, value] of Object.entries(headers)) {

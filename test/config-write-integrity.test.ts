@@ -7,6 +7,20 @@ async function loadStore(): Promise<ConfigStore> {
   return ConfigStore.load(path.join(await makeConfigDir(), "compactgate.json"));
 }
 
+it("retains own extension header names through save and reload on every route", async () => {
+  const configPath = path.join(await makeConfigDir(), "compactgate.json");
+  const store = await ConfigStore.load(configPath);
+  const extra_headers = Object.fromEntries([["__proto__", "synthetic-header"], ["x-fixture", "control"]]);
+  await store.patch({ primary: { extra_headers }, compact: { extra_headers },
+    claude: { primary: { extra_headers }, compact: { extra_headers } } });
+  const config = (await ConfigStore.load(configPath)).get();
+  for (const route of [config.primary, config.compact, config.claude.primary, config.claude.compact]) {
+    expect(Object.hasOwn(route.extra_headers, "__proto__")).toBe(true);
+    expect(route.extra_headers["__proto__"]).toBe("synthetic-header");
+    expect(route.extra_headers["x-fixture"]).toBe("control");
+  }
+});
+
 describe("config writes cannot pair one route's URL with another's credential", () => {
   it("keeps a by-name overwrite internally coherent", async () => {
     const store = await loadStore();

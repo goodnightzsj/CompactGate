@@ -25,6 +25,7 @@ import { extractResponseModelFromBodies } from "./response-model.js";
 import { effectiveResponseModel } from "./response-model.js";
 import { parseCodexClientUserAgent } from "./codex-version.js";
 import { redactRouteUrl } from "../shared/route-url.js";
+import { readLogUsage } from "./logger-helpers.js";
 
 export { emptyUsageMetrics } from "./usage.js";
 
@@ -178,7 +179,7 @@ export function addLog(
     capture_status: input.captureStatus
   };
   const sequence = logger.add(entry);
-  return { ...entry, sequence };
+  return { ...entry, ...readLogUsage({ ...entry }), sequence };
 }
 
 export function resolveResponseModelSource(input: {
@@ -200,12 +201,8 @@ export function resolveResponseModelSource(input: {
   return successful && input.targetModel ? "target_fallback" : "unavailable";
 }
 
-export function redactUrlForStorage(url: URL): URL {
-  return redactRouteUrl(url);
-}
-
 export function storedPathForUrl(url: URL): string {
-  const storedUrl = redactUrlForStorage(url);
+  const storedUrl = redactRouteUrl(url);
   return `${storedUrl.pathname}${storedUrl.search}`;
 }
 

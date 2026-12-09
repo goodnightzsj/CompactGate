@@ -1,7 +1,7 @@
 import type { UpstreamProtocol, WebSearchFallbackConfig, WebSearchRecoveryLog } from "../shared/types.js";
-import { decodeBodyText, isRecord, parseJsonRecord, readTrimmedString } from "./http-utils.js";
+import { isRecord, parseJsonRecord, readTrimmedString } from "./http-utils.js";
 import { ProtocolConversionError } from "./protocol-conversion.js";
-import { parseProtocolJson } from "./protocol-json.js";
+import { parseProtocolRecord } from "./protocol-json.js";
 import { createCodexResponseTransform } from "./oauth-response.js";
 import { extractUpstreamUsage } from "./openai-proxy-transaction.js";
 import { waitForRequestPreparation } from "./request-preparation.js";
@@ -133,7 +133,7 @@ export async function sendWithWebSearch(options: OpenAiUpstreamOptions, context:
       const attempt = context.sendModelRound ? await context.sendModelRound(modelOptions, sendModel)
         : { result: await sendModel(modelOptions), body: modelOptions.body };
       const { result } = attempt;
-      const current = parseSearchBody(attempt.body)!;
+      const current = parseProtocolRecord(attempt.body, true)!;
       const modelResult = context.codexOAuth && result.clientResponseHeaders && result.clientResponseBody
         ? { ...result, responseBody: result.clientResponseBody, responseHeaders: result.clientResponseHeaders,
             responseBodyTruncated: result.clientResponseBodyTruncated !== false, streamSummary: result.clientStreamSummary ?? null }
@@ -216,18 +216,8 @@ export async function sendWithWebSearch(options: OpenAiUpstreamOptions, context:
   }
 }
 
-function parseSearchBody(raw: Buffer): JsonObject | null {
-  try {
-    // Keep numeric literals with their values when search removal shifts tool array indices.
-    const body = parseProtocolJson(decodeBodyText(raw), true);
-    return isRecord(body) ? body : null;
-  } catch {
-    return null;
-  }
-}
-
 function fallbackBody(raw: Buffer, protocol: UpstreamProtocol, request: WebSearchRequest): Buffer {
-  const body = parseSearchBody(raw);
+  const body = parseProtocolRecord(raw, true);
   if (!body || !Array.isArray(body.tools)) throw new ProtocolConversionError("Search fallback requires JSON tools.");
   searchLimit(request.tool);
   if (request.tool.user_location != null || request.tool.external_web_access === false) {

@@ -86,14 +86,13 @@ export function ConfigSaveAsNewProfileDialog({
           <span className="scope-locked-label">{scopeLabel} 档案</span>
         </div>
       ) : (
-        <div className="scope-toggle-row" role="radiogroup" aria-label="档案作用域">
+        <div className="scope-toggle-row" role="group" aria-label="档案作用域">
           {(["codex", "claude"] as const).map((candidate) => (
             <button
               key={candidate}
               className={`ghost-button${scope === candidate ? " is-active" : ""}`}
               type="button"
-              role="radio"
-              aria-checked={scope === candidate}
+              aria-pressed={scope === candidate}
               disabled={submitting}
               onClick={() => setScope(candidate)}
             >

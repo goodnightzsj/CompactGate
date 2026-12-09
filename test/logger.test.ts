@@ -28,6 +28,19 @@ afterEach(async () => {
 });
 
 describe("RequestLogger", () => {
+  it("purges capture references even when their usage contains an out-of-range integer", async () => {
+    const dir = await mkdtemp(path.join(os.tmpdir(), "compactgate-capture-overflow-"));
+    cleanup.push(() => rm(dir, { recursive: true, force: true }));
+    const logger = new RequestLogger(10, path.join(dir, "logs.sqlite"));
+    const capture = path.join(dir, "synthetic.json");
+    try {
+      logger.add({ ...logEntry(0), capture_path: capture, capture_status: "present", total_tokens: Number.MAX_SAFE_INTEGER + 1 });
+      expect(logger.markCapturePurged(capture)).toMatchObject([{ total_tokens: null, capture_status: "purged", capture_path: null }]);
+      expect(logger.getByRequestId("request-0")).toMatchObject({ status: "found", entry: { total_tokens: null, capture_status: "purged" } });
+      expect(logger.getPersistenceHealth().persist_error_count).toBe(0);
+    } finally { await logger.close(); }
+  });
+
   it("migrates nullable generation samples without backfilling old timing or changing billing", async () => {
     const dir = await mkdtemp(path.join(os.tmpdir(), "compactgate-generation-log-"));
     cleanup.push(() => rm(dir, { recursive: true, force: true }));
@@ -184,7 +197,7 @@ describe("RequestLogger", () => {
       return statement;
     });
     const executed = vi.spyOn(DatabaseSync.prototype, "exec").mockImplementation(function (this: DatabaseSync, sql) {
-      if (sql === "VACUUM;") order.push("vacuum");
+      if (sql.startsWith("PRAGMA incremental_vacuum(")) order.push("reclaim");
       return exec.call(this, sql);
     });
     const notify = vi.fn();
@@ -194,10 +207,10 @@ describe("RequestLogger", () => {
       await vi.waitFor(() => expect(notify).toHaveBeenCalled(), { interval: 5, timeout: 2000 });
       expect(order.slice(0, 2)).toEqual(["clear", "tick"]);
       if (action === "close" || action === "disable") {
-        expect(order).not.toContain("vacuum");
+        expect(order).not.toContain("reclaim");
       } else {
         await vi.waitFor(() => expect(databaseFootprintBytes(databasePath)).toBeLessThanOrEqual(512 * 1024), { interval: 5 });
-        expect(order).toContain("vacuum");
+        expect(order).toContain("reclaim");
       }
       const inspect = new DatabaseSync(databasePath);
       try {
@@ -217,12 +230,14 @@ describe("RequestLogger", () => {
     expect(DEFAULT_MAX_LOG_DATABASE_BYTES).toBe(1024 * 1024 * 1024);
   });
 
-  it("makes quota progress while metadata-only inserts arrive between maintenance steps", async () => {
+  it.each([false, true])("makes quota progress during metadata-only inserts with previously purged rows=%s", async (previouslyPurged) => {
     const dir = await mkdtemp(path.join(os.tmpdir(), "compactgate-prune-progress-"));
     cleanup.push(() => rm(dir, { recursive: true, force: true }));
     const databasePath = path.join(dir, "logs.sqlite");
     const logger = new RequestLogger(200, databasePath, { maxDatabaseBytes: Infinity, deferStoragePrune: true });
-    for (let index = 0; index < 150; index++) logger.add({ ...logEntry(index), request_summary: "x".repeat(4000) });
+    for (let index = 0; index < 150; index++) logger.add({
+      ...logEntry(index), request_summary: "x".repeat(4000), body_status: previouslyPurged && index === 0 ? "purged" : "none"
+    });
     const scheduled = new Set<NodeJS.Immediate>();
     let stopped = false;
     let writes = 0;
@@ -1474,6 +1489,20 @@ describe("markCapturePurged", () => {
 });
 
 describe("capture recovery", () => {
+  it("does not revive a purged capture with a late registration", async () => {
+    const dir = await mkdtemp(path.join(os.tmpdir(), "compactgate-capture-settle-"));
+    cleanup.push(() => rm(dir, { recursive: true, force: true }));
+    const logger = new RequestLogger(10, path.join(dir, "logs.sqlite"));
+    try {
+      logger.add({ ...logEntry(1), capture_status: "pending" });
+      logger.markCapturePurgedByRequestId("request-1");
+      logger.updateCapture("request-1", path.join(dir, "capture.json"), "present");
+      expect(logger.getCaptureByRequestId("request-1")).toMatchObject({
+        status: "found", capturePath: null, captureStatus: "purged"
+      });
+    } finally { logger.close(); }
+  });
+
   it("clears pending capture states when reopening the database", async () => {
     const dir = await mkdtemp(path.join(os.tmpdir(), "compactgate-logger-"));
     cleanup.push(() => rm(dir, { recursive: true, force: true }));

@@ -1,11 +1,11 @@
 import type { IncomingHttpHeaders } from "node:http";
 import type { Writable } from "node:stream";
 import { contentDecoder } from "./content-coding.js";
-import { extractResponseModelFromText } from "./response-model.js";
+import { extractModelFromResponseObject } from "./response-model.js";
 import { normalizeMaxObservedStreamEventBytes } from "./upstream-response-buffer.js";
 import { mergeUsage } from "./usage-merge.js";
-import { extractUsageFromJsonText } from "./usage-record.js";
-import { readJsonResponseId } from "./primary-failover-result.js";
+import { findUsageRecord, normalizeUsageRecord } from "./usage-record.js";
+import { readResponseIdFromRecord } from "./primary-failover-result.js";
 import type { TokenUsageMetrics } from "./usage-types.js";
 import { isRecord, readTrimmedString } from "../shared/records.js";
 import type { GenerationSample } from "../shared/types.js";
@@ -215,7 +215,7 @@ class OpenAiStreamObserver implements OpenAiStreamObserverHandle {
       this.onEvent?.(this.eventName, null, "");
       if (this.eventName) {
         this.summary.eventCount += 1;
-        this.recordEvent(this.normalizeEventType(this.eventName), null, "");
+        this.recordEvent(this.normalizeEventType(this.eventName), null, "", null);
         this.notifyTerminal();
       }
       this.resetEvent();
@@ -239,7 +239,7 @@ class OpenAiStreamObserver implements OpenAiStreamObserverHandle {
     const isCompletion = this.protocol === "anthropic" ? isAnthropicCompletedEvent : isOpenAiCompletedEvent;
     if ((isCompletion(normalizedName) || isCompletion(normalizedType)) &&
       (!record || normalizedName && normalizedType && normalizedName !== normalizedType)) {
-      this.recordMetadata(data, false);
+      this.recordMetadata(record, false);
       this.summary.sawTerminalEvent = true;
       this.summary.sawFailedEvent = true;
       this.summary.terminalEvent = "error";
@@ -250,8 +250,8 @@ class OpenAiStreamObserver implements OpenAiStreamObserverHandle {
       this.resetEvent();
       return;
     }
-    this.recordEvent(normalizedName, normalizedType, data);
-    if (!wasTerminal) this.recordGeneration(record, normalizedType ?? normalizedName, data);
+    const usage = this.recordEvent(normalizedName, normalizedType, data, record);
+    if (!wasTerminal) this.recordGeneration(record, normalizedType ?? normalizedName, data, usage);
     this.notifyTerminal();
 
     this.eventName = null;
@@ -269,14 +269,13 @@ class OpenAiStreamObserver implements OpenAiStreamObserverHandle {
     return this.protocol === "codex" && type === "response.done" ? "response.completed" : type;
   }
 
-  private recordEvent(eventName: string | null, eventType: string | null, data: string): void {
-    this.recordMetadata(data, eventName === "response.completed" || eventType === "response.completed");
-    const record = this.readEventRecord(data);
+  private recordEvent(eventName: string | null, eventType: string | null, data: string, record: Record<string, unknown> | null): TokenUsageMetrics | null {
+    const usage = this.recordMetadata(record, eventName === "response.completed" || eventType === "response.completed");
     if (record) this.summary.accountFailure ??= responseAccountFailure({ ...record, type: eventType ?? eventName });
 
     if (this.protocol === "anthropic") {
-      this.recordAnthropicEvent(eventName, eventType, data);
-      return;
+      this.recordAnthropicEvent(eventName, eventType, record);
+      return usage;
     }
 
     if (record?.error != null) {
@@ -302,7 +301,6 @@ class OpenAiStreamObserver implements OpenAiStreamObserverHandle {
       );
     }
     if (isOpenAiCompletedEvent(eventName) || isOpenAiCompletedEvent(eventType)) {
-      const record = this.readEventRecord(data);
       const response = isRecord(record?.response) ? record.response : record;
       const failure = responseFailureSummary(response) ?? (response?.status != null && response.status !== "completed"
         ? `Upstream completion event declared a non-completed status: ${typeof response.status === "string" ? response.status.slice(0, 80) : "invalid"}.` : null);
@@ -317,23 +315,24 @@ class OpenAiStreamObserver implements OpenAiStreamObserverHandle {
     }
     if (isOpenAiFailedEvent(eventName) || isOpenAiFailedEvent(eventType)) {
       this.summary.sawFailedEvent = true;
-      this.summary.errorSummary ??= responseFailureSummary(this.readEventRecord(data));
+      this.summary.errorSummary ??= responseFailureSummary(record);
       this.summary.generationSample = null;
     }
     if (isOpenAiIncompleteEvent(eventName) || isOpenAiIncompleteEvent(eventType)) {
       this.summary.sawIncompleteEvent = true;
-      this.summary.errorSummary ??= responseFailureSummary(this.readEventRecord(data));
+      this.summary.errorSummary ??= responseFailureSummary(record);
       this.summary.generationSample = null;
     }
-    if (isOpenAiOutputEvent(eventName) || isOpenAiOutputEvent(eventType) || hasOpenAiOutputPayload(data)) {
+    if (isOpenAiOutputEvent(eventName) || isOpenAiOutputEvent(eventType) || hasOpenAiOutputPayload(record)) {
       this.summary.sawOutputEvent = true;
     }
+    return usage;
   }
 
   private recordAnthropicEvent(
     eventName: string | null,
     eventType: string | null,
-    data: string
+    record: Record<string, unknown> | null
   ): void {
     if (isAnthropicCompletedEvent(eventName) || isAnthropicCompletedEvent(eventType)) {
       this.summary.sawTerminalEvent = true;
@@ -353,7 +352,7 @@ class OpenAiStreamObserver implements OpenAiStreamObserverHandle {
         eventType,
         isAnthropicErrorEvent
       );
-      this.summary.errorSummary ??= extractAnthropicErrorSummary(data);
+      this.summary.errorSummary ??= extractAnthropicErrorSummary(record);
     }
 
     if (isAnthropicOutputEvent(eventName) || isAnthropicOutputEvent(eventType)) {
@@ -361,14 +360,11 @@ class OpenAiStreamObserver implements OpenAiStreamObserverHandle {
     }
   }
 
-  private recordMetadata(data: string, completed: boolean): void {
-    if (!data || data === "[DONE]") {
-      return;
-    }
-
-    this.summary.responseId ??= readJsonResponseId(data);
-
-    const usage = extractUsageFromJsonText(data);
+  private recordMetadata(record: Record<string, unknown> | null, completed: boolean): TokenUsageMetrics | null {
+    if (!record) return null;
+    this.summary.responseId ??= readResponseIdFromRecord(record);
+    const usageRecord = findUsageRecord(record);
+    const usage = usageRecord ? normalizeUsageRecord(usageRecord) : null;
     if (usage) {
       this.summary.usage = mergeUsage(this.summary.usage, usage);
     }
@@ -376,15 +372,16 @@ class OpenAiStreamObserver implements OpenAiStreamObserverHandle {
     // Match full-response extraction: completed declaration wins; otherwise
     // keep the latest observed declaration, including failed/incomplete streams.
     if (!this.hasCompletedResponseModel) {
-      const model = extractResponseModelFromText(data);
+      const model = extractModelFromResponseObject(record);
       if (model) {
         this.summary.responseModel = model;
         this.hasCompletedResponseModel = completed;
       }
     }
+    return usage;
   }
 
-  private recordGeneration(record: Record<string, unknown> | null, type: string | null, data: string): void {
+  private recordGeneration(record: Record<string, unknown> | null, type: string | null, data: string, usage: TokenUsageMetrics | null): void {
     if (this.requestStartedAt === undefined || this.observedAt === null || this.generationInvalid) return;
     if (!data) return;
     if (!record && data !== "[DONE]") {
@@ -404,10 +401,7 @@ class OpenAiStreamObserver implements OpenAiStreamObserverHandle {
     const finalUsageEvent = this.protocol === "anthropic"
       ? type === "message_delta" || type === "message_stop"
       : type === "response.completed" || chatUsageTail;
-    if (finalUsageEvent) {
-      const usage = extractUsageFromJsonText(data);
-      if (usage) this.finalGenerationUsage = mergeUsage(this.finalGenerationUsage, usage);
-    }
+    if (finalUsageEvent && usage) this.finalGenerationUsage = mergeUsage(this.finalGenerationUsage, usage);
     if (!this.summary.sawTerminalEvent || this.summary.sawFailedEvent || this.summary.sawIncompleteEvent) return;
     const output = this.finalGenerationUsage?.outputTokens;
     if (this.firstOutputAt === null) return;
@@ -625,57 +619,21 @@ function isOpenAiOutputEvent(type: string | null): boolean {
   );
 }
 
-function hasOpenAiOutputPayload(data: string): boolean {
-  if (!data || data === "[DONE]") {
-    return false;
-  }
-
-  try {
-    const parsed = JSON.parse(data) as unknown;
-    if (!isRecord(parsed)) {
-      return false;
-    }
-
-    const delta = parsed.delta;
-    if (typeof delta === "string" && delta.length > 0) {
-      return true;
-    }
-
-    if (Array.isArray(parsed.output) && parsed.output.length > 0) {
-      return true;
-    }
-
-    const response = parsed.response;
-    return isRecord(response) && Array.isArray(response.output) && response.output.length > 0;
-  } catch {
-    return false;
-  }
+function hasOpenAiOutputPayload(record: Record<string, unknown> | null): boolean {
+  if (!record) return false;
+  if (typeof record.delta === "string" && record.delta.length > 0) return true;
+  if (Array.isArray(record.output) && record.output.length > 0) return true;
+  const response = record.response;
+  return isRecord(response) && Array.isArray(response.output) && response.output.length > 0;
 }
 
-function extractAnthropicErrorSummary(data: string): string | null {
-  if (!data) {
-    return null;
-  }
-
-  try {
-    const parsed = JSON.parse(data) as unknown;
-    if (!isRecord(parsed) || !isRecord(parsed.error)) {
-      return null;
-    }
-
-    const message = readTrimmedString(parsed.error.message);
-    const qualifier = readTrimmedString(parsed.error.type) ?? readTrimmedString(parsed.error.code);
-    const summary = message && qualifier && !message.includes(qualifier)
-      ? `${message} (${qualifier})`
-      : message ?? qualifier;
-    if (!summary) {
-      return null;
-    }
-
-    return summary.length > 240 ? `${summary.slice(0, 237)}...` : summary;
-  } catch {
-    return null;
-  }
+function extractAnthropicErrorSummary(record: Record<string, unknown> | null): string | null {
+  if (!isRecord(record?.error)) return null;
+  const message = readTrimmedString(record.error.message);
+  const qualifier = readTrimmedString(record.error.type) ?? readTrimmedString(record.error.code);
+  const summary = message && qualifier && !message.includes(qualifier)
+    ? `${message} (${qualifier})` : message ?? qualifier;
+  return summary && summary.length > 240 ? `${summary.slice(0, 237)}...` : summary;
 }
 
 function terminalEventName(

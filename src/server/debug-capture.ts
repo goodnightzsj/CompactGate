@@ -373,7 +373,7 @@ export function serializeHeaders(
   headers: IncomingHttpHeaders | Record<string, string | string[]>,
   additionalSensitiveNames: readonly string[] = []
 ): Record<string, string | string[]> {
-  const next: Record<string, string | string[]> = {};
+  const next: Record<string, string | string[]> = Object.create(null);
   const additionalSensitive = new Set(additionalSensitiveNames.map((name) => name.toLowerCase()));
 
   for (const [name, value] of Object.entries(headers)) {

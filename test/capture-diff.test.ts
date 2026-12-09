@@ -49,6 +49,17 @@ function capture(overrides: Partial<CaptureRecord> = {}): CaptureRecord {
 }
 
 describe("capture structural diff", () => {
+  it("distinguishes literal object keys from nested properties and array indexes", () => {
+    const before = { "a.b": 1, a: { b: 1 }, "input[0]": 1, input: [1], "": 1, 'a"b': 1, "a\\b": 1, "space key": 1, "0": 1 };
+    const after = { "a.b": 2, a: { b: 2 }, "input[0]": 2, input: [2], "": 2, 'a"b': 2, "a\\b": 2, "space key": 2, "0": 2 };
+    const entries = diffCapturePayloads(payload(before), payload(after)).entries;
+    expect(entries.map(entry => entry.path)).toEqual([
+      '$[""]', '$["0"]', "$.a.b", '$["a\\"b"]', '$["a.b"]', '$["a\\\\b"]',
+      "$.input[0]", '$["input[0]"]', '$["space key"]'
+    ]);
+    expect(entries.every(entry => entry.kind === "changed" && entry.before === "1" && entry.after === "2")).toBe(true);
+  });
+
   it("compares exact decimal values without confusing strings, numeric spelling, or invalid JSON", () => {
     const raw = (text: string) => ({ ...payload(null), body: { ...payload(null).body, text } });
     const diff = (a: string, b: string) => diffCapturePayloads(raw(a), raw(b));

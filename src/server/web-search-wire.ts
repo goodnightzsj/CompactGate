@@ -6,7 +6,7 @@ import { parseJsonRecord } from "./http-utils.js";
 import { parseProtocolJson } from "./protocol-json.js";
 import {
   anthropicMessageToResponses, chatCompletionToAnthropic, chatCompletionToResponses,
-  openAiResponseToAnthropic, openAiUsageToAnthropic, parseToolArguments, ProtocolConversionError
+  openAiResponseToAnthropic, openAiUsageToAnthropic, parseToolArguments, serializeAnthropicToolInput, ProtocolConversionError
 } from "./protocol-conversion.js";
 import { completedResponseOutput } from "./provider-state-checkpoints.js";
 import { sseDataFrames } from "./sse-frames.js";
@@ -208,6 +208,10 @@ function readAnthropicStream(events: RecordValue[]): RecordValue {
       if (index !== blocks.length) invalid("included duplicate or non-sequential content blocks");
       validateAnthropicBlock(event.content_block);
       blocks.push({ ...event.content_block });
+      if (event.content_block.type === "tool_use") {
+        const input = serializeAnthropicToolInput(event.content_block.input, 502);
+        inputs.set(index, input === "{}" ? "" : input);
+      }
       open.add(index);
     } else if (event.type === "content_block_delta") {
       const block = blocks[index];
@@ -415,9 +419,9 @@ function searchRoundUsage(source: RecordValue, protocol: UpstreamProtocol, clien
 }
 
 function sumUsage(usages: RecordValue[]): RecordValue {
-  const sum: RecordValue = {};
+  const sum: RecordValue = Object.create(null);
   for (const key of Object.keys(usages[0] ?? {})) {
-    const values = usages.map(usage => usage[key]);
+    const values = usages.map(usage => Object.hasOwn(usage, key) ? usage[key] : undefined);
     if (values.every((value): value is number => typeof value === "number" && Number.isFinite(value) && value >= 0)) {
       sum[key] = values.reduce((total, value) => total + value, 0);
     } else if (values.every(isRecord)) sum[key] = sumUsage(values);

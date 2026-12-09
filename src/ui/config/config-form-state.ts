@@ -449,16 +449,11 @@ function claudeProfilePatch(form: ConfigFormState) {
 }
 
 export function isFormDirty(config: PublicConfig, form: ConfigFormState): boolean {
-  const current = draftComparisonState(formFromConfig(config));
-  const draft = draftComparisonState(form);
-  return JSON.stringify(current) !== JSON.stringify(draft);
+  return changedFormFields(config, form).length > 0;
 }
 
 export function changedConfigAreas(config: PublicConfig, form: ConfigFormState): string[] {
-  const current = draftComparisonState(formFromConfig(config));
-  const draft = draftComparisonState(form);
-  const changed = (Object.keys(current) as Array<keyof ConfigFormState>)
-    .filter((key) => JSON.stringify(current[key]) !== JSON.stringify(draft[key]));
+  const changed = changedFormFields(config, form);
   const areas: string[] = [];
   if (changed.some((key) => SCOPED_PROFILE_FORM_FIELDS.codex.includes(key))) areas.push("Codex");
   if (changed.some((key) => SCOPED_PROFILE_FORM_FIELDS.claude.includes(key))) areas.push("Claude");
@@ -479,18 +474,9 @@ function readUpstreamMode(value: unknown, fallback: "split" | "primary"): "split
 
 function draftComparisonState(form: ConfigFormState) {
   return {
-    importConnectionConflict: form.importConnectionConflict,
-    codexPrimaryBaseUrl: form.codexPrimaryBaseUrl,
-    codexPrimaryOAuthAccountId: form.codexPrimaryOAuthAccountId,
+    ...form,
     codexPrimaryApiKey: normalizedApiKey(form.codexPrimaryApiKey),
     codexPrimaryApiKeyPriority: form.codexPrimaryApiKeyPriority === "" ? 0 : form.codexPrimaryApiKeyPriority,
-    clearCodexPrimaryApiKey: form.clearCodexPrimaryApiKey,
-    codexPrimaryCredentialPresetId: form.codexPrimaryCredentialPresetId,
-    codexPrimaryUpstreamProtocol: form.codexPrimaryUpstreamProtocol,
-    primaryModelOverride: form.primaryModelOverride,
-    primaryReasoningEffort: form.primaryReasoningEffort,
-    primaryStateDomainId: form.primaryStateDomainId,
-    primaryStatePortability: form.primaryStatePortability,
     codexPrimaryApiKeys: form.codexPrimaryApiKeys.map((entry) => [
       entry.id,
       entry.label,
@@ -499,22 +485,9 @@ function draftComparisonState(form: ConfigFormState) {
       entry.priority === "" ? 0 : entry.priority,
       entry.tail
     ]),
-    codexPrimaryKeyStrategy: form.codexPrimaryKeyStrategy,
-    codexPrimaryRotationOptOut: form.codexPrimaryRotationOptOut,
-    codexPrimaryStickyReserveSeconds: form.codexPrimaryStickyReserveSeconds,
-    codexCompactBaseUrl: form.codexCompactBaseUrl,
-    codexCompactOAuthAccountId: form.codexCompactOAuthAccountId,
     codexCompactApiKey: normalizedApiKey(form.codexCompactApiKey),
-    clearCodexCompactApiKey: form.clearCodexCompactApiKey,
-    codexCompactCredentialPresetId: form.codexCompactCredentialPresetId,
-    codexCompactUpstreamProtocol: form.codexCompactUpstreamProtocol,
-    claudePrimaryBaseUrl: form.claudePrimaryBaseUrl,
-    claudePrimaryOAuthAccountId: form.claudePrimaryOAuthAccountId,
     claudePrimaryApiKey: normalizedApiKey(form.claudePrimaryApiKey),
     claudePrimaryApiKeyPriority: form.claudePrimaryApiKeyPriority === "" ? 0 : form.claudePrimaryApiKeyPriority,
-    clearClaudePrimaryApiKey: form.clearClaudePrimaryApiKey,
-    claudePrimaryCredentialPresetId: form.claudePrimaryCredentialPresetId,
-    claudePrimaryUpstreamProtocol: form.claudePrimaryUpstreamProtocol,
     claudePrimaryApiKeys: form.claudePrimaryApiKeys.map((entry) => [
       entry.id,
       entry.label,
@@ -523,30 +496,17 @@ function draftComparisonState(form: ConfigFormState) {
       entry.priority === "" ? 0 : entry.priority,
       entry.tail
     ]),
-    claudePrimaryKeyStrategy: form.claudePrimaryKeyStrategy,
-    claudePrimaryRotationOptOut: form.claudePrimaryRotationOptOut,
-    claudePrimaryStickyReserveSeconds: form.claudePrimaryStickyReserveSeconds,
     claudeModelMap: normalizeClaudeModelMap(form.claudeModelMap),
-    claudeCompactBaseUrl: form.claudeCompactBaseUrl,
-    claudeCompactOAuthAccountId: form.claudeCompactOAuthAccountId,
     claudeCompactApiKey: normalizedApiKey(form.claudeCompactApiKey),
-    clearClaudeCompactApiKey: form.clearClaudeCompactApiKey,
-    claudeCompactCredentialPresetId: form.claudeCompactCredentialPresetId,
-    claudeCompactUpstreamProtocol: form.claudeCompactUpstreamProtocol,
-    claudeCompactModelOverride: form.claudeCompactModelOverride,
-    claudeCompactUpstreamMode: form.claudeCompactUpstreamMode,
-    upstreamMode: form.upstreamMode,
-    modelMode: form.modelMode,
-    modelTemplate: form.modelTemplate,
-    modelOverride: form.modelOverride,
-    autoSchedulePrimaryFailover: form.autoSchedulePrimaryFailover,
-    loggingPersistBody: form.loggingPersistBody,
-    loggingKeepRecent: form.loggingKeepRecent,
-    loggingCaptureDir: normalizedCaptureDir(form.loggingCaptureDir),
-    loggingCaptureBodyMaxMiB: form.loggingCaptureBodyMaxMiB,
-    loggingCaptureDirMaxGiB: form.loggingCaptureDirMaxGiB,
-    loggingMaxDatabaseMiB: form.loggingMaxDatabaseMiB
+    loggingCaptureDir: normalizedCaptureDir(form.loggingCaptureDir)
   };
+}
+
+function changedFormFields(config: PublicConfig, form: ConfigFormState): Array<keyof ConfigFormState> {
+  const current = draftComparisonState(formFromConfig(config));
+  const draft = draftComparisonState(form);
+  return (Object.keys(current) as Array<keyof ConfigFormState>)
+    .filter(key => JSON.stringify(current[key]) !== JSON.stringify(draft[key]));
 }
 
 function apiKeyPatch(value: string, shouldClear: boolean): { api_key?: string } {

@@ -1,5 +1,9 @@
 import type { RequestLogEntry } from "./types.js";
 
+type LogUsage = Pick<RequestLogEntry, "input_tokens" | "output_tokens" | "cached_input_tokens" |
+  "cached_output_tokens" | "cache_read_input_tokens" | "cache_creation_input_tokens" | "reasoning_tokens" |
+  "total_tokens" | "additive_cached_input_tokens" | "additive_cached_output_tokens">;
+
 export interface UsageFloorParts {
   inputTokens: number | null;
   outputTokens: number | null;
@@ -34,7 +38,7 @@ export function usageTotalFloor(usage: UsageFloorParts): number | null {
   return input + Math.max(output, usage.reasoningTokens ?? 0);
 }
 
-export function hasAdditiveCachedInput(entry: RequestLogEntry): boolean {
+export function hasAdditiveCachedInput(entry: LogUsage): boolean {
   return entry.additive_cached_input_tokens ||
     (
       entry.cached_input_tokens !== null &&
@@ -43,7 +47,7 @@ export function hasAdditiveCachedInput(entry: RequestLogEntry): boolean {
     );
 }
 
-export function cacheReadInputTokens(entry: RequestLogEntry): number | null {
+export function cacheReadInputTokens(entry: LogUsage): number | null {
   if (entry.cache_read_input_tokens !== null) {
     return entry.cache_read_input_tokens;
   }
@@ -59,7 +63,7 @@ export function cacheReadInputTokens(entry: RequestLogEntry): number | null {
   return Math.max(0, entry.cached_input_tokens - (entry.cache_creation_input_tokens ?? 0));
 }
 
-export function cachedInputTotalTokens(entry: RequestLogEntry): number | null {
+export function cachedInputTotalTokens(entry: LogUsage): number | null {
   if (entry.cached_input_tokens !== null && !hasAdditiveCachedInput(entry)) {
     return entry.cached_input_tokens;
   }
@@ -78,7 +82,7 @@ export function cachedInputTotalTokens(entry: RequestLogEntry): number | null {
 }
 
 /** Old rows can store the read-only alias as their additive aggregate; use the recorded split. */
-export function effectiveLogTotal(entry: RequestLogEntry): number | null {
+export function effectiveLogTotal(entry: LogUsage): number | null {
   const additive = hasAdditiveCachedInput(entry);
   return effectiveUsageTotal(entry.total_tokens, usageTotalFloor({
     inputTokens: entry.input_tokens, outputTokens: entry.output_tokens,

@@ -27,7 +27,6 @@ const MAX_STICKY_ENTRIES = 2_048;
 
 interface ClaudeKeyHealth {
   version: number;
-  inFlight: number;
   transientFailures: number;
   quarantineUntil: number;
   rateLimitUntil: number;
@@ -37,7 +36,6 @@ interface ClaudeKeyHealth {
    * clears, the key still serves its own pinned sessions and takes no new ones.
    */
   stickyOnlyUntil: number;
-  lastSelectedAt: number;
 }
 
 interface ClaudeKeySelection {
@@ -107,7 +105,7 @@ export class ClaudeKeyPoolState {
     const session = extractClaudeSessionKey(headers);
     const sessionKey = session === null ? null : JSON.stringify([profileId, session]);
     const selectKey = (entry: (typeof entries)[number]) => reserve
-      ? this.reserve(entry, profileId, sessionKey, config, now)
+      ? this.reserve(entry, profileId, sessionKey, config)
       : { keyId: entry.id, apiKey: entry.api_key };
     // Explicit fixed selection overrides affinity, even while the key is cooling.
     if (config.claude.primary.rotation_opt_out === true) {
@@ -155,13 +153,10 @@ export class ClaudeKeyPoolState {
     key: { id: string; api_key: string },
     profileId: string | null,
     sessionKey: string | null,
-    config: CompactGateConfig,
-    now: number
+    config: CompactGateConfig
   ): ClaudeKeySelection {
     const composite = credentialCandidateId(profileId, key.id);
     const health = this.healthFor(composite);
-    health.inFlight += 1;
-    health.lastSelectedAt = now;
     const selection = { keyId: key.id, apiKey: key.api_key };
     this.reservations.set(selection, {
       health, version: health.version, composite, sessionKey,
@@ -183,7 +178,6 @@ export class ClaudeKeyPoolState {
     const { health, composite, sessionKey, reserveMs, version } = reservation;
     // Even A -> B -> A creates a different health instance. Settle the original
     // reservation exactly once, never a newly enabled instance with the same ID.
-    health.inFlight = Math.max(0, health.inFlight - 1);
     if (!result || this.health.get(composite) !== health) return;
     const now = this.elapsedNow();
     const status = result.status;
@@ -293,13 +287,11 @@ export class ClaudeKeyPoolState {
     }
     const created: ClaudeKeyHealth = {
       version: 0,
-      inFlight: 0,
       transientFailures: 0,
       quarantineUntil: 0,
       rateLimitUntil: 0,
       cooldownUntil: 0,
-      stickyOnlyUntil: 0,
-      lastSelectedAt: 0
+      stickyOnlyUntil: 0
     };
     this.health.set(composite, created);
     return created;

@@ -41,10 +41,40 @@ it("requires every tool's input and allows complete objects supplied on the star
   expect(await output(message + stop)).toContain("event: error");
 });
 
+it.each(["tool_use", "server_tool_use"])("does not repair conflicting initial %s input and deltas as success", async type => {
+  const initial = message + open(0, { query: "initial", scope: "keep" }, type);
+  const conflicting = initial + delta(0, '{"query":"replacement"}') + close(0) + stop;
+  expect(await output(conflicting)).toContain("event: error");
+  expect(await output(conflicting + terminal)).toBe("");
+  for (const suffix of ["", delta(0, ""), delta(0, " \n")]) {
+    expect(await output(initial + suffix + close(0) + stop)).toContain("event: message_stop");
+  }
+});
+
 it("exceeding the repair budget never cuts a native stream with a real terminator", async () => {
   const large = 'a'.repeat(DEFAULT_MAX_BUFFERED_UPSTREAM_RESPONSE_BYTES / 2);
   const raw = message + open(0, {}) + open(1, {}) + delta(0, '{"x":"' + large) + delta(1, '{"y":"' + large) +
     delta(0, '"}') + delta(1, '"}') + close(0) + close(1) + stop;
   expect(await output(raw)).toContain("event: error");
   expect(await output(raw + terminal)).toBe("");
+  const initial = message + open(0, { x: large }) + open(1, { y: large }) + close(0) + close(1) + stop;
+  expect(await output(initial)).toContain("event: error");
+  expect(await output(initial + terminal)).toBe("");
+});
+
+it.each(["tool_use", "server_tool_use"])("preserves deep %s inputs when local serialization cannot validate a repair", async type => {
+  const input = '{"nest":'.repeat(12000) + '1' + '}'.repeat(12000);
+  const raw = message + `data: {"type":"content_block_start","index":0,"content_block":{"type":"${type}","id":"fixture","name":"synthetic","input":${input}}}\n\n` + close(0) + stop;
+  expect(await output(raw + terminal)).toBe("");
+  expect(await output(raw)).toContain("event: error");
+});
+
+it.each([{}, { stop_reason: null }])("repairs text EOF after a usage-only message delta: %j", async reason => {
+  const text = message + data({ type: "content_block_start", index: 0, content_block: { type: "text", text: "Hello" } }) + close(0);
+  const tail = await output(text + data({ type: "message_delta", delta: reason, usage: { output_tokens: 2 } }));
+  expect(tail).toContain('"stop_reason":"end_turn"');
+  expect(tail).toContain('"output_tokens":2');
+  expect(tail).toContain("event: message_stop");
+  expect(await output(text + data({ type: "message_delta", delta: { stop_reason: "end_turn" } })))
+    .toBe("event: message_stop\ndata: {\"type\":\"message_stop\"}\n\n");
 });

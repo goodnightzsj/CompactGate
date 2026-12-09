@@ -1,6 +1,7 @@
 import { mkdtemp, rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { RequestLogger } from "../src/server/logger.js";
 import type { RequestLogEntry } from "../src/shared/types.js";
@@ -16,6 +17,27 @@ afterEach(async () => {
 });
 
 describe("RequestLogger stats", () => {
+  it.each([
+    { values: [9007199254740991n, 1n], message: "safe integer range" },
+    { values: [4611686018427387904n, 4611686018427387904n], message: "integer overflow" }
+  ])("reports aggregate overflow explicitly and recovers after excluding it: $message", async ({ values, message }) => {
+    const dir = await mkdtemp(path.join(os.tmpdir(), "compactgate-stats-overflow-"));
+    cleanup.push(() => rm(dir, { recursive: true, force: true }));
+    const database = path.join(dir, "logs.sqlite");
+    const logger = new RequestLogger(10, database);
+    const db = new DatabaseSync(database);
+    const range = { from: "2026-08-07T00:00:00.000Z", to: "2026-08-08T00:00:00.000Z" };
+    try {
+      values.forEach((_, index) => logger.add(logEntry({ request_id: String(index) })));
+      values.forEach((value, index) => db.prepare("UPDATE request_logs SET total_tokens = ? WHERE request_id = ?").run(value, String(index)));
+      expect(() => logger.stats({ ...range, view: "usage" })).toThrow(message);
+      await expect(logger.statsAsync({ ...range, view: "usage" })).rejects.toThrow(message);
+      db.exec("UPDATE request_logs SET total_tokens = 1");
+      expect(logger.stats({ ...range, includeOverview: true }).summary.total_tokens).toBe(2);
+      expect((await logger.statsAsync({ ...range, view: "usage" })).summary.total_tokens).toBe(2);
+    } finally { db.close(); await logger.close(); }
+  });
+
   it.each([
     ["Asia/Kathmandu", "2026-11-17T18:15:00Z", 24, "2026-11-18"],
     ["Asia/Kolkata", "2026-11-17T18:30:00Z", 24, "2026-11-18"],

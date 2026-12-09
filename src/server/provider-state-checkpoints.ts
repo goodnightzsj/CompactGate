@@ -8,7 +8,7 @@ import { decodeResponseText } from "./usage-utils.js";
 import { synthesizeAssistantMessage } from "./compaction-bridge.js";
 import type { BufferedUpstreamResult } from "./upstream-client.js";
 import { recoveryHash, type ProviderStateRecoveryStore } from "./provider-state-recovery-store.js";
-import { hasEncryptedProviderState, hasStoredProviderStateReferences, lowerFidelity, stripCompactionItemIds, type ProviderStateFidelity } from "./provider-state-portability.js";
+import { hasEncryptedProviderState, hasStoredProviderStateReferences, lowerFidelity, stripCompactionItemIds, serializeRecoveryState, ProviderStateRecoveryUnavailableError, type ProviderStateFidelity } from "./provider-state-portability.js";
 import { sseDataFrames } from "./sse-frames.js";
 import { stripResponsesInputItemIds } from "./host-quirks.js";
 import { decodeCompactGateState } from "./protocol-conversion.js";
@@ -24,17 +24,22 @@ export function confirmedWindowEvidenceKey(scope: string, body: Buffer, headers:
   try {
     return recoveryHash("confirmed-window-v2", scope, session, checkpointPrefixHash(parsed.input.slice(0, parsed.input.indexOf(windows[0]) + 1), true));
   } catch (error) {
-    if (error instanceof RangeError) return null; // Too deeply nested to fingerprint; no evidence.
+    if (error instanceof ProviderStateRecoveryUnavailableError) return null;
     throw error;
   }
 }
 
-export function recoveryPlanKey(scope: string, body: Buffer): string {
+export function recoveryPlanKey(scope: string, body: Buffer): string | null {
   const parsed = parseJsonRecord(body);
   const state = Array.isArray(parsed?.input) ? parsed.input.filter(item => isRecord(item) &&
     (hasEncryptedProviderState(item) || ["reasoning", "agent_message", "compaction", "item_reference"].includes(String(item.type)))) : [];
   // An older successful rule may have cleaned other seals after a probe lost its locator.
-  return recoveryHash("seal-target-v3", scope, JSON.stringify([state, parsed?.previous_response_id, parsed?.previousResponseId]));
+  try {
+    return recoveryHash("seal-target-v3", scope, serializeRecoveryState([state, parsed?.previous_response_id, parsed?.previousResponseId]));
+  } catch (error) {
+    if (error instanceof ProviderStateRecoveryUnavailableError) return null;
+    throw error;
+  }
 }
 
 export function restoreProviderCheckpoint(
@@ -52,7 +57,7 @@ export function restoreProviderCheckpoint(
     const restored = { ...parsed };
     delete restored.previous_response_id;
     delete restored.previousResponseId;
-    return { body: Buffer.from(JSON.stringify({ ...restored,
+    return { body: Buffer.from(serializeRecoveryState({ ...restored,
       input: [...checkpoint.history, ...(Array.isArray(restored.input) ? restored.input : tail)] })), fidelity: checkpoint.fidelity };
   }
   if (!Array.isArray(parsed.input)) return null;
@@ -81,7 +86,7 @@ export function restoreProviderCheckpoint(
       tailStart = index + 1;
     } else {
       // Compare against the same stateless replay cleanup, including reference guards in the tail.
-      const normalized = parseProtocolRecord(stripResponsesInputItemIds(Buffer.from(JSON.stringify({
+      const normalized = parseProtocolRecord(stripResponsesInputItemIds(Buffer.from(serializeRecoveryState({
         ...parsed, input: [...checkpoint.window, ...inputItems.slice(checkpoint.window.length)]
       }))))?.input;
       if (parsed.input.length < checkpoint.window.length ||
@@ -89,7 +94,7 @@ export function restoreProviderCheckpoint(
           Array.isArray(normalized) && sameWindowItem(inputItems[i], normalized[i]))) return null;
       tailStart = checkpoint.window.length;
     }
-    return { body: Buffer.from(JSON.stringify({ ...parsed,
+    return { body: Buffer.from(serializeRecoveryState({ ...parsed,
       input: [...checkpoint.history, ...inputItems.slice(tailStart)] })), fidelity: checkpoint.fidelity };
   }
   return null;
@@ -175,7 +180,7 @@ function checkpointPrefixHash(prefix: unknown[], sortKeys: boolean): string {
     isRawJSON: (value: unknown) => value is { rawJSON: string };
     rawJSON: (source: string) => unknown;
   };
-  return recoveryHash(JSON.stringify(prefix, (_key, value: unknown) => {
+  return recoveryHash(serializeRecoveryState(prefix, (_key, value: unknown) => {
     if (isRawJSON(value)) {
       const key = decimalKey(value.rawJSON);
       const number = Number(value.rawJSON);
@@ -187,7 +192,7 @@ function checkpointPrefixHash(prefix: unknown[], sortKeys: boolean): string {
 }
 
 function replayPrefixHashes(prefix: unknown[]): string[] {
-  const body = Buffer.from(JSON.stringify({ store: false, input: prefix }));
+  const body = Buffer.from(serializeRecoveryState({ store: false, input: prefix }));
   const hostCleaned = stripResponsesInputItemIds(body);
   const variants = [hostCleaned, stripCompactionItemIds(body).body, stripCompactionItemIds(hostCleaned).body];
   return [...new Set(variants.filter(variant => !variant.equals(body))
@@ -299,5 +304,10 @@ function sameWindowItem(left: unknown, right: unknown): boolean {
 }
 
 function sameJsonValue(left: unknown, right: unknown): boolean {
-  return sameToolInput(JSON.stringify(left) ?? "", JSON.stringify(right) ?? "");
+  try {
+    return sameToolInput(serializeRecoveryState(left) ?? "", serializeRecoveryState(right) ?? "");
+  } catch (error) {
+    if (error instanceof ProviderStateRecoveryUnavailableError) return false;
+    throw error;
+  }
 }

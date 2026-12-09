@@ -307,6 +307,18 @@ describe("DebugCaptureWriter pruning", () => {
 });
 
 describe("DebugCaptureWriter header redaction", () => {
+  it("retains prototype-named headers and still redacts configured names", () => {
+    const headers = { ["__proto__"]: ["synthetic-a", "synthetic-b"], constructor: "synthetic" };
+    const serialized = serializeHeaders(headers);
+    expect(Object.hasOwn(serialized, "__proto__")).toBe(true);
+    expect(serialized.__proto__).toEqual(headers.__proto__);
+    expect(serialized.__proto__).not.toBe(headers.__proto__);
+    expect(serialized.constructor).toBe("synthetic");
+    const redacted = serializeHeaders(headers, ["__PROTO__"]);
+    expect(Object.hasOwn(redacted, "__proto__")).toBe(true);
+    expect(redacted.__proto__).toBe("[redacted]");
+  });
+
   it("redacts Cookie response and request headers", () => {
     expect(serializeHeaders({
       cookie: "session=request-secret",

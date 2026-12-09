@@ -25,7 +25,7 @@ import {
   ProtocolConversionError
 } from "./protocol-conversion.js";
 import { isRecord, parseJsonRecord } from "./http-utils.js";
-import { parseProtocolJson, sameToolInput } from "./protocol-json.js";
+import { parseProtocolRecord, sameToolInput } from "./protocol-json.js";
 import type { UpstreamResponseTransform } from "./upstream-client.js";
 import { DEFAULT_MAX_BUFFERED_UPSTREAM_RESPONSE_BYTES, MAX_COMPLETE_UPSTREAM_RESPONSE_BYTES, UpstreamResponseLimitError } from "./upstream-response-buffer.js";
 import { createSseFrameDecoder, sseFrameData } from "./sse-frames.js";
@@ -107,7 +107,7 @@ export function createAnthropicToResponsesStream(): Transform {
 
   function convertFrame(data: string, transform: Transform): void {
     if (completed) return;
-    const event = readSseEventRecord(data);
+    const event = parseProtocolRecord(data);
     if (!event || typeof event.type !== "string") {
       return;
     }
@@ -204,7 +204,10 @@ export function createAnthropicToResponsesStream(): Transform {
           output_index: state.outputIndex,
           item: { id: state.itemId, type: "reasoning", summary: [] }
         });
-      } else if (block.type === "tool_use" && typeof block.id === "string" && typeof block.name === "string") {
+      } else if (block.type === "tool_use") {
+        if (typeof block.id !== "string" || typeof block.name !== "string") {
+          return failToolInput(transform, "Anthropic tool use must include a string id and name.");
+        }
         let input: string;
         try { input = serializeAnthropicToolInput(block.input, 502); }
         catch (error) {
@@ -513,7 +516,7 @@ export function createAnthropicToResponsesCompactionStream(): Transform {
 
   function convertFrame(data: string, transform: Transform): void {
     if (completed) return;
-    const event = readSseEventRecord(data);
+    const event = parseProtocolRecord(data);
     if (!event || typeof event.type !== "string") {
       return;
     }
@@ -676,7 +679,7 @@ export function createResponsesToAnthropicStream(): Transform {
     if (completed || data === "[DONE]") {
       return;
     }
-    const event = readSseEventRecord(data);
+    const event = parseProtocolRecord(data);
     if (!event || typeof event.type !== "string") {
       return;
     }
@@ -1350,7 +1353,7 @@ export function createChatToResponsesStream(): Transform {
       return;
     }
     if (completed) return;
-    const event = readSseEventRecord(data);
+    const event = parseProtocolRecord(data);
     if (!event) {
       return;
     }
@@ -1414,6 +1417,9 @@ export function createChatToResponsesStream(): Transform {
           throw new ProtocolConversionError("Only OpenAI Chat function tool calls can be translated.", 502);
         }
         const fn = isRecord(item.function) ? item.function : null;
+        if (fn?.arguments != null && typeof fn.arguments !== "string") {
+          return fail(transform, "OpenAI Chat streamed function arguments must be text.");
+        }
         if (typeof fn?.name === "string" && fn.name.length > 0 && (!call.started || call.name !== fn.name)) {
           if (call.started) {
             fail(transform, "OpenAI Chat tool name changed after its arguments started.");
@@ -1827,7 +1833,6 @@ function createAnthropicTerminatorRepairStream(): Transform {
   let sawText = false;
   let stopReason: string | null = null;
   let sawMessageStop = false;
-  let sawMessageDelta = false;
   let usage: Record<string, unknown> | null = null;
 
   function giveUpRepair(): void {
@@ -1841,7 +1846,7 @@ function createAnthropicTerminatorRepairStream(): Transform {
     if (!data) {
       return;
     }
-    const event = readSseEventRecord(data);
+    const event = parseProtocolRecord(data);
     if (!event || typeof event.type !== "string") {
       return;
     }
@@ -1857,7 +1862,18 @@ function createAnthropicTerminatorRepairStream(): Transform {
       if (isRecord(event.content_block) &&
         (event.content_block.type === "tool_use" || event.content_block.type === "server_tool_use")) {
         if (!isRecord(event.content_block.input)) return giveUpRepair();
-        toolInputs.set(event.index, { json: "", bytes: 0 });
+        let input: string;
+        try { input = serializeAnthropicToolInput(event.content_block.input, 502); }
+        catch (error) {
+          // Native bytes must survive a local serializer's depth limit.
+          if (error instanceof RangeError) return giveUpRepair();
+          throw error;
+        }
+        const json = input === "{}" ? "" : input;
+        const bytes = Buffer.byteLength(json);
+        bufferedToolBytes += bytes;
+        if (bufferedToolBytes > DEFAULT_MAX_BUFFERED_UPSTREAM_RESPONSE_BYTES) return giveUpRepair();
+        toolInputs.set(event.index, { json, bytes });
         sawTool = true;
       }
       return;
@@ -1880,7 +1896,7 @@ function createAnthropicTerminatorRepairStream(): Transform {
       openBlocks.delete(event.index);
       const tool = toolInputs.get(event.index);
       if (tool) {
-        if (tool.json && !readSseEventRecord(tool.json)) return giveUpRepair();
+        if (tool.json && !parseProtocolRecord(tool.json)) return giveUpRepair();
         bufferedToolBytes -= tool.bytes;
         toolInputs.delete(event.index);
       }
@@ -1892,7 +1908,6 @@ function createAnthropicTerminatorRepairStream(): Transform {
       return;
     }
     if (event.type === "message_delta") {
-      sawMessageDelta = true;
       if (isRecord(event.delta) && typeof event.delta.stop_reason === "string") stopReason = event.delta.stop_reason;
       if (isRecord(event.usage)) {
         usage = event.usage;
@@ -1931,7 +1946,7 @@ function createAnthropicTerminatorRepairStream(): Transform {
       for (const index of [...openBlocks].sort((left, right) => left - right)) {
         repaired += sseFrame("content_block_stop", { type: "content_block_stop", index });
       }
-      if (!sawMessageDelta) {
+      if (!stopReason) {
         repaired += sseFrame("message_delta", {
           type: "message_delta",
           delta: { stop_reason: "end_turn", stop_sequence: null },
@@ -1946,21 +1961,6 @@ function createAnthropicTerminatorRepairStream(): Transform {
 
 function sseFrame(event: string, payload: unknown): string {
   return `event: ${event}\ndata: ${JSON.stringify(payload)}\n\n`;
-}
-
-/**
- * Parses one SSE `data:` payload as a JSON object. A frame that is not valid
- * JSON is skipped rather than thrown: `JSON.parse` inside a converter rejects
- * the Transform, which destroys the whole stream, so one junk or truncated frame
- * used to cost the client the entire response instead of that one event.
- */
-function readSseEventRecord(data: string): Record<string, unknown> | null {
-  try {
-    const event = parseProtocolJson(data);
-    return isRecord(event) ? event : null;
-  } catch {
-    return null;
-  }
 }
 
 /**

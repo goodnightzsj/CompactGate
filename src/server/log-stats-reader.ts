@@ -110,7 +110,7 @@ export class LogStatsReader {
 
   private dispatch(): void {
     if (this.active || this.maintaining || this.closed || this.stopping) return;
-    // Checkpoint/VACUUM must run after the real read transaction, even if its caller aborted.
+    // Checkpoint/reclamation must run after the real read transaction, even if its caller aborted.
     this.maintaining = true;
     try {
       while (this.maintenance.length > 0) this.maintenance.shift()!.run();

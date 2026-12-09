@@ -132,10 +132,6 @@ export function codexPrimaryCandidates(config: CompactGateConfig): PrimaryCandid
   return candidates;
 }
 
-export function candidateSignature(candidates: PrimaryCandidate[]): string {
-  return candidates.map(profileSignature).join("::");
-}
-
 /**
  * One signature per candidate rather than one for the whole set. Health and
  * stickiness are per candidate, so a change to one key must only invalidate

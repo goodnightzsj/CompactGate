@@ -94,10 +94,11 @@ it("shows only the status code while keeping HTTP and stream errors accessible",
   }
 });
 
-it("groups cache rate with the total, retaining zero and hiding unavailable rates", () => {
+it("groups cache rate with the server-projected total, retaining unknown values and zero rates", () => {
   const render = (entry: RequestLogEntry) => renderToStaticMarkup(<LogTokenSummary entry={entry} />);
-  const entry = { ...requestLog("none"), input_tokens: 1000, output_tokens: 100, cached_input_tokens: 300 };
+  const entry = { ...requestLog("none"), input_tokens: 1000, output_tokens: 100, cached_input_tokens: 300, total_tokens: 1100 };
   expect(render(entry)).toContain('<span class="log-token-head"><span class="token-total-pill">1.1K</span><small class="log-cache-rate"');
+  expect(render({ ...entry, total_tokens: null })).toContain('<span class="token-total-pill">-</span>');
   expect(render(entry)).toContain('<span class="visually-hidden">缓存命中率 </span>30%</small></span><small class="log-token-breakdown">');
   expect(render({ ...entry, cached_input_tokens: 0 })).toContain('</span>0%</small>');
   expect(render(requestLog("none"))).not.toContain("log-cache-rate");

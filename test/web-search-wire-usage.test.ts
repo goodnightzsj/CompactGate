@@ -1,6 +1,7 @@
 import { expect, it } from "vitest";
 import { encodeSearchResponse } from "../src/server/web-search-wire.js";
 import { normalizeUsageRecord } from "../src/server/usage-record.js";
+import { sseDataFrames } from "../src/server/sse-frames.js";
 
 const additive = { input_tokens: 4, output_tokens: 3, total_tokens: 15,
   cache_read_input_tokens: 6, cache_creation_input_tokens: 2 };
@@ -9,6 +10,28 @@ const inclusive = { input_tokens: 12, output_tokens: 3, total_tokens: 15,
 const response = { status: "completed", output: [] };
 const message = { content: [], stop_reason: "end_turn" };
 const clients = ["openai_responses", "anthropic_messages"] as const;
+
+for (const client of clients) it.each([false, true])(`${client} preserves own usage extension keys (stream=%s)`, stream => {
+  const keys = ["__proto__", "constructor", "toString"];
+  const extensions = Object.fromEntries(keys.map(key => [key, JSON.parse('{"__proto__":3,"count":2}')]));
+  const source = { input_tokens: 10, output_tokens: 5, ...extensions };
+  const encode = (second: Record<string, unknown>) => {
+    const body = encodeSearchResponse(client === "openai_responses" ? response : message,
+      client, client, stream, [source, second]).body.toString();
+    if (!stream) return JSON.parse(body).usage;
+    const events = sseDataFrames(body).map(text => JSON.parse(text));
+    return client === "openai_responses" ? events.find(event => event.type === "response.completed").response.usage
+      : events.find(event => event.type === "message_delta").usage;
+  };
+  const complete = encode(source);
+  for (const key of keys) {
+    expect(Object.hasOwn(complete, key)).toBe(true);
+    expect(complete[key]).toEqual(JSON.parse('{"__proto__":6,"count":4}'));
+  }
+  const partial = encode({ input_tokens: 10, output_tokens: 5 });
+  expect(keys.filter(key => Object.hasOwn(partial, key))).toEqual([]);
+  expect(partial).toMatchObject({ input_tokens: 20, output_tokens: 10, total_tokens: 30 });
+});
 
 for (const client of clients) it.each([
   [additive, inclusive], [inclusive, additive], [additive, additive], [inclusive, inclusive]

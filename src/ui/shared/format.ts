@@ -31,7 +31,7 @@ const SHORT_DATE_TIME_FORMAT = new Intl.DateTimeFormat("zh-CN", {
 });
 
 export function formatMetricNumber(value: number | null): string {
-  if (value === null) {
+  if (value === null || !Number.isFinite(value) || Math.abs(value) > Number.MAX_SAFE_INTEGER) {
     return "-";
   }
 
@@ -39,7 +39,7 @@ export function formatMetricNumber(value: number | null): string {
 }
 
 export function formatCompactMetricNumber(value: number | null): string {
-  if (value === null) {
+  if (value === null || !Number.isFinite(value) || Math.abs(value) > Number.MAX_SAFE_INTEGER) {
     return "-";
   }
 

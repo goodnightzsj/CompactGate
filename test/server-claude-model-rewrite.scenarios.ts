@@ -24,6 +24,33 @@ import {
 } from "./server-claude-core-helpers.js";
 
 describe("CompactGate Claude routing", () => {
+  it("preserves moved tool-result numbers on the native routed wire", async () => {
+    const captured: CapturedRequest[] = [];
+    const upstream = await startCapturedClaudeUpstream(captured, (_req, res) => {
+      writeJsonResponse(res, { id: "msg_fixture", type: "message", content: [{ type: "text", text: "OK" }], stop_reason: "end_turn" });
+    });
+    const request = http.request;
+    const transport = vi.spyOn(http, "request").mockImplementation(((target: URL, options: RequestOptions, callback: (res: IncomingMessage) => void) => {
+      expect(target.hostname).toBe("opencode.9962510.xyz");
+      return request(new URL(target.pathname, upstream.url), { ...options, agent: undefined }, callback);
+    }) as typeof http.request);
+    try {
+      const app = await startApp(undefined, undefined, { claude: { primary: {
+        base_url: "http://opencode.9962510.xyz", api_key: "synthetic-key", api_key_env: "", model_override: "target"
+      } } });
+      const values = "[9007199254740993,0.1234567890123456789,1e400,1e-400,-0]";
+      const response = await fetch(`${app.url}/anthropic/v1/messages`, {
+        method: "POST", headers: { "content-type": "application/json" },
+        body: `{"model":"source","max_tokens":32,"messages":[{"role":"user","content":[{"type":"tool_result","tool_use_id":"call","content":[{"type":"tool_reference","tool_name":"lookup"},{"type":"text","text":"result","metadata":{"values":${values}}}]}]}]}`
+      });
+      expect(response.status, await response.text()).toBe(200);
+      expect(captured).toHaveLength(1);
+      expect(captured[0].body).toContain(`"values":${values}`);
+      expect(JSON.parse(captured[0].body).model).toBe("target");
+      expect(captured[0].body).not.toContain('"type":"tool_reference"');
+    } finally { transport.mockRestore(); }
+  });
+
   it.each([
     ["anthropic_messages", "opencode.9962510.xyz"],
     ["openai_responses", "opencode.9962510.xyz"],

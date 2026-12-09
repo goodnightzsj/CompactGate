@@ -1,7 +1,6 @@
 import { createHash } from "node:crypto";
 import { urlToHttpOptions } from "node:url";
-import type { CompactGateConfig, PrimaryUpstreamConfig } from "../shared/types.js";
-import { codexPrimaryCandidates } from "./primary-failover-candidates.js";
+import type { PrimaryUpstreamConfig } from "../shared/types.js";
 import { credentialCandidateId, resolveUpstreamCredential, upstreamResourceHeaderIdentity } from "./credentials.js";
 
 /**
@@ -42,24 +41,6 @@ export function stateDomainForPrimary(
 /** Pre-resource bindings cannot prove which passthrough account created state. */
 export function isLegacyDefaultStateDomain(domain: string): boolean {
   return /^(?:profile:[^:]+:|oauth:[^:]+:)?https?:\/\/[^/]+$/.test(domain);
-}
-
-export function stateDomainForProfile(
-  config: CompactGateConfig,
-  profileId: string | null
-): string | null {
-  if (!profileId) {
-    return null;
-  }
-  // Matching by profileId rather than composite candidate id: the persisted
-  // provider-state binding table and the `x-compactgate-profile` header are
-  // profile-scoped, and a pooled profile's first key is its representative.
-  const candidate = codexPrimaryCandidates(config)
-    .filter((item) => item.profileId === profileId)
-    .sort((left, right) => left.order - right.order)[0];
-  return candidate
-    ? stateDomainForPrimary(candidate.primary, profileId, candidate.keyId)
-    : null;
 }
 
 export function hashStateDomain(stateDomain: string): string {
