@@ -66,6 +66,7 @@ export async function serveStatic(
   }
 
   if (res.destroyed) return;
+  const readStartedAt = performance.now();
   const source = req.method === "HEAD" ? null : createReadStream(targetPath);
   let openedFd: number | undefined;
   source?.once("open", fd => { openedFd = fd; });
@@ -104,6 +105,10 @@ export async function serveStatic(
     await pipeline(source, res, { signal: controller.signal });
   } catch (error) {
     if (controller.signal.reason === timeoutError && !res.destroyed) {
+      console.warn("Static asset read timed out.", {
+        asset: path.relative(publicDir, targetPath), phase: openedFd === undefined ? "open" : "read",
+        wait_ms: Math.round(performance.now() - readStartedAt)
+      });
       res.setHeader("cache-control", "no-store");
       sendJson(res, 503, { error: timeoutError.message });
       return;

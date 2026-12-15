@@ -158,18 +158,28 @@ describe("static file stream ownership", () => {
     expect(result.stderr).toContain("Synthetic delayed file-open failure.");
   }, 8_000);
 
-  it("returns an explicit uncached failure if a static source never becomes readable", async () => {
+  it.each(["open", "read"])("reports an uncached static timeout during %s", async (phase) => {
     const { dir, url } = await staticFixture();
     await writeFile(path.join(dir, "dist/public/assets/stalled.js"), "pending");
     const source = new PassThrough();
     cleanups.push(async () => { source.destroy(); });
-    vi.spyOn(fs, "createReadStream").mockReturnValue(source as unknown as fs.ReadStream);
+    const warning = vi.spyOn(console, "warn").mockImplementation(() => {});
+    vi.spyOn(fs, "createReadStream").mockImplementation(() => {
+      if (phase === "read") setImmediate(() => source.emit("open", 42));
+      return source as unknown as fs.ReadStream;
+    });
     syncBuiltinESMExports();
-    const response = await fetch(`${url}/assets/stalled.js`, { signal: AbortSignal.timeout(6_000) });
+    const response = await fetch(`${url}/assets/stalled.js?token=synthetic-private-query`, {
+      signal: AbortSignal.timeout(6_000), headers: { authorization: "Bearer synthetic-private-header" }
+    });
     expect(response.status).toBe(503);
     expect(response.headers.get("cache-control")).toBe("no-store");
     await expect(response.json()).resolves.toMatchObject({ error: expect.stringContaining("Static asset") });
     expect(source.destroyed).toBe(true);
+    expect(warning).toHaveBeenCalledExactlyOnceWith("Static asset read timed out.", {
+      asset: path.join("assets", "stalled.js"), phase, wait_ms: expect.any(Number)
+    });
+    expect(warning.mock.calls[0]?.[1].wait_ms).toBeGreaterThanOrEqual(4_900);
   }, 8_000);
 
   it("keeps a read failure before the first byte out of immutable asset responses", async () => {

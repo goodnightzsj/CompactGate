@@ -1,6 +1,32 @@
 import { expect, it } from "vitest";
 import { postJson, startApp, startJsonUpstream, waitForLogEntry } from "./helpers/server-test-utils.js";
 
+for (const route of ["response", "remote_v1", "remote_v2"]) {
+  it.each([
+    { status: "failed", diagnostic: {}, message: "Upstream response ended with failed." },
+    { status: "incomplete", diagnostic: {}, message: "Upstream response ended with incomplete." },
+    { status: "failed", diagnostic: { message: "Synthetic failure" }, message: "Synthetic failure" },
+    { status: "incomplete", diagnostic: { incomplete_details: { reason: "max_output_tokens" } }, message: "max_output_tokens" }
+  ])(`preserves explicit Anthropic JSON $status and diagnostics for ${route}`, async ({ status, diagnostic, message }) => {
+    const upstream = await startJsonUpstream({ type: "message", id: "msg_fixture", status, ...diagnostic,
+      content: [{ type: "text", text: "Partial answer" }, { type: "compaction", content: "Partial history" }] });
+    const app = await startApp(upstream.url, undefined, {
+      primary: { upstream_protocol: "anthropic_messages" }, compact: { upstream_mode: "primary" }
+    });
+    const response = await postJson(app.url, route === "remote_v1" ? "/v1/responses/compact" : "/v1/responses", {
+      model: "synthetic", input: route === "remote_v2"
+        ? [{ type: "compaction_trigger", content: [{ type: "input_text", text: "Synthetic context." }] }] : "Hello"
+    });
+    const body = await response.json();
+    const log = await waitForLogEntry(app.url, row => row.request_id === response.headers.get("x-compactgate-request-id"));
+    expect(response.status).toBe(200);
+    expect(log.error_summary).toBe(message);
+    expect(body.error).toEqual({ message, type: "upstream_error", code: null });
+    expect(body.status).not.toBe("completed");
+    expect(body.output).toBeUndefined();
+  });
+}
+
 for (const compact of [false, true]) {
   it.each([undefined, null, { type: "api_error", message: "Synthetic generation failed" },
     "Synthetic generation failed", "", false])(

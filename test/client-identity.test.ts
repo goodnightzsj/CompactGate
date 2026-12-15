@@ -455,6 +455,38 @@ describe("client identity store", () => {
     expect(JSON.parse(await readFile(statePath, "utf8"))).toMatchObject({ enabled: true });
   });
 
+  it.each(["empty update", "stale refresh"])("keeps a failed write visible after %s until a real write succeeds", async operation => {
+    const pending = deferred<string | null>();
+    const statePath = path.join(await temporaryDir(), "client-identity.json");
+    const store = new ClientIdentityStore({ statePath, fetchLatestVersion: () => pending.promise });
+    openStores.push(store);
+    await store.load();
+    const refresh = store.refreshNow("codex");
+    await store.update({ codex: { version_tracked_user_agent: "codex-cli/2.0.0" } });
+    const saved = await readFile(statePath, "utf8");
+    const temporaryPath = `${statePath}.${process.pid}.tmp`;
+    await mkdir(temporaryPath);
+    try {
+      await expect(store.update({ enabled: false })).rejects.toMatchObject({ code: "EISDIR" });
+      if (operation === "empty update") {
+        await expect(store.update({})).rejects.toMatchObject({ code: "EISDIR" });
+      } else {
+        pending.resolve("9.9.9");
+        await expect(refresh).rejects.toMatchObject({ code: "EISDIR" });
+      }
+      await expect(store.flush()).rejects.toMatchObject({ code: "EISDIR" });
+      expect(await readFile(statePath, "utf8")).toBe(saved);
+    } finally {
+      pending.resolve("9.9.9");
+      await refresh.catch(() => undefined);
+      await rm(temporaryPath, { recursive: true, force: true });
+      await store.update({ enabled: false });
+    }
+    await store.flush();
+    expect(JSON.parse(await readFile(statePath, "utf8"))).toMatchObject({ enabled: false,
+      codex: { version_tracked: { user_agent: "codex-cli/2.0.0", manual: true } } });
+  });
+
   it("merges concurrent successful updates with automatic observations", async () => {
     const store = await createStore();
     const updates = Promise.all([

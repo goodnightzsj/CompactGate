@@ -201,7 +201,7 @@ export function anthropicMessageToResponses(rawBody: Buffer, status: number): Bu
   if (!body) {
     throw new ProtocolConversionError("Anthropic response body was not a JSON object.", 502);
   }
-  if (status >= 400 || body.type === "error" || body.error != null) {
+  if (status >= 400 || responseFailureSummary(body)) {
     return Buffer.from(JSON.stringify(anthropicErrorToOpenAi(body, status)));
   }
 
@@ -279,7 +279,7 @@ export function anthropicMessageToResponsesCompaction(rawBody: Buffer, status: n
   if (!body) {
     throw new ProtocolConversionError("Anthropic compaction response body was not a JSON object.", 502);
   }
-  if (status >= 400 || body.type === "error" || body.error != null) {
+  if (status >= 400 || responseFailureSummary(body)) {
     return Buffer.from(JSON.stringify(anthropicErrorToOpenAi(body, status)));
   }
 
@@ -755,11 +755,13 @@ export function anthropicErrorToOpenAi(
   status: number
 ): Record<string, unknown> {
   const source = isRecord(body.error) ? body.error : body.error != null ? { message: body.error } : body;
+  const code = typeof source.type === "string" && !(source === body && source.type === "message") ? source.type : null;
   return {
     error: {
-      message: typeof source.message === "string" ? source.message : `Anthropic upstream returned HTTP ${status}.`,
-      type: typeof source.type === "string" ? source.type : "upstream_error",
-      code: typeof source.type === "string" ? source.type : null
+      message: typeof source.message === "string" ? source.message
+        : responseFailureSummary(body) ?? `Anthropic upstream returned HTTP ${status}.`,
+      type: code ?? "upstream_error",
+      code
     }
   };
 }

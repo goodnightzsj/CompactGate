@@ -180,31 +180,23 @@ export class ClientIdentityStore {
       return;
     }
 
-    const normalized = stripUserAgentVariants(trimmed);
     const at = this.now().toISOString();
     const today = this.today();
-    const next = withSource(this.state, kind, "extracted", {
-      user_agent: normalized,
+    const observation: ClientIdentityUaState = {
+      user_agent: stripUserAgentVariants(trimmed),
       manual: false,
       updated_at: at,
       last_success_date: today,
       last_attempt_at: at,
       last_error: null
-    });
-    this.state = next;
+    };
+    this.state = withSource(this.state, kind, "extracted", observation);
     void this.persist((state) => {
       const current = state[kind].extracted;
       if (current.manual || current.last_success_date === today) {
         return state;
       }
-      return withSource(state, kind, "extracted", {
-        user_agent: normalized,
-        manual: false,
-        updated_at: at,
-        last_success_date: today,
-        last_attempt_at: at,
-        last_error: null
-      });
+      return withSource(state, kind, "extracted", observation);
     }, true).catch((error) => {
       this.state = this.committedState;
       reportBackgroundIdentityError(error);
@@ -500,15 +492,16 @@ export class ClientIdentityStore {
       return Promise.resolve();
     }
 
-    this.writing = this.writing
+    const previous = this.writing;
+    this.writing = previous
       .catch(() => undefined)
       .then(async () => {
         if (this.closed) {
-          return;
+          return previous;
         }
         const next = update(this.committedState);
         if (next === this.committedState) {
-          return;
+          return previous;
         }
         await writeJsonAtomically(this.statePath, next);
         this.committedState = next;
