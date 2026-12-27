@@ -10,6 +10,7 @@ import { CodexVersionMonitor } from "../src/server/codex-version.js";
 import { CompactionBridgeStore } from "../src/server/compaction-bridge.js";
 import { DebugCaptureWriter } from "../src/server/debug-capture.js";
 import { RequestLogger } from "../src/server/logger.js";
+import { LiveRequestTracker } from "../src/server/live-requests.js";
 import { proxyOpenAiRequest } from "../src/server/openai-proxy.js";
 import { classifyPrimaryRouteResult, PrimaryFailoverState } from "../src/server/primary-failover.js";
 import type { ServerRuntime } from "../src/server/server-runtime.js";
@@ -57,7 +58,8 @@ async function proxyFixture(upstreamUrl: string, onResponse: (res: ServerRespons
   const runtime: ServerRuntime = {
     configStore: config, logger, captureWriter: capture, compactionBridge: bridge,
     studioEvents: events, primaryFailover: state, codexVersionMonitor: monitor,
-    claudeKeyPool: new ClaudeKeyPoolState(), clientIdentity: identity
+    claudeKeyPool: new ClaudeKeyPoolState(), clientIdentity: identity,
+    liveRequests: new LiveRequestTracker()
   };
   const requests: Promise<void>[] = [];
   const server = http.createServer((req, res) => {

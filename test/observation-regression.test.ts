@@ -16,6 +16,7 @@ import { DEFAULT_CONFIG } from "../src/server/config-defaults.js";
 import type { ConfigStore } from "../src/server/config.js";
 import type { DebugCaptureWriter } from "../src/server/debug-capture.js";
 import { RequestLogger } from "../src/server/logger.js";
+import { LiveRequestTracker } from "../src/server/live-requests.js";
 import { proxyOpenAiRequest } from "../src/server/openai-proxy.js";
 import { PrimaryFailoverState } from "../src/server/primary-failover.js";
 import type { ServerRuntime } from "../src/server/server-runtime.js";
@@ -94,7 +95,8 @@ async function harness(config = syntheticConfig()) {
   const runtime: ServerRuntime = {
     configStore: store, logger, captureWriter: captures, compactionBridge: bridge,
     studioEvents: events, primaryFailover: failover, codexVersionMonitor: monitor,
-    claudeKeyPool: new ClaudeKeyPoolState(), clientIdentity: identity
+    claudeKeyPool: new ClaudeKeyPoolState(), clientIdentity: identity,
+    liveRequests: new LiveRequestTracker()
   };
   const from = new Date(Date.now() - 60_000).toISOString();
   return {

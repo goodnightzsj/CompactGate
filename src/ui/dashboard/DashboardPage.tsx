@@ -6,6 +6,7 @@ import type {
 } from "../../shared/types.js";
 import { saveLabel } from "../config/save-state.js";
 import type { SaveState } from "../config/types.js";
+import { DashboardLiveRequests } from "./DashboardLiveRequests.js";
 import { DashboardPulse } from "./DashboardPulse.js";
 import { DashboardRecentRequests } from "./DashboardRecentRequests.js";
 import { DashboardStatsGrid } from "./DashboardStatsGrid.js";
@@ -65,6 +66,8 @@ export function DashboardPage({
         logCounts={logCounts}
         onNavigate={onNavigate}
       />
+
+      <DashboardLiveRequests />
 
       <DashboardPulse logs={logs} />
 

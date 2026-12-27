@@ -27,6 +27,18 @@ import { groupLogAnimations, isLogTailTrim, sameLogEntries, ROW_SPRING_TRANSITIO
 function logEntryKey(entry: RequestLogEntry): string {
   return `${entry.request_id}-${entry.time}`;
 }
+
+function isEditableTarget(target: EventTarget | null): boolean {
+  if (!(target instanceof HTMLElement)) return false;
+  if (target.isContentEditable) return true;
+  return target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.tagName === "SELECT";
+}
+
+function logRowTriggers(): HTMLElement[] {
+  return Array.from(document.querySelectorAll<HTMLElement>(
+    ".log-table-body tr.log-row[data-log-id], .logs-mobile-list .log-mobile-summary"
+  ));
+}
 const MotionDiv = motion.div;
 const MotionSpan = motion.span;
 const MotionTr = motion.tr;
@@ -160,6 +172,43 @@ export function LogsPage({
     toggleLog(logKey);
   }, [toggleLog]);
 
+  // Keyboard-first log browsing: J/K walk the visible rows, / jumps to search,
+  // Escape collapses the open detail. Typing in any form control is left alone.
+  useEffect(() => {
+    function handleKeyDown(event: globalThis.KeyboardEvent) {
+      if (event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey) return;
+      if (isEditableTarget(event.target)) return;
+      if (event.key === "/") {
+        event.preventDefault();
+        searchInputRef.current?.focus();
+        return;
+      }
+      if (event.key.toLowerCase() === "j" || event.key.toLowerCase() === "k") {
+        const rows = logRowTriggers();
+        if (rows.length === 0) return;
+        event.preventDefault();
+        const active = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+        const activeRow = active?.closest<HTMLElement>("tr.log-row[data-log-id], .log-mobile-summary") ?? null;
+        const index = activeRow ? rows.indexOf(activeRow) : -1;
+        const next = event.key.toLowerCase() === "j"
+          ? index < 0 ? 0 : Math.min(rows.length - 1, index + 1)
+          : index < 0 ? rows.length - 1 : Math.max(0, index - 1);
+        rows[next]?.focus();
+        return;
+      }
+      if (event.key === "Escape" && expandedLogKey !== null) {
+        const trigger = document.querySelector<HTMLElement>(
+          ".log-table-body [aria-expanded='true'], .logs-mobile-list [aria-expanded='true']"
+        );
+        event.preventDefault();
+        toggleLog(expandedLogKey);
+        trigger?.focus({ preventScroll: true });
+      }
+    }
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [expandedLogKey, toggleLog]);
+
   // Status/filter bookkeeping must not re-diff every Motion child before the
   // displayed window changes. Keep the presence tree stable until its inputs do.
   const renderLogGroup = useCallback((group: LogGroup) => narrowViewport ? (
@@ -292,7 +341,7 @@ export function LogsPage({
         <div>
           <p className="eyebrow">流量日志</p>
           <h2>请求日志</h2>
-          {!narrowViewport && <span className="log-keyboard-hint" id={keyboardHintId}>点击请求行，或聚焦后按 Enter / 空格查看完整信息</span>}
+          {!narrowViewport && <span className="log-keyboard-hint" id={keyboardHintId}>J / K 移动 · Enter / 空格 展开 · / 搜索 · Esc 收起</span>}
         </div>
         <div className="logs-page-actions">
           <button type="button" className="btn btn-sm" onClick={onOpenSamples}>样本概览</button>

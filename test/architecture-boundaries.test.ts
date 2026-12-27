@@ -136,6 +136,21 @@ const BOUNDARY_RULES: BoundaryRule[] = [
     reason: "decision trace collection stays a leaf module",
     pattern: /^src\/server\/decision-trace\.ts$/,
     forbidden: ["./openai-proxy.js", "./claude-proxy.js", "./logger.js", "./http.js"]
+  },
+  {
+    reason: "OpenAI proxy flow modules import shared helpers, not the entry module",
+    pattern: /^src\/server\/openai-proxy-(?:primary|compact)\.ts$/,
+    forbidden: ["./openai-proxy.js"]
+  },
+  {
+    reason: "OpenAI proxy shared helpers sit below the flow modules",
+    pattern: /^src\/server\/openai-proxy-shared\.ts$/,
+    forbidden: ["./openai-proxy.js", "./openai-proxy-primary.js", "./openai-proxy-compact.js"]
+  },
+  {
+    reason: "runtime API domain handlers sit below the dispatcher",
+    pattern: /^src\/server\/api-(?:log|model)-routes\.ts$/,
+    forbidden: ["./api-runtime-routes.js"]
   }
 ];
 

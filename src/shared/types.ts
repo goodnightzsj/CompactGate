@@ -942,3 +942,18 @@ export interface StudioKeyActivityEvent {
   used_at: string;
   config_revision: string;
 }
+
+/** A proxy request currently being handled (GET /api/live). */
+export interface LiveRequestEntry {
+  request_id: string;
+  method: string;
+  path: string;
+  started_at: string;
+  route: RouteKind | null;
+  profile_id: string | null;
+  upstream_host: string | null;
+}
+
+export interface LiveRequestSnapshotEntry extends LiveRequestEntry {
+  elapsed_ms: number;
+}

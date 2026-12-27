@@ -6,6 +6,7 @@ import type { CompactionBridgeStore } from "./compaction-bridge.js";
 import type { ConfigStore } from "./config.js";
 import type { DebugCaptureWriter } from "./debug-capture.js";
 import type { RequestLogger } from "./logger.js";
+import type { LiveRequestTracker } from "./live-requests.js";
 import type { PrimaryFailoverState } from "./primary-failover.js";
 import { createStudioSnapshot, type StudioEventBroadcaster } from "./studio-events.js";
 
@@ -26,6 +27,7 @@ export interface ServerRuntime {
   codexVersionMonitor: CodexVersionMonitor;
   claudeKeyPool: ClaudeKeyPoolState;
   clientIdentity: ClientIdentityStore;
+  liveRequests: LiveRequestTracker;
 }
 
 /** One snapshot owner so every broadcast path builds the same payload. */

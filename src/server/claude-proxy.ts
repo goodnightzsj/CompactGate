@@ -86,7 +86,7 @@ export async function proxyClaudeRequest(
   url: URL,
   runtime: ServerRuntime
 ): Promise<void> {
-  const { configStore, logger, captureWriter, studioEvents, claudeKeyPool, clientIdentity } = runtime;
+  const { configStore, logger, captureWriter, studioEvents, claudeKeyPool, clientIdentity, liveRequests } = runtime;
   const startedAtIso = new Date().toISOString();
   const startedAt = performance.now();
   const trace = new DecisionTraceCollector(startedAt);
@@ -115,6 +115,12 @@ export async function proxyClaudeRequest(
   // Resolved after the key selection below; must live at function scope so the
   // finalizer in `finally` can read it.
   let keyName: string | null = null;
+  liveRequests.begin({
+    request_id: requestId,
+    method: req.method ?? "GET",
+    path: url.pathname,
+    started_at: startedAtIso
+  });
 
   try {
     // Claude retains an explicit body cap independently of the shared reader's uncapped default.
@@ -147,6 +153,7 @@ export async function proxyClaudeRequest(
         path: url.pathname,
         method: req.method ?? "GET"
       });
+    liveRequests.annotate(requestId, { route: "claude", profile_id: routing.profileId });
     if (claudeKeyPool) {
       claudeKeySelection = claudeKeyPool.select(config, routing.profileId, req.headers, !modelList);
     }
@@ -207,6 +214,7 @@ export async function proxyClaudeRequest(
     upstream = openAiUpstream
       ? buildUpstreamUrl(config.claude.primary.base_url, normalizedUpstreamPath, url.search)
       : buildClaudeUpstreamUrl(config.claude.primary.base_url, normalizedUpstreamPath, url.search);
+    liveRequests.annotate(requestId, { upstream_host: upstream.host });
     transaction.upstreamBody = rewriteClaudeModelBody(
       transaction.rawBody,
       transaction.targetModel ?? "",
@@ -463,6 +471,7 @@ export async function proxyClaudeRequest(
       res.destroy(error instanceof Error ? error : new Error(transaction.errorSummary));
     }
   } finally {
+    liveRequests.end(requestId);
     if (searchUsage) transaction.usage = searchUsage;
     if (claudeKeyPool && routing && !modelList) {
       if (searchHealthResult && transaction.webSearchRecovery?.outcome === "failed") {

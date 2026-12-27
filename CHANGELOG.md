@@ -1,5 +1,15 @@
 # 变更与验证记录
 
+## 2026-12-27 · 设计深化第二轮：在途请求、代理管道分层与日志键盘导航
+
+在 9b366b8 基础上继续按用户“设计可以比现在优秀 100 倍，大刀阔斧调整，不限前后端”的授权深化，保持既有行为、配置格式与管理 API 兼容。详见本地报告 `docs/2026-12-27-studio-2-round2.md`。
+
+- 在途请求：新增 `src/server/live-requests.ts` 的 `LiveRequestTracker`（64 条上限，超出淘汰最早条目；只存标识、方法、路径、路由、档案与上游 Host）；`ServerRuntime` 增加 `liveRequests`，OpenAI 主/压缩路径与 Claude 路径在入口登记、在路由/计划确定后补充注解、在 `finally` 移除；新增 `GET /api/live` 返回快照（含 `elapsed_ms`），不写日志、不入 SQLite、不进入 SSE snapshot。
+- Studio 总览：“在途请求”面板在文档可见时每 2 秒轮询 `/api/live`，显示正在处理的请求与已耗时，加载、空闲与失败均有明确状态；页面隐藏时暂停，卸载时清理计时器与在途请求。
+- 代理管道再分层：`openai-proxy.ts`（1,369 行）拆为入口（88 行）、`openai-proxy-shared.ts`、`openai-proxy-primary.ts`、`openai-proxy-compact.ts`；`api-runtime-routes.ts`（564 行）拆为调度器、`api-log-routes.ts` 与 `api-model-routes.ts`。既有导出与分发顺序不变；新增边界规则固定入口/共享层/流程模块与调度器/域处理器关系，全仓模块图仍无环。
+- 日志键盘导航：日志页 `J`/`K` 在可见请求行之间移动焦点（首尾不循环），`Enter`/空格展开、`Esc` 收起并回到触发行，`/` 聚焦搜索框；输入控件内按键不受影响，提示文案同步更新。
+- 验证：隔离副本完整 `npm run check` 通过：491 个测试文件、7,113 项通过、1 项既有私有抓包 fixture 跳过，`check:diff`、`lint:style`、`typecheck:strict` 与构建通过。隔离预览在全新空闲端口 `http://127.0.0.1:52726` 使用合成数据验证在途请求面板、日志键盘与既有页面；根服务 PID 12204 / `127.0.0.1:7865` 与根 `dist/` 指纹未变；未部署；已按用户要求更新文档并提交推送。真实上游、生产负载与屏幕阅读器未实测。
+
 ## 2026-12-27 · Studio 2.0 设计重构
 
 按用户“设计可以比现在优秀 100 倍，大刀阔斧调整，不限前后端”的授权，在保留既有行为、配置格式、管理 API 与全部回归的前提下重构运行时、协议层、可解释性与 Studio。详见本地报告 `docs/2026-12-27-studio-2-redesign.md`。

@@ -908,6 +908,9 @@
   .sidebar-command-trigger { display: none; }
   .dashboard-pulse { grid-template-columns: minmax(0, 1fr); padding: 12px 14px 10px; }
   .dashboard-pulse-chart { gap: 2px; height: 42px; }
+  .dashboard-live { padding: 12px 14px; }
+  .dashboard-live-item { grid-template-columns: auto minmax(0, 1fr) auto; }
+  .dashboard-live-meta { display: none; }
   .command-backdrop { padding: 24px 10px; }
   .command-palette { max-height: 78vh; border-radius: 14px; }
   .command-option-hint { display: none; }

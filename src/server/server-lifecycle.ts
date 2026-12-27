@@ -10,6 +10,7 @@ import { ConfigStore } from "./config.js";
 import { DebugCaptureWriter } from "./debug-capture.js";
 import { tcpListenAddress } from "./health.js";
 import { RequestLogger, resolveLogDatabasePath } from "./logger.js";
+import { LiveRequestTracker } from "./live-requests.js";
 import { PrimaryFailoverState } from "./primary-failover.js";
 import { routeRequest } from "./request-router.js";
 import {
@@ -134,7 +135,8 @@ export async function createCompactGateServer(
     primaryFailover,
     codexVersionMonitor,
     claudeKeyPool,
-    clientIdentity
+    clientIdentity,
+    liveRequests: new LiveRequestTracker()
   };
   const stopIdentityUpdates = clientIdentity.subscribe(() => {
     studioEvents.broadcastSnapshot(runtimeStudioSnapshot(runtime));

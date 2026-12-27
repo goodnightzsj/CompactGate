@@ -13,5 +13,6 @@
 
   .command-backdrop,
   .command-palette,
-  .dashboard-pulse.is-active .dashboard-pulse-live-dot { animation: none; }
+  .dashboard-pulse.is-active .dashboard-pulse-live-dot,
+  .dashboard-live.is-active .dashboard-live-dot { animation: none; }
 }
