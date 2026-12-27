@@ -1,0 +1,127 @@
+import { routeLabel } from "../../shared/route-meta.js";
+import { formatDurationMs } from "../shared/format.js";
+import type { LogDrilldownFilter } from "../../shared/types.js";
+import type { LogFilterState } from "./log-filter-url.js";
+import { logFiltersToQuery, readLogFiltersFromHash } from "./log-filter-url.js";
+import { ALL_HOSTS_FILTER } from "./log-utils.js";
+
+export interface LogSavedView {
+  id: string;
+  name: string;
+  filters: LogFilterState;
+}
+
+export const LOG_VIEWS_STORAGE_KEY = "compactgate-log-views";
+export const LOG_VIEW_NAME_MAX = 40;
+export const LOG_VIEWS_MAX = 20;
+
+type StorageLike = Pick<Storage, "getItem" | "setItem">;
+
+function defaultStorage(): Storage | null {
+  try {
+    return typeof window === "undefined" ? null : window.localStorage;
+  } catch {
+    return null;
+  }
+}
+
+function sanitizeDrilldown(value: unknown): LogDrilldownFilter | undefined {
+  if (!value || typeof value !== "object") return undefined;
+  const record = value as Record<string, unknown>;
+  if (typeof record.from !== "string" || typeof record.to !== "string" || !record.from || !record.to) return undefined;
+  const drilldown: LogDrilldownFilter = { from: record.from, to: record.to };
+  if (typeof record.calendar_tz === "string" && record.calendar_tz) drilldown.calendar_tz = record.calendar_tz;
+  if (record.model === null || typeof record.model === "string") drilldown.model = record.model;
+  return drilldown;
+}
+
+/** Keeps only the fields the log URL codec understands, so a hand-edited entry cannot inject junk. */
+export function sanitizeLogFilters(value: unknown): LogFilterState {
+  const record = value && typeof value === "object" ? value as Record<string, unknown> : {};
+  const route = record.route === "primary" || record.route === "compact" || record.route === "claude" ? record.route : "all";
+  const status = record.status === "error" || record.status === "normal" ? record.status : "all";
+  const host = typeof record.host === "string" && record.host ? record.host : ALL_HOSTS_FILTER;
+  const search = typeof record.search === "string" ? record.search : "";
+  const state: LogFilterState = { route, status, host, search };
+  if (record.responseModel === null || typeof record.responseModel === "string") state.responseModel = record.responseModel;
+  if (record.keyName === null || typeof record.keyName === "string") state.keyName = record.keyName;
+  if (typeof record.minDurationMs === "number" && Number.isSafeInteger(record.minDurationMs) && record.minDurationMs >= 1) {
+    state.minDurationMs = record.minDurationMs;
+  }
+  const drilldown = sanitizeDrilldown(record.drilldown);
+  if (drilldown) state.drilldown = drilldown;
+  return state;
+}
+
+/** Canonical form of the live filter state: the URL query is the single filter vocabulary. */
+export function logViewFiltersFromState(filters: LogFilterState): LogFilterState {
+  const query = logFiltersToQuery(filters);
+  return readLogFiltersFromHash(query ? `#logs?${query}` : "#logs");
+}
+
+export function logViewHasFilters(filters: LogFilterState): boolean {
+  return logFiltersToQuery(filters).length > 0;
+}
+
+export function parseLogViews(raw: string | null): LogSavedView[] {
+  if (!raw) return [];
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    const views: LogSavedView[] = [];
+    for (const item of parsed) {
+      if (!item || typeof item !== "object") continue;
+      const record = item as Record<string, unknown>;
+      const id = typeof record.id === "string" && record.id.length > 0 ? record.id : null;
+      const name = typeof record.name === "string" ? record.name.trim().slice(0, LOG_VIEW_NAME_MAX) : "";
+      if (!id || !name) continue;
+      views.push({ id, name, filters: sanitizeLogFilters(record.filters) });
+      if (views.length >= LOG_VIEWS_MAX) break;
+    }
+    return views;
+  } catch {
+    return [];
+  }
+}
+
+export function readLogViews(storage: StorageLike | null = defaultStorage()): LogSavedView[] {
+  if (!storage) return [];
+  try {
+    return parseLogViews(storage.getItem(LOG_VIEWS_STORAGE_KEY));
+  } catch {
+    return [];
+  }
+}
+
+export function writeLogViews(views: LogSavedView[], storage: StorageLike | null = defaultStorage()): boolean {
+  if (!storage) return false;
+  try {
+    storage.setItem(LOG_VIEWS_STORAGE_KEY, JSON.stringify(views.slice(-LOG_VIEWS_MAX)));
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export function createLogSavedView(name: string, filters: LogFilterState, now = Date.now()): LogSavedView {
+  const trimmed = name.trim().slice(0, LOG_VIEW_NAME_MAX);
+  return {
+    id: `view-${now.toString(36)}-${Math.random().toString(36).slice(2, 7)}`,
+    name: trimmed,
+    filters: logViewFiltersFromState(filters)
+  };
+}
+
+export function logViewSummary(filters: LogFilterState): string {
+  const parts = [
+    filters.route !== "all" ? routeLabel(filters.route) : null,
+    filters.status !== "all" ? (filters.status === "error" ? "错误" : "正常") : null,
+    filters.host !== ALL_HOSTS_FILTER ? `上游：${filters.host}` : null,
+    filters.search ? `搜索：${filters.search}` : null,
+    filters.responseModel !== undefined ? `响应模型：${filters.responseModel ?? "未识别模型"}` : null,
+    filters.keyName !== undefined ? `凭据：${filters.keyName ?? "未标注凭据"}` : null,
+    filters.minDurationMs !== undefined ? `耗时 ≥ ${formatDurationMs(filters.minDurationMs)}` : null,
+    filters.drilldown ? "限定时间与模型" : null
+  ].filter(Boolean);
+  return parts.length > 0 ? parts.join(" · ") : "无筛选条件";
+}

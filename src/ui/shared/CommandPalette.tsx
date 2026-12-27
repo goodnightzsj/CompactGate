@@ -15,6 +15,8 @@ export interface CommandPaletteProps {
   open: boolean;
   onClose: () => void;
   commands: CommandPaletteCommand[];
+  /** Query-dependent entries appended after the static matches. */
+  extraCommands?: (query: string) => CommandPaletteCommand[];
 }
 
 function matchesQuery(command: CommandPaletteCommand, query: string): boolean {
@@ -28,7 +30,7 @@ function matchesQuery(command: CommandPaletteCommand, query: string): boolean {
  * a portal keeps it above every page transition and outside transformed
  * ancestors; the component itself owns filtering and active-row selection.
  */
-export function CommandPalette({ open, onClose, commands }: CommandPaletteProps) {
+export function CommandPalette({ open, onClose, commands, extraCommands }: CommandPaletteProps) {
   const [query, setQuery] = useState("");
   const [activeIndex, setActiveIndex] = useState(0);
   const [feedback, setFeedback] = useState<string | null>(null);
@@ -39,7 +41,10 @@ export function CommandPalette({ open, onClose, commands }: CommandPaletteProps)
   const listId = useId();
   const optionPrefix = useId();
 
-  const filtered = useMemo(() => commands.filter((command) => matchesQuery(command, query)), [commands, query]);
+  const filtered = useMemo(() => {
+    const matched = commands.filter((command) => matchesQuery(command, query));
+    return extraCommands ? [...matched, ...extraCommands(query)] : matched;
+  }, [commands, query, extraCommands]);
   const groups = useMemo(() => {
     const ordered: Array<{ name: string; items: Array<{ command: CommandPaletteCommand; index: number }> }> = [];
     filtered.forEach((command, index) => {

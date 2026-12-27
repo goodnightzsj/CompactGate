@@ -3,7 +3,7 @@ import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, expect, it, vi } from "vitest";
 import { CommandPalette, type CommandPaletteCommand } from "../src/ui/shared/CommandPalette.js";
-import { buildStudioCommands, commandPaletteShortcutLabel, isCommandPaletteShortcut } from "../src/ui/shared/studio-commands.js";
+import { buildLogSearchCommand, buildStudioCommands, commandPaletteShortcutLabel, isCommandPaletteShortcut } from "../src/ui/shared/studio-commands.js";
 
 afterEach(() => { document.body.replaceChildren(); vi.unstubAllGlobals(); });
 
@@ -70,6 +70,47 @@ it("shows an empty state when nothing matches", async () => {
       input.dispatchEvent(new Event("input", { bubbles: true }));
     });
     expect(document.body.querySelector(".command-empty")?.textContent).toBe("没有匹配的命令");
+  } finally {
+    await act(async () => root.unmount());
+  }
+});
+
+it("appends a query-dependent log search command and runs it", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  const onSearch = vi.fn();
+  const onClose = vi.fn();
+  const container = document.createElement("div");
+  document.body.append(container);
+  const root = createRoot(container);
+  try {
+    await act(async () => root.render(
+      <CommandPalette
+        open
+        onClose={onClose}
+        commands={[{ id: "a", label: "前往日志", group: "导航", run: () => undefined }]}
+        extraCommands={(query) => {
+          const command = buildLogSearchCommand(query, onSearch);
+          return command ? [command] : [];
+        }}
+      />
+    ));
+    const input = document.body.querySelector<HTMLInputElement>(".command-input")!;
+    expect(document.body.querySelectorAll(".command-option")).toHaveLength(1);
+    await act(async () => {
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
+      setter.call(input, " timeout ");
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    const options = [...document.body.querySelectorAll<HTMLButtonElement>(".command-option")];
+    expect(options).toHaveLength(1);
+    expect(options[0].querySelector(".command-option-label")?.textContent).toBe("在日志中搜索“timeout”");
+    expect(document.body.querySelector(".command-group-label")?.textContent).toBe("搜索");
+    await act(async () => press(input, "Enter"));
+    expect(onSearch).toHaveBeenCalledWith("timeout");
+    expect(onClose).toHaveBeenCalledOnce();
+    expect(buildLogSearchCommand("   ", onSearch)).toBeNull();
+    buildLogSearchCommand(" 500 ", onSearch)!.run();
+    expect(onSearch).toHaveBeenLastCalledWith("500");
   } finally {
     await act(async () => root.unmount());
   }

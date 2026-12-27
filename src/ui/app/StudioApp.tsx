@@ -4,7 +4,7 @@ import { useDocumentTitle } from "../hooks/useDocumentTitle.js";
 import { useUnsavedChangesGuard } from "../hooks/useUnsavedChangesGuard.js";
 import { CommandPalette } from "../shared/CommandPalette.js";
 import { KeyboardHelpDialog } from "../shared/KeyboardHelpDialog.js";
-import { buildStudioCommands, isCommandPaletteShortcut, isEditableTarget } from "../shared/studio-commands.js";
+import { buildLogSearchCommand, buildStudioCommands, isCommandPaletteShortcut, isEditableTarget } from "../shared/studio-commands.js";
 import { useThemeMode } from "../hooks/useThemeMode.js";
 import { StudioSidebar } from "../layout/StudioSidebar.js";
 import { ProfileDeleteDialogHost } from "./ProfileDeleteDialogHost.js";
@@ -95,7 +95,18 @@ export function StudioApp() {
           <ProfileDeleteDialogHost {...pageModels.profileDeleteDialog} />
         )}
       </div>
-      <CommandPalette open={commandPaletteOpen} onClose={closeCommandPalette} commands={commands} />
+      <CommandPalette
+        open={commandPaletteOpen}
+        onClose={closeCommandPalette}
+        commands={commands}
+        extraCommands={(query) => {
+          const command = buildLogSearchCommand(query, (search) => {
+            pageModels.pageOutlet.onLogSearch(search);
+            navigation.navigateTo("logs");
+          });
+          return command ? [command] : [];
+        }}
+      />
       <KeyboardHelpDialog open={keyboardHelpOpen} onClose={() => setKeyboardHelpOpen(false)} />
     </MotionConfig>
   );

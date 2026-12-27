@@ -162,6 +162,16 @@ export function useStudioPageModels({
         logFeed.setMinDurationMs(undefined);
         logFeed.setDrilldown(undefined);
       },
+      onLogSearch: (search: string) => {
+        logFeed.setRouteFilter("all");
+        logFeed.setStatusFilter("all");
+        logFeed.setHostFilter(ALL_HOSTS_FILTER);
+        logFeed.setSearchFilter(search);
+        logFeed.setResponseModelFilter(undefined);
+        logFeed.setKeyNameFilter(undefined);
+        logFeed.setMinDurationMs(undefined);
+        logFeed.setDrilldown(undefined);
+      },
       onLogOpen: (requestId: string) => {
         logFeed.setRouteFilter("all");
         logFeed.setStatusFilter("all");

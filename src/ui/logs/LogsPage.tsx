@@ -20,7 +20,10 @@ import {
   type HostFilterOption,
   logStatusKind
 } from "./log-utils.js";
-import { readOpenLogIdFromHash, writeOpenLogIdToHash } from "./log-filter-url.js";
+import { readOpenLogIdFromHash, writeOpenLogIdToHash, logFiltersToQuery, type LogFilterState } from "./log-filter-url.js";
+import type { LogSavedView } from "./log-views.js";
+import { LogSavedViews } from "./LogSavedViews.js";
+import { CopyActionButton } from "./CopyActionButton.js";
 import { activeLogTimePreset, applyLogTimePreset, LOG_TIME_PRESETS } from "./log-time-presets.js";
 import { useLogTableScroll } from "./useLogTableScroll.js";
 import { useMediaQuery, useNarrowViewport } from "./useNarrowViewport.js";
@@ -442,6 +445,37 @@ export function LogsPage({
     };
   }
 
+  /** The live filter state in the same vocabulary as the shareable log URL. */
+  function currentFilters(): LogFilterState {
+    return {
+      route: routeFilter,
+      status: statusFilter,
+      host: hostFilter,
+      search: searchFilter,
+      ...(responseModelFilter !== undefined ? { responseModel: responseModelFilter } : {}),
+      ...(keyNameFilter !== undefined ? { keyName: keyNameFilter } : {}),
+      ...(minDurationMs !== undefined ? { minDurationMs } : {}),
+      ...(drilldown ? { drilldown } : {})
+    };
+  }
+
+  function applySavedView(view: LogSavedView) {
+    const saved = view.filters;
+    onRouteFilterChange(saved.route);
+    onStatusFilterChange(saved.status);
+    onHostFilterChange(saved.host);
+    onSearchFilterChange(saved.search);
+    onResponseModelFilterChange?.(saved.responseModel);
+    onKeyNameFilterChange?.(saved.keyName);
+    onMinDurationMsChange?.(saved.minDurationMs);
+    onDrilldownChange(saved.drilldown);
+  }
+
+  function filterLink(): string {
+    const query = logFiltersToQuery(currentFilters());
+    return `${window.location.origin}${window.location.pathname}${window.location.search}#logs${query ? `?${query}` : ""}`;
+  }
+
   function clearFilters() {
     onRouteFilterChange("all");
     onStatusFilterChange("all");
@@ -482,6 +516,14 @@ export function LogsPage({
           >
             导出 JSON
           </button>
+          <CopyActionButton
+            className="logs-copy-filter-link"
+            ariaLabel="复制当前筛选链接"
+            idleText="复制筛选链接"
+            copiedText="已复制"
+            copiedStatus="已复制筛选链接"
+            getText={filterLink}
+          />
           {!narrowViewport && <button type="button" className="btn btn-sm"
             aria-pressed={showAllColumns} onClick={() => setShowAllColumns((value) => !value)}>
             {showAllColumns ? "精简列" : "完整列"}
@@ -689,6 +731,8 @@ export function LogsPage({
           <span className="route-chip claude">{PROVIDER_LABELS.claude}: {providerCounts.claude}</span>
         </div>
       </div>
+
+      <LogSavedViews filters={currentFilters()} hasActiveFilters={hasActiveFilters} onApply={applySavedView} />
 
       {hasActiveFilters && <div className="logs-filter-chips" role="group" aria-label="当前筛选，点击移除单项">
         <span>筛选范围</span>

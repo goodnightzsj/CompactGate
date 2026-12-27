@@ -36,6 +36,8 @@ export type StudioPageOutletProps = {
   onLogDrilldown: (filter: LogDrilldownFilter & { host?: string; search?: string; keyName?: string | null }) => void;
   /** Clears log filters and selects the error status for the logs page. */
   onLogErrorFilter: () => void;
+  /** Clears other log filters and applies a free-text search (command palette). */
+  onLogSearch: (search: string) => void;
   /** Resets log filters and writes `open=<request_id>` for the logs page. */
   onLogOpen: (requestId: string) => void;
   /** Prefills the route test form with this request's method, path and body. */

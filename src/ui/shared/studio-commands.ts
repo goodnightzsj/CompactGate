@@ -174,3 +174,20 @@ export function buildStudioCommands({
 
   return commands;
 }
+
+/** Query-dependent palette entry: jump to the logs page with this search. */
+export function buildLogSearchCommand(
+  query: string,
+  onSearch: (query: string) => void
+): CommandPaletteCommand | null {
+  const keyword = query.trim();
+  if (!keyword) return null;
+  return {
+    id: "search-logs",
+    label: `在日志中搜索“${keyword}”`,
+    hint: "日志",
+    group: "搜索",
+    keywords: "search logs 搜索 日志",
+    run: () => { onSearch(keyword); }
+  };
+}
