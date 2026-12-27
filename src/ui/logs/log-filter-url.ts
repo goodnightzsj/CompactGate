@@ -83,12 +83,33 @@ export function logFiltersToQuery(filters: LogFilterState): string {
 /**
  * Builds the hash for the current page. Only the log-backed pages (`#logs`
  * and `#samples`) carry filter state; every other page returns null so the
- * caller leaves its hash untouched.
+ * caller leaves its hash untouched. An expanded-row `open` id is preserved so
+ * filter edits do not collapse the inspector.
  */
 export function logFilterHash(filters: LogFilterState, currentHash: string): string | null {
   const page = currentHash.replace(/^#/, "").split("?")[0];
   if (page !== "logs" && page !== "samples") return null;
-  const query = logFiltersToQuery(filters);
+  const params = new URLSearchParams(logFiltersToQuery(filters));
+  const open = readOpenLogIdFromHash(currentHash);
+  if (open) params.set("open", open);
+  const query = params.toString();
+  return query ? `#${page}?${query}` : `#${page}`;
+}
+
+/** Reads the expanded request id from the hash (`#logs?…&open=<request_id>`). */
+export function readOpenLogIdFromHash(hash: string): string | null {
+  const open = hashQuery(hash)?.get("open");
+  return open ? open : null;
+}
+
+/** Adds or removes `open` on a log-backed hash without touching filter params. */
+export function withOpenLogIdHash(currentHash: string, requestId: string | null): string | null {
+  const page = currentHash.replace(/^#/, "").split("?")[0];
+  if (page !== "logs" && page !== "samples") return null;
+  const params = new URLSearchParams(hashQuery(currentHash) ?? undefined);
+  if (requestId) params.set("open", requestId);
+  else params.delete("open");
+  const query = params.toString();
   return query ? `#${page}?${query}` : `#${page}`;
 }
 
@@ -99,6 +120,18 @@ export function logFilterHash(filters: LogFilterState, currentHash: string): str
 export function writeLogFiltersToHash(filters: LogFilterState): void {
   if (typeof window === "undefined") return;
   const nextHash = logFilterHash(filters, window.location.hash);
+  if (nextHash === null || nextHash === window.location.hash) return;
+  window.history.replaceState(
+    window.history.state,
+    "",
+    `${window.location.pathname}${window.location.search}${nextHash}`
+  );
+}
+
+/** Mirrors the expanded log row into the hash (`open=…`), or removes it. */
+export function writeOpenLogIdToHash(requestId: string | null): void {
+  if (typeof window === "undefined") return;
+  const nextHash = withOpenLogIdHash(window.location.hash, requestId);
   if (nextHash === null || nextHash === window.location.hash) return;
   window.history.replaceState(
     window.history.state,

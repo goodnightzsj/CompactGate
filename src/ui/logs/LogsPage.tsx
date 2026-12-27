@@ -20,6 +20,7 @@ import {
   type HostFilterOption,
   logStatusKind
 } from "./log-utils.js";
+import { readOpenLogIdFromHash, writeOpenLogIdToHash } from "./log-filter-url.js";
 import { useLogTableScroll } from "./useLogTableScroll.js";
 import { useMediaQuery, useNarrowViewport } from "./useNarrowViewport.js";
 import { groupLogAnimations, isLogTailTrim, sameLogEntries, ROW_SPRING_TRANSITION } from "./useStaggeredLogs.js";
@@ -112,6 +113,11 @@ export function LogsPage({
   onLoadMore: () => void; onRetryLogs: () => void; error: string | null;
 }) {
   const [expandedLogKey, setExpandedLogKey] = useState<string | null>(null);
+  // A request id carried in `#logs?…&open=<id>` (shared link, dashboard jump)
+  // waits here until the row is present in the loaded window, then expands.
+  const [pendingOpenId, setPendingOpenId] = useState<string | null>(() =>
+    typeof window === "undefined" ? null : readOpenLogIdFromHash(window.location.hash)
+  );
   const [filtersExpanded, setFiltersExpanded] = useState(false);
   const [showAllColumns, setShowAllColumns] = useState(true);
   const keyboardHintId = useId();
@@ -151,6 +157,7 @@ export function LogsPage({
   const toggleLog = useCallback((logKey: string) => {
     // 记录移动列表当前滚动位置,展开详情后恢复,避免内容下推导致视口跑掉。
     const previousScrollTop = mobileListRef.current?.scrollTop ?? null;
+    setPendingOpenId(null);
     setExpandedLogKey((currentKey) => currentKey === logKey ? null : logKey);
     if (previousScrollTop !== null) {
       window.requestAnimationFrame(() => {
@@ -161,6 +168,28 @@ export function LogsPage({
       });
     }
   }, []);
+
+  // A shared `#logs?open=<id>` link expands its row once the log is loaded.
+  useEffect(() => {
+    if (pendingOpenId === null) return;
+    const match = logs.find((entry) => entry.request_id === pendingOpenId);
+    if (!match) return;
+    setExpandedLogKey(logEntryKey(match));
+    setPendingOpenId(null);
+  }, [pendingOpenId, logs]);
+
+  const expandedRequestId = useMemo(
+    () => expandedLogKey === null
+      ? null
+      : logs.find((entry) => logEntryKey(entry) === expandedLogKey)?.request_id ?? null,
+    [expandedLogKey, logs]
+  );
+  // Mirror the open row into the hash so the URL is the shareable inspector link.
+  useEffect(() => {
+    // Keep a pending `open` id in the address bar while its row is still loading.
+    if (expandedRequestId === null && pendingOpenId !== null) return;
+    writeOpenLogIdToHash(expandedRequestId);
+  }, [expandedRequestId, pendingOpenId]);
 
   const handleRowKeyDown = useCallback((event: KeyboardEvent<HTMLTableRowElement>, logKey: string) => {
     if (event.target !== event.currentTarget) return;

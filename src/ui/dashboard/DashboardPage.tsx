@@ -23,7 +23,8 @@ export function DashboardPage({
   saveState,
   hasPendingChanges,
   onExport,
-  onNavigate
+  onNavigate,
+  onOpenLog
 }: {
   config: PublicConfig | null;
   health: HealthResponse | null;
@@ -35,6 +36,7 @@ export function DashboardPage({
   hasPendingChanges: boolean;
   onExport: () => void | Promise<void>;
   onNavigate: (page: StudioPage) => void;
+  onOpenLog?: (requestId: string) => void;
 }) {
   const listen = health?.listen ?? null;
 
@@ -97,7 +99,7 @@ export function DashboardPage({
         </div>
       </section>}
 
-      {logCounts && listen ? <DashboardRecentRequests logs={logs} totalCount={logCounts.all} listen={listen} /> :
+      {logCounts && listen ? <DashboardRecentRequests logs={logs} totalCount={logCounts.all} listen={listen} onOpenLog={onOpenLog} /> :
         <p role="status">{!listen ? "等待监听地址以显示最近请求。" : logError ? "尚未取得全局请求数据。" : "正在读取全局最近请求…"}</p>}
     </div>
   );

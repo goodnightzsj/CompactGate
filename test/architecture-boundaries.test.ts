@@ -158,6 +158,11 @@ const BOUNDARY_RULES: BoundaryRule[] = [
     forbidden: ["./logger.js"]
   },
   {
+    reason: "schema migrations and backfills sit below RequestLogger",
+    pattern: /^src\/server\/logger-migrations\.ts$/,
+    forbidden: ["./logger.js"]
+  },
+  {
     reason: "Claude scene routing sits below the claude-models facade",
     pattern: /^src\/server\/claude-scene\.ts$/,
     forbidden: ["./claude-models.js", "./claude-proxy.js"]

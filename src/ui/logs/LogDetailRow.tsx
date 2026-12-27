@@ -25,6 +25,8 @@ import {
 } from "./log-utils.js";
 import { LogCaptureViewer } from "./LogCaptureViewer.js";
 import { LogDecisionTimeline } from "./LogDecisionTimeline.js";
+import { LogTimingBar } from "./LogTimingBar.js";
+import { withOpenLogIdHash } from "./log-filter-url.js";
 import { serializeLogDiagnostics } from "./log-diagnostics.js";
 import { GENERATION_THROUGHPUT_HINT, generationThroughputLabel, outputThroughputLabel } from "./LogSummary.js";
 import { hasResponseModelMismatch } from "./log-utils.js";
@@ -106,6 +108,39 @@ function DiagnosticsCopyButton({ entry }: { entry: RequestLogEntry }) {
   );
 }
 
+function LinkCopyButton({ requestId }: { requestId: string }) {
+  const [status, setStatus] = useState("");
+  const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(() => () => {
+    if (timerRef.current !== null) clearTimeout(timerRef.current);
+  }, []);
+  async function copy() {
+    if (timerRef.current !== null) clearTimeout(timerRef.current);
+    try {
+      if (!navigator.clipboard) throw new Error("当前浏览器不支持剪贴板");
+      const hash = withOpenLogIdHash(window.location.hash, requestId) ?? window.location.hash;
+      const link = `${window.location.origin}${window.location.pathname}${window.location.search}${hash}`;
+      await navigator.clipboard.writeText(link);
+      setStatus("已复制链接");
+      timerRef.current = setTimeout(() => setStatus(""), 1600);
+    } catch (error) {
+      setStatus(`复制失败：${errorSummary(error)}`);
+    }
+  }
+  const copied = status === "已复制链接";
+  return (
+    <button
+      type="button"
+      className={`btn btn-sm log-detail-copy-link ${copied ? "is-copied" : ""}`}
+      onClick={() => void copy()}
+      aria-label="复制请求链接"
+    >
+      {copied ? "已复制" : "复制链接"}
+      <span className={status.startsWith("复制失败") ? "log-copy-feedback" : "visually-hidden"} role="status">{status}</span>
+    </button>
+  );
+}
+
 function DetailField({ label, children }: { label: string; children: ReactNode }) {
   return <div className="log-detail-field"><dt>{label}</dt><dd>{children}</dd></div>;
 }
@@ -140,6 +175,7 @@ export function LogDetailPanel({ entry, onCollapse, onFilterHost }: {
               筛同上游
             </button>
           )}
+          <LinkCopyButton requestId={entry.request_id} />
           <DiagnosticsCopyButton entry={entry} />
           {onCollapse && <button className="log-detail-close" type="button" onClick={onCollapse}>
             收起详情 <span aria-hidden="true">⌃</span>
@@ -154,6 +190,8 @@ export function LogDetailPanel({ entry, onCollapse, onFilterHost }: {
         <div><dt>缓存命中</dt><dd>{formatCacheHitRate(entry)}</dd></div>
         <div><dt>生成速度</dt><dd>{generationThroughputLabel(entry)}</dd></div>
       </dl>
+
+      <LogTimingBar entry={entry} />
 
       {hasError && <section className="log-detail-error" aria-label="错误信息">
         <strong>请求异常</strong>

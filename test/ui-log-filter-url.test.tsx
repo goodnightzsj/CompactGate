@@ -7,7 +7,10 @@ import {
   logFilterHash,
   logFiltersToQuery,
   readLogFiltersFromHash,
-  writeLogFiltersToHash
+  readOpenLogIdFromHash,
+  withOpenLogIdHash,
+  writeLogFiltersToHash,
+  writeOpenLogIdToHash
 } from "../src/ui/logs/log-filter-url.js";
 import { ALL_HOSTS_FILTER, emptyLogPage } from "../src/ui/logs/log-utils.js";
 
@@ -90,6 +93,32 @@ it("replaces the current history entry instead of pushing a new one", () => {
 
   window.history.replaceState(null, "", "/#analytics");
   writeLogFiltersToHash({ route: "claude", status: "all", host: ALL_HOSTS_FILTER, search: "" });
+  expect(window.location.hash).toBe("#analytics");
+});
+
+it("carries the expanded request id in open= without disturbing filters", () => {
+  expect(readOpenLogIdFromHash("#logs?open=req-1")).toBe("req-1");
+  expect(readOpenLogIdFromHash("#logs?route=claude")).toBeNull();
+  expect(readOpenLogIdFromHash("#logs")).toBeNull();
+  expect(withOpenLogIdHash("#logs?route=claude&q=x", "req-1")).toBe("#logs?route=claude&q=x&open=req-1");
+  expect(withOpenLogIdHash("#logs?route=claude&open=req-1", "req-2")).toBe("#logs?route=claude&open=req-2");
+  expect(withOpenLogIdHash("#logs?route=claude&open=req-1", null)).toBe("#logs?route=claude");
+  expect(withOpenLogIdHash("#logs?open=req-1", null)).toBe("#logs");
+  expect(withOpenLogIdHash("#analytics", "req-1")).toBeNull();
+  // Filter edits keep the inspector open.
+  expect(logFilterHash(
+    { route: "claude", status: "all", host: ALL_HOSTS_FILTER, search: "" },
+    "#logs?open=req-1"
+  )).toBe("#logs?route=claude&open=req-1");
+
+  window.history.replaceState({ marker: 2 }, "", "/#logs?route=claude");
+  writeOpenLogIdToHash("req-9");
+  expect(window.location.hash).toBe("#logs?route=claude&open=req-9");
+  expect(window.history.state).toEqual({ marker: 2 });
+  writeOpenLogIdToHash(null);
+  expect(window.location.hash).toBe("#logs?route=claude");
+  window.history.replaceState(null, "", "/#analytics");
+  writeOpenLogIdToHash("req-9");
   expect(window.location.hash).toBe("#analytics");
 });
 

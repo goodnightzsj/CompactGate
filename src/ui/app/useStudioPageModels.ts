@@ -10,6 +10,7 @@ import { useHealthRefresh } from "../hooks/useHealthRefresh.js";
 import { useLogFeed } from "../hooks/useLogFeed.js";
 import { useStudioBootstrap } from "../hooks/useStudioBootstrap.js";
 import { ALL_HOSTS_FILTER, DEFAULT_LOG_PAGE_LIMIT } from "../logs/log-utils.js";
+import { writeOpenLogIdToHash } from "../logs/log-filter-url.js";
 import { useStaggeredLogs } from "../logs/useStaggeredLogs.js";
 import type { HealthResponse } from "../../shared/types.js";
 import type { ProfileDeleteDialogHostProps } from "./ProfileDeleteDialogHost.js";
@@ -142,6 +143,14 @@ export function useStudioPageModels({
         logFeed.setHostFilter(host ?? ALL_HOSTS_FILTER);
         logFeed.setSearchFilter("");
         logFeed.setDrilldown(filter);
+      },
+      onLogOpen: (requestId: string) => {
+        logFeed.setRouteFilter("all");
+        logFeed.setStatusFilter("all");
+        logFeed.setHostFilter(ALL_HOSTS_FILTER);
+        logFeed.setSearchFilter("");
+        logFeed.setDrilldown(undefined);
+        writeOpenLogIdToHash(requestId);
       },
       // An export error does not change whether the loaded data is stale.
       hasStaleData: hasConfig && bootstrapFailed,

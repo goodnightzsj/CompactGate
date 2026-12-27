@@ -1,5 +1,14 @@
 # 变更与验证记录
 
+## 2026-12-27 · 设计深化第五轮：耗时分布条、请求深链与日志迁移收口
+
+在 87b8dd7 基础上继续按用户“设计可以比现在优秀 100 倍，大刀阔斧调整，不限前后端”的授权深化，保持既有行为、配置格式与管理 API 兼容。详见本地报告 `docs/2026-12-27-studio-2-round5.md`。
+
+- 耗时分布：新增 `src/ui/logs/log-timing.ts`（`buildTimingSegments` 按 `decision_trace` 事件把 `duration_ms` 切成“读取与准备 / 上游 / 结算”三段，省略零时长段，无轨迹返回 null）与 `LogTimingBar.tsx`（比例条、首响应标记、图例、`role="img"` 描述）；`LogDetailPanel` 在摘要条下方显示，旧记录不显示。
+- 请求深链：`log-filter-url.ts` 新增 `readOpenLogIdFromHash`、`withOpenLogIdHash`、`writeOpenLogIdToHash`，筛选同步保留 `open`；`LogsPage` 从 `open=` 恢复展开、切换展开/收起时 `replaceState` 同步；日志详情新增“复制链接”；总览“最近请求”详情新增“在日志中打开”（清空筛选并写入 `open`）。
+- 日志迁移收口：`logger.ts` 1,088 → 874 行，schema 迁移、facet 重建与 `response_model`/来源回填抽取为 `src/server/logger-migrations.ts`（237 行，`migratePersistedSchema`/`ensureFacetSummary`/`backfillResponseModels`/`backfillResponseModelSources`）；`STORED_BODIES_SQL` 移入 `logger-schema.ts`；新增边界规则。
+- 验证：隔离副本完整 `npm run check` 通过：496 个测试文件、7,139 项通过、1 项既有私有抓包 fixture 跳过，`check:diff`、`lint:style`、`typecheck:strict` 与构建通过。隔离预览 `http://127.0.0.1:55551`（合成数据）验证耗时分布条、展开写入 `open`、`#logs?open=` 自动展开与总览“在日志中打开”；本会话未写入根 `dist/` 或向 7865 发信号，根服务保持 PID 15001、根 `dist/` 指纹 `a0eb9776…`、`/api/health` 200；未部署、未切换现有服务；已按用户要求更新文档并提交推送。真实上游、生产负载与屏幕阅读器未实测。
+
 ## 2026-12-27 · 设计深化第四轮：在途请求实时推送、日志筛选深链与上游客户端分层
 
 在 8227f28 基础上继续按用户“设计可以比现在优秀 100 倍，大刀阔斧调整，不限前后端”的授权深化，保持既有行为、配置格式与管理 API 兼容（`/api/live` 保留）。详见本地报告 `docs/2026-12-27-studio-2-round4.md`。

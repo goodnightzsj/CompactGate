@@ -28,6 +28,8 @@ export type StudioPageOutletProps = {
   hasStaleData: boolean;
   onRetry: () => void;
   onLogDrilldown: (filter: LogDrilldownFilter & { host?: string }) => void;
+  /** Resets log filters and writes `open=<request_id>` for the logs page. */
+  onLogOpen: (requestId: string) => void;
   routesPage: ComponentProps<typeof RoutesPage>;
 };
 
@@ -44,6 +46,7 @@ export function StudioPageOutlet({
   onRetry,
   onNavigate,
   onLogDrilldown,
+  onLogOpen,
   routesPage
 }: StudioPageOutletProps & { onNavigate: (page: StudioPage) => void }) {
   // Keep preferences and one successful snapshot per analytics page outside the keyed boundary, without
@@ -56,6 +59,11 @@ export function StudioPageOutlet({
   const openLogs = (filter: LogDrilldownFilter & { host?: string }) => {
     onLogDrilldown(filter);
     onNavigate("logs");
+  };
+  // Push `#logs` first so the open id lands on the logs hash, not the old page.
+  const openLogRequest = (requestId: string) => {
+    onNavigate("logs");
+    onLogOpen(requestId);
   };
   const content = healthMode ? <HealthPage {...healthPage} onConfigure={(scope) => {
     setConfigScope(scope);
@@ -74,7 +82,7 @@ export function StudioPageOutlet({
         </div>
       )}
 
-      {currentPage === "dashboard" && <DashboardPage {...dashboardPage} onNavigate={onNavigate} />}
+      {currentPage === "dashboard" && <DashboardPage {...dashboardPage} onNavigate={onNavigate} onOpenLog={openLogRequest} />}
 
       {currentPage === "analytics" && <AnalyticsDashboardPage preferences={analyticsPreferences} onPreferencesChange={setAnalyticsPreferences} onNavigate={onNavigate} onOpenLogs={openLogs} snapshot={analyticsSnapshot} />}
 

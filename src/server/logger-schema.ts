@@ -205,6 +205,12 @@ export const RECENT_LOG_FIELDS = `
   capture_status
 `;
 
+/** Request rows that still hold at least one stored body segment. */
+export const STORED_BODIES_SQL = `incoming_request_body IS NOT NULL
+  OR upstream_request_body IS NOT NULL
+  OR upstream_response_body IS NOT NULL
+  OR client_response_body IS NOT NULL`;
+
 export const MIGRATION_COLUMNS: Record<string, string> = {
   completed_at: "TEXT NOT NULL DEFAULT ''",
   compaction_mode: "TEXT",

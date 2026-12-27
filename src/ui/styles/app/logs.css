@@ -1824,3 +1824,84 @@
   font-variant-numeric: tabular-nums;
   overflow-wrap: anywhere;
 }
+
+/* Studio 2.0 round 5: request timing breakdown. */
+.log-timing-track {
+  position: relative;
+  display: flex;
+  height: 12px;
+  border: 1px solid var(--line-soft);
+  border-radius: 999px;
+  overflow: hidden;
+  background: var(--surface-muted);
+}
+
+.log-timing-segment {
+  flex: 0 0 auto;
+  min-width: 4px;
+  height: 100%;
+}
+
+.log-timing-segment.is-prepare { background: var(--accent); }
+.log-timing-segment.is-upstream { background: var(--amber); }
+.log-timing-segment.is-result { background: var(--forest); }
+.log-timing-segment.is-total { background: var(--muted); }
+
+.log-timing-marker {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 2px;
+  margin-left: -1px;
+  background: var(--ink);
+  box-shadow: 0 0 0 1px var(--surface);
+}
+
+.log-timing-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 16px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.log-timing-legend li {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--muted);
+  font-size: 0.68rem;
+}
+
+.log-timing-legend i {
+  width: 8px;
+  height: 8px;
+  border-radius: 2px;
+  background: var(--muted);
+}
+
+.log-timing-legend li.is-prepare i { background: var(--accent); }
+.log-timing-legend li.is-upstream i { background: var(--amber); }
+.log-timing-legend li.is-result i { background: var(--forest); }
+.log-timing-legend li.is-first-token i { border-radius: 50%; background: var(--ink); }
+
+.log-timing-legend strong {
+  color: var(--ink);
+  font-family: var(--font-mono);
+  font-size: 0.68rem;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.log-detail-copy-link.is-copied {
+  border-color: color-mix(in srgb, var(--jade) 40%, var(--hairline));
+  color: var(--jade);
+}
+
+.dashboard-request-detail-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}

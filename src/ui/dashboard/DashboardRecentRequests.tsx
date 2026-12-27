@@ -12,11 +12,13 @@ const DASHBOARD_REQUEST_LIMIT = 8;
 export function DashboardRecentRequests({
   logs,
   totalCount,
-  listen
+  listen,
+  onOpenLog
 }: {
   logs: RequestLogEntry[];
   totalCount: number;
   listen: string;
+  onOpenLog?: (requestId: string) => void;
 }) {
   const narrowViewport = useNarrowViewport("(max-width: 760px)");
   const [expandedId, setExpandedId] = useState<string | null>(null);
@@ -45,8 +47,13 @@ export function DashboardRecentRequests({
       onKeyDown={(event) => { if (event.key === "Escape") { event.preventDefault(); closeDetails(); } }}>
       <div className="is-wide dashboard-request-detail-heading">
         <dt>请求 ID</dt>
-        <dd><code>{expandedRow.entry.request_id}</code><button type="button" className="btn btn-sm btn-ghost"
-          aria-label="收起请求详情" onClick={closeDetails}>收起详情</button></dd>
+        <dd><code>{expandedRow.entry.request_id}</code>
+          <span className="dashboard-request-detail-actions">
+            {onOpenLog && <button type="button" className="btn btn-sm btn-ghost dashboard-request-open-log"
+              onClick={() => onOpenLog(expandedRow.entry.request_id)}>在日志中打开</button>}
+            <button type="button" className="btn btn-sm btn-ghost"
+              aria-label="收起请求详情" onClick={closeDetails}>收起详情</button>
+          </span></dd>
       </div>
       {[
         ["开始时间", expandedRow.startedAt],

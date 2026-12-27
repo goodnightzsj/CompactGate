@@ -21,23 +21,25 @@ import {
   rowToLogEntry
 } from "./logger-helpers.js";
 import {
-  LOG_FACET_REBUILD_SQL,
-  LOG_FACET_CLASSIFICATION_VERSION,
-  LOG_FACET_SCHEMA_SQL,
-  LOG_INTERNAL_STATE_SCHEMA_SQL,
   LOG_TABLE_SQL,
-  MIGRATION_COLUMNS,
   PROVIDER_STATE_BINDING_SCHEMA_SQL,
   PROVIDER_STATE_RECOVERY_EVIDENCE_SCHEMA_SQL,
-  RECENT_LOG_FIELDS
+  RECENT_LOG_FIELDS,
+  STORED_BODIES_SQL
 } from "./logger-schema.js";
+import {
+  backfillResponseModels,
+  backfillResponseModelSources,
+  ensureFacetSummary,
+  migratePersistedSchema,
+  type LogMigrationContext
+} from "./logger-migrations.js";
 import { readLogStats, type LogStatsOptions } from "./logger-analytics.js";
 import { LogStatsReader } from "./log-stats-reader.js";
-import { readFacetTotal, readLogPage, readLogRows } from "./logger-page.js";
+import { readLogPage, readLogRows } from "./logger-page.js";
 import type { ProviderStateBinding } from "./provider-state-binding.js";
 import { ProviderStateLogStore } from "./logger-provider-state.js";
 import { CaptureStateLogStore } from "./logger-capture-state.js";
-import { extractResponseModelFromText } from "./response-model.js";
 import { ProviderStateRecoveryStore } from "./provider-state-recovery-store.js";
 
 export interface RequestLoggerOptions {
@@ -57,34 +59,6 @@ const DATABASE_SIZE_CHECK_INTERVAL_MS = 30_000;
 const STORAGE_PRUNE_YIELD_MS = 5;
 const STORAGE_RECLAIM_PAGES = 256;
 const STORAGE_REPACK_ROWS = 200;
-const RESPONSE_MODEL_BACKFILL_BATCH_ROWS = 200;
-const STORED_BODIES_SQL = `incoming_request_body IS NOT NULL
-  OR upstream_request_body IS NOT NULL
-  OR upstream_response_body IS NOT NULL
-  OR client_response_body IS NOT NULL`;
-
-/**
- * Rows whose response_model_source is derivable as 'target_fallback'.
- * Deliberately kept as one fragment reused by both the SET and the WHERE: the
- * WHERE's `NOT (...)` form is NOT the same as `response_model_source <> CASE`,
- * because `stream_outcome IS NULL AND request_type = 'stream'` makes this
- * expression SQL NULL, so `NOT (NULL)` is falsy and those rows are left alone.
- */
-const RESPONSE_MODEL_TARGET_FALLBACK_SQL = `status >= 200 AND status < 300
-  AND error_summary IS NULL
-  AND (
-    stream_outcome = 'success' OR
-    (stream_outcome IS NULL AND request_type <> 'stream')
-  )
-  AND target_model IS NOT NULL`;
-
-const RESPONSE_MODEL_SOURCE_CASE_SQL = `CASE
-  WHEN response_model IS NOT NULL THEN 'upstream'
-  WHEN ${RESPONSE_MODEL_TARGET_FALLBACK_SQL}
-  THEN 'target_fallback'
-  ELSE 'unavailable'
-END`;
-
 export function resolveLogDatabasePath(configPath: string): string {
   return resolveConfigSidecarPath(configPath, "logs.sqlite");
 }
@@ -173,11 +147,16 @@ export class RequestLogger extends EventTarget {
       this.recordPersistenceFailure("persist provider-state recovery", error);
       console.error("Failed to persist provider-state recovery; the upstream response is unchanged.", error);
     });
-    this.migratePersistedSchema();
-    this.ensureFacetSummary();
+    const migrations: LogMigrationContext = {
+      db: this.db,
+      databasePath: this.databasePath,
+      recordPersistenceFailure: (operation, error) => this.recordPersistenceFailure(operation, error)
+    };
+    migratePersistedSchema(this.db);
+    ensureFacetSummary(this.db);
     this.captureState.reconcileInterruptedCaptures();
-    this.backfillResponseModels();
-    this.backfillResponseModelSources();
+    backfillResponseModels(migrations);
+    backfillResponseModelSources(migrations);
     if (this.deferStoragePrune) {
       this.checkDatabaseSize();
     } else {
@@ -637,199 +616,6 @@ export class RequestLogger extends EventTarget {
       }
     };
     this.scheduledStoragePrune = setTimeout(advance, 0);
-  }
-
-  private migratePersistedSchema(): void {
-    const existingColumns = new Set(
-      (
-        this.db.prepare("PRAGMA table_info(request_logs)").all() as Array<{
-          name: string;
-        }>
-      ).map((column) => column.name)
-    );
-
-    for (const [name, definition] of Object.entries(MIGRATION_COLUMNS)) {
-      if (!existingColumns.has(name)) {
-        this.db.exec(`ALTER TABLE request_logs ADD COLUMN ${name} ${definition};`);
-      }
-    }
-
-    this.reconcileBodyStatuses();
-    this.ensureRequestIdIndex();
-    this.db.exec(`
-      CREATE INDEX IF NOT EXISTS idx_request_logs_capture_path
-        ON request_logs(capture_path)
-        WHERE capture_path IS NOT NULL;
-    `);
-  }
-
-  private reconcileBodyStatuses(): void {
-    this.db
-      .prepare(
-        `
-          UPDATE request_logs
-          SET body_status = 'present'
-          WHERE (${STORED_BODIES_SQL})
-          AND body_status <> 'present'
-        `
-      )
-      .run();
-    this.db
-      .prepare(
-        `
-          UPDATE request_logs
-          SET body_status = 'none'
-          WHERE incoming_request_body IS NULL
-            AND upstream_request_body IS NULL
-            AND upstream_response_body IS NULL
-            AND client_response_body IS NULL
-            AND body_status NOT IN ('none', 'purged')
-        `
-      )
-      .run();
-  }
-
-  private ensureFacetSummary(): void {
-    this.db.exec(`
-      DROP TRIGGER IF EXISTS trg_request_log_facets_insert;
-      DROP TRIGGER IF EXISTS trg_request_log_facets_delete;
-    `);
-    this.db.exec(LOG_FACET_SCHEMA_SQL);
-    this.db.exec(LOG_INTERNAL_STATE_SCHEMA_SQL);
-    const persistedTotal = readCount(
-      this.db.prepare("SELECT COUNT(*) AS count FROM request_logs").get()
-    );
-    const facetTotal = readFacetTotal(this.db, {});
-    const facetVersionRow = this.db.prepare(
-      "SELECT value FROM request_log_internal_state WHERE key = 'facet_classification_version'"
-    ).get() as { value?: unknown } | undefined;
-    const facetVersion = typeof facetVersionRow?.value === "string" ? facetVersionRow.value : null;
-    if (facetTotal === persistedTotal && facetVersion === LOG_FACET_CLASSIFICATION_VERSION) {
-      return;
-    }
-
-    this.db.exec("BEGIN");
-    try {
-      this.db.exec(LOG_FACET_REBUILD_SQL);
-      this.db.prepare(`
-        INSERT INTO request_log_internal_state (key, value)
-        VALUES ('facet_classification_version', ?)
-        ON CONFLICT (key) DO UPDATE SET value = excluded.value
-      `).run(LOG_FACET_CLASSIFICATION_VERSION);
-      this.db.exec("COMMIT");
-    } catch (error) {
-      this.db.exec("ROLLBACK");
-      throw error;
-    }
-  }
-
-  private ensureRequestIdIndex(): void {
-    const indexes = this.db.prepare("PRAGMA index_list(request_logs)").all() as Array<{
-      name: string;
-      unique: number;
-    }>;
-    const requestIdIndex = indexes.find((index) => index.name === "idx_request_logs_request_id");
-    if (requestIdIndex?.unique === 1) {
-      this.db.exec("DROP INDEX idx_request_logs_request_id;");
-    }
-    this.db.exec(
-      "CREATE INDEX IF NOT EXISTS idx_request_logs_request_id ON request_logs(request_id);"
-    );
-  }
-
-  /**
-   * Walked in id-ordered batches rather than read whole. `.all()` pulled *both*
-   * stored bodies of every pending row into memory at once, which with
-   * `persist_body=true` scales to the database size cap — a startup-time spike
-   * measured in the same order as the 1 GiB default. The cursor advances past rows
-   * whose extraction found nothing, so a batch cannot repeat; those rows are
-   * re-examined on the next startup, which is bounded work and the reason the
-   * batch size is small.
-   */
-  private backfillResponseModels(): void {
-    const select = this.db.prepare(
-      `
-        SELECT id, upstream_response_body, client_response_body
-        FROM request_logs
-        WHERE response_model IS NULL
-          AND id > ?
-          AND (
-            (upstream_response_body IS NOT NULL AND length(upstream_response_body) > 0) OR
-            (client_response_body IS NOT NULL AND length(client_response_body) > 0)
-          )
-        ORDER BY id
-        LIMIT ?
-      `
-    );
-    const update = this.db.prepare("UPDATE request_logs SET response_model = ? WHERE id = ?");
-    let cursor = 0;
-
-    try {
-      for (;;) {
-        const rows = select.all(cursor, RESPONSE_MODEL_BACKFILL_BATCH_ROWS) as Array<{
-          id: number;
-          upstream_response_body: string | null;
-          client_response_body: string | null;
-        }>;
-        if (rows.length === 0) {
-          return;
-        }
-
-        this.db.exec("BEGIN");
-        try {
-          for (const row of rows) {
-            const responseModel =
-              extractResponseModelFromText(row.upstream_response_body ?? "") ??
-              extractResponseModelFromText(row.client_response_body ?? "");
-            if (responseModel) {
-              update.run(responseModel, row.id);
-            }
-          }
-          this.db.exec("COMMIT");
-        } catch (error) {
-          this.db.exec("ROLLBACK");
-          throw error;
-        }
-        cursor = rows[rows.length - 1].id;
-      }
-    } catch (error) {
-      this.recordPersistenceFailure("backfill response models", error);
-      console.error(`Failed to backfill response models in ${this.databasePath}.`, error);
-    }
-  }
-
-  private backfillResponseModelSources(): void {
-    try {
-      this.db.exec("BEGIN");
-      this.db
-        .prepare(
-          `
-            UPDATE request_logs
-            SET response_model_source = ${RESPONSE_MODEL_SOURCE_CASE_SQL}
-            WHERE (response_model IS NOT NULL AND response_model_source <> 'upstream')
-              OR (
-                response_model IS NULL
-                AND ${RESPONSE_MODEL_TARGET_FALLBACK_SQL}
-                AND response_model_source <> 'target_fallback'
-              )
-              OR (
-                response_model IS NULL
-                AND NOT (${RESPONSE_MODEL_TARGET_FALLBACK_SQL})
-                AND response_model_source <> 'unavailable'
-              )
-          `
-        )
-        .run();
-      this.db.exec("COMMIT");
-    } catch (error) {
-      try {
-        this.db.exec("ROLLBACK");
-      } catch {
-        // Preserve the original persistence failure.
-      }
-      this.recordPersistenceFailure("backfill response model sources", error);
-      console.error(`Failed to backfill response model sources in ${this.databasePath}.`, error);
-    }
   }
 
   private prunePersistedStorage(): void {
