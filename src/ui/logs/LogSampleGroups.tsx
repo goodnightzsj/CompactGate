@@ -1,22 +1,24 @@
 import { useId, useMemo, useRef, useState } from "react";
 import type { RequestLogEntry } from "../../shared/types.js";
 import { routeLabel } from "../../shared/route-meta.js";
+import { formatDurationMs } from "../shared/format.js";
 import { logStatusKind } from "./log-utils.js";
 
 export function buildLogSampleGroups(logs: RequestLogEntry[]) {
   const groups = new Map<string, { key: string; host: string; credential: string | null;
-    model: string | null; route: RequestLogEntry["route"]; count: number; success: number; recent: boolean[] }>();
+    model: string | null; route: RequestLogEntry["route"]; count: number; success: number; durationTotal: number; recent: boolean[] }>();
   for (const entry of logs) {
     const model = entry.target_model ?? entry.source_model;
     const key = JSON.stringify([entry.upstream_host, entry.key_name, entry.route, model]);
     let group = groups.get(key);
     if (!group) {
-      group = { key, host: entry.upstream_host, credential: entry.key_name, model, route: entry.route, count: 0, success: 0, recent: [] };
+      group = { key, host: entry.upstream_host, credential: entry.key_name, model, route: entry.route, count: 0, success: 0, durationTotal: 0, recent: [] };
       groups.set(key, group);
     }
     const success = logStatusKind(entry) === "normal";
     group.count++;
     group.success += Number(success);
+    group.durationTotal += Number.isFinite(entry.duration_ms) ? entry.duration_ms : 0;
     // The log feed is newest-first. Retain only its first ten per group.
     if (group.recent.length < 10) group.recent.push(success);
   }
@@ -77,6 +79,7 @@ export function LogSampleGroups({ logs, stale, onOpenInLogs }: {
             <div><dt>调用</dt><dd>{group.count}</dd></div>
             <div><dt>失败</dt><dd className={failures > 0 ? "is-err" : ""}>{failures}</dd></div>
             <div><dt>成功率</dt><dd>{(group.success / group.count * 100).toFixed(1)}%</dd></div>
+            <div><dt>平均耗时</dt><dd>{formatDurationMs(Math.round(group.durationTotal / group.count))}</dd></div>
           </dl>
           <div className="log-sample-recent">
             <small>最近 {recent.length} 次 · 旧 → 新</small>

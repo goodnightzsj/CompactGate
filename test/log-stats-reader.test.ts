@@ -98,9 +98,16 @@ describe("log statistics reader", () => {
     `);
     const full = readLogStats(writer, range);
     expect(full.by_status).toEqual([
-      { status: 502, requests: 2, error_requests: 2, total_tokens: 0 },
-      { status: 200, requests: 1, error_requests: 0, total_tokens: 10 },
-      { status: 429, requests: 1, error_requests: 1, total_tokens: 0 }
+      { status: 502, requests: 2, error_requests: 2, total_tokens: 0, average_duration_ms: 5 },
+      { status: 200, requests: 1, error_requests: 0, total_tokens: 10, average_duration_ms: 1 },
+      { status: 429, requests: 1, error_requests: 1, total_tokens: 0, average_duration_ms: 5 }
+    ]);
+    expect(full.by_endpoint).toEqual(expect.arrayContaining([
+      expect.objectContaining({ endpoint: "/v1/responses", requests: 3, average_duration_ms: 11 / 3 }),
+      expect.objectContaining({ endpoint: "/v1/responses/compact", requests: 1, average_duration_ms: 5 })
+    ]));
+    expect(full.by_model).toEqual([
+      expect.objectContaining({ model: null, requests: 4, average_duration_ms: 4 })
     ]);
     expect(readLogStats(writer, { ...range, view: "usage" })).not.toHaveProperty("by_status");
   });
@@ -115,9 +122,9 @@ describe("log statistics reader", () => {
     `);
     const full = readLogStats(writer, range);
     expect(full.by_credential).toEqual([
-      { credential: "primary-a", requests: 2, error_requests: 1, total_tokens: 10 },
-      { credential: null, requests: 1, error_requests: 0, total_tokens: 10 },
-      { credential: "claude-b", requests: 1, error_requests: 0, total_tokens: 7 }
+      { credential: "primary-a", requests: 2, error_requests: 1, total_tokens: 10, average_duration_ms: 5 },
+      { credential: null, requests: 1, error_requests: 0, total_tokens: 10, average_duration_ms: 1 },
+      { credential: "claude-b", requests: 1, error_requests: 0, total_tokens: 7, average_duration_ms: 5 }
     ]);
     expect(readLogStats(writer, { ...range, view: "usage" })).not.toHaveProperty("by_credential");
   });

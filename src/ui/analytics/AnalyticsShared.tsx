@@ -119,15 +119,30 @@ export function AnalyticsTrendChart({
   const height = 236;
   const inset = { top: 18, right: 18, bottom: 30, left: 52 };
   const isDuration = metric === "average_duration_ms";
+  const hasFirstToken = isDuration && points.some((point) => point.average_first_token_ms !== null);
   const values = points.map((point) => trendMetricValue(point, metric));
   const errors = metric === "requests" ? points.map((point) => point.error_requests) : [];
-  const max = Math.max(1, ...values, ...errors);
+  const firstTokenValues = hasFirstToken ? points.map((point) => point.average_first_token_ms ?? 0) : [];
+  const max = Math.max(1, ...values, ...errors, ...firstTokenValues);
   const x = (index: number) => inset.left +
     (points.length <= 1 ? 0 : index / (points.length - 1)) * (width - inset.left - inset.right);
   const y = (value: number) => inset.top +
     (1 - value / max) * (height - inset.top - inset.bottom);
   const requestLine = points.map((point, index) => `${x(index)},${y(trendMetricValue(point, metric))}`).join(" ");
   const errorLine = errors.map((value, index) => `${x(index)},${y(value)}`).join(" ");
+  const firstTokenLine = hasFirstToken
+    ? points.map((point, index) => `${x(index)},${y(point.average_first_token_ms ?? 0)}`).join(" ")
+    : "";
+  const describePoint = (point: AnalyticsTrendPoint): string => {
+    if (metric === "requests") return `${point.label}：${trendMetricLabel(point, metric)} 请求，错误 ${point.error_requests}`;
+    if (isDuration) {
+      const first = point.average_first_token_ms === null
+        ? ""
+        : `，首响应 ${formatDurationMs(Math.round(point.average_first_token_ms))}`;
+      return `${point.label}：${trendMetricLabel(point, metric)}${first}`;
+    }
+    return `${point.label}：${trendMetricLabel(point, metric)} Token`;
+  };
   const markers = sampleMarkerIndexes(points, width, cursor.index);
   const tickIndexes = [...new Set(width < 480 ? [0, points.length - 1] : [0, Math.floor((points.length - 1) / 2), points.length - 1])]
     .filter((index) => index >= 0);
@@ -148,12 +163,13 @@ export function AnalyticsTrendChart({
       <div className="analytics-chart-legend" aria-hidden="true">
         <span className="is-primary">{metric === "requests" ? "请求" : isDuration ? "平均总耗时" : "Token"}</span>
         {metric === "requests" && <span className="is-error">错误</span>}
+        {hasFirstToken && <span className="is-secondary">平均首响应</span>}
       </div>
       <svg
         className="analytics-chart"
         viewBox={`0 0 ${width} ${height}`}
         role="img"
-        aria-label={metric === "requests" ? "请求与错误趋势" : isDuration ? "平均总耗时趋势" : "Token 使用趋势"}
+        aria-label={metric === "requests" ? "请求与错误趋势" : isDuration ? (hasFirstToken ? "平均总耗时与首响应趋势" : "平均总耗时趋势") : "Token 使用趋势"}
         onPointerMove={(event) => cursor.pickAt(event, inset)}
         onPointerDown={(event) => cursor.pickAt(event, inset)}
       >
@@ -172,6 +188,9 @@ export function AnalyticsTrendChart({
         <polyline className="analytics-chart-line is-primary" points={requestLine} />
         {metric === "requests" && (
           <polyline className="analytics-chart-line is-error" points={errorLine} />
+        )}
+        {hasFirstToken && (
+          <polyline className="analytics-chart-line is-secondary" points={firstTokenLine} />
         )}
         <line className="analytics-chart-cursor" x1={x(cursor.index)} x2={x(cursor.index)} y1={inset.top} y2={height - inset.bottom} />
         {markers.map(({ index, point }) => (
@@ -194,7 +213,7 @@ export function AnalyticsTrendChart({
             r="7"
             key={`${point.key}-hit`}
           >
-            <title>{`${point.label}: ${trendMetricLabel(point, metric)}${metric === "requests" ? `，错误 ${point.error_requests}` : isDuration ? "" : " Token"}`}</title>
+            <title>{describePoint(point)}</title>
           </circle>
         ))}
         {tickIndexes.map((index) => (
@@ -213,7 +232,7 @@ export function AnalyticsTrendChart({
         points={points}
         index={cursor.index}
         onSelect={cursor.selectIndex}
-        description={`${points[cursor.index].label}：${trendMetricLabel(points[cursor.index], metric)}${metric === "requests" ? ` 请求，错误 ${points[cursor.index].error_requests}` : isDuration ? "" : " Token"}`}
+        description={describePoint(points[cursor.index])}
       />
     </div>
   );

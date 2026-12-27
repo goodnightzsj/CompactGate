@@ -272,9 +272,12 @@ export function AnalyticsDashboardPage({ preferences, onPreferencesChange, onNav
                   .map((row) => ({
                     label: row.label,
                     value: row[sourceMeasure],
-                    meta: sourceMeasure === "requests"
-                      ? `${formatCompactMetricNumber(row.error_requests)} 错误 · ${formatCompactMetricNumber(row.total_tokens)} Token`
-                      : `${formatCompactMetricNumber(row.requests)} 请求 · ${formatCompactMetricNumber(row.error_requests)} 错误`,
+                    meta: [
+                      sourceMeasure === "requests"
+                        ? `${formatCompactMetricNumber(row.error_requests)} 错误 · ${formatCompactMetricNumber(row.total_tokens)} Token`
+                        : `${formatCompactMetricNumber(row.requests)} 请求 · ${formatCompactMetricNumber(row.error_requests)} 错误`,
+                      averageDurationMeta(row.average_duration_ms)
+                    ].filter(Boolean).join(" · "),
                     tone: "tone" in row ? row.tone : undefined,
                     onOpenLogs: sourceDimension === "host"
                       ? () => onOpenLogs({ ...stats.data!.range, host: row.label }) : undefined
@@ -296,9 +299,12 @@ export function AnalyticsDashboardPage({ preferences, onPreferencesChange, onNav
                   label: row.model ?? "未识别模型",
                   value: row[modelMeasure],
                   onOpenLogs: () => onOpenLogs({ ...stats.data!.range, model: row.model }),
-                  meta: modelMeasure === "requests"
-                    ? `${formatCompactMetricNumber(row.total_tokens)} Token`
-                    : `${formatCompactMetricNumber(row.requests)} 请求`
+                  meta: [
+                    modelMeasure === "requests"
+                      ? `${formatCompactMetricNumber(row.total_tokens)} Token`
+                      : `${formatCompactMetricNumber(row.requests)} 请求`,
+                    averageDurationMeta(row.average_duration_ms)
+                  ].filter(Boolean).join(" · ")
                 }))} />
               </AnalyticsPanel>
             </div>
@@ -353,7 +359,10 @@ export function AnalyticsDashboardPage({ preferences, onPreferencesChange, onNav
                   <AnalyticsDistribution total={stats.data.summary.requests} rows={stats.data.by_endpoint.map((row) => ({
                     label: row.endpoint,
                     value: row.requests,
-                    meta: `${formatCompactMetricNumber(row.error_requests)} 错误 · ${formatCompactMetricNumber(row.total_tokens)} Token`,
+                    meta: [
+                      `${formatCompactMetricNumber(row.error_requests)} 错误 · ${formatCompactMetricNumber(row.total_tokens)} Token`,
+                      averageDurationMeta(row.average_duration_ms)
+                    ].filter(Boolean).join(" · "),
                     onOpenLogs: () => onOpenLogs({ ...stats.data!.range, search: row.endpoint })
                   }))} />
                 </AnalyticsPanel>
@@ -361,7 +370,10 @@ export function AnalyticsDashboardPage({ preferences, onPreferencesChange, onNav
                   <AnalyticsDistribution total={stats.data.summary.requests} rows={stats.data.by_status.map((row) => ({
                     label: String(row.status),
                     value: row.requests,
-                    meta: `${formatCompactMetricNumber(row.error_requests)} 错误 · ${formatCompactMetricNumber(row.total_tokens)} Token`,
+                    meta: [
+                      `${formatCompactMetricNumber(row.error_requests)} 错误 · ${formatCompactMetricNumber(row.total_tokens)} Token`,
+                      averageDurationMeta(row.average_duration_ms)
+                    ].filter(Boolean).join(" · "),
                     tone: row.status >= 400 || row.error_requests > 0 ? "is-error" : undefined,
                     onOpenLogs: () => onOpenLogs({ ...stats.data!.range, search: String(row.status) })
                   }))} />
@@ -370,7 +382,10 @@ export function AnalyticsDashboardPage({ preferences, onPreferencesChange, onNav
                   <AnalyticsDistribution total={stats.data.summary.requests} rows={stats.data.by_credential.map((row) => ({
                     label: row.credential ?? "未标注凭据",
                     value: row.requests,
-                    meta: `${formatCompactMetricNumber(row.error_requests)} 错误 · ${formatCompactMetricNumber(row.total_tokens)} Token`,
+                    meta: [
+                      `${formatCompactMetricNumber(row.error_requests)} 错误 · ${formatCompactMetricNumber(row.total_tokens)} Token`,
+                      averageDurationMeta(row.average_duration_ms)
+                    ].filter(Boolean).join(" · "),
                     onOpenLogs: () => onOpenLogs({ ...stats.data!.range, keyName: row.credential })
                   }))} />
                 </AnalyticsPanel>
@@ -399,6 +414,10 @@ export function AnalyticsDashboardPage({ preferences, onPreferencesChange, onNav
 
 function roundMetric(value: number | null): number | null {
   return value === null ? null : Math.round(value);
+}
+
+function averageDurationMeta(average: number | null): string | null {
+  return average === null ? null : `平均 ${formatDurationMs(Math.round(average))}`;
 }
 
 /**

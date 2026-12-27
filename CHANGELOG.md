@@ -1,5 +1,14 @@
 # 变更与验证记录
 
+## 2026-12-28 · 设计深化第十四轮：分布桶平均耗时、响应耗时趋势首响应叠加与样本分组平均耗时
+
+在 c162e9e 基础上继续按用户“设计可以比现在优秀 100 倍，大刀阔斧调整，不限前后端”的授权深化，保持既有行为、配置格式与管理 API 兼容。详见本地报告 `docs/2026-12-28-studio-2-round14.md`。
+
+- 分布桶平均耗时：`LogStatsSnapshot` 的 `by_model`、`by_endpoint`、`by_status`、`by_credential` 桶新增 `average_duration_ms: number | null`（`src/shared/types.ts`），`src/server/logger-analytics.ts` 经 `readFiniteNumber(row.average_duration_ms)` 映射 `METRIC_SQL` 既有的 `AVG(duration_ms)`；usage 视图仍不包含 `by_status`/`by_credential`。`platformBreakdown` 按请求数加权平均（仅统计有耗时样本的行，无样本返回 null）；`AnalyticsDashboardPage` 新增 `averageDurationMeta`，把“平均 X”追加到来源分布、响应模型、端点分布、状态码分布、凭据分布行的 meta（null 时不显示）。
+- 响应耗时趋势首响应叠加：`AnalyticsTrendChart` 耗时模式在存在 `average_first_token_ms` 样本时叠加 `is-secondary` 玉色虚线（图例“平均首响应”，`aria-label`“平均总耗时与首响应趋势”，悬停与读数追加“，首响应 x”）；无样本保持“平均总耗时趋势”。`dashboard.css` 新增 `.analytics-chart-line.is-secondary` 与虚线图例色块。
+- 样本分组平均耗时：`LogSampleGroups` 分组累计 `durationTotal` 并新增“平均耗时”指标列（`formatDurationMs(Math.round(durationTotal / count))`）；`logs.css`/`responsive.css` 加宽指标列。
+- 验证：隔离副本完整 `npm run check` 通过：513 个测试文件、7,207 项通过、1 项既有私有抓包 fixture 跳过，`check:diff`、`lint:style`、`typecheck:strict` 与构建通过（`built in 764ms`）。隔离预览 `http://127.0.0.1:58559`（合成数据，PID 44679）验证：`/api/logs/stats?overview=1` 四类桶均返回 `average_duration_ms`（`/v1/responses` 3 次平均 1285.33ms、`/v1/responses/compact` 1 次 7ms、502 4 次平均 965.75ms），`view=usage` 不含 `by_credential`/`by_status`；`#analytics` 来源/模型/端点/状态码/凭据分布行显示“平均 966ms / 1.28s / 7ms”，响应耗时趋势 `aria-label`“平均总耗时趋势”且无首响应虚线（合成 502 无首响应样本，叠加由单测覆盖），时段分布仍渲染；`#samples` 分组显示“平均耗时”1.28s/7ms；控制台 0 错误；本会话未写入根 `dist/` 或向 7865 发信号，根服务保持 PID 15001、根 `dist/` 指纹 `a0eb9776…`、`/api/health` 200；未部署、未切换现有服务；已按用户要求更新文档并提交推送。真实上游、生产负载与屏幕阅读器未实测。
+
 ## 2026-12-28 · 设计深化第十三轮：保存的日志筛选视图、复制筛选链接与命令面板日志搜索
 
 在 3557e40 基础上继续按用户“设计可以比现在优秀 100 倍，大刀阔斧调整，不限前后端”的授权深化，保持既有行为、配置格式与管理 API 兼容。详见本地报告 `docs/2026-12-28-studio-2-round13.md`。

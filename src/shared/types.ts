@@ -781,6 +781,7 @@ export interface LogStatusBucket {
   requests: number;
   error_requests: number;
   total_tokens: number;
+  average_duration_ms: number | null;
 }
 
 /** One upstream credential label bucket (null = unlabeled) from the stats snapshot. */
@@ -789,6 +790,7 @@ export interface LogCredentialBucket {
   requests: number;
   error_requests: number;
   total_tokens: number;
+  average_duration_ms: number | null;
 }
 
 export interface LogStatsSnapshot {
@@ -816,12 +818,14 @@ export interface LogStatsSnapshot {
     input_tokens: number;
     cache_read_tokens: number;
     total_tokens: number;
+    average_duration_ms: number | null;
   }>;
   by_endpoint: Array<{
     endpoint: string;
     requests: number;
     error_requests: number;
     total_tokens: number;
+    average_duration_ms: number | null;
   }>;
   /** Top HTTP status codes by request count (full view only). */
   by_status: LogStatusBucket[];

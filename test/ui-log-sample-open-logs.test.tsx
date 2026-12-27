@@ -51,6 +51,8 @@ describe("sample group open in logs", () => {
       const buttons = [...container.querySelectorAll<HTMLButtonElement>(".log-sample-open-logs")];
       expect(buttons).toHaveLength(2);
       expect(buttons[0].getAttribute("aria-label")).toBe("在日志中查看 upstream.example gpt-a");
+      expect(container.textContent).toContain("平均耗时");
+      expect(container.textContent).toContain("10ms");
       await act(async () => { buttons[0].click(); });
       expect(onOpenGroupInLogs).toHaveBeenCalledWith({ host: "upstream.example", model: "gpt-a", route: "primary" });
     } finally {

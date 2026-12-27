@@ -251,19 +251,32 @@ export function useLogStats<View extends AnalyticsView = "full">(
 
 export function platformBreakdown(rows: LogStatsSnapshot["by_route"]) {
   const result = {
-    GPT: { requests: 0, error_requests: 0, total_tokens: 0 },
-    Claude: { requests: 0, error_requests: 0, total_tokens: 0 }
+    GPT: { requests: 0, error_requests: 0, total_tokens: 0, durationWeighted: 0, durationRequests: 0 },
+    Claude: { requests: 0, error_requests: 0, total_tokens: 0, durationWeighted: 0, durationRequests: 0 }
   };
   for (const row of rows) {
     const platform = row.route === "claude" ? result.Claude : result.GPT;
     platform.requests += row.requests;
     platform.error_requests += row.error_requests;
     platform.total_tokens += row.total_tokens;
+    // Weight each route's average by its requests; exact while every row has a
+    // duration, and the best available estimate when some rows lack one.
+    if (row.average_duration_ms !== null) {
+      platform.durationWeighted += row.average_duration_ms * row.requests;
+      platform.durationRequests += row.requests;
+    }
   }
-  return [
-    { label: "GPT", ...result.GPT },
-    { label: "Claude", ...result.Claude }
-  ];
+  const summarize = (label: "GPT" | "Claude") => {
+    const platform = result[label];
+    return {
+      label,
+      requests: platform.requests,
+      error_requests: platform.error_requests,
+      total_tokens: platform.total_tokens,
+      average_duration_ms: platform.durationRequests > 0 ? platform.durationWeighted / platform.durationRequests : null
+    };
+  };
+  return [summarize("GPT"), summarize("Claude")];
 }
 
 export function rangeForPreset(preset: AnalyticsPreset, now = Date.now()): AnalyticsRange {

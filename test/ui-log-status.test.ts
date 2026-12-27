@@ -31,7 +31,8 @@ describe("UI log status helpers", () => {
       requestLog({ key_name: "b", upstream_host: "a::muyuan.do" }),
       requestLog({ key_name: "a::b", route: "compact" })]);
     expect(groups).toHaveLength(3);
-    expect(groups[0]).toMatchObject({ count: 12, success: 9, recent: [false, false, false, true, true, true, true, true, true, true] });
+    expect(groups[0]).toMatchObject({ count: 12, success: 9, durationTotal: 12, recent: [false, false, false, true, true, true, true, true, true, true] });
+    expect(groups[2]).toMatchObject({ route: "compact", count: 1, durationTotal: 1 });
     expect(buildLogSampleGroups([])).toEqual([]);
   });
 

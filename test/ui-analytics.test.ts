@@ -169,14 +169,14 @@ describe("analytics data helpers", () => {
 
   it("groups primary and compact traffic as GPT while keeping Claude separate", () => {
     const rows = [
-      { route: "primary" as const, ...metric({ requests: 3, error_requests: 1, total_tokens: 30 }) },
-      { route: "compact" as const, ...metric({ requests: 2, total_tokens: 20 }) },
+      { route: "primary" as const, ...metric({ requests: 3, error_requests: 1, total_tokens: 30, average_duration_ms: 1_000 }) },
+      { route: "compact" as const, ...metric({ requests: 2, total_tokens: 20, average_duration_ms: 2_000 }) },
       { route: "claude" as const, ...metric({ requests: 4, total_tokens: 40 }) }
     ];
 
     expect(platformBreakdown(rows)).toEqual([
-      { label: "GPT", requests: 5, error_requests: 1, total_tokens: 50 },
-      { label: "Claude", requests: 4, error_requests: 0, total_tokens: 40 }
+      { label: "GPT", requests: 5, error_requests: 1, total_tokens: 50, average_duration_ms: 1_400 },
+      { label: "Claude", requests: 4, error_requests: 0, total_tokens: 40, average_duration_ms: null }
     ]);
   });
 
@@ -286,11 +286,22 @@ describe("analytics data helpers", () => {
       ["2026-08-07T02:00:00.000Z", null, null]
     ]);
     const markup = renderToStaticMarkup(createElement(AnalyticsTrendChart, { points, metric: "average_duration_ms" }));
-    expect(markup).toContain('aria-label="平均总耗时趋势"');
+    expect(markup).toContain('aria-label="平均总耗时与首响应趋势"');
     expect(markup).toContain("平均总耗时");
+    expect(markup).toContain("平均首响应");
+    expect(markup).toContain("analytics-chart-line is-secondary");
     expect(markup).toContain("1.50s");
+    expect(markup).toContain("首响应 400ms");
     expect(markup).toContain('aria-label="耗时趋势时段"');
     expect(markup).not.toContain("is-error");
+
+    const totalsOnly = groupTrend(snapshot([
+      { bucket_start: "2026-08-07T00:00:00.000Z", ...metric({ requests: 1, average_duration_ms: 800 }) }
+    ]), "hour");
+    const totalsMarkup = renderToStaticMarkup(createElement(AnalyticsTrendChart, { points: totalsOnly, metric: "average_duration_ms" }));
+    expect(totalsMarkup).toContain('aria-label="平均总耗时趋势"');
+    expect(totalsMarkup).not.toContain("is-secondary");
+    expect(totalsMarkup).not.toContain("平均首响应");
 
     // Combining hourly buckets into days (no daily_trend) weights each
     // bucket's SQL average by its request count.

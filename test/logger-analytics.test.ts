@@ -349,14 +349,14 @@ describe("RequestLogger stats", () => {
     cleanup.push(() => rm(dir, { recursive: true, force: true }));
     const logger = new RequestLogger(10, path.join(dir, "logs.sqlite"));
     try {
-      logger.add(logEntry({ request_id: "c-1", key_name: "primary-a", total_tokens: 10 }));
-      logger.add(logEntry({ request_id: "c-2", key_name: "primary-a", status: 502, upstream_status: 502, error_summary: "upstream down" }));
-      logger.add(logEntry({ request_id: "c-3", route: "compact", key_name: null, total_tokens: 4 }));
+      logger.add(logEntry({ request_id: "c-1", key_name: "primary-a", total_tokens: 10, duration_ms: 100 }));
+      logger.add(logEntry({ request_id: "c-2", key_name: "primary-a", status: 502, upstream_status: 502, error_summary: "upstream down", duration_ms: 300 }));
+      logger.add(logEntry({ request_id: "c-3", route: "compact", key_name: null, total_tokens: 4, duration_ms: 50 }));
       const range = { from: "2026-08-07T00:00:00.000Z", to: "2026-08-08T00:00:00.000Z" };
       const full = logger.stats(range);
       expect(full.by_credential).toEqual([
-        { credential: "primary-a", requests: 2, error_requests: 1, total_tokens: 10 },
-        { credential: null, requests: 1, error_requests: 0, total_tokens: 4 }
+        { credential: "primary-a", requests: 2, error_requests: 1, total_tokens: 10, average_duration_ms: 200 },
+        { credential: null, requests: 1, error_requests: 0, total_tokens: 4, average_duration_ms: 50 }
       ]);
       expect(logger.stats({ ...range, view: "usage" })).not.toHaveProperty("by_credential");
     } finally {

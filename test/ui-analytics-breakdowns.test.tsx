@@ -38,14 +38,14 @@ function snapshot(): LogStatsSnapshot {
     by_route: [],
     by_host: [],
     by_model: [],
-    by_endpoint: [{ endpoint: "/responses", requests: 3, error_requests: 2, total_tokens: 0 }],
+    by_endpoint: [{ endpoint: "/responses", requests: 3, error_requests: 2, total_tokens: 0, average_duration_ms: 1_200 }],
     by_status: [
-      { status: 502, requests: 2, error_requests: 2, total_tokens: 0 },
-      { status: 200, requests: 1, error_requests: 0, total_tokens: 0 }
+      { status: 502, requests: 2, error_requests: 2, total_tokens: 0, average_duration_ms: 800 },
+      { status: 200, requests: 1, error_requests: 0, total_tokens: 0, average_duration_ms: 300 }
     ],
     by_credential: [
-      { credential: "primary-a", requests: 2, error_requests: 1, total_tokens: 10 },
-      { credential: null, requests: 1, error_requests: 1, total_tokens: 0 }
+      { credential: "primary-a", requests: 2, error_requests: 1, total_tokens: 10, average_duration_ms: 1_500 },
+      { credential: null, requests: 1, error_requests: 1, total_tokens: 0, average_duration_ms: null }
     ],
     model_mappings: [],
     overview: null
@@ -73,6 +73,11 @@ describe("dashboard secondary breakdowns", () => {
       ));
       const panels = [...container.querySelectorAll(".analytics-secondary-breakdowns .analytics-panel")];
       expect(panels.map((panel) => panel.querySelector("h3")?.textContent)).toEqual(["端点分布", "状态码分布", "凭据分布"]);
+      expect(panels[0].querySelector(".analytics-distribution-row > small")?.textContent).toBe("2 错误 · 0 Token · 平均 1.20s");
+      expect([...panels[1].querySelectorAll(".analytics-distribution-row > small")].map((small) => small.textContent))
+        .toEqual(["2 错误 · 0 Token · 平均 800ms", "0 错误 · 0 Token · 平均 300ms"]);
+      expect([...panels[2].querySelectorAll(".analytics-distribution-row > small")].map((small) => small.textContent))
+        .toEqual(["1 错误 · 10 Token · 平均 1.50s", "1 错误 · 0 Token"]);
       const endpointButton = panels[0].querySelector<HTMLButtonElement>(".analytics-drilldown")!;
       expect(endpointButton.getAttribute("aria-label")).toBe("查看 /responses 的请求日志");
       await act(async () => { endpointButton.click(); });

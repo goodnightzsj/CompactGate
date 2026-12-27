@@ -208,13 +208,15 @@ function readStatsSnapshot(db: DatabaseSync, options: LogStatsOptions): LogAnaly
       usage_observed_requests: readNumber(row.usage_observed_requests),
       input_tokens: readNumber(row.input_tokens),
       cache_read_tokens: readNumber(row.cache_read_tokens),
-      total_tokens: readNumber(row.total_tokens)
+      total_tokens: readNumber(row.total_tokens),
+      average_duration_ms: readFiniteNumber(row.average_duration_ms)
     })),
     by_endpoint: endpoints.map((row) => ({
       endpoint: readString(row.key1) ?? "未知端点",
       requests: readNumber(row.requests),
       error_requests: readNumber(row.error_requests),
-      total_tokens: readNumber(row.total_tokens)
+      total_tokens: readNumber(row.total_tokens),
+      average_duration_ms: readFiniteNumber(row.average_duration_ms)
     }))
   };
   if (options.view === "usage") {
@@ -243,13 +245,15 @@ function readStatsSnapshot(db: DatabaseSync, options: LogStatsOptions): LogAnaly
       status: Number(row.key1),
       requests: readNumber(row.requests),
       error_requests: readNumber(row.error_requests),
-      total_tokens: readNumber(row.total_tokens)
+      total_tokens: readNumber(row.total_tokens),
+      average_duration_ms: readFiniteNumber(row.average_duration_ms)
     })),
     by_credential: credentials.map((row) => ({
       credential: readString(row.key1),
       requests: readNumber(row.requests),
       error_requests: readNumber(row.error_requests),
-      total_tokens: readNumber(row.total_tokens)
+      total_tokens: readNumber(row.total_tokens),
+      average_duration_ms: readFiniteNumber(row.average_duration_ms)
     })),
     model_mappings: mappings.map((row) => ({
       host: readString(row.key1) ?? "未知 Host",
