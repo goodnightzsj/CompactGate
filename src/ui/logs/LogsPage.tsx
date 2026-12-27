@@ -21,10 +21,12 @@ import {
   logStatusKind
 } from "./log-utils.js";
 import { readOpenLogIdFromHash, writeOpenLogIdToHash } from "./log-filter-url.js";
+import { activeLogTimePreset, applyLogTimePreset, LOG_TIME_PRESETS } from "./log-time-presets.js";
 import { useLogTableScroll } from "./useLogTableScroll.js";
 import { useMediaQuery, useNarrowViewport } from "./useNarrowViewport.js";
 import { groupLogAnimations, isLogTailTrim, sameLogEntries, ROW_SPRING_TRANSITION } from "./useStaggeredLogs.js";
 import { isEditableTarget } from "../shared/studio-commands.js";
+import { api, errorSummary } from "../shared/api.js";
 
 function logEntryKey(entry: RequestLogEntry): string {
   return `${entry.request_id}-${entry.time}`;
@@ -115,6 +117,12 @@ export function LogsPage({
   const [pendingOpenId, setPendingOpenId] = useState<string | null>(() =>
     typeof window === "undefined" ? null : readOpenLogIdFromHash(window.location.hash)
   );
+  // A linked request that is not in the loaded window is read by ID and shown
+  // above the table; `linkedRetry` re-arms a failed lookup.
+  const [linkedEntry, setLinkedEntry] = useState<RequestLogEntry | null>(null);
+  const [linkedError, setLinkedError] = useState<string | null>(null);
+  const [linkedRetry, setLinkedRetry] = useState(0);
+  const linkedLookupRef = useRef<string | null>(null);
   const [filtersExpanded, setFiltersExpanded] = useState(false);
   const [showAllColumns, setShowAllColumns] = useState(true);
   const keyboardHintId = useId();
@@ -146,6 +154,7 @@ export function LogsPage({
     onLoadMore
   });
   const hasActiveFilters = Boolean(drilldown) || routeFilter !== "all" || statusFilter !== "all" || hostFilter !== ALL_HOSTS_FILTER || searchFilter.trim().length > 0;
+  const activePreset = activeLogTimePreset(drilldown);
 
   // useCallback not for this function's own sake: LogMobileCard is memoized, so
   // a fresh onToggle identity on every render would defeat the memo and rerender
@@ -174,6 +183,56 @@ export function LogsPage({
     setExpandedLogKey(logEntryKey(match));
     setPendingOpenId(null);
   }, [pendingOpenId, logs]);
+
+  const pendingInWindow = useMemo(
+    () => pendingOpenId !== null && logs.some((entry) => entry.request_id === pendingOpenId),
+    [pendingOpenId, logs]
+  );
+
+  // A shared link can name a request outside the loaded window (or filtered
+  // out of it). Read it by ID so the deep link still opens the inspector, and
+  // hand back to the table row as soon as the entry appears in the window.
+  useEffect(() => {
+    if (pendingOpenId === null) {
+      linkedLookupRef.current = null;
+      setLinkedEntry(null);
+      setLinkedError(null);
+      return;
+    }
+    if (pendingInWindow) {
+      setLinkedEntry(null);
+      setLinkedError(null);
+      return;
+    }
+    if (isLoadingLogs || linkedLookupRef.current === pendingOpenId) return;
+    const controller = new AbortController();
+    api<RequestLogEntry>(`/api/logs/${encodeURIComponent(pendingOpenId)}`, { signal: controller.signal })
+      .then((entry) => {
+        if (controller.signal.aborted) return;
+        linkedLookupRef.current = pendingOpenId;
+        setLinkedEntry(entry);
+        setLinkedError(null);
+      })
+      .catch((error: unknown) => {
+        if (controller.signal.aborted) return;
+        linkedLookupRef.current = pendingOpenId;
+        setLinkedEntry(null);
+        setLinkedError(errorSummary(error));
+      });
+    return () => controller.abort();
+  }, [pendingOpenId, pendingInWindow, isLoadingLogs, linkedRetry]);
+
+  const dismissLinkedRequest = useCallback(() => {
+    setPendingOpenId(null);
+  }, []);
+
+  const retryLinkedLookup = useCallback(() => {
+    linkedLookupRef.current = null;
+    setLinkedError(null);
+    setLinkedRetry((count) => count + 1);
+  }, []);
+
+  const pinnedLinkedEntry = pendingOpenId !== null && !pendingInWindow ? linkedEntry : null;
 
   const expandedRequestId = useMemo(
     () => expandedLogKey === null
@@ -231,11 +290,16 @@ export function LogsPage({
         event.preventDefault();
         toggleLog(expandedLogKey);
         trigger?.focus({ preventScroll: true });
+        return;
+      }
+      if (event.key === "Escape" && pinnedLinkedEntry !== null) {
+        event.preventDefault();
+        dismissLinkedRequest();
       }
     }
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [expandedLogKey, toggleLog]);
+  }, [expandedLogKey, toggleLog, pinnedLinkedEntry, dismissLinkedRequest]);
 
   // Status/filter bookkeeping must not re-diff every Motion child before the
   // displayed window changes. Keep the presence tree stable until its inputs do.
@@ -507,6 +571,22 @@ export function LogsPage({
             />
           </div>
         </details>
+        <div className="logs-time-presets" role="group" aria-label="快捷时间范围">
+          {LOG_TIME_PRESETS.map((preset) => {
+            const active = activePreset === preset.id;
+            return (
+              <button
+                key={preset.id}
+                type="button"
+                className={`logs-time-preset ${active ? "is-active" : ""}`}
+                aria-pressed={active}
+                onClick={() => onDrilldownChange(applyLogTimePreset(drilldown, preset, Date.now()))}
+              >
+                {preset.label}
+              </button>
+            );
+          })}
+        </div>
         <label className="logs-search">
           <span className="logs-search-label">搜索</span>
           <input
@@ -571,6 +651,30 @@ export function LogsPage({
           <button className="btn btn-sm" type="button" disabled={isLoadingLogs} onClick={onRetryLogs}>
             {isLoadingLogs ? "重试中..." : "重试日志"}
           </button>
+        </div>
+      )}
+
+      {pinnedLinkedEntry && (
+        <section className="logs-linked-request" aria-label="链接指向的请求">
+          <div className="logs-linked-request-head">
+            <strong>链接指向的请求</strong>
+            <span>不在当前已加载窗口，已按请求 ID 读取</span>
+          </div>
+          <LogDetailPanel
+            entry={pinnedLinkedEntry}
+            onFilterHost={onHostFilterChange}
+            onPreviewRoute={onPreviewRoute ? () => onPreviewRoute(pinnedLinkedEntry) : undefined}
+            onCollapse={dismissLinkedRequest}
+          />
+        </section>
+      )}
+      {linkedError && pendingOpenId !== null && !pendingInWindow && (
+        <div className="error-banner page-error-banner logs-linked-request-error" role="alert">
+          <span>无法按链接读取请求 {pendingOpenId}：{linkedError}</span>
+          <span className="logs-linked-request-error-actions">
+            <button className="btn btn-sm" type="button" onClick={retryLinkedLookup}>重试</button>
+            <button className="btn btn-sm" type="button" onClick={dismissLinkedRequest}>忽略</button>
+          </span>
         </div>
       )}
 

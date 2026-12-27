@@ -1,5 +1,15 @@
 # 变更与验证记录
 
+## 2026-12-27 · 设计深化第七轮：日志复制为 cURL、快捷时间范围、深链按 ID 读取与未保存草稿保护
+
+在 d78fa4a 基础上继续按用户“设计可以比现在优秀 100 倍，大刀阔斧调整，不限前后端”的授权深化，保持既有行为、配置格式与管理 API 兼容。详见本地报告 `docs/2026-12-27-studio-2-round7.md`。
+
+- 日志复制为 cURL：新增 `src/ui/logs/log-curl.ts` 的 `buildLogCurlCommand`，用方法、客户端路径与已保留入站正文生成 POSIX 单引号转义的 `curl -sS` 命令（流式请求加 `-N`、非 GET 加 `-X`、有正文加 `content-type` 与 `--data-raw`，请求头未持久化时不补造）；`LogDetailRow` 把诊断/链接复制收敛为共用 `CopyActionButton` 并新增“复制 cURL”按钮。
+- 日志快捷时间范围：新增 `src/ui/logs/log-time-presets.ts`（最近 15 分钟 / 1 小时 / 24 小时，`applyLogTimePreset` 保留精确模型并去掉 `calendar_tz`，`activeLogTimePreset` 识别无日历时区的等跨度窗口）；`LogsPage` 工具栏新增按钮组，`aria-pressed` 反映活动预设。
+- 深链按 ID 读取：`open=<id>` 不在已加载窗口（或已被筛选排除）且首屏加载完成后，`LogsPage` 调用 `GET /api/logs/:id` 并把完整详情以 `.logs-linked-request` 置顶显示，可收起、忽略或按 `Esc` 关闭，失败可重试；请求进入窗口后仍展开表格行。
+- 未保存草稿保护：新增 `useUnsavedChangesGuard`（草稿未保存时注册 `beforeunload` 确认），`useDocumentTitle` 在标题前加“● 未保存 · ”，`useStudioPageModels` 返回 `hasPendingChanges` 并由 `StudioApp` 接线。
+- 验证：隔离副本完整 `npm run check` 通过：503 个测试文件、7,161 项通过、1 项既有私有抓包 fixture 跳过，`check:diff`、`lint:style`、`typecheck:strict` 与构建通过。隔离预览 `http://127.0.0.1:63122`（合成数据）验证：日志详情“复制 cURL”复制出 `curl -sS -X POST 'http://127.0.0.1:63122/v1/responses'`；“最近 1 小时”写入恰好 1 小时跨度的 `from`/`to` 并保持 `open`、按钮进入 pressed、显示下钻筛选与“限定时间与模型 ×”；`#logs?q=zzz-no-match&open=<id>` 在筛选排除目标时置顶显示“链接指向的请求”并可收起清除 `open`；配置页修改草稿后标题变为“● 未保存 · 配置 · CompactGate”并随导航保持；本会话未写入根 `dist/` 或向 7865 发信号，根服务保持 PID 15001、根 `dist/` 指纹 `a0eb9776…`、`/api/health` 200；未部署、未切换现有服务；已按用户要求更新文档并提交推送。真实上游、生产负载与屏幕阅读器未实测。
+
 ## 2026-12-27 · 设计深化第六轮：日志路由试算、分析视图深链、快捷键帮助与协议请求转换拆分
 
 在 98f95cf 基础上继续按用户“设计可以比现在优秀 100 倍，大刀阔斧调整，不限前后端”的授权深化，保持既有行为、配置格式与管理 API 兼容。详见本地报告 `docs/2026-12-27-studio-2-round6.md`。

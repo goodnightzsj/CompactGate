@@ -142,6 +142,7 @@
   .profile-card { --profile-handle-size: 44px; }
 
   .log-error-filter,
+  .logs-time-preset,
   .log-table .token-tooltip,
   .sidebar .theme-switch button {
     min-width: 44px;
@@ -809,6 +810,17 @@
 
   .logs-filter-options {
     grid-column: 1 / -1;
+  }
+
+  .logs-time-presets {
+    grid-column: 1 / -1;
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+
+  .logs-time-preset {
+    justify-content: center;
+    padding: 0 6px;
   }
 
   .logs-filter-fields {

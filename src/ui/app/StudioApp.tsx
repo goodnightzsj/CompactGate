@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { MotionConfig } from "framer-motion";
 import { useDocumentTitle } from "../hooks/useDocumentTitle.js";
+import { useUnsavedChangesGuard } from "../hooks/useUnsavedChangesGuard.js";
 import { CommandPalette } from "../shared/CommandPalette.js";
 import { KeyboardHelpDialog } from "../shared/KeyboardHelpDialog.js";
 import { buildStudioCommands, isCommandPaletteShortcut, isEditableTarget } from "../shared/studio-commands.js";
@@ -21,7 +22,8 @@ export function StudioApp() {
     pageMode: navigation.pageMode,
     onConfigTabChange: navigation.navigateToConfigTab
   });
-  useDocumentTitle(navigation.pageMode);
+  useDocumentTitle(navigation.pageMode, pageModels.hasPendingChanges);
+  useUnsavedChangesGuard(pageModels.hasPendingChanges);
   const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
   const [keyboardHelpOpen, setKeyboardHelpOpen] = useState(false);
   const closeCommandPalette = () => setCommandPaletteOpen(false);

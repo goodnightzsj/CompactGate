@@ -33,6 +33,7 @@ export function useStudioPageModels({
   pageOutlet: StudioPageOutletProps;
   profileDeleteDialog: ProfileDeleteDialogHostProps | null;
   sidebarHealth: HealthResponse | null;
+  hasPendingChanges: boolean;
 } {
   const {
     config,
@@ -266,7 +267,8 @@ export function useStudioPageModels({
           onCancel: () => configActions.setProfileDeleteCandidate(null),
           onConfirm: configActions.confirmDeleteSelectedProfile
         },
-    sidebarHealth: health
+    sidebarHealth: health,
+    hasPendingChanges
   };
 }
 

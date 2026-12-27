@@ -1,7 +1,11 @@
 import { useEffect } from "react";
 import type { PageMode } from "../app-types.js";
 
-export function useDocumentTitle(pageMode: PageMode) {
+/**
+ * Keeps the tab title in step with the visible page. `dirty` marks unsaved
+ * config drafts so they stay visible even when the user is on another page.
+ */
+export function useDocumentTitle(pageMode: PageMode, dirty = false) {
   useEffect(() => {
     const pageTitle: Record<PageMode, string> = {
       dashboard: "总览",
@@ -14,6 +18,6 @@ export function useDocumentTitle(pageMode: PageMode) {
       health: "健康"
     };
 
-    document.title = `${pageTitle[pageMode]} · CompactGate`;
-  }, [pageMode]);
+    document.title = `${dirty ? "● 未保存 · " : ""}${pageTitle[pageMode]} · CompactGate`;
+  }, [pageMode, dirty]);
 }

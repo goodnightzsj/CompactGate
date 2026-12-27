@@ -28,6 +28,7 @@ import { LogDecisionTimeline } from "./LogDecisionTimeline.js";
 import { LogTimingBar } from "./LogTimingBar.js";
 import { withOpenLogIdHash } from "./log-filter-url.js";
 import { serializeLogDiagnostics } from "./log-diagnostics.js";
+import { buildLogCurlCommand } from "./log-curl.js";
 import { GENERATION_THROUGHPUT_HINT, generationThroughputLabel, outputThroughputLabel } from "./LogSummary.js";
 import { hasResponseModelMismatch } from "./log-utils.js";
 
@@ -77,7 +78,15 @@ function CopyValue({ value }: { value: string }) {
   );
 }
 
-function DiagnosticsCopyButton({ entry }: { entry: RequestLogEntry }) {
+function CopyActionButton({ className, ariaLabel, idleText, copiedText, copiedStatus, getText }: {
+  className: string;
+  ariaLabel: string;
+  idleText: string;
+  copiedText: string;
+  /** Feedback shown to assistive tech and used as the "copied" marker. */
+  copiedStatus: string;
+  getText: () => string;
+}) {
   const [status, setStatus] = useState("");
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   useEffect(() => () => {
@@ -87,57 +96,66 @@ function DiagnosticsCopyButton({ entry }: { entry: RequestLogEntry }) {
     if (timerRef.current !== null) clearTimeout(timerRef.current);
     try {
       if (!navigator.clipboard) throw new Error("当前浏览器不支持剪贴板");
-      await navigator.clipboard.writeText(serializeLogDiagnostics(entry));
-      setStatus("已复制诊断摘要");
+      await navigator.clipboard.writeText(getText());
+      setStatus(copiedStatus);
       timerRef.current = setTimeout(() => setStatus(""), 1600);
     } catch (error) {
       setStatus(`复制失败：${errorSummary(error)}`);
     }
   }
-  const copied = status === "已复制诊断摘要";
+  const copied = status === copiedStatus;
   return (
     <button
       type="button"
-      className={`btn btn-sm log-detail-copy-diagnostics ${copied ? "is-copied" : ""}`}
+      className={`btn btn-sm ${className} ${copied ? "is-copied" : ""}`}
       onClick={() => void copy()}
-      aria-label="复制诊断摘要"
+      aria-label={ariaLabel}
     >
-      {copied ? "已复制" : "复制诊断摘要"}
+      {copied ? copiedText : idleText}
       <span className={status.startsWith("复制失败") ? "log-copy-feedback" : "visually-hidden"} role="status">{status}</span>
     </button>
   );
 }
 
-function LinkCopyButton({ requestId }: { requestId: string }) {
-  const [status, setStatus] = useState("");
-  const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  useEffect(() => () => {
-    if (timerRef.current !== null) clearTimeout(timerRef.current);
-  }, []);
-  async function copy() {
-    if (timerRef.current !== null) clearTimeout(timerRef.current);
-    try {
-      if (!navigator.clipboard) throw new Error("当前浏览器不支持剪贴板");
-      const hash = withOpenLogIdHash(window.location.hash, requestId) ?? window.location.hash;
-      const link = `${window.location.origin}${window.location.pathname}${window.location.search}${hash}`;
-      await navigator.clipboard.writeText(link);
-      setStatus("已复制链接");
-      timerRef.current = setTimeout(() => setStatus(""), 1600);
-    } catch (error) {
-      setStatus(`复制失败：${errorSummary(error)}`);
-    }
-  }
-  const copied = status === "已复制链接";
+function DiagnosticsCopyButton({ entry }: { entry: RequestLogEntry }) {
   return (
-    <button
-      type="button"
-      className={`btn btn-sm log-detail-copy-link ${copied ? "is-copied" : ""}`}
-      onClick={() => void copy()}
-      aria-label="复制请求链接"
-    >
-      {copied ? "已复制" : "复制链接"}
-      <span className={status.startsWith("复制失败") ? "log-copy-feedback" : "visually-hidden"} role="status">{status}</span>
-    </button>
+    <CopyActionButton
+      className="log-detail-copy-diagnostics"
+      ariaLabel="复制诊断摘要"
+      idleText="复制诊断摘要"
+      copiedText="已复制"
+      copiedStatus="已复制诊断摘要"
+      getText={() => serializeLogDiagnostics(entry)}
+    />
+  );
+}
+
+function LinkCopyButton({ requestId }: { requestId: string }) {
+  return (
+    <CopyActionButton
+      className="log-detail-copy-link"
+      ariaLabel="复制请求链接"
+      idleText="复制链接"
+      copiedText="已复制"
+      copiedStatus="已复制链接"
+      getText={() => {
+        const hash = withOpenLogIdHash(window.location.hash, requestId) ?? window.location.hash;
+        return `${window.location.origin}${window.location.pathname}${window.location.search}${hash}`;
+      }}
+    />
+  );
+}
+
+function CurlCopyButton({ entry }: { entry: RequestLogEntry }) {
+  return (
+    <CopyActionButton
+      className="log-detail-copy-curl"
+      ariaLabel="复制为 cURL 命令"
+      idleText="复制 cURL"
+      copiedText="已复制"
+      copiedStatus="已复制 cURL"
+      getText={() => buildLogCurlCommand(entry, window.location.origin)}
+    />
   );
 }
 
@@ -187,6 +205,7 @@ export function LogDetailPanel({ entry, onCollapse, onFilterHost, onPreviewRoute
               筛同上游
             </button>
           )}
+          <CurlCopyButton entry={entry} />
           <LinkCopyButton requestId={entry.request_id} />
           <DiagnosticsCopyButton entry={entry} />
           {onCollapse && <button className="log-detail-close" type="button" onClick={onCollapse}>
