@@ -8,6 +8,7 @@ export interface LogExportFilters {
   host: string | null;
   search: string;
   responseModel?: string | null;
+  keyName?: string | null;
   drilldown?: LogDrilldownFilter;
 }
 

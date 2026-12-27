@@ -57,7 +57,7 @@ export function AnalyticsDashboardPage({ preferences, onPreferencesChange, onNav
   preferences: AnalyticsPreferences | null;
   onPreferencesChange: (preferences: AnalyticsPreferences) => void;
   onNavigate: (page: StudioPage) => void;
-  onOpenLogs: (filter: LogDrilldownFilter & { host?: string; search?: string }) => void;
+  onOpenLogs: (filter: LogDrilldownFilter & { host?: string; search?: string; keyName?: string | null }) => void;
   snapshot?: RefObject<AnalyticsSnapshotCache | null>;
 }) {
   const current: AnalyticsPreferences = preferences ?? {
@@ -360,7 +360,21 @@ export function AnalyticsDashboardPage({ preferences, onPreferencesChange, onNav
                     onOpenLogs: () => onOpenLogs({ ...stats.data!.range, search: String(row.status) })
                   }))} />
                 </AnalyticsPanel>
+                <AnalyticsPanel title="凭据分布" meta="请求量 Top 12 · 点击查看该凭据日志">
+                  <AnalyticsDistribution total={stats.data.summary.requests} rows={stats.data.by_credential.map((row) => ({
+                    label: row.credential ?? "未标注凭据",
+                    value: row.requests,
+                    meta: `${formatCompactMetricNumber(row.error_requests)} 错误 · ${formatCompactMetricNumber(row.total_tokens)} Token`,
+                    onOpenLogs: () => onOpenLogs({ ...stats.data!.range, keyName: row.credential })
+                  }))} />
+                </AnalyticsPanel>
               </div>
+            )}
+
+            {stats.data.summary.requests > 0 && (
+              <AnalyticsPanel title="响应耗时趋势" meta={granularity === "hour" ? "按小时 · 平均总耗时" : "按天 · 平均总耗时"}>
+                <AnalyticsTrendChart points={trend} metric="average_duration_ms" />
+              </AnalyticsPanel>
             )}
 
             <RetainedRange stats={stats.data} />

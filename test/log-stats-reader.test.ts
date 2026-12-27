@@ -105,6 +105,23 @@ describe("log statistics reader", () => {
     expect(readLogStats(writer, { ...range, view: "usage" })).not.toHaveProperty("by_status");
   });
 
+  it("groups the full stats snapshot by upstream credential label", async () => {
+    const { writer } = await fixture();
+    writer.exec(`
+      INSERT INTO request_logs(time, route, method, path, status, duration_ms, upstream_host, request_id, key_name, total_tokens)
+      VALUES ('2026-08-07T00:00:00.000Z', 'primary', 'POST', '/v1/responses', 200, 5, 'fixture.invalid', 'c-1', 'primary-a', 10),
+             ('2026-08-07T00:01:00.000Z', 'primary', 'POST', '/v1/responses', 502, 5, 'fixture.invalid', 'c-2', 'primary-a', 0),
+             ('2026-08-07T00:02:00.000Z', 'claude', 'POST', '/v1/messages', 200, 5, 'fixture.invalid', 'c-3', 'claude-b', 7)
+    `);
+    const full = readLogStats(writer, range);
+    expect(full.by_credential).toEqual([
+      { credential: "primary-a", requests: 2, error_requests: 1, total_tokens: 10 },
+      { credential: null, requests: 1, error_requests: 0, total_tokens: 10 },
+      { credential: "claude-b", requests: 1, error_requests: 0, total_tokens: 7 }
+    ]);
+    expect(readLogStats(writer, { ...range, view: "usage" })).not.toHaveProperty("by_credential");
+  });
+
   it("bounds pending work, removes queued cancellations and ignores a cancelled active result", async () => {
     const { logger } = await fixture();
     const activeController = new AbortController();

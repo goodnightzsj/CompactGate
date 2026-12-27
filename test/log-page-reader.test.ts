@@ -71,6 +71,19 @@ describe("log page reader", () => {
     expect(await logger.pageAsync(options)).toEqual(logger.page(options));
   });
 
+  it("serves key_name filters through the read worker with the same contract", async () => {
+    const { logger, writer } = await fixture();
+    writer.exec("UPDATE request_logs SET key_name = 'primary-a' WHERE id <= 30");
+    const options = { keyName: "primary-a", limit: 4, offset: 0 };
+    const page = await logger.pageAsync(options);
+    expect(page).toEqual(logger.page(options));
+    expect(page.total).toBe(30);
+    expect(page.counts).toEqual({ all: 30, primary: 27, compact: 3, claude: 0 });
+    const unlabeled = await logger.pageAsync({ keyName: null, limit: 4, offset: 0 });
+    expect(unlabeled.total).toBe(70);
+    expect(unlabeled.logs.every((entry) => entry.key_name === null)).toBe(true);
+  });
+
   it("retains paging, facet exclusions and committed updates", async () => {
     const { logger, writer } = await fixture();
     const page = await logger.pageAsync({ limit: 10, offset: 0, search: "fixture", route: "compact" });

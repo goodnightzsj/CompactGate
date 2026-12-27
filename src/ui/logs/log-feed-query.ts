@@ -8,6 +8,8 @@ export interface LogPageQuery {
   search: string;
   /** Exact effective response model; null selects the unknown-model group. */
   responseModel?: string | null;
+  /** Exact upstream credential label; null selects the unlabeled group. */
+  keyName?: string | null;
   drilldown?: LogDrilldownFilter;
   limit: number;
 }
@@ -20,12 +22,13 @@ export function logQueryForView(filters: LogPageQuery, filterLogs: boolean): Log
 export function isUnfilteredQuery(query: LogPageQuery): boolean {
   return query.route === "all" && query.status === "all" &&
     query.host === ALL_HOSTS_FILTER && query.search === "" &&
-    query.responseModel === undefined && !query.drilldown;
+    query.responseModel === undefined && query.keyName === undefined && !query.drilldown;
 }
 
 export function logPageQueryKey(query: LogPageQuery): string {
   return JSON.stringify([query.route, query.status, query.host, query.search, query.limit,
     query.responseModel === undefined ? [] : [query.responseModel],
+    query.keyName === undefined ? [] : [query.keyName],
     query.drilldown?.from, query.drilldown?.to, query.drilldown?.calendar_tz,
     query.drilldown?.model === undefined ? [] : [query.drilldown.model]]);
 }

@@ -49,6 +49,8 @@ export interface AnalyticsTrendPoint {
   cache_creation_tokens: number;
   reasoning_tokens: number;
   total_tokens: number;
+  average_duration_ms: number | null;
+  average_first_token_ms: number | null;
 }
 
 export function fetchLogStats<View extends AnalyticsView = "full">(
@@ -398,11 +400,14 @@ function emptyTrendPoint(key: string, label: string): AnalyticsTrendPoint {
     cache_read_tokens: 0,
     cache_creation_tokens: 0,
     reasoning_tokens: 0,
-    total_tokens: 0
+    total_tokens: 0,
+    average_duration_ms: null,
+    average_first_token_ms: null
   };
 }
 
 function addMetric(target: AnalyticsTrendPoint, metric: LogStatsMetric): void {
+  const previousRequests = target.requests;
   target.requests += metric.requests;
   target.normal_requests += metric.normal_requests;
   target.error_requests += metric.error_requests;
@@ -413,6 +418,26 @@ function addMetric(target: AnalyticsTrendPoint, metric: LogStatsMetric): void {
   target.cache_creation_tokens += metric.cache_creation_tokens;
   target.reasoning_tokens += metric.reasoning_tokens;
   target.total_tokens += metric.total_tokens;
+  target.average_duration_ms = weightedAverage(target.average_duration_ms, previousRequests, metric.average_duration_ms, metric.requests);
+  target.average_first_token_ms = weightedAverage(target.average_first_token_ms, previousRequests, metric.average_first_token_ms, metric.requests);
+}
+
+/**
+ * Hourly rows and daily_trend rows already carry one SQL average per bucket, so
+ * a single add is exact. Combining hourly buckets into days without a
+ * daily_trend can only weight by request count: the snapshot carries no
+ * per-bucket sample count for rows with a missing duration.
+ */
+function weightedAverage(
+  current: number | null,
+  currentWeight: number,
+  next: number | null,
+  nextWeight: number
+): number | null {
+  if (next === null) return current;
+  if (current === null || currentWeight === 0) return next;
+  const weight = currentWeight + nextWeight;
+  return weight === 0 ? next : (current * currentWeight + next * nextWeight) / weight;
 }
 
 export function parseInputDate(value: string): Date {

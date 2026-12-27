@@ -356,6 +356,41 @@ describe("CompactGate logs and capture", () => {
     expect(tooLong.status).toBe(400);
   });
 
+  it("filters log pages by upstream credential label and the unlabeled group", async () => {
+    const app = await startApp();
+    const db = new DatabaseSync(path.join(app.dir, "compactgate-logs.sqlite"));
+    try {
+      const insert = db.prepare(`
+        INSERT INTO request_logs (
+          time, route, method, path, status, duration_ms, upstream_host, request_id, key_name
+        ) VALUES (?, ?, 'POST', '/v1/responses', ?, 1, ?, ?, ?)
+      `);
+      const now = new Date().toISOString();
+      insert.run(now, "primary", 200, "a.example", "kn-1", "primary-a");
+      insert.run(now, "primary", 502, "a.example", "kn-2", "primary-a");
+      insert.run(now, "claude", 200, "c.example", "kn-3", "claude-b");
+      insert.run(now, "compact", 200, "b.example", "kn-4", null);
+    } finally {
+      db.close();
+    }
+
+    const labeled = await fetchLogPage(app.url, `?${new URLSearchParams({ key_name: "primary-a" })}`);
+    expect(labeled.logs.map((entry) => entry.request_id).sort()).toEqual(["kn-1", "kn-2"]);
+    expect(labeled.total).toBe(2);
+    expect(labeled.counts).toEqual({ all: 2, primary: 2, compact: 0, claude: 0 });
+    expect(labeled.status_counts).toEqual({ all: 2, normal: 1, error: 1 });
+    expect(labeled.host_counts.map((entry) => entry.host)).toEqual(["a.example"]);
+
+    const unlabeled = await fetchLogPage(app.url, "?key_name=");
+    expect(unlabeled.logs.map((entry) => entry.request_id)).toEqual(["kn-4"]);
+    expect(unlabeled.counts).toEqual({ all: 1, primary: 0, compact: 1, claude: 0 });
+
+    const combined = await fetchLogPage(app.url, `?${new URLSearchParams({ key_name: "primary-a", status: "error" })}`);
+    expect(combined.logs.map((entry) => entry.request_id)).toEqual(["kn-2"]);
+    const tooLong = await fetch(app.url + `/api/logs/recent?${new URLSearchParams({ key_name: "x".repeat(8193) })}`);
+    expect(tooLong.status).toBe(400);
+  });
+
   it("filters log pages by a search keyword across models and request ids", async () => {
     const primary = await startJsonUpstream({ ok: true });
     const compact = await startJsonUpstream({

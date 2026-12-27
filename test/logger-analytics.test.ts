@@ -344,6 +344,26 @@ describe("RequestLogger stats", () => {
     }
   });
 
+  it("groups the full stats snapshot by upstream credential label in the full view only", async () => {
+    const dir = await mkdtemp(path.join(os.tmpdir(), "compactgate-credential-stats-"));
+    cleanup.push(() => rm(dir, { recursive: true, force: true }));
+    const logger = new RequestLogger(10, path.join(dir, "logs.sqlite"));
+    try {
+      logger.add(logEntry({ request_id: "c-1", key_name: "primary-a", total_tokens: 10 }));
+      logger.add(logEntry({ request_id: "c-2", key_name: "primary-a", status: 502, upstream_status: 502, error_summary: "upstream down" }));
+      logger.add(logEntry({ request_id: "c-3", route: "compact", key_name: null, total_tokens: 4 }));
+      const range = { from: "2026-08-07T00:00:00.000Z", to: "2026-08-08T00:00:00.000Z" };
+      const full = logger.stats(range);
+      expect(full.by_credential).toEqual([
+        { credential: "primary-a", requests: 2, error_requests: 1, total_tokens: 10 },
+        { credential: null, requests: 1, error_requests: 0, total_tokens: 4 }
+      ]);
+      expect(logger.stats({ ...range, view: "usage" })).not.toHaveProperty("by_credential");
+    } finally {
+      await logger.close();
+    }
+  });
+
   it("returns only usage metrics for the usage view without changing their values", async () => {
     const dir = await mkdtemp(path.join(os.tmpdir(), "compactgate-usage-stats-"));
     cleanup.push(() => rm(dir, { recursive: true, force: true }));
@@ -358,7 +378,7 @@ describe("RequestLogger stats", () => {
       expect(usage.trend).toEqual(full.trend);
       expect(usage.by_model).toEqual(full.by_model);
       expect(usage.by_endpoint).toEqual(full.by_endpoint);
-      for (const field of ["by_host", "by_route", "model_mappings"]) expect(usage).not.toHaveProperty(field);
+      for (const field of ["by_host", "by_route", "by_status", "by_credential", "model_mappings"]) expect(usage).not.toHaveProperty(field);
       for (const field of ["duration_p50_ms", "duration_p95_ms", "first_token_p50_ms", "first_token_p95_ms"]) {
         expect(usage.summary).not.toHaveProperty(field);
       }

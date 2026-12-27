@@ -85,6 +85,18 @@ it("round-trips an exact response model filter, including the unknown group", ()
   expect(readLogFiltersFromHash("#logs")).not.toHaveProperty("responseModel");
 });
 
+it("round-trips an exact upstream credential filter, including the unlabeled group", () => {
+  const base = { route: "all" as const, status: "all" as const, host: ALL_HOSTS_FILTER, search: "" };
+  const exact = { ...base, keyName: "primary-a" };
+  expect(readLogFiltersFromHash(logFilterHash(exact, "#logs")!)).toEqual(exact);
+  const unlabeled = { ...base, keyName: null };
+  const unlabeledHash = logFilterHash(unlabeled, "#logs")!;
+  expect(unlabeledHash).toBe("#logs?key_name=");
+  expect(readLogFiltersFromHash(unlabeledHash)).toEqual(unlabeled);
+  expect(readLogFiltersFromHash("#logs?key_name=primary-a&q=x")).toMatchObject({ keyName: "primary-a", search: "x" });
+  expect(readLogFiltersFromHash("#logs")).not.toHaveProperty("keyName");
+});
+
 it("only encodes filters on the log-backed pages", () => {
   const filters = { route: "primary" as const, status: "all" as const, host: ALL_HOSTS_FILTER, search: "" };
   expect(logFilterHash(filters, "#logs")).toBe("#logs?route=primary");

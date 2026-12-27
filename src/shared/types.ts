@@ -783,6 +783,14 @@ export interface LogStatusBucket {
   total_tokens: number;
 }
 
+/** One upstream credential label bucket (null = unlabeled) from the stats snapshot. */
+export interface LogCredentialBucket {
+  credential: string | null;
+  requests: number;
+  error_requests: number;
+  total_tokens: number;
+}
+
 export interface LogStatsSnapshot {
   generated_at: string;
   range: Pick<LogDrilldownFilter, "from" | "to" | "calendar_tz"> & {
@@ -817,6 +825,8 @@ export interface LogStatsSnapshot {
   }>;
   /** Top HTTP status codes by request count (full view only). */
   by_status: LogStatusBucket[];
+  /** Top upstream credential labels by request count (full view only). */
+  by_credential: LogCredentialBucket[];
   model_mappings: Array<{
     host: string;
     source_model: string | null;
@@ -840,7 +850,7 @@ export interface LogStatsSnapshot {
 }
 
 export type LogUsageStatsSnapshot = Omit<LogStatsSnapshot,
-  "summary" | "by_route" | "by_host" | "by_status" | "model_mappings" | "overview" | "previous"
+  "summary" | "by_route" | "by_host" | "by_status" | "by_credential" | "model_mappings" | "overview" | "previous"
 > & {
   view: "usage";
   summary: LogUsageSummary;

@@ -264,6 +264,12 @@ function readLogPageQuery(url: URL, configStore: ConfigStore) {
     if (responseModelParam.length > 8192) throw new ConfigError("Log response model filter is too long.");
     responseModel = responseModelParam === "" ? null : responseModelParam;
   }
+  const keyNameParam = url.searchParams.get("key_name");
+  let keyName: string | null | undefined;
+  if (keyNameParam !== null) {
+    if (keyNameParam.length > 8192) throw new ConfigError("Log key name filter is too long.");
+    keyName = keyNameParam === "" ? null : keyNameParam;
+  }
   let drilldown: LogDrilldownFilter | undefined;
   if (["from", "to", "model", "calendar_tz"].some((key) => url.searchParams.has(key))) {
     if (!url.searchParams.get("from") || !url.searchParams.get("to")) {
@@ -289,6 +295,7 @@ function readLogPageQuery(url: URL, configStore: ConfigStore) {
   return {
     route, status, host, search, drilldown,
     ...(responseModel !== undefined ? { responseModel } : {}),
+    ...(keyName !== undefined ? { keyName } : {}),
     limit, offset, beforeSequence
   };
 }

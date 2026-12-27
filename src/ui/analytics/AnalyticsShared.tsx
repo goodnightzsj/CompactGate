@@ -94,31 +94,47 @@ export function AnalyticsSegmented<T extends string>({
   );
 }
 
+type TrendMetric = "requests" | "total_tokens" | "average_duration_ms";
+
+function trendMetricValue(point: AnalyticsTrendPoint, metric: TrendMetric): number {
+  return metric === "average_duration_ms" ? point.average_duration_ms ?? 0 : point[metric];
+}
+
+function trendMetricLabel(point: AnalyticsTrendPoint, metric: TrendMetric): string {
+  if (metric === "average_duration_ms") {
+    return point.average_duration_ms === null ? "-" : formatDurationMs(Math.round(point.average_duration_ms));
+  }
+  return formatMetricNumber(point[metric]);
+}
+
 export function AnalyticsTrendChart({
   points,
   metric
 }: {
   points: AnalyticsTrendPoint[];
-  metric: "requests" | "total_tokens";
+  metric: TrendMetric;
 }) {
   const cursor = useChartCursor(points);
   const { width } = cursor;
   const height = 236;
   const inset = { top: 18, right: 18, bottom: 30, left: 52 };
-  const values = points.map((point) => point[metric]);
+  const isDuration = metric === "average_duration_ms";
+  const values = points.map((point) => trendMetricValue(point, metric));
   const errors = metric === "requests" ? points.map((point) => point.error_requests) : [];
   const max = Math.max(1, ...values, ...errors);
   const x = (index: number) => inset.left +
     (points.length <= 1 ? 0 : index / (points.length - 1)) * (width - inset.left - inset.right);
   const y = (value: number) => inset.top +
     (1 - value / max) * (height - inset.top - inset.bottom);
-  const requestLine = points.map((point, index) => `${x(index)},${y(point[metric])}`).join(" ");
+  const requestLine = points.map((point, index) => `${x(index)},${y(trendMetricValue(point, metric))}`).join(" ");
   const errorLine = errors.map((value, index) => `${x(index)},${y(value)}`).join(" ");
   const markers = sampleMarkerIndexes(points, width, cursor.index);
   const tickIndexes = [...new Set(width < 480 ? [0, points.length - 1] : [0, Math.floor((points.length - 1) / 2), points.length - 1])]
     .filter((index) => index >= 0);
 
-  if (points.length === 0 || values.every((value) => value === 0)) {
+  if (points.length === 0 || (isDuration
+    ? points.every((point) => point.average_duration_ms === null)
+    : values.every((value) => value === 0))) {
     return (
       <div className="analytics-chart-empty">
         <strong>当前区间暂无数据</strong>
@@ -130,14 +146,14 @@ export function AnalyticsTrendChart({
   return (
     <div className="analytics-chart-wrap" ref={cursor.setContainer}>
       <div className="analytics-chart-legend" aria-hidden="true">
-        <span className="is-primary">{metric === "requests" ? "请求" : "Token"}</span>
+        <span className="is-primary">{metric === "requests" ? "请求" : isDuration ? "平均总耗时" : "Token"}</span>
         {metric === "requests" && <span className="is-error">错误</span>}
       </div>
       <svg
         className="analytics-chart"
         viewBox={`0 0 ${width} ${height}`}
         role="img"
-        aria-label={metric === "requests" ? "请求与错误趋势" : "Token 使用趋势"}
+        aria-label={metric === "requests" ? "请求与错误趋势" : isDuration ? "平均总耗时趋势" : "Token 使用趋势"}
         onPointerMove={(event) => cursor.pickAt(event, inset)}
         onPointerDown={(event) => cursor.pickAt(event, inset)}
       >
@@ -148,7 +164,7 @@ export function AnalyticsTrendChart({
             <g key={ratio}>
               <line x1={inset.left} x2={width - inset.right} y1={tickY} y2={tickY} />
               <text x={inset.left - 8} y={tickY + 4} textAnchor="end">
-                {formatCompactMetricNumber(Math.round(value))}
+                {isDuration ? formatDurationMs(Math.round(value)) : formatCompactMetricNumber(Math.round(value))}
               </text>
             </g>
           );
@@ -162,7 +178,7 @@ export function AnalyticsTrendChart({
           <circle
             className="analytics-chart-point"
             cx={x(index)}
-            cy={y(point[metric])}
+            cy={y(trendMetricValue(point, metric))}
             r="3"
             key={point.key}
           />
@@ -174,11 +190,11 @@ export function AnalyticsTrendChart({
           <circle
             className="analytics-chart-hit-target"
             cx={x(index)}
-            cy={y(point[metric])}
+            cy={y(trendMetricValue(point, metric))}
             r="7"
             key={`${point.key}-hit`}
           >
-            <title>{`${point.label}: ${formatMetricNumber(point[metric])}${metric === "requests" ? `，错误 ${point.error_requests}` : " Token"}`}</title>
+            <title>{`${point.label}: ${trendMetricLabel(point, metric)}${metric === "requests" ? `，错误 ${point.error_requests}` : isDuration ? "" : " Token"}`}</title>
           </circle>
         ))}
         {tickIndexes.map((index) => (
@@ -193,11 +209,11 @@ export function AnalyticsTrendChart({
         ))}
       </svg>
       <ChartReadout
-        label={metric === "requests" ? "请求趋势时段" : "Token 趋势时段"}
+        label={metric === "requests" ? "请求趋势时段" : isDuration ? "耗时趋势时段" : "Token 趋势时段"}
         points={points}
         index={cursor.index}
         onSelect={cursor.selectIndex}
-        description={`${points[cursor.index].label}：${formatMetricNumber(points[cursor.index][metric])}${metric === "requests" ? ` 请求，错误 ${points[cursor.index].error_requests}` : " Token"}`}
+        description={`${points[cursor.index].label}：${trendMetricLabel(points[cursor.index], metric)}${metric === "requests" ? ` 请求，错误 ${points[cursor.index].error_requests}` : isDuration ? "" : " Token"}`}
       />
     </div>
   );

@@ -126,12 +126,14 @@ function DetailField({ label, children }: { label: string; children: ReactNode }
   return <div className="log-detail-field"><dt>{label}</dt><dd>{children}</dd></div>;
 }
 
-export function LogDetailPanel({ entry, onCollapse, onFilterHost, onFilterModel, onPreviewRoute }: {
+export function LogDetailPanel({ entry, onCollapse, onFilterHost, onFilterModel, onFilterKeyName, onPreviewRoute }: {
   entry: RequestLogEntry;
   onCollapse?: () => void;
   onFilterHost?: (host: string) => void;
   /** Filters the log list to this request's effective response model (null = unknown). */
   onFilterModel?: (model: string | null) => void;
+  /** Filters the log list to this request's upstream credential label (null = unlabeled). */
+  onFilterKeyName?: (keyName: string | null) => void;
   /** Prefills the route test form with this request and opens the routes page. */
   onPreviewRoute?: () => void;
 }) {
@@ -181,6 +183,16 @@ export function LogDetailPanel({ entry, onCollapse, onFilterHost, onFilterModel,
               aria-label={`筛选同响应模型 ${effectiveModel ?? "未识别模型"}`}
             >
               筛同模型
+            </button>
+          )}
+          {onFilterKeyName && (
+            <button
+              type="button"
+              className="btn btn-sm log-detail-filter-key"
+              onClick={() => onFilterKeyName(entry.key_name)}
+              aria-label={`筛选同上游凭据 ${entry.key_name ?? "未标注凭据"}`}
+            >
+              筛同凭据
             </button>
           )}
           <CurlCopyButton entry={entry} />

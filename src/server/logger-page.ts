@@ -27,9 +27,10 @@ function readPageSnapshot(db: DatabaseSync, options: LogPageOptions): RequestLog
   const anchored = options.beforeSequence !== undefined;
   const rows = readLogRows(db, options, anchored ? limit + 1 : limit, offset);
   const logs = anchored ? rows.slice(0, limit) : rows;
-  // The facet table has no response model column, so an exact model filter
-  // must read the matching rows instead of the fast facet path.
-  const filtered = options.search?.trim() || options.drilldown || options.responseModel !== undefined
+  // The facet table has no response model or credential column, so an exact
+  // filter must read the matching rows instead of the fast facet path.
+  const filtered = options.search?.trim() || options.drilldown || options.responseModel !== undefined ||
+    options.keyName !== undefined
     ? readFilteredFacets(db, options)
     : null;
   const total = filtered ? filtered.total : readFacetTotal(db, options);
@@ -57,7 +58,8 @@ function readFilteredFacets(db: DatabaseSync, options: LogPageOptions): Pick<Req
   const matching = buildWhereClause({
     search: options.search,
     drilldown: options.drilldown,
-    responseModel: options.responseModel
+    responseModel: options.responseModel,
+    keyName: options.keyName
   });
   const total = buildFacetWhereClause(options);
   const routes = buildFacetWhereClause({ status: options.status, host: options.host });

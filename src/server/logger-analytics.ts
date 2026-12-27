@@ -74,6 +74,7 @@ const ANALYTICS_ROWS_SQL = `
       status,
       route,
       upstream_host,
+      key_name,
       ${DISPLAY_ENDPOINT} AS endpoint,
       source_model,
       target_model,
@@ -157,6 +158,10 @@ function readStatsSnapshot(db: DatabaseSync, options: LogStatsOptions): LogAnaly
       SELECT CAST(status AS TEXT) AS key1, NULL, NULL, NULL, ${METRIC_SQL}
       FROM analytics_rows GROUP BY status ORDER BY requests DESC, key1 LIMIT 12
     )
+    UNION ALL SELECT 'credential', * FROM (
+      SELECT key_name AS key1, NULL, NULL, NULL, ${METRIC_SQL}
+      FROM analytics_rows GROUP BY key_name ORDER BY requests DESC, key1 LIMIT 12
+    )
     UNION ALL SELECT 'route', * FROM (
       SELECT route AS key1, NULL, NULL, NULL, ${METRIC_SQL}
       FROM analytics_rows GROUP BY route ORDER BY requests DESC, key1
@@ -179,6 +184,7 @@ function readStatsSnapshot(db: DatabaseSync, options: LogStatsOptions): LogAnaly
   const models = rows.filter(row => row.dimension === "model");
   const endpoints = rows.filter(row => row.dimension === "endpoint");
   const statuses = rows.filter(row => row.dimension === "status");
+  const credentials = rows.filter(row => row.dimension === "credential");
   const mappings = rows.filter(row => row.dimension === "mapping");
   const summaryMetric = readMetric(rows.find(row => row.dimension === "summary")!);
   const dailyRows = new Map(rows.filter(row => row.dimension === "day").map(row => [row.key1, row]));
@@ -235,6 +241,12 @@ function readStatsSnapshot(db: DatabaseSync, options: LogStatsOptions): LogAnaly
     })),
     by_status: statuses.map((row) => ({
       status: Number(row.key1),
+      requests: readNumber(row.requests),
+      error_requests: readNumber(row.error_requests),
+      total_tokens: readNumber(row.total_tokens)
+    })),
+    by_credential: credentials.map((row) => ({
+      credential: readString(row.key1),
       requests: readNumber(row.requests),
       error_requests: readNumber(row.error_requests),
       total_tokens: readNumber(row.total_tokens)

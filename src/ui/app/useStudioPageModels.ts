@@ -142,12 +142,13 @@ export function useStudioPageModels({
       healthMode,
       pageError: displayedPageError,
       onRetry: pageError || !configActions.exportError ? retryBootstrap : () => { void configActions.retryExport(); },
-      onLogDrilldown: ({ host, search, ...filter }) => {
+      onLogDrilldown: ({ host, search, keyName, ...filter }) => {
         logFeed.setRouteFilter("all");
         logFeed.setStatusFilter("all");
         logFeed.setHostFilter(host ?? ALL_HOSTS_FILTER);
         logFeed.setSearchFilter(search ?? "");
         logFeed.setResponseModelFilter(undefined);
+        logFeed.setKeyNameFilter(keyName);
         logFeed.setDrilldown(filter);
       },
       onLogOpen: (requestId: string) => {
@@ -156,6 +157,7 @@ export function useStudioPageModels({
         logFeed.setHostFilter(ALL_HOSTS_FILTER);
         logFeed.setSearchFilter("");
         logFeed.setResponseModelFilter(undefined);
+        logFeed.setKeyNameFilter(undefined);
         logFeed.setDrilldown(undefined);
         writeOpenLogIdToHash(requestId);
       },
@@ -173,6 +175,7 @@ export function useStudioPageModels({
         logFeed.setHostFilter(target.host);
         logFeed.setSearchFilter(target.model ?? "");
         logFeed.setResponseModelFilter(undefined);
+        logFeed.setKeyNameFilter(undefined);
         logFeed.setDrilldown(undefined);
       },
       // An export error does not change whether the loaded data is stale.
@@ -259,6 +262,7 @@ export function useStudioPageModels({
         hostFilter: logFeed.hostFilter,
         searchFilter: logFeed.searchFilter,
         responseModelFilter: logFeed.responseModelFilter,
+        keyNameFilter: logFeed.keyNameFilter,
         drilldown: logFeed.drilldown,
         onDrilldownChange: logFeed.setDrilldown,
         onRouteFilterChange: logFeed.setRouteFilter,
@@ -266,6 +270,7 @@ export function useStudioPageModels({
         onHostFilterChange: logFeed.setHostFilter,
         onSearchFilterChange: logFeed.setSearchFilter,
         onResponseModelFilterChange: logFeed.setResponseModelFilter,
+        onKeyNameFilterChange: logFeed.setKeyNameFilter,
         onLoadMore: logFeed.loadMoreLogs,
         onRetryLogs: logFeed.retryLogs,
         error: logFeed.logError

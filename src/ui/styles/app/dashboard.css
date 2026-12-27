@@ -411,6 +411,12 @@
   margin-bottom: var(--space-lg);
 }
 
+/* Endpoint, status and credential panels sit in one row on wide screens;
+   responsive.css still collapses the shared breakdown grid at narrower widths. */
+.analytics-secondary-breakdowns {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
 .analytics-panel {
   min-width: 0;
   margin-bottom: var(--space-lg);

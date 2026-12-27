@@ -187,6 +187,7 @@ export async function fetchLogPage({
   host,
   search,
   responseModel,
+  keyName,
   drilldown,
   limit,
   offset,
@@ -197,6 +198,7 @@ export async function fetchLogPage({
   host: string;
   search: string;
   responseModel?: string | null;
+  keyName?: string | null;
   drilldown?: LogDrilldownFilter;
   limit: number;
   offset: number;
@@ -220,6 +222,10 @@ export async function fetchLogPage({
 
   if (responseModel !== undefined) {
     params.set("response_model", responseModel ?? "");
+  }
+
+  if (keyName !== undefined) {
+    params.set("key_name", keyName ?? "");
   }
 
   const keyword = search.trim();
@@ -278,7 +284,8 @@ export function mergeLiveLogPage(
   searchFilter: string,
   operation: "insert" | "update" = "insert",
   drilldown?: LogDrilldownFilter,
-  responseModelFilter?: string | null
+  responseModelFilter?: string | null,
+  keyNameFilter?: string | null
 ): RequestLogPage {
   if (operation === "update") {
     const existingIndex = previous.logs.findIndex(
@@ -299,10 +306,10 @@ export function mergeLiveLogPage(
   const duplicate = (nextEntry.sequence !== undefined && previous.latest_sequence !== undefined &&
     nextEntry.sequence <= previous.latest_sequence) ||
     previous.logs.some((entry) => entry.request_id === nextEntry.request_id);
-  const matchesFilter = logEntryMatchesFilter(nextEntry, routeFilter, statusFilter, hostFilter, searchFilter, drilldown, responseModelFilter);
-  const matchesRouteCountScope = logEntryMatchesFilter(nextEntry, "all", statusFilter, hostFilter, searchFilter, drilldown, responseModelFilter);
-  const matchesStatusCountScope = logEntryMatchesFilter(nextEntry, routeFilter, "all", hostFilter, searchFilter, drilldown, responseModelFilter);
-  const matchesHostCountScope = logEntryMatchesFilter(nextEntry, routeFilter, statusFilter, ALL_HOSTS_FILTER, searchFilter, drilldown, responseModelFilter);
+  const matchesFilter = logEntryMatchesFilter(nextEntry, routeFilter, statusFilter, hostFilter, searchFilter, drilldown, responseModelFilter, keyNameFilter);
+  const matchesRouteCountScope = logEntryMatchesFilter(nextEntry, "all", statusFilter, hostFilter, searchFilter, drilldown, responseModelFilter, keyNameFilter);
+  const matchesStatusCountScope = logEntryMatchesFilter(nextEntry, routeFilter, "all", hostFilter, searchFilter, drilldown, responseModelFilter, keyNameFilter);
+  const matchesHostCountScope = logEntryMatchesFilter(nextEntry, routeFilter, statusFilter, ALL_HOSTS_FILTER, searchFilter, drilldown, responseModelFilter, keyNameFilter);
   const loadedWindowSize = Math.max(previous.limit, previous.logs.length);
   const matchingLogs = matchesFilter
     ? mergeUniqueLogs([nextEntry, ...previous.logs.filter((entry) => entry.request_id !== nextEntry.request_id)])
@@ -349,7 +356,8 @@ export function replayLiveLogEvents(
   hostFilter: string,
   searchFilter: string,
   drilldown?: LogDrilldownFilter,
-  responseModelFilter?: string | null
+  responseModelFilter?: string | null,
+  keyNameFilter?: string | null
 ): RequestLogPage {
   return events.reduce(
     (current, event) => mergeLiveLogPage(
@@ -361,7 +369,8 @@ export function replayLiveLogEvents(
       searchFilter,
       event.operation ?? "insert",
       drilldown,
-      responseModelFilter
+      responseModelFilter,
+      keyNameFilter
     ),
     page
   );
@@ -391,7 +400,8 @@ function logEntryMatchesFilter(
   hostFilter: string,
   searchFilter: string,
   drilldown?: LogDrilldownFilter,
-  responseModelFilter?: string | null
+  responseModelFilter?: string | null,
+  keyNameFilter?: string | null
 ): boolean {
   const routeMatches = routeFilter === "all" || entry.route === routeFilter;
   const statusMatches = statusFilter === "all" || logStatusKind(entry) === statusFilter;
@@ -399,11 +409,12 @@ function logEntryMatchesFilter(
   const searchMatches = logEntryMatchesSearch(entry, searchFilter);
   const model = entry.response_model_source === "target_fallback" ? entry.target_model : entry.response_model;
   const responseModelMatches = responseModelFilter === undefined || model === responseModelFilter;
+  const keyNameMatches = keyNameFilter === undefined || entry.key_name === keyNameFilter;
   const drilldownMatches = !drilldown || (
     entry.time >= drilldown.from && entry.time < drilldown.to &&
     (drilldown.model === undefined || model === drilldown.model)
   );
-  return routeMatches && statusMatches && hostMatches && searchMatches && responseModelMatches && drilldownMatches;
+  return routeMatches && statusMatches && hostMatches && searchMatches && responseModelMatches && keyNameMatches && drilldownMatches;
 }
 
 function logEntryMatchesSearch(entry: RequestLogEntry, searchFilter: string): boolean {

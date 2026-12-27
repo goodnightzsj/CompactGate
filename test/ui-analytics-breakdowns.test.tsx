@@ -43,6 +43,10 @@ function snapshot(): LogStatsSnapshot {
       { status: 502, requests: 2, error_requests: 2, total_tokens: 0 },
       { status: 200, requests: 1, error_requests: 0, total_tokens: 0 }
     ],
+    by_credential: [
+      { credential: "primary-a", requests: 2, error_requests: 1, total_tokens: 10 },
+      { credential: null, requests: 1, error_requests: 1, total_tokens: 0 }
+    ],
     model_mappings: [],
     overview: null
   };
@@ -68,7 +72,7 @@ describe("dashboard secondary breakdowns", () => {
         />
       ));
       const panels = [...container.querySelectorAll(".analytics-secondary-breakdowns .analytics-panel")];
-      expect(panels.map((panel) => panel.querySelector("h3")?.textContent)).toEqual(["端点分布", "状态码分布"]);
+      expect(panels.map((panel) => panel.querySelector("h3")?.textContent)).toEqual(["端点分布", "状态码分布", "凭据分布"]);
       const endpointButton = panels[0].querySelector<HTMLButtonElement>(".analytics-drilldown")!;
       expect(endpointButton.getAttribute("aria-label")).toBe("查看 /responses 的请求日志");
       await act(async () => { endpointButton.click(); });
@@ -79,6 +83,13 @@ describe("dashboard secondary breakdowns", () => {
       expect(panels[1].querySelector(".analytics-distribution-track .is-error")).not.toBeNull();
       await act(async () => { statusButtons[0].click(); });
       expect(onOpenLogs).toHaveBeenLastCalledWith({ ...data.range, search: "502" });
+
+      const credentialButtons = [...panels[2].querySelectorAll<HTMLButtonElement>(".analytics-drilldown")];
+      expect(credentialButtons.map((button) => button.textContent)).toEqual(["primary-a ↗", "未标注凭据 ↗"]);
+      await act(async () => { credentialButtons[0].click(); });
+      expect(onOpenLogs).toHaveBeenLastCalledWith({ ...data.range, keyName: "primary-a" });
+      await act(async () => { credentialButtons[1].click(); });
+      expect(onOpenLogs).toHaveBeenLastCalledWith({ ...data.range, keyName: null });
     } finally {
       await act(async () => root.unmount());
     }

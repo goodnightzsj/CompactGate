@@ -1,5 +1,14 @@
 # 变更与验证记录
 
+## 2026-12-28 · 设计深化第十一轮：凭据维度贯通与响应耗时趋势
+
+在 319c313 基础上继续按用户“设计可以比现在优秀 100 倍，大刀阔斧调整，不限前后端”的授权深化，保持既有行为、配置格式与管理 API 兼容。详见本地报告 `docs/2026-12-28-studio-2-round11.md`。
+
+- 凭据精确筛选：`GET /api/logs/recent?key_name=`（空值=未标注凭据）按上游凭据标签精确过滤并约束分面计数、复用统计只读 worker（`request_log_facets` 无凭据列，走 `readFilteredFacets`）；日志筛选 URL `#logs?key_name=…` 同步；日志详情新增“筛同凭据”；导出 JSON 的 `filters` 带上 `keyName`。
+- 凭据分布：`/api/logs/stats` 完整视图新增 `by_credential`（Top 12：请求、错误、总 Token，未标注凭据 `credential: null`）；仪表盘新增“凭据分布”面板（与端点、状态码面板并排三列），点击行按凭据精确筛选并带上当前统计范围。
+- 响应耗时趋势：`groupTrend` 为每个时段计算平均总耗时与平均首响应（SQL 桶直接取值，合并小时桶时按请求数加权）；仪表盘新增“响应耗时趋势”面板（`AnalyticsTrendChart` 支持 `average_duration_ms`，按耗时格式化坐标与读数）。
+- 验证：隔离副本完整 `npm run check` 通过：510 个测试文件、7,193 项通过、1 项既有私有抓包 fixture 跳过，`check:diff`、`lint:style`、`typecheck:strict` 与构建通过（`built in 765ms`）。隔离预览 `http://127.0.0.1:54904`（合成数据）验证：`by_credential` 与 `by_status` 返回、`key_name=` 精确/未标注筛选与超长 400、`view=usage` 不含两字段；仪表盘三张分布面板并排（凭据分布显示“未标注凭据 / Synthetic isolated fixture”）、“响应耗时趋势”面板（`aria-label="平均总耗时趋势"`、数据点 `6ms`、无错误线）；点击凭据行跳转日志并带 `key_name`、时间范围与 chip，详情“筛同凭据”写入 hash，`#logs?key_name=` 显示“凭据：未标注凭据 ×”且可移除；控制台 0 错误；本会话未写入根 `dist/` 或向 7865 发信号，根服务保持 PID 15001、根 `dist/` 指纹 `a0eb9776…`、`/api/health` 200；未部署、未切换现有服务；已按用户要求更新文档并提交推送。真实上游、生产负载与屏幕阅读器未实测。
+
 ## 2026-12-27 · 设计深化第十轮：仪表盘端点/状态码分布、用量页环比与日志导出诊断 JSON
 
 在 a2a7f33 基础上继续按用户“设计可以比现在优秀 100 倍，大刀阔斧调整，不限前后端”的授权深化，保持既有行为、配置格式与管理 API 兼容。详见本地报告 `docs/2026-12-27-studio-2-round10.md`。

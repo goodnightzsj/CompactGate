@@ -207,6 +207,7 @@ describe("log stats API", () => {
     expect(stats.summary.requests).toBe(0);
     expect(stats.trend).toEqual([]);
     expect(stats.by_host).toEqual([]);
+    expect(stats.by_credential).toEqual([]);
     expect(stats.overview?.today.summary.requests).toBe(0);
     expect(stats.overview?.retained.summary.requests).toBe(0);
     expect(stats.overview?.recent.one_minute.requests).toBe(0);
@@ -231,6 +232,7 @@ describe("log stats API", () => {
       previous: { from: "2026-08-06T00:00:00.000Z", to: "2026-08-07T00:00:00.000Z", summary: { requests: 0, average_rpm: 0 } }
     });
     expect(usageComparedBody).not.toHaveProperty("by_status");
+    expect(usageComparedBody).not.toHaveProperty("by_credential");
 
     const usage = await fetch(`${app.url}/api/logs/stats?view=usage`);
     expect(usage.status).toBe(200);
@@ -238,6 +240,7 @@ describe("log stats API", () => {
     expect(usageStats).toMatchObject({ view: "usage", summary: { requests: 0 }, overview: null });
     expect(usageStats).not.toHaveProperty("by_host");
     expect(usageStats).not.toHaveProperty("by_status");
+    expect(usageStats).not.toHaveProperty("by_credential");
     expect(usageStats).not.toHaveProperty("previous");
     expect(usageStats.summary).not.toHaveProperty("duration_p95_ms");
     for (const suffix of ["view=unknown", "view=usage&overview=1", "compare=next"]) {

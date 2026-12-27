@@ -252,6 +252,37 @@ describe("analytics data helpers", () => {
     expect(markup).toContain('max="2"');
   });
 
+  it("renders average total duration trends with duration formatting", () => {
+    const stats = snapshot([
+      { bucket_start: "2026-08-07T00:00:00.000Z", ...metric({ requests: 2, average_duration_ms: 1_500, average_first_token_ms: 400 }) },
+      { bucket_start: "2026-08-07T01:00:00.000Z", ...metric({ requests: 1, average_duration_ms: 300, average_first_token_ms: 100 }) }
+    ]);
+    const points = groupTrend(stats, "hour");
+    expect(points.map((point) => [point.key, point.average_duration_ms, point.average_first_token_ms])).toEqual([
+      ["2026-08-07T00:00:00.000Z", 1_500, 400],
+      ["2026-08-07T01:00:00.000Z", 300, 100],
+      ["2026-08-07T02:00:00.000Z", null, null]
+    ]);
+    const markup = renderToStaticMarkup(createElement(AnalyticsTrendChart, { points, metric: "average_duration_ms" }));
+    expect(markup).toContain('aria-label="平均总耗时趋势"');
+    expect(markup).toContain("平均总耗时");
+    expect(markup).toContain("1.50s");
+    expect(markup).toContain('aria-label="耗时趋势时段"');
+    expect(markup).not.toContain("is-error");
+
+    // Combining hourly buckets into days (no daily_trend) weights each
+    // bucket's SQL average by its request count.
+    const daily = groupTrend({
+      range: { from: "2026-08-07T12:00:00.000Z", to: "2026-08-07T15:00:00.000Z" },
+      trend: [
+        { bucket_start: "2026-08-07T12:00:00.000Z", ...metric({ requests: 2, average_duration_ms: 1_500 }) },
+        { bucket_start: "2026-08-07T13:00:00.000Z", ...metric({ requests: 1, average_duration_ms: 300 }) }
+      ]
+    }, "day");
+    expect(daily).toHaveLength(1);
+    expect(daily[0].average_duration_ms).toBeCloseTo(1_100);
+  });
+
   it("keeps existing statistics visible and announces a refresh", () => {
     const stats = vi.spyOn(analyticsData, "useLogStats").mockReturnValue({ data: snapshot([]), preset: null, loading: true, error: null, refresh: vi.fn() });
     const markup = renderToStaticMarkup(createElement(AnalyticsDashboardPage, pageProps));
@@ -497,6 +528,7 @@ function snapshot(trend: LogStatsSnapshot["trend"]): LogStatsSnapshot {
     by_model: [],
     by_endpoint: [],
     by_status: [],
+    by_credential: [],
     model_mappings: [],
     overview: null
   };

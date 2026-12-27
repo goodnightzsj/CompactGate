@@ -49,6 +49,8 @@ export interface LogPageOptions {
   search?: string;
   /** Exact effective response model; null selects the unknown-model group. */
   responseModel?: string | null;
+  /** Exact upstream credential label; null selects the unlabeled group. */
+  keyName?: string | null;
   drilldown?: LogDrilldownFilter;
   limit: number;
   offset: number;
@@ -138,6 +140,15 @@ export function buildWhereClause(options: Omit<LogPageOptions, "limit" | "offset
     } else {
       conditions.push(`(${LOG_EFFECTIVE_MODEL_SQL}) = ?`);
       params.push(options.responseModel);
+    }
+  }
+
+  if (options.keyName !== undefined) {
+    if (options.keyName === null) {
+      conditions.push("key_name IS NULL");
+    } else {
+      conditions.push("key_name = ?");
+      params.push(options.keyName);
     }
   }
 

@@ -9,6 +9,8 @@ export interface LogFilterState {
   search: string;
   /** Exact effective response model; null selects the unknown-model group. */
   responseModel?: string | null;
+  /** Exact upstream credential label; null selects the unlabeled group. */
+  keyName?: string | null;
   drilldown?: LogDrilldownFilter;
 }
 
@@ -49,6 +51,10 @@ export function readLogFiltersFromHash(hash: string): LogFilterState {
     const responseModel = params.get("response_model") ?? "";
     state.responseModel = responseModel === "" ? null : responseModel;
   }
+  if (params.has("key_name")) {
+    const keyName = params.get("key_name") ?? "";
+    state.keyName = keyName === "" ? null : keyName;
+  }
   const from = params.get("from");
   const to = params.get("to");
   if (from && to) {
@@ -74,6 +80,7 @@ export function logFiltersToQuery(filters: LogFilterState): string {
   if (filters.host !== ALL_HOSTS_FILTER && filters.host) params.set("host", filters.host);
   if (filters.search) params.set("q", filters.search);
   if (filters.responseModel !== undefined) params.set("response_model", filters.responseModel ?? "");
+  if (filters.keyName !== undefined) params.set("key_name", filters.keyName ?? "");
   if (filters.drilldown) {
     params.set("from", filters.drilldown.from);
     params.set("to", filters.drilldown.to);
