@@ -142,11 +142,11 @@ export function useStudioPageModels({
       healthMode,
       pageError: displayedPageError,
       onRetry: pageError || !configActions.exportError ? retryBootstrap : () => { void configActions.retryExport(); },
-      onLogDrilldown: ({ host, ...filter }) => {
+      onLogDrilldown: ({ host, search, ...filter }) => {
         logFeed.setRouteFilter("all");
         logFeed.setStatusFilter("all");
         logFeed.setHostFilter(host ?? ALL_HOSTS_FILTER);
-        logFeed.setSearchFilter("");
+        logFeed.setSearchFilter(search ?? "");
         logFeed.setResponseModelFilter(undefined);
         logFeed.setDrilldown(filter);
       },

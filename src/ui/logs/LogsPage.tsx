@@ -27,6 +27,7 @@ import { useMediaQuery, useNarrowViewport } from "./useNarrowViewport.js";
 import { groupLogAnimations, isLogTailTrim, sameLogEntries, ROW_SPRING_TRANSITION } from "./useStaggeredLogs.js";
 import { isEditableTarget } from "../shared/studio-commands.js";
 import { api, errorSummary } from "../shared/api.js";
+import { downloadLogExport, type LogExportFilters } from "./log-export.js";
 
 function logEntryKey(entry: RequestLogEntry): string {
   return `${entry.request_id}-${entry.time}`;
@@ -419,6 +420,17 @@ export function LogsPage({
     </AnimatePresence>;
   }, [logGroups, renderLogGroup, tailTrim]);
 
+  function exportFilters(): LogExportFilters {
+    return {
+      route: routeFilter,
+      status: statusFilter,
+      host: hostFilter === ALL_HOSTS_FILTER ? null : hostFilter,
+      search: searchFilter,
+      ...(responseModelFilter !== undefined ? { responseModel: responseModelFilter } : {}),
+      ...(drilldown ? { drilldown } : {})
+    };
+  }
+
   function clearFilters() {
     onRouteFilterChange("all");
     onStatusFilterChange("all");
@@ -448,6 +460,15 @@ export function LogsPage({
         </div>
         <div className="logs-page-actions">
           <button type="button" className="btn btn-sm" onClick={onOpenSamples}>样本概览</button>
+          <button
+            type="button"
+            className="btn btn-sm logs-export-json"
+            disabled={logs.length === 0}
+            title="下载当前已加载记录的脱敏诊断 JSON（不含正文、请求头、凭据与自由文本错误）"
+            onClick={() => downloadLogExport(logs, exportFilters())}
+          >
+            导出 JSON
+          </button>
           {!narrowViewport && <button type="button" className="btn btn-sm"
             aria-pressed={showAllColumns} onClick={() => setShowAllColumns((value) => !value)}>
             {showAllColumns ? "精简列" : "完整列"}

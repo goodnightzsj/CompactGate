@@ -1,0 +1,125 @@
+// @vitest-environment jsdom
+import { act, type ComponentProps } from "react";
+import { createRoot } from "react-dom/client";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { LogsPage } from "../src/ui/logs/LogsPage.js";
+import { ALL_HOSTS_FILTER } from "../src/ui/logs/log-utils.js";
+import {
+  buildLogExportDocument,
+  logExportFilename,
+  serializeLogExport,
+  type LogExportFilters
+} from "../src/ui/logs/log-export.js";
+import type { RequestLogEntry } from "../src/shared/types.js";
+
+vi.mock("../src/ui/logs/useNarrowViewport.js", () => ({ useNarrowViewport: () => false, useMediaQuery: () => true }));
+const noop = () => undefined;
+class Observer { observe() {} unobserve() {} disconnect() {} }
+
+afterEach(() => {
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+  document.body.replaceChildren();
+  window.history.replaceState(null, "", "/");
+});
+
+function log(id: string): RequestLogEntry {
+  return {
+    request_id: id, sequence: 5, time: "2026-12-27T00:00:00Z", completed_at: "2026-12-27T00:00:01Z",
+    route: "primary", method: "POST", path: "/v1/responses", endpoint: "/responses", request_type: "http",
+    reasoning_effort: null, request_summary: "summary-marker", incoming_request_body: "body-marker",
+    upstream_request_body: "body-marker", upstream_response_body: "body-marker", client_response_body: null,
+    body_status: "present", compact_response_normalized: false, compact_response_normalize_reason: null,
+    compact_response_synthetic_source: null, source_model: "gpt-src", target_model: "gpt-a", response_model: "gpt-a",
+    response_model_source: "upstream", status: 200, duration_ms: 10, first_token_ms: 5, input_tokens: 1,
+    output_tokens: 1, cached_input_tokens: null, cached_output_tokens: null, cache_read_input_tokens: null,
+    cache_creation_input_tokens: null, reasoning_tokens: null, additive_cached_input_tokens: false,
+    additive_cached_output_tokens: false, total_tokens: 2, upstream_host: "upstream.example",
+    user_agent: "user-agent-marker", key_name: "key-marker", error_summary: "error-marker",
+    capture_path: "/tmp/capture-marker.json", capture_status: "none", decision_trace: null
+  } as RequestLogEntry;
+}
+
+function logsProps(logs: RequestLogEntry[], overrides: Partial<ComponentProps<typeof LogsPage>> = {}): ComponentProps<typeof LogsPage> {
+  return {
+    logs, logCounts: { all: logs.length, primary: logs.length, compact: 0, claude: 0 },
+    providerCounts: { all: logs.length, openai: logs.length, claude: 0 },
+    statusCounts: { all: logs.length, normal: logs.length, error: 0 },
+    totalLogCount: logs.length, allLogCount: logs.length, hostOptions: [],
+    hasMoreLogs: false, isLoadingLogs: false, isLoadingMoreLogs: false, hasStaleLogs: false,
+    routeFilter: "all", statusFilter: "all", hostFilter: ALL_HOSTS_FILTER, searchFilter: "", error: null,
+    onDrilldownChange: noop, onRouteFilterChange: noop, onStatusFilterChange: noop, onHostFilterChange: noop,
+    onSearchFilterChange: noop, onLoadMore: noop, onRetryLogs: noop, onOpenSamples: noop,
+    ...overrides
+  };
+}
+
+describe("log diagnostics export", () => {
+  const filters: LogExportFilters = {
+    route: "primary",
+    status: "error",
+    host: "upstream.example",
+    search: "gpt",
+    responseModel: "gpt-a"
+  };
+
+  it("serializes only the whitelisted diagnostics fields with filters and timestamp", () => {
+    const now = new Date("2026-12-27T12:34:56.789Z");
+    const text = serializeLogExport([log("row-1")], filters, now);
+    for (const marker of ["body-marker", "user-agent-marker", "key-marker", "error-marker", "capture-marker", "summary-marker"]) {
+      expect(text).not.toContain(marker);
+    }
+    const doc = JSON.parse(text);
+    expect(doc).toMatchObject({
+      version: 1,
+      exported_at: "2026-12-27T12:34:56.789Z",
+      filters,
+      count: 1,
+      entries: [{ version: 1, request: { request_id: "row-1" } }]
+    });
+    expect(buildLogExportDocument([log("a"), log("b")], filters, now).count).toBe(2);
+    expect(logExportFilename(now)).toBe("compactgate-logs-2026-12-27T12-34-56-789Z.json");
+  });
+
+  it("downloads the loaded window from the logs page and stays disabled when empty", async () => {
+    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+    vi.stubGlobal("IntersectionObserver", Observer);
+    vi.stubGlobal("scrollTo", noop);
+    const createObjectURL = vi.fn((_blob: Blob) => "blob:mock");
+    const revokeObjectURL = vi.fn((_url: string) => undefined);
+    vi.stubGlobal("URL", Object.assign(URL, { createObjectURL, revokeObjectURL }));
+    let downloadedName = "";
+    vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(function (this: HTMLAnchorElement) {
+      downloadedName = this.download;
+    });
+    const container = document.createElement("div");
+    document.body.append(container);
+    const root = createRoot(container);
+    try {
+      await act(async () => { root.render(<LogsPage {...logsProps([log("row-1")], {
+        hostFilter: "upstream.example",
+        searchFilter: "gpt",
+        responseModelFilter: "gpt-a"
+      })} />); });
+      const button = container.querySelector<HTMLButtonElement>(".logs-export-json")!;
+      expect(button.textContent).toBe("导出 JSON");
+      expect(button.disabled).toBe(false);
+      await act(async () => { button.click(); });
+      expect(createObjectURL).toHaveBeenCalledTimes(1);
+      expect(createObjectURL.mock.calls[0][0]).toBeInstanceOf(Blob);
+      expect(revokeObjectURL).toHaveBeenCalledWith("blob:mock");
+      expect(downloadedName).toMatch(/^compactgate-logs-.*\.json$/);
+    } finally {
+      await act(async () => root.unmount());
+    }
+    const empty = document.createElement("div");
+    document.body.append(empty);
+    const emptyRoot = createRoot(empty);
+    try {
+      await act(async () => { emptyRoot.render(<LogsPage {...logsProps([])} />); });
+      expect(empty.querySelector<HTMLButtonElement>(".logs-export-json")!.disabled).toBe(true);
+    } finally {
+      await act(async () => emptyRoot.unmount());
+    }
+  });
+});

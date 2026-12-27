@@ -763,11 +763,24 @@ export interface LogStatsSummary extends LogStatsMetric {
   average_tpm: number;
 }
 
+/** Usage view summary: the full summary without the latency percentiles. */
+export type LogUsageSummary = Omit<LogStatsSummary,
+  "duration_p50_ms" | "duration_p95_ms" | "first_token_p50_ms" | "first_token_p95_ms"
+>;
+
 /** The equally long window immediately before the requested range (`compare=previous`). */
-export interface LogStatsPreviousPeriod {
+export interface LogStatsPreviousPeriod<Summary = LogStatsSummary> {
   from: string;
   to: string;
-  summary: LogStatsSummary;
+  summary: Summary;
+}
+
+/** One HTTP status code bucket from the stats snapshot. */
+export interface LogStatusBucket {
+  status: number;
+  requests: number;
+  error_requests: number;
+  total_tokens: number;
 }
 
 export interface LogStatsSnapshot {
@@ -780,7 +793,7 @@ export interface LogStatsSnapshot {
     newest_at: string | null;
   };
   summary: LogStatsSummary;
-  /** Present only when the request asked for `compare=previous` on the full view. */
+  /** Present only when the request asked for `compare=previous`. */
   previous?: LogStatsPreviousPeriod | null;
   trend: Array<LogStatsMetric & { bucket_start: string }>;
   /** Dates covered by [from, to) in calendar_tz, including dates with no requests. */
@@ -802,6 +815,8 @@ export interface LogStatsSnapshot {
     error_requests: number;
     total_tokens: number;
   }>;
+  /** Top HTTP status codes by request count (full view only). */
+  by_status: LogStatusBucket[];
   model_mappings: Array<{
     host: string;
     source_model: string | null;
@@ -825,12 +840,12 @@ export interface LogStatsSnapshot {
 }
 
 export type LogUsageStatsSnapshot = Omit<LogStatsSnapshot,
-  "summary" | "by_route" | "by_host" | "model_mappings" | "overview" | "previous"
+  "summary" | "by_route" | "by_host" | "by_status" | "model_mappings" | "overview" | "previous"
 > & {
   view: "usage";
-  summary: Omit<LogStatsSummary,
-    "duration_p50_ms" | "duration_p95_ms" | "first_token_p50_ms" | "first_token_p95_ms"
-  >;
+  summary: LogUsageSummary;
+  /** Present only when the request asked for `compare=previous`. */
+  previous?: LogStatsPreviousPeriod<LogUsageSummary> | null;
   overview: null;
 };
 

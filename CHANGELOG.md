@@ -1,5 +1,14 @@
 # 变更与验证记录
 
+## 2026-12-27 · 设计深化第十轮：仪表盘端点/状态码分布、用量页环比与日志导出诊断 JSON
+
+在 a2a7f33 基础上继续按用户“设计可以比现在优秀 100 倍，大刀阔斧调整，不限前后端”的授权深化，保持既有行为、配置格式与管理 API 兼容。详见本地报告 `docs/2026-12-27-studio-2-round10.md`。
+
+- 仪表盘分布补全：`/api/logs/stats` 完整视图新增 `by_status`（状态码 Top 12：请求、错误、总 Token）；仪表盘新增“端点分布”（既有 `by_endpoint`）与“状态码分布”面板，点击行把端点或状态码写入日志搜索并带上当前统计范围（`onOpenLogs`/`onLogDrilldown` 支持 `search`）。
+- 用量页环比：`/api/logs/stats?view=usage&compare=previous` 返回 `previous: { from, to, summary }`（含 RPM/TPM）；用量页“总 Token”“请求”卡显示较上一周期变化。
+- 日志导出：新增 `src/ui/logs/log-export.ts`，日志页“导出 JSON”把当前已加载记录按诊断白名单序列化为 `{ version, exported_at, filters, count, entries }` 下载（不含正文、请求头、凭据与自由文本错误）。
+- 验证：隔离副本完整 `npm run check` 通过：509 个测试文件、7,185 项通过、1 项既有私有抓包 fixture 跳过，`check:diff`、`lint:style`、`typecheck:strict` 与构建通过。隔离预览 `http://127.0.0.1:53542`（合成数据）验证：`/api/logs/stats?compare=previous&overview=1` 返回 `by_status`（502 一条、错误 1）与 `previous` 窗口，`view=usage&compare=previous` 返回含 `average_rpm` 的 `previous` 且不含 `by_status`，`compare=next` 返回 400；仪表盘新增“端点分布”“状态码分布”面板（`/v1/responses` 与 `502` 各 1 条，502 行带 `.is-error` 色条），点击 502 行跳转日志页并带 `q=502` 与统计范围，筛选 chip 显示“搜索：502 ×”；点击“导出 JSON”触发 `application/json` Blob 下载（文件名 `compactgate-logs-2026-12-27T15-59-44-309Z.json`，`version: 1`、`count: 1`、筛选含 `search: "502"` 与下钻范围、条目为诊断白名单字段）；用量页“总 Token”“请求”卡显示“较上一周期持平 / 上一周期无数据”；控制台 0 错误；本会话未写入根 `dist/` 或向 7865 发信号，根服务保持 PID 15001、根 `dist/` 指纹 `a0eb9776…`、`/api/health` 200；未部署、未切换现有服务；已按用户要求更新文档并提交推送。真实上游、生产负载与屏幕阅读器未实测。
+
 ## 2026-12-27 · 设计深化第九轮：仪表盘上一周期对比、响应模型精确筛选与配置放弃更改
 
 在 543c29e 基础上继续按用户“设计可以比现在优秀 100 倍，大刀阔斧调整，不限前后端”的授权深化，保持既有行为、配置格式与管理 API 兼容。详见本地报告 `docs/2026-12-27-studio-2-round9.md`。

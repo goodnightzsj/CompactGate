@@ -78,6 +78,31 @@ describe("log statistics reader", () => {
         duration_p95_ms: 50
       }
     });
+    const usageCompared = readLogStats(writer, { ...range, view: "usage", compare: "previous" });
+    expect(usageCompared.previous).toMatchObject({
+      from: "2026-08-06T00:00:00.000Z",
+      to: "2026-08-07T00:00:00.000Z",
+      summary: { requests: 2, total_tokens: 5 }
+    });
+    expect(usageCompared.previous?.summary).not.toHaveProperty("duration_p50_ms");
+    expect(usageCompared.previous?.summary.average_rpm).toBeGreaterThan(0);
+  });
+
+  it("groups the full stats snapshot by HTTP status code", async () => {
+    const { writer } = await fixture();
+    writer.exec(`
+      INSERT INTO request_logs(time, route, method, path, status, duration_ms, upstream_host, request_id, error_summary)
+      VALUES ('2026-08-07T00:00:00.000Z', 'primary', 'POST', '/v1/responses', 502, 5, 'fixture.invalid', 's-1', 'upstream down'),
+             ('2026-08-07T00:01:00.000Z', 'primary', 'POST', '/v1/responses', 502, 5, 'fixture.invalid', 's-2', 'upstream down'),
+             ('2026-08-07T00:02:00.000Z', 'compact', 'POST', '/v1/responses/compact', 429, 5, 'fixture.invalid', 's-3', 'rate limited')
+    `);
+    const full = readLogStats(writer, range);
+    expect(full.by_status).toEqual([
+      { status: 502, requests: 2, error_requests: 2, total_tokens: 0 },
+      { status: 200, requests: 1, error_requests: 0, total_tokens: 10 },
+      { status: 429, requests: 1, error_requests: 1, total_tokens: 0 }
+    ]);
+    expect(readLogStats(writer, { ...range, view: "usage" })).not.toHaveProperty("by_status");
   });
 
   it("bounds pending work, removes queued cancellations and ignores a cancelled active result", async () => {

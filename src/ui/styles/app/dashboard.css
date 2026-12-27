@@ -701,6 +701,7 @@
 
 .analytics-distribution-track span.is-compact { background: var(--amber); }
 .analytics-distribution-track span.is-claude { background: var(--jade); }
+.analytics-distribution-track span.is-error { background: var(--brick); }
 
 .analytics-distribution-row small {
   color: var(--muted);

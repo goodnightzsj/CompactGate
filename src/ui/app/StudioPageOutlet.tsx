@@ -33,7 +33,7 @@ export type StudioPageOutletProps = {
   /** True when the failed refresh left previously loaded data on screen. */
   hasStaleData: boolean;
   onRetry: () => void;
-  onLogDrilldown: (filter: LogDrilldownFilter & { host?: string }) => void;
+  onLogDrilldown: (filter: LogDrilldownFilter & { host?: string; search?: string }) => void;
   /** Resets log filters and writes `open=<request_id>` for the logs page. */
   onLogOpen: (requestId: string) => void;
   /** Prefills the route test form with this request's method, path and body. */
@@ -73,7 +73,7 @@ export function StudioPageOutlet({
   useAnalyticsPreferencesUrl(currentPage, analyticsPreferences, usagePreferences);
   const analyticsSnapshot = useRef<AnalyticsSnapshotCache | null>(null);
   const usageSnapshot = useRef<AnalyticsSnapshotCache<"usage"> | null>(null);
-  const openLogs = (filter: LogDrilldownFilter & { host?: string }) => {
+  const openLogs = (filter: LogDrilldownFilter & { host?: string; search?: string }) => {
     onLogDrilldown(filter);
     onNavigate("logs");
   };

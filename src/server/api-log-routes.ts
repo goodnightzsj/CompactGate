@@ -348,10 +348,6 @@ function readLogStatsQuery(url: URL): LogStatsOptions {
   if (compare !== null && compare !== "previous") {
     throw new ConfigError("logs stats compare must be previous when supplied.");
   }
-  if (compare === "previous" && view === "usage") {
-    throw new ConfigError("logs stats compare is unavailable for the usage view.");
-  }
-
   return {
     ...range,
     includeOverview: url.searchParams.get("overview") === "1",

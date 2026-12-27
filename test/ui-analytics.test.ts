@@ -127,6 +127,32 @@ describe("analytics data helpers", () => {
     expect(markup).toContain('class="analytics-metric-delta"');
   });
 
+  it("renders previous-period deltas on the usage summary cards", () => {
+    const base = snapshot([]);
+    const summary = { ...metric({ requests: 10, total_tokens: 900 }), average_rpm: 0, average_tpm: 0 };
+    const usage = {
+      view: "usage" as const,
+      generated_at: base.generated_at,
+      range: base.range,
+      retained_range: base.retained_range,
+      trend: base.trend,
+      by_model: base.by_model,
+      by_endpoint: base.by_endpoint,
+      overview: null,
+      summary,
+      previous: {
+        from: "2026-08-06T21:00:00.000Z",
+        to: "2026-08-07T00:00:00.000Z",
+        summary: { ...summary, requests: 5, total_tokens: 600 }
+      }
+    };
+    vi.spyOn(analyticsData, "useLogStats").mockReturnValue({ data: usage, preset: null, loading: false, error: null, refresh: vi.fn() });
+    const markup = renderToStaticMarkup(createElement(UsageAnalyticsPage, pageProps));
+    expect(markup).toContain("较上一周期 +50.0%");
+    expect(markup).toContain("较上一周期 +100.0%");
+    expect(markup).toContain('class="analytics-metric-delta"');
+  });
+
   it("formats analytics-scale values without changing precise formatters", () => {
     expect(formatCompactMetricNumber(999)).toBe("999");
     expect(formatCompactMetricNumber(1_900_000)).toBe("1.9M");
@@ -470,6 +496,7 @@ function snapshot(trend: LogStatsSnapshot["trend"]): LogStatsSnapshot {
     by_host: [],
     by_model: [],
     by_endpoint: [],
+    by_status: [],
     model_mappings: [],
     overview: null
   };

@@ -21,6 +21,7 @@ import {
   downloadUsageCsv,
   groupTrend,
   inputDate,
+  periodDeltaLabel,
   type AnalyticsGranularity,
   type AnalyticsSnapshotCache,
   useLogStats
@@ -48,7 +49,7 @@ export function UsageAnalyticsPage({ preferences, onPreferencesChange, onNavigat
   const { from: fromDate, to: toDate, granularity, endpointMeasure } = current;
   const range = useMemo(() => dateInputsToRange(fromDate, toDate), [fromDate, toDate]);
   const [formError, setFormError] = useState<string | null>(null);
-  const stats = useLogStats(range, { view: "usage", snapshot });
+  const stats = useLogStats(range, { view: "usage", snapshot, compare: "previous" });
   const matchesSelectedRange = stats.data?.range.from === range.from && stats.data.range.to === range.to &&
     stats.data.range.calendar_tz === range.calendar_tz;
   const trend = useMemo(
@@ -56,6 +57,9 @@ export function UsageAnalyticsPage({ preferences, onPreferencesChange, onNavigat
     [granularity, stats.data]
   );
   const tableKey = `${stats.data?.range.from}/${stats.data?.range.to}/${stats.data?.range.calendar_tz}/${granularity}`;
+  const previous = stats.data?.previous?.summary ?? null;
+  const tokenDelta = periodDeltaLabel(stats.data?.summary.total_tokens ?? 0, previous?.total_tokens);
+  const requestDelta = periodDeltaLabel(stats.data?.summary.requests ?? 0, previous?.requests);
   const [tablePosition, setTablePosition] = useState({ key: "", page: 0 });
   const pageCount = Math.max(1, Math.ceil(trend.length / TABLE_PAGE_SIZE));
   const tablePage = tablePosition.key === tableKey ? Math.min(tablePosition.page, pageCount - 1) : 0;
@@ -135,7 +139,12 @@ export function UsageAnalyticsPage({ preferences, onPreferencesChange, onNavigat
               label: "总 Token",
               value: formatCompactMetricNumber(stats.data.summary.total_tokens),
               exactValue: formatMetricNumber(stats.data.summary.total_tokens),
-              meta: `${formatCompactMetricNumber(stats.data.summary.usage_observed_requests)} 条有用量`,
+              meta: (
+                <>
+                  <span>{`${formatCompactMetricNumber(stats.data.summary.usage_observed_requests)} 条有用量`}</span>
+                  {tokenDelta !== null && <span className="analytics-metric-delta">{tokenDelta}</span>}
+                </>
+              ),
               tone: "is-token"
             },
             {
@@ -148,7 +157,12 @@ export function UsageAnalyticsPage({ preferences, onPreferencesChange, onNavigat
               label: "请求",
               value: formatCompactMetricNumber(stats.data.summary.requests),
               exactValue: formatMetricNumber(stats.data.summary.requests),
-              meta: `${formatCompactMetricNumber(stats.data.summary.error_requests)} 错误`,
+              meta: (
+                <>
+                  <span>{`${formatCompactMetricNumber(stats.data.summary.error_requests)} 错误`}</span>
+                  {requestDelta !== null && <span className="analytics-metric-delta">{requestDelta}</span>}
+                </>
+              ),
               tone: "is-request"
             },
             {

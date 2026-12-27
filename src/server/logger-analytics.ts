@@ -71,6 +71,7 @@ const DISPLAY_ENDPOINT = `COALESCE(
 const ANALYTICS_ROWS_SQL = `
     SELECT
       time,
+      status,
       route,
       upstream_host,
       ${DISPLAY_ENDPOINT} AS endpoint,
@@ -152,6 +153,10 @@ function readStatsSnapshot(db: DatabaseSync, options: LogStatsOptions): LogAnaly
       FROM analytics_rows GROUP BY endpoint ORDER BY requests DESC, key1 LIMIT 8
     )
     ${options.view === "usage" ? "" : `
+    UNION ALL SELECT 'status', * FROM (
+      SELECT CAST(status AS TEXT) AS key1, NULL, NULL, NULL, ${METRIC_SQL}
+      FROM analytics_rows GROUP BY status ORDER BY requests DESC, key1 LIMIT 12
+    )
     UNION ALL SELECT 'route', * FROM (
       SELECT route AS key1, NULL, NULL, NULL, ${METRIC_SQL}
       FROM analytics_rows GROUP BY route ORDER BY requests DESC, key1
@@ -173,6 +178,7 @@ function readStatsSnapshot(db: DatabaseSync, options: LogStatsOptions): LogAnaly
   const hosts = rows.filter(row => row.dimension === "host");
   const models = rows.filter(row => row.dimension === "model");
   const endpoints = rows.filter(row => row.dimension === "endpoint");
+  const statuses = rows.filter(row => row.dimension === "status");
   const mappings = rows.filter(row => row.dimension === "mapping");
   const summaryMetric = readMetric(rows.find(row => row.dimension === "summary")!);
   const dailyRows = new Map(rows.filter(row => row.dimension === "day").map(row => [row.key1, row]));
@@ -206,7 +212,13 @@ function readStatsSnapshot(db: DatabaseSync, options: LogStatsOptions): LogAnaly
     }))
   };
   if (options.view === "usage") {
-    return { ...common, view: "usage", summary: readUsageSummary(db, options, summaryMetric), overview: null };
+    return {
+      ...common,
+      view: "usage",
+      summary: readUsageSummary(db, options, summaryMetric),
+      ...(options.compare === "previous" ? { previous: readPreviousUsagePeriod(db, options) } : {}),
+      overview: null
+    };
   }
   return {
     ...common,
@@ -220,6 +232,12 @@ function readStatsSnapshot(db: DatabaseSync, options: LogStatsOptions): LogAnaly
     by_host: hosts.map((row) => ({
       host: readString(row.key1) ?? "未知 Host",
       ...readMetric(row)
+    })),
+    by_status: statuses.map((row) => ({
+      status: Number(row.key1),
+      requests: readNumber(row.requests),
+      error_requests: readNumber(row.error_requests),
+      total_tokens: readNumber(row.total_tokens)
     })),
     model_mappings: mappings.map((row) => ({
       host: readString(row.key1) ?? "未知 Host",
@@ -327,14 +345,27 @@ function readOverview(
   };
 }
 
+/** The equally long window immediately before the requested range. */
+function previousRange(options: Pick<LogStatsOptions, "from" | "to">): { from: string; to: string } {
+  const fromMs = Date.parse(options.from);
+  const span = Date.parse(options.to) - fromMs;
+  return { from: new Date(fromMs - span).toISOString(), to: options.from };
+}
+
 function readPreviousPeriod(
   db: DatabaseSync,
   options: LogStatsOptions
 ): NonNullable<LogStatsSnapshot["previous"]> {
-  const fromMs = Date.parse(options.from);
-  const span = Date.parse(options.to) - fromMs;
-  const range = { from: new Date(fromMs - span).toISOString(), to: options.from };
+  const range = previousRange(options);
   return { ...range, summary: readSummary(db, range, readSummaryMetric(db, range.from, range.to)) };
+}
+
+function readPreviousUsagePeriod(
+  db: DatabaseSync,
+  options: LogStatsOptions
+): NonNullable<LogUsageStatsSnapshot["previous"]> {
+  const range = previousRange(options);
+  return { ...range, summary: readUsageSummary(db, range, readSummaryMetric(db, range.from, range.to)) };
 }
 
 function readSummary(db: DatabaseSync, options: LogStatsOptions, metric?: LogStatsMetric): LogStatsSummary {

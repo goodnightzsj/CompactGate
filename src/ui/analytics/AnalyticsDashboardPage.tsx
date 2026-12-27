@@ -57,7 +57,7 @@ export function AnalyticsDashboardPage({ preferences, onPreferencesChange, onNav
   preferences: AnalyticsPreferences | null;
   onPreferencesChange: (preferences: AnalyticsPreferences) => void;
   onNavigate: (page: StudioPage) => void;
-  onOpenLogs: (filter: LogDrilldownFilter & { host?: string }) => void;
+  onOpenLogs: (filter: LogDrilldownFilter & { host?: string; search?: string }) => void;
   snapshot?: RefObject<AnalyticsSnapshotCache | null>;
 }) {
   const current: AnalyticsPreferences = preferences ?? {
@@ -340,6 +340,28 @@ export function AnalyticsDashboardPage({ preferences, onPreferencesChange, onNav
               )}
             </AnalyticsPanel>
             </div>}
+
+            {stats.data.summary.requests > 0 && (
+              <div className="analytics-breakdown-grid analytics-secondary-breakdowns">
+                <AnalyticsPanel title="端点分布" meta="请求量 Top 8 · 点击查看该端点日志">
+                  <AnalyticsDistribution total={stats.data.summary.requests} rows={stats.data.by_endpoint.map((row) => ({
+                    label: row.endpoint,
+                    value: row.requests,
+                    meta: `${formatCompactMetricNumber(row.error_requests)} 错误 · ${formatCompactMetricNumber(row.total_tokens)} Token`,
+                    onOpenLogs: () => onOpenLogs({ ...stats.data!.range, search: row.endpoint })
+                  }))} />
+                </AnalyticsPanel>
+                <AnalyticsPanel title="状态码分布" meta="请求量 Top 12 · 点击查看该状态码日志">
+                  <AnalyticsDistribution total={stats.data.summary.requests} rows={stats.data.by_status.map((row) => ({
+                    label: String(row.status),
+                    value: row.requests,
+                    meta: `${formatCompactMetricNumber(row.error_requests)} 错误 · ${formatCompactMetricNumber(row.total_tokens)} Token`,
+                    tone: row.status >= 400 || row.error_requests > 0 ? "is-error" : undefined,
+                    onOpenLogs: () => onOpenLogs({ ...stats.data!.range, search: String(row.status) })
+                  }))} />
+                </AnalyticsPanel>
+              </div>
+            )}
 
             <RetainedRange stats={stats.data} />
           </div>
