@@ -18,6 +18,8 @@ export interface LogFilterState {
   endpoint?: string;
   /** Exact HTTP status code (100–599). */
   statusCode?: number;
+  /** Exact trimmed, non-empty error summary. */
+  errorSummary?: string;
   /** Minimum request duration in milliseconds (positive integer). */
   minDurationMs?: number;
   /** Exclusive maximum request duration in milliseconds (positive integer). */
@@ -78,6 +80,8 @@ export function readLogFiltersFromHash(hash: string): LogFilterState {
     const parsed = Number(statusCode);
     if (Number.isSafeInteger(parsed) && parsed >= 100 && parsed <= 599) state.statusCode = parsed;
   }
+  const errorSummary = params.get("error_summary");
+  if (errorSummary && errorSummary.trim()) state.errorSummary = errorSummary.trim();
   const minDuration = params.get("min_duration_ms");
   if (minDuration && /^\d+$/.test(minDuration)) {
     const parsed = Number(minDuration);
@@ -117,6 +121,7 @@ export function logFiltersToQuery(filters: LogFilterState): string {
   if (filters.outcome !== undefined) params.set("outcome", filters.outcome ?? "");
   if (filters.endpoint !== undefined) params.set("endpoint", filters.endpoint);
   if (filters.statusCode !== undefined) params.set("status_code", String(filters.statusCode));
+  if (filters.errorSummary !== undefined) params.set("error_summary", filters.errorSummary);
   if (filters.minDurationMs !== undefined) params.set("min_duration_ms", String(filters.minDurationMs));
   if (filters.maxDurationMs !== undefined) params.set("max_duration_ms", String(filters.maxDurationMs));
   if (filters.drilldown) {

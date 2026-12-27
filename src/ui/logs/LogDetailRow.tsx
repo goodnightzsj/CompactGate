@@ -127,7 +127,7 @@ function DetailField({ label, children }: { label: string; children: ReactNode }
   return <div className="log-detail-field"><dt>{label}</dt><dd>{children}</dd></div>;
 }
 
-export function LogDetailPanel({ entry, onCollapse, onFilterHost, onFilterModel, onFilterKeyName, onFilterOutcome, onFilterEndpoint, onFilterStatus, onPreviewRoute }: {
+export function LogDetailPanel({ entry, onCollapse, onFilterHost, onFilterModel, onFilterKeyName, onFilterOutcome, onFilterEndpoint, onFilterStatus, onFilterErrorSummary, onPreviewRoute }: {
   entry: RequestLogEntry;
   onCollapse?: () => void;
   onFilterHost?: (host: string) => void;
@@ -141,10 +141,13 @@ export function LogDetailPanel({ entry, onCollapse, onFilterHost, onFilterModel,
   onFilterEndpoint?: (endpoint: string) => void;
   /** Filters the log list to this request's HTTP status code. */
   onFilterStatus?: (status: number) => void;
+  /** Filters the log list to this request's trimmed, non-empty error summary. */
+  onFilterErrorSummary?: (errorSummary: string) => void;
   /** Prefills the route test form with this request and opens the routes page. */
   onPreviewRoute?: () => void;
 }) {
   const hasError = logStatusKind(entry) === "error";
+  const errorSummaryText = entry.error_summary?.trim() ?? "";
   const effectiveModel = entry.response_model_source === "target_fallback"
     ? entry.target_model
     : entry.response_model ?? null;
@@ -230,6 +233,16 @@ export function LogDetailPanel({ entry, onCollapse, onFilterHost, onFilterModel,
               aria-label={`筛选同状态码 ${entry.status}`}
             >
               筛同状态码
+            </button>
+          )}
+          {onFilterErrorSummary && errorSummaryText && (
+            <button
+              type="button"
+              className="btn btn-sm log-detail-filter-error"
+              onClick={() => onFilterErrorSummary(errorSummaryText)}
+              aria-label={`筛选同错误 ${errorSummaryText}`}
+            >
+              筛同错误
             </button>
           )}
           <CurlCopyButton entry={entry} />

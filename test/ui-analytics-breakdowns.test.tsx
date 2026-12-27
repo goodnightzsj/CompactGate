@@ -48,6 +48,7 @@ function snapshot(): LogStatsSnapshot {
       { credential: null, requests: 1, error_requests: 1, total_tokens: 0, average_duration_ms: null }
     ],
     by_outcome: [],
+    by_error: [],
     duration_histogram: [],
     slowest_requests: [],
     model_mappings: [],
@@ -265,6 +266,49 @@ describe("dashboard secondary breakdowns", () => {
       expect(onOpenLogs).toHaveBeenLastCalledWith({ ...data.range, outcome: null });
       await act(async () => { buttons[0].click(); });
       expect(onOpenLogs).toHaveBeenLastCalledWith({ ...data.range, outcome: "success" });
+    } finally {
+      await act(async () => root.unmount());
+    }
+  });
+
+  it("renders the error summary panel with error tones and opens logs by exact error summary", async () => {
+    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+    vi.stubGlobal("ResizeObserver", Observer);
+    const data = snapshot();
+    data.by_error = [
+      { error_summary: "upstream failed", requests: 2, error_requests: 2, total_tokens: 12, average_duration_ms: 700 },
+      { error_summary: "OpenAI stream ended with response.failed.", requests: 1, error_requests: 1, total_tokens: 0, average_duration_ms: null }
+    ];
+    vi.spyOn(analyticsData, "useLogStats").mockReturnValue({ data, preset: null, loading: false, error: null, refresh: vi.fn() });
+    const onOpenLogs = vi.fn();
+    const container = document.createElement("div");
+    document.body.append(container);
+    const root = createRoot(container);
+    try {
+      await act(async () => root.render(
+        <AnalyticsDashboardPage
+          preferences={null}
+          onPreferencesChange={() => undefined}
+          onNavigate={() => undefined}
+          onOpenLogs={onOpenLogs}
+        />
+      ));
+      const panel = [...container.querySelectorAll(".analytics-panel")]
+        .find((element) => element.querySelector("h3")?.textContent === "错误摘要")!;
+      expect(panel).not.toBeUndefined();
+      expect(panel.querySelector(".analytics-panel-meta")?.textContent).toBe("错误请求 Top 12 · 占错误请求 · 点击按该错误摘要筛选日志");
+      const rows = [...panel.querySelectorAll(".analytics-distribution-row")];
+      expect(rows.map((row) => row.querySelector(".analytics-distribution-label button")?.textContent))
+        .toEqual(["upstream failed ↗", "OpenAI stream ended with response.failed. ↗"]);
+      expect(rows.map((row) => row.querySelector(":scope > small")?.textContent))
+        .toEqual(["12 Token · 平均 700ms", "0 Token"]);
+      expect(rows.every((row) => row.querySelector(".analytics-distribution-track .is-error") !== null)).toBe(true);
+      const buttons = rows.map((row) => row.querySelector<HTMLButtonElement>(".analytics-drilldown")!);
+      expect(buttons[0].getAttribute("aria-label")).toBe("查看 upstream failed 的请求日志");
+      await act(async () => { buttons[0].click(); });
+      expect(onOpenLogs).toHaveBeenLastCalledWith({ ...data.range, errorSummary: "upstream failed" });
+      await act(async () => { buttons[1].click(); });
+      expect(onOpenLogs).toHaveBeenLastCalledWith({ ...data.range, errorSummary: "OpenAI stream ended with response.failed." });
     } finally {
       await act(async () => root.unmount());
     }

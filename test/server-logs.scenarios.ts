@@ -518,6 +518,45 @@ describe("CompactGate logs and capture", () => {
     await emptyEndpoint.arrayBuffer();
   });
 
+  it("filters log pages by exact trimmed error summary", async () => {
+    const app = await startApp();
+    const db = new DatabaseSync(path.join(app.dir, "compactgate-logs.sqlite"));
+    try {
+      const insert = db.prepare(`
+        INSERT INTO request_logs (
+          time, route, method, path, status, duration_ms, upstream_host, request_id, error_summary
+        ) VALUES (?, ?, 'POST', '/v1/responses', ?, ?, ?, ?, ?)
+      `);
+      const now = new Date().toISOString();
+      insert.run(now, "primary", 502, 800, "a.example", "er-1", "upstream down");
+      insert.run(now, "primary", 502, 900, "a.example", "er-2", "  upstream down  ");
+      insert.run(now, "claude", 500, 300, "c.example", "er-3", "boom");
+      insert.run(now, "primary", 200, 100, "a.example", "er-4", null);
+      insert.run(now, "primary", 200, 100, "a.example", "er-5", "   ");
+    } finally {
+      db.close();
+    }
+
+    const down = await fetchLogPage(app.url, "?error_summary=upstream%20down");
+    expect(down.logs.map((entry) => entry.request_id)).toEqual(["er-2", "er-1"]);
+    expect(down.total).toBe(2);
+    expect(down.counts).toEqual({ all: 2, primary: 2, compact: 0, claude: 0 });
+    expect(down.status_counts).toEqual({ all: 2, normal: 0, error: 2 });
+
+    // Surrounding whitespace is trimmed before matching, like the stats bucket.
+    const padded = await fetchLogPage(app.url, "?error_summary=%20upstream%20down%20");
+    expect(padded.logs.map((entry) => entry.request_id)).toEqual(["er-2", "er-1"]);
+
+    const boom = await fetchLogPage(app.url, "?error_summary=boom&status_code=500");
+    expect(boom.logs.map((entry) => entry.request_id)).toEqual(["er-3"]);
+
+    for (const bad of ["", "%20%20", "x".repeat(8193)]) {
+      const response = await fetch(`${app.url}/api/logs/recent?error_summary=${bad}`);
+      expect(response.status).toBe(400);
+      await response.arrayBuffer();
+    }
+  });
+
   it("filters log pages by a search keyword across models and request ids", async () => {
     const primary = await startJsonUpstream({ ok: true });
     const compact = await startJsonUpstream({

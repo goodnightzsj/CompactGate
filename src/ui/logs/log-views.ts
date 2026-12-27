@@ -51,6 +51,7 @@ export function sanitizeLogFilters(value: unknown): LogFilterState {
   if (typeof record.statusCode === "number" && Number.isSafeInteger(record.statusCode) && record.statusCode >= 100 && record.statusCode <= 599) {
     state.statusCode = record.statusCode;
   }
+  if (typeof record.errorSummary === "string" && record.errorSummary.trim()) state.errorSummary = record.errorSummary.trim();
   if (typeof record.minDurationMs === "number" && Number.isSafeInteger(record.minDurationMs) && record.minDurationMs >= 1) {
     state.minDurationMs = record.minDurationMs;
   }
@@ -132,6 +133,7 @@ export function logViewSummary(filters: LogFilterState): string {
     filters.outcome !== undefined ? `结果：${streamOutcomeLabel(filters.outcome)}` : null,
     filters.endpoint !== undefined ? `端点：${filters.endpoint}` : null,
     filters.statusCode !== undefined ? `状态码：${filters.statusCode}` : null,
+    filters.errorSummary !== undefined ? `错误：${filters.errorSummary}` : null,
     filters.minDurationMs !== undefined ? `耗时 ≥ ${formatDurationMs(filters.minDurationMs)}` : null,
     filters.maxDurationMs !== undefined ? `耗时 < ${formatDurationMs(filters.maxDurationMs)}` : null,
     filters.drilldown ? "限定时间与模型" : null

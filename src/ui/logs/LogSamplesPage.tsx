@@ -9,12 +9,12 @@ import { ALL_HOSTS_FILTER } from "./log-utils.js";
 type LogSamplesPageProps = Pick<ComponentProps<typeof LogsPage>,
   "logs" | "totalLogCount" | "hasMoreLogs" | "isLoadingLogs" | "isLoadingMoreLogs" |
   "hasStaleLogs" | "error" | "onRetryLogs" | "onLoadMore" | "drilldown" |
-  "routeFilter" | "statusFilter" | "hostFilter" | "searchFilter" | "keyNameFilter" | "outcomeFilter" | "endpointFilter" | "statusCodeFilter" | "minDurationMs" | "maxDurationMs"
+  "routeFilter" | "statusFilter" | "hostFilter" | "searchFilter" | "keyNameFilter" | "outcomeFilter" | "endpointFilter" | "statusCodeFilter" | "errorSummaryFilter" | "minDurationMs" | "maxDurationMs"
 > & { onBack: () => void; onOpenGroupInLogs?: (target: LogSampleGroupTarget) => void };
 
 export function LogSamplesPage({
   logs, totalLogCount, hasMoreLogs, isLoadingLogs, isLoadingMoreLogs, hasStaleLogs,
-  error, onRetryLogs, onLoadMore, drilldown, routeFilter, statusFilter, hostFilter, searchFilter, keyNameFilter, outcomeFilter, endpointFilter, statusCodeFilter, minDurationMs, maxDurationMs, onBack,
+  error, onRetryLogs, onLoadMore, drilldown, routeFilter, statusFilter, hostFilter, searchFilter, keyNameFilter, outcomeFilter, endpointFilter, statusCodeFilter, errorSummaryFilter, minDurationMs, maxDurationMs, onBack,
   onOpenGroupInLogs
 }: LogSamplesPageProps) {
   const scope = [
@@ -27,6 +27,7 @@ export function LogSamplesPage({
     outcomeFilter !== undefined ? `结果：${streamOutcomeLabel(outcomeFilter)}` : null,
     endpointFilter !== undefined ? `端点：${endpointFilter}` : null,
     statusCodeFilter !== undefined ? `状态码：${statusCodeFilter}` : null,
+    errorSummaryFilter !== undefined ? `错误：${errorSummaryFilter}` : null,
     minDurationMs !== undefined ? `耗时 ≥ ${formatDurationMs(minDurationMs)}` : null,
     maxDurationMs !== undefined ? `耗时 < ${formatDurationMs(maxDurationMs)}` : null,
     searchFilter ? `搜索：${searchFilter}` : null

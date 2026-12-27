@@ -310,6 +310,15 @@ function readLogPageQuery(url: URL, configStore: ConfigStore) {
       throw new ConfigError("Log status_code must be an HTTP status code between 100 and 599.");
     }
   }
+  const errorSummaryParam = url.searchParams.get("error_summary");
+  let errorSummary: string | undefined;
+  if (errorSummaryParam !== null) {
+    const trimmed = errorSummaryParam.trim();
+    if (trimmed.length === 0 || trimmed.length > 8192) {
+      throw new ConfigError("Log error_summary filter must be a non-empty string up to 8192 characters.");
+    }
+    errorSummary = trimmed;
+  }
   let drilldown: LogDrilldownFilter | undefined;
   if (["from", "to", "model", "calendar_tz"].some((key) => url.searchParams.has(key))) {
     if (!url.searchParams.get("from") || !url.searchParams.get("to")) {
@@ -341,6 +350,7 @@ function readLogPageQuery(url: URL, configStore: ConfigStore) {
     ...(outcome !== undefined ? { outcome } : {}),
     ...(endpoint !== undefined ? { endpoint } : {}),
     ...(statusCode !== undefined ? { statusCode } : {}),
+    ...(errorSummary !== undefined ? { errorSummary } : {}),
     limit, offset, beforeSequence
   };
 }

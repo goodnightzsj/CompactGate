@@ -62,7 +62,7 @@ export function AnalyticsDashboardPage({ preferences, onPreferencesChange, onNav
   preferences: AnalyticsPreferences | null;
   onPreferencesChange: (preferences: AnalyticsPreferences) => void;
   onNavigate: (page: StudioPage) => void;
-  onOpenLogs: (filter: LogDrilldownFilter & { host?: string; search?: string; keyName?: string | null; outcome?: StreamOutcome | null; endpoint?: string; statusCode?: number; minDurationMs?: number; maxDurationMs?: number }) => void;
+  onOpenLogs: (filter: LogDrilldownFilter & { host?: string; search?: string; keyName?: string | null; outcome?: StreamOutcome | null; endpoint?: string; statusCode?: number; errorSummary?: string; minDurationMs?: number; maxDurationMs?: number }) => void;
   onOpenLog?: (requestId: string) => void;
   snapshot?: RefObject<AnalyticsSnapshotCache | null>;
 }) {
@@ -449,6 +449,21 @@ export function AnalyticsDashboardPage({ preferences, onPreferencesChange, onNav
                   <AnalyticsSlowestRequests rows={stats.data.slowest_requests} onOpenLog={onOpenLog} />
                 </AnalyticsPanel>
               </div>
+            )}
+
+            {stats.data.summary.requests > 0 && (
+              <AnalyticsPanel title="错误摘要" meta="错误请求 Top 12 · 占错误请求 · 点击按该错误摘要筛选日志">
+                <AnalyticsDistribution total={stats.data.summary.error_requests} rows={stats.data.by_error.map((row) => ({
+                  label: row.error_summary,
+                  value: row.requests,
+                  meta: [
+                    `${formatCompactMetricNumber(row.total_tokens)} Token`,
+                    averageDurationMeta(row.average_duration_ms)
+                  ].filter(Boolean).join(" · "),
+                  tone: "is-error",
+                  onOpenLogs: () => onOpenLogs({ ...stats.data!.range, errorSummary: row.error_summary })
+                }))} />
+              </AnalyticsPanel>
             )}
 
             {stats.data.summary.requests > 0 && (

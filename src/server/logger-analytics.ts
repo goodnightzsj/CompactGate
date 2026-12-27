@@ -14,6 +14,7 @@ import {
   LOG_STANDALONE_ERROR_SQL,
   LOG_EFFECTIVE_MODEL_SQL,
   LOG_DISPLAY_ENDPOINT_SQL,
+  LOG_ERROR_SUMMARY_SQL,
   normalizeRoute,
   readNullableNumber
 } from "./logger-helpers.js";
@@ -77,6 +78,7 @@ const ANALYTICS_ROWS_SQL = `
       upstream_host,
       key_name,
       stream_outcome,
+      error_summary,
       ${LOG_DISPLAY_ENDPOINT_SQL} AS endpoint,
       source_model,
       target_model,
@@ -187,6 +189,11 @@ function readStatsSnapshot(db: DatabaseSync, options: LogStatsOptions): LogAnaly
         NULL, NULL, NULL, ${METRIC_SQL}
       FROM analytics_rows GROUP BY key1 ORDER BY requests DESC, key1 LIMIT 12
     )
+    UNION ALL SELECT 'error', * FROM (
+      SELECT ${LOG_ERROR_SUMMARY_SQL} AS key1, NULL, NULL, NULL, ${METRIC_SQL}
+      FROM analytics_rows WHERE ${LOG_ERROR_SUMMARY_SQL} IS NOT NULL
+      GROUP BY key1 ORDER BY requests DESC, key1 LIMIT 12
+    )
     UNION ALL SELECT 'duration', * FROM (
       SELECT ${DURATION_BUCKET_KEY_SQL} AS key1, NULL, NULL, NULL, ${METRIC_SQL}
       FROM analytics_rows WHERE duration_ms IS NOT NULL GROUP BY key1
@@ -215,6 +222,7 @@ function readStatsSnapshot(db: DatabaseSync, options: LogStatsOptions): LogAnaly
   const statuses = rows.filter(row => row.dimension === "status");
   const credentials = rows.filter(row => row.dimension === "credential");
   const outcomes = rows.filter(row => row.dimension === "outcome");
+  const errors = rows.filter(row => row.dimension === "error");
   const durations = rows.filter(row => row.dimension === "duration");
   const mappings = rows.filter(row => row.dimension === "mapping");
   const summaryMetric = readMetric(rows.find(row => row.dimension === "summary")!);
@@ -288,6 +296,13 @@ function readStatsSnapshot(db: DatabaseSync, options: LogStatsOptions): LogAnaly
     })),
     by_outcome: outcomes.map((row) => ({
       outcome: readOutcome(row.key1),
+      requests: readNumber(row.requests),
+      error_requests: readNumber(row.error_requests),
+      total_tokens: readNumber(row.total_tokens),
+      average_duration_ms: readFiniteNumber(row.average_duration_ms)
+    })),
+    by_error: errors.map((row) => ({
+      error_summary: readString(row.key1) ?? "",
       requests: readNumber(row.requests),
       error_requests: readNumber(row.error_requests),
       total_tokens: readNumber(row.total_tokens),

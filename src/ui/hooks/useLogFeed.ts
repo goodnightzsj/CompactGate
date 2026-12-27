@@ -80,7 +80,8 @@ export async function fetchPendingLogPage(
     query.maxDurationMs,
     query.outcome,
     query.endpoint,
-    query.statusCode
+    query.statusCode,
+    query.errorSummary
   );
 }
 
@@ -97,7 +98,7 @@ export async function fetchMoreLogPage(
   // pending. Start from its original window and grow it before replaying.
   const merged = replayLiveLogEvents({
     ...appendLogPage(baseline, next), limit: baseline.logs.length + query.limit
-  }, pending.liveEvents, query.route, query.status, query.host, query.search, query.drilldown, query.responseModel, query.keyName, query.minDurationMs, query.maxDurationMs, query.outcome, query.endpoint, query.statusCode);
+  }, pending.liveEvents, query.route, query.status, query.host, query.search, query.drilldown, query.responseModel, query.keyName, query.minDurationMs, query.maxDurationMs, query.outcome, query.endpoint, query.statusCode, query.errorSummary);
   return { ...merged, limit: query.limit };
 }
 
@@ -146,6 +147,7 @@ export function useLogFeed({
   const [outcomeFilter, setOutcomeFilter] = useState<StreamOutcome | null | undefined>(initialFilters.outcome);
   const [endpointFilter, setEndpointFilter] = useState<string | undefined>(initialFilters.endpoint);
   const [statusCodeFilter, setStatusCodeFilter] = useState<number | undefined>(initialFilters.statusCode);
+  const [errorSummaryFilter, setErrorSummaryFilter] = useState<string | undefined>(initialFilters.errorSummary);
   const [minDurationMs, setMinDurationMs] = useState<number | undefined>(initialFilters.minDurationMs);
   const [maxDurationMs, setMaxDurationMs] = useState<number | undefined>(initialFilters.maxDurationMs);
   const [drilldown, setDrilldown] = useState<LogDrilldownFilter | undefined>(initialFilters.drilldown);
@@ -174,6 +176,7 @@ export function useLogFeed({
     outcome: initialFilters.outcome,
     endpoint: initialFilters.endpoint,
     statusCode: initialFilters.statusCode,
+    errorSummary: initialFilters.errorSummary,
     minDurationMs: initialFilters.minDurationMs,
     maxDurationMs: initialFilters.maxDurationMs,
     drilldown: initialFilters.drilldown,
@@ -184,10 +187,10 @@ export function useLogFeed({
   // hash there so a refresh or shared link restores the same investigation.
   useEffect(() => {
     if (!filterLogs) return;
-    writeLogFiltersToHash({ route: routeFilter, status: statusFilter, host: hostFilter, search: searchFilter, responseModel: responseModelFilter, keyName: keyNameFilter, outcome: outcomeFilter, endpoint: endpointFilter, statusCode: statusCodeFilter, minDurationMs, maxDurationMs, drilldown });
-  }, [filterLogs, routeFilter, statusFilter, hostFilter, searchFilter, responseModelFilter, keyNameFilter, outcomeFilter, endpointFilter, statusCodeFilter, minDurationMs, maxDurationMs, drilldown]);
+    writeLogFiltersToHash({ route: routeFilter, status: statusFilter, host: hostFilter, search: searchFilter, responseModel: responseModelFilter, keyName: keyNameFilter, outcome: outcomeFilter, endpoint: endpointFilter, statusCode: statusCodeFilter, errorSummary: errorSummaryFilter, minDurationMs, maxDurationMs, drilldown });
+  }, [filterLogs, routeFilter, statusFilter, hostFilter, searchFilter, responseModelFilter, keyNameFilter, outcomeFilter, endpointFilter, statusCodeFilter, errorSummaryFilter, minDurationMs, maxDurationMs, drilldown]);
   const requestedQuery = logQueryForView({
-    route: routeFilter, status: statusFilter, host: hostFilter, search: searchFilter, responseModel: responseModelFilter, keyName: keyNameFilter, outcome: outcomeFilter, endpoint: endpointFilter, statusCode: statusCodeFilter, minDurationMs, maxDurationMs, drilldown, limit: logPageLimit
+    route: routeFilter, status: statusFilter, host: hostFilter, search: searchFilter, responseModel: responseModelFilter, keyName: keyNameFilter, outcome: outcomeFilter, endpoint: endpointFilter, statusCode: statusCodeFilter, errorSummary: errorSummaryFilter, minDurationMs, maxDurationMs, drilldown, limit: logPageLimit
   }, filterLogs);
   const hasStaleLogs = (requestError !== null && requestError.operation !== "more") || pageQueryKey !== logPageQueryKey(requestedQuery);
 
@@ -230,6 +233,7 @@ export function useLogFeed({
       outcome: requestedQuery.outcome,
       endpoint: requestedQuery.endpoint,
       statusCode: requestedQuery.statusCode,
+      errorSummary: requestedQuery.errorSummary,
       minDurationMs: requestedQuery.minDurationMs,
       maxDurationMs: requestedQuery.maxDurationMs,
       drilldown: requestedQuery.drilldown,
@@ -294,7 +298,7 @@ export function useLogFeed({
       pendingRefreshRef.current?.controller.abort();
       pendingRefreshRef.current = null;
     };
-  }, [requestedQuery.route, requestedQuery.status, requestedQuery.host, requestedQuery.search, requestedQuery.responseModel, requestedQuery.keyName, requestedQuery.outcome, requestedQuery.endpoint, requestedQuery.statusCode, requestedQuery.minDurationMs, requestedQuery.maxDurationMs, requestedQuery.drilldown, enabled, hasConfig, logPageLimit, reloadToken]);
+  }, [requestedQuery.route, requestedQuery.status, requestedQuery.host, requestedQuery.search, requestedQuery.responseModel, requestedQuery.keyName, requestedQuery.outcome, requestedQuery.endpoint, requestedQuery.statusCode, requestedQuery.errorSummary, requestedQuery.minDurationMs, requestedQuery.maxDurationMs, requestedQuery.drilldown, enabled, hasConfig, logPageLimit, reloadToken]);
 
   useEffect(() => {
     setKeyActivity([]);
@@ -481,7 +485,8 @@ export function useLogFeed({
             appliedQuery.maxDurationMs,
             appliedQuery.outcome,
             appliedQuery.endpoint,
-            appliedQuery.statusCode
+            appliedQuery.statusCode,
+            appliedQuery.errorSummary
           );
           const existing = previous.page.logs.some(
             (entry) => entry.request_id === payload.entry.request_id
@@ -630,6 +635,8 @@ export function useLogFeed({
     setEndpointFilter,
     statusCodeFilter,
     setStatusCodeFilter,
+    errorSummaryFilter,
+    setErrorSummaryFilter,
     minDurationMs,
     setMinDurationMs,
     maxDurationMs,

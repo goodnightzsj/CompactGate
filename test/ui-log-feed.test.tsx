@@ -62,8 +62,10 @@ describe("log request generations", () => {
     expect(logPageQueryKey(base)).not.toBe(logPageQueryKey({ ...base, search: "gpt-5" }));
     expect(logPageQueryKey(base)).not.toBe(logPageQueryKey({ ...base, endpoint: "/v1/responses" }));
     expect(logPageQueryKey(base)).not.toBe(logPageQueryKey({ ...base, statusCode: 502 }));
+    expect(logPageQueryKey(base)).not.toBe(logPageQueryKey({ ...base, errorSummary: "upstream failed" }));
     expect(isUnfilteredQuery({ ...base, endpoint: "/v1/responses" })).toBe(false);
     expect(isUnfilteredQuery({ ...base, statusCode: 502 })).toBe(false);
+    expect(isUnfilteredQuery({ ...base, errorSummary: "upstream failed" })).toBe(false);
   });
 
   it("rejects responses whose query no longer matches the applied page", () => {

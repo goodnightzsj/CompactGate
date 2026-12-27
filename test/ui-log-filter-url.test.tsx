@@ -153,6 +153,18 @@ it("round-trips endpoint and status code filters and ignores invalid values", ()
   expect(readLogFiltersFromHash("#logs?status_code=5.5")).toEqual(base);
 });
 
+it("round-trips an error summary filter and ignores blank values", () => {
+  const base = { route: "all" as const, status: "all" as const, host: ALL_HOSTS_FILTER, search: "" };
+  const failed = { ...base, errorSummary: "upstream failed" };
+  const hash = logFilterHash(failed, "#logs")!;
+  expect(hash).toBe("#logs?error_summary=upstream+failed");
+  expect(readLogFiltersFromHash(hash)).toEqual(failed);
+  expect(readLogFiltersFromHash("#logs")).not.toHaveProperty("errorSummary");
+  expect(readLogFiltersFromHash("#logs?error_summary=")).toEqual(base);
+  expect(readLogFiltersFromHash("#logs?error_summary=%20%20")).toEqual(base);
+  expect(readLogFiltersFromHash("#logs?error_summary=%20upstream+failed%20")).toEqual(failed);
+});
+
 it("only encodes filters on the log-backed pages", () => {
   const filters = { route: "primary" as const, status: "all" as const, host: ALL_HOSTS_FILTER, search: "" };
   expect(logFilterHash(filters, "#logs")).toBe("#logs?route=primary");

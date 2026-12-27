@@ -1,5 +1,15 @@
 # 变更与验证记录
 
+## 2026-12-28 · 设计深化第十九轮：错误摘要分布与精确筛选
+
+在 c05b677 基础上继续按用户“设计可以比现在优秀 100 倍，大刀阔斧调整，不限前后端”的授权深化，保持既有行为、配置格式与管理 API 兼容。详见本地报告 `docs/2026-12-28-studio-2-round19.md`。
+
+- 后端 `by_error` 与 `error_summary`：`LOG_ERROR_SUMMARY_SQL = NULLIF(TRIM(error_summary), '')` 定义在 `logger-helpers.ts`；`ANALYTICS_ROWS_SQL` 增选 `error_summary`，完整视图 UNION 新增 `error` 维度（非空摘要按请求数降序 Top 12）并映射 `LogStatsSnapshot.by_error`（`LogErrorBucket`，usage 的 `Omit` 排除）；`LogPageOptions.errorSummary`（`(LOG_ERROR_SUMMARY_SQL) = ?`）纳入 `buildWhereClause`、`readFilteredFacets` 与 `pageAsync` worker 分流；`GET /api/logs/recent?error_summary=` 匹配前裁剪，空值、纯空白或超过 8192 字符返回 400。
+- 日志页：`LogFilterState`/`LogPageQuery`/URL `error_summary`（空/空白忽略、读取时裁剪）、`fetchLogPage`、实时合并/重放/匹配末尾 `errorSummaryFilter`、`useLogFeed` 状态与 hash、`LogsPage` 摘要、chip“错误：… ×”、清除、导出、保存视图清洗与摘要、样本页范围；`LogDetailPanel`/`LogMobileCard` 新增“筛同错误”（`.log-detail-filter-error`，仅 `error_summary` 非空时显示，写入裁剪后的摘要）。
+- 仪表盘“错误摘要”面板：`AnalyticsDashboardPage` 在“结果分布 + 最慢请求”之后新增全宽面板（meta “错误请求 Top 12 · 占错误请求 · 点击按该错误摘要筛选日志”，占比分母为 `summary.error_requests`，砖红色条，meta 含 Token 与平均耗时，点击 `onOpenLogs({ ...range, errorSummary })`）；`StudioPageOutlet` 的 `LogDrilldownTarget` 与 `useStudioPageModels.onLogDrilldown` 接受并写入 `errorSummary`，其余跳转入口重置。
+- 共享组件：`CustomSelect.closeAndFocusTrigger` 的焦点恢复从 `requestAnimationFrame` 改为同步 `triggerRef.current?.focus()`，避免延迟的 `focusin` 关掉同一帧内新打开的下拉（全量负载下 `test/ui-log-endpoint-status-filter.test.tsx` 偶发失败的根因）。
+- 验证：隔离副本完整 `npm run check` 通过：516 个测试文件、7,234 项通过、1 项既有私有抓包 fixture 跳过，`check:diff`、`lint:style`、`typecheck:strict` 与构建通过（`built in 695ms`）。验证中第一次隔离运行的 `test/server-startup-cleanup.test.ts` 3 秒探针等待超时（环境性时序，单独重跑通过，与本次改动无关），重跑时的 `CustomSelect` 焦点竞态修复后新副本完整通过。隔离预览 `http://127.0.0.1:51810`（合成数据，PID 73776）验证：`?error_summary=upstream%20failed` 返回 ee-2、ee-1（首尾空白同样命中）、`?error_summary=Overloaded%20(overloaded_error)&status_code=500` 返回 ee-3、空/纯空白返回 400；`/api/logs/stats?overview=1` 的 `by_error` 两桶（2/2/0/850ms 与 1/1/12/300ms），usage 不含 `by_error`；`#analytics` 错误摘要面板两行占比 66.7% / 33.3%，点击 `upstream failed` 跳转 `#logs?error_summary=upstream+failed&from=…`（2 行、chip“错误：upstream failed ×”）；新开 `#logs` 展开无摘要行无“筛同错误”按钮，展开 ee-3 点击“筛同错误”得到 `#logs?error_summary=Overloaded+%28overloaded_error%29&open=ee-3`（1 行、chip）；控制台 0 错误。本会话未写入根 `dist/`、未向 7865 发信号；核对时根服务 PID 94042（`/api/health` 200，`dist/server/main.js` 修改时间 01:11:51，与上一轮开始时一致）；未部署、未切换现有服务；已按用户要求更新文档并提交推送。真实上游、生产负载与屏幕阅读器未实测。
+
 ## 2026-12-28 · 设计深化第十八轮：端点与状态码精确筛选、精确下钻
 
 在 5eeca4c 基础上继续按用户“设计可以比现在优秀 100 倍，大刀阔斧调整，不限前后端”的授权深化，保持既有行为、配置格式与管理 API 兼容。详见本地报告 `docs/2026-12-28-studio-2-round18.md`。

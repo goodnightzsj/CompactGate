@@ -12,6 +12,7 @@ export interface LogExportFilters {
   outcome?: StreamOutcome | null;
   endpoint?: string;
   statusCode?: number;
+  errorSummary?: string;
   minDurationMs?: number;
   maxDurationMs?: number;
   drilldown?: LogDrilldownFilter;

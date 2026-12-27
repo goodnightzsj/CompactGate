@@ -188,6 +188,24 @@ describe("log statistics reader", () => {
     expect(readLogStats(writer, { ...range, view: "usage" })).not.toHaveProperty("by_outcome");
   });
 
+  it("groups the full stats snapshot by trimmed error summary and omits it from the usage view", async () => {
+    const { writer } = await fixture();
+    writer.exec(`
+      INSERT INTO request_logs(time, route, method, path, status, duration_ms, upstream_host, request_id, error_summary, total_tokens)
+      VALUES ('2026-08-07T00:00:00.000Z', 'primary', 'POST', '/v1/responses', 502, 10, 'fixture.invalid', 'e-1', 'upstream down', 4),
+             ('2026-08-07T00:01:00.000Z', 'primary', 'POST', '/v1/responses', 502, 30, 'fixture.invalid', 'e-2', '  upstream down  ', 0),
+             ('2026-08-07T00:02:00.000Z', 'primary', 'POST', '/v1/responses', 500, 20, 'fixture.invalid', 'e-3', 'boom', 0),
+             ('2026-08-07T00:03:00.000Z', 'primary', 'POST', '/v1/responses', 200, 5, 'fixture.invalid', 'e-4', NULL, 1),
+             ('2026-08-07T00:04:00.000Z', 'primary', 'POST', '/v1/responses', 200, 5, 'fixture.invalid', 'e-5', '   ', 1)
+    `);
+    const full = readLogStats(writer, range);
+    expect(full.by_error).toEqual([
+      { error_summary: "upstream down", requests: 2, error_requests: 2, total_tokens: 4, average_duration_ms: 20 },
+      { error_summary: "boom", requests: 1, error_requests: 1, total_tokens: 0, average_duration_ms: 20 }
+    ]);
+    expect(readLogStats(writer, { ...range, view: "usage" })).not.toHaveProperty("by_error");
+  });
+
   it("bounds pending work, removes queued cancellations and ignores a cancelled active result", async () => {
     const { logger } = await fixture();
     const activeController = new AbortController();

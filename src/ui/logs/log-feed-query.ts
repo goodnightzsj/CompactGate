@@ -16,6 +16,8 @@ export interface LogPageQuery {
   endpoint?: string;
   /** Exact HTTP status code (100–599). */
   statusCode?: number;
+  /** Exact trimmed, non-empty error summary. */
+  errorSummary?: string;
   /** Minimum request duration in milliseconds (positive integer). */
   minDurationMs?: number;
   /** Exclusive maximum request duration in milliseconds (positive integer). */
@@ -33,7 +35,7 @@ export function isUnfilteredQuery(query: LogPageQuery): boolean {
   return query.route === "all" && query.status === "all" &&
     query.host === ALL_HOSTS_FILTER && query.search === "" &&
     query.responseModel === undefined && query.keyName === undefined && query.outcome === undefined &&
-    query.endpoint === undefined && query.statusCode === undefined &&
+    query.endpoint === undefined && query.statusCode === undefined && query.errorSummary === undefined &&
     query.minDurationMs === undefined && query.maxDurationMs === undefined && !query.drilldown;
 }
 
@@ -44,6 +46,7 @@ export function logPageQueryKey(query: LogPageQuery): string {
     query.outcome === undefined ? [] : [query.outcome],
     query.endpoint === undefined ? [] : [query.endpoint],
     query.statusCode === undefined ? [] : [query.statusCode],
+    query.errorSummary === undefined ? [] : [query.errorSummary],
     query.minDurationMs === undefined ? [] : [query.minDurationMs],
     query.maxDurationMs === undefined ? [] : [query.maxDurationMs],
     query.drilldown?.from, query.drilldown?.to, query.drilldown?.calendar_tz,

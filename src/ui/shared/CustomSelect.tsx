@@ -146,9 +146,10 @@ export function CustomSelect({
 
   function closeAndFocusTrigger() {
     setOpen(false);
-    window.requestAnimationFrame(() => {
-      triggerRef.current?.focus();
-    });
+    // Focus the trigger in the same task: a deferred frame could land after
+    // another select already opened and its outside-focus handler would then
+    // close that new menu.
+    triggerRef.current?.focus();
   }
 
   function focusOption(index: number, direction = 1) {

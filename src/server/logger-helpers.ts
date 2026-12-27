@@ -62,6 +62,8 @@ export interface LogPageOptions {
   endpoint?: string;
   /** Exact HTTP status code. */
   statusCode?: number;
+  /** Exact trimmed, non-empty error summary. */
+  errorSummary?: string;
   drilldown?: LogDrilldownFilter;
   limit: number;
   offset: number;
@@ -118,6 +120,10 @@ export const LOG_DISPLAY_ENDPOINT_SQL = `COALESCE(
   NULLIF(CASE WHEN instr(path, '?') > 0 THEN substr(path, 1, instr(path, '?') - 1) ELSE path END, ''),
   NULLIF(endpoint, '')
 )`;
+
+// Shared by the "错误摘要" stats dimension and the exact log filter so blank
+// summaries never form a bucket and whitespace around a message does not split it.
+export const LOG_ERROR_SUMMARY_SQL = "NULLIF(TRIM(error_summary), '')";
 
 export function buildWhereClause(options: Omit<LogPageOptions, "limit" | "offset">): {
   sql: string;
@@ -198,6 +204,11 @@ export function buildWhereClause(options: Omit<LogPageOptions, "limit" | "offset
   if (options.statusCode !== undefined) {
     conditions.push("status = ?");
     params.push(options.statusCode);
+  }
+
+  if (options.errorSummary !== undefined) {
+    conditions.push(`(${LOG_ERROR_SUMMARY_SQL}) = ?`);
+    params.push(options.errorSummary);
   }
 
   const keyword = options.search?.trim();

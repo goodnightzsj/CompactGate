@@ -623,6 +623,7 @@ function snapshot(trend: LogStatsSnapshot["trend"]): LogStatsSnapshot {
     by_status: [],
     by_credential: [],
     by_outcome: [],
+    by_error: [],
     duration_histogram: [],
     slowest_requests: [],
     model_mappings: [],

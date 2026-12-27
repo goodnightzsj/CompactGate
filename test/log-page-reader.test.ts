@@ -164,6 +164,26 @@ describe("log page reader", () => {
     expect(combined.logs.every((entry) => entry.endpoint === "/v1/responses" && entry.status === 500)).toBe(true);
   });
 
+  it("serves error summary filters through the read worker with trimmed matching", async () => {
+    const { logger, writer } = await fixture();
+    writer.exec(`
+      UPDATE request_logs SET error_summary = 'upstream down' WHERE id <= 10;
+      UPDATE request_logs SET error_summary = '  upstream down  ' WHERE id > 10 AND id <= 20;
+      UPDATE request_logs SET error_summary = 'boom' WHERE id > 20 AND id <= 30;
+      UPDATE request_logs SET error_summary = '   ' WHERE id > 30 AND id <= 40;
+    `);
+    const down = { errorSummary: "upstream down", limit: 5, offset: 0 };
+    const page = await logger.pageAsync(down);
+    expect(page).toEqual(logger.page(down));
+    expect(page.total).toBe(20);
+    expect(page.logs.every((entry) => entry.error_summary?.trim() === "upstream down")).toBe(true);
+    const boom = await logger.pageAsync({ errorSummary: "boom", limit: 5, offset: 0 });
+    expect(boom.total).toBe(10);
+    const combined = await logger.pageAsync({ errorSummary: "upstream down", statusCode: 500, limit: 5, offset: 0 });
+    expect(combined.total).toBe(10);
+    expect(combined.logs.every((entry) => entry.error_summary?.trim() === "upstream down" && entry.status === 500)).toBe(true);
+  });
+
   it("retains paging, facet exclusions and committed updates", async () => {
     const { logger, writer } = await fixture();
     const page = await logger.pageAsync({ limit: 10, offset: 0, search: "fixture", route: "compact" });
