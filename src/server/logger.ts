@@ -13,9 +13,11 @@ import type {
   RequestLogEntry,
   RequestLogPage,
   RouteKind,
+  StoredLogBodies,
 } from "../shared/types.js";
 import {
   type LogPageOptions,
+  readBodyStatus,
   readCount,
   readCaptureStatus,
   rowToLogEntry
@@ -458,6 +460,47 @@ export class RequestLogger extends EventTarget {
       return { status: "multiple" };
     }
     return { status: "found", entry: rows[0] };
+  }
+
+  /**
+   * Reads the four persisted body columns for one request. These columns are
+   * never part of list, SSE or by-ID responses; callers load them explicitly.
+   */
+  getStoredBodies(requestId: string):
+    | { status: "found"; bodies: StoredLogBodies }
+    | { status: "not_found" }
+    | { status: "multiple" } {
+    const rows = this.db
+      .prepare(
+        `
+          SELECT request_id, body_status, incoming_request_body, upstream_request_body,
+                 upstream_response_body, client_response_body
+          FROM request_logs
+          WHERE request_id = ?
+          LIMIT 2
+        `
+      )
+      .all(requestId) as Array<Record<string, unknown>>;
+
+    if (rows.length === 0) {
+      return { status: "not_found" };
+    }
+    if (rows.length > 1) {
+      return { status: "multiple" };
+    }
+    const row = rows[0];
+    const text = (value: unknown) => (typeof value === "string" ? value : null);
+    return {
+      status: "found",
+      bodies: {
+        request_id: requestId,
+        body_status: readBodyStatus(row.body_status),
+        incoming_request_body: text(row.incoming_request_body),
+        upstream_request_body: text(row.upstream_request_body),
+        upstream_response_body: text(row.upstream_response_body),
+        client_response_body: text(row.client_response_body)
+      }
+    };
   }
 
   getCaptureByRequestId(requestId: string):

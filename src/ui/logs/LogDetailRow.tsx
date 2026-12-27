@@ -24,6 +24,8 @@ import {
   codexClientDisplay
 } from "./log-utils.js";
 import { LogCaptureViewer } from "./LogCaptureViewer.js";
+import { LogStoredBodyViewer } from "./LogStoredBodyViewer.js";
+import { CopyActionButton } from "./CopyActionButton.js";
 import { LogDecisionTimeline } from "./LogDecisionTimeline.js";
 import { LogTimingBar } from "./LogTimingBar.js";
 import { withOpenLogIdHash } from "./log-filter-url.js";
@@ -75,45 +77,6 @@ function CopyValue({ value }: { value: string }) {
       </button>
       <span className={copyResult.startsWith("复制失败") ? "log-copy-feedback" : "visually-hidden"} role="status">{copyResult}</span>
     </span>
-  );
-}
-
-function CopyActionButton({ className, ariaLabel, idleText, copiedText, copiedStatus, getText }: {
-  className: string;
-  ariaLabel: string;
-  idleText: string;
-  copiedText: string;
-  /** Feedback shown to assistive tech and used as the "copied" marker. */
-  copiedStatus: string;
-  getText: () => string;
-}) {
-  const [status, setStatus] = useState("");
-  const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  useEffect(() => () => {
-    if (timerRef.current !== null) clearTimeout(timerRef.current);
-  }, []);
-  async function copy() {
-    if (timerRef.current !== null) clearTimeout(timerRef.current);
-    try {
-      if (!navigator.clipboard) throw new Error("当前浏览器不支持剪贴板");
-      await navigator.clipboard.writeText(getText());
-      setStatus(copiedStatus);
-      timerRef.current = setTimeout(() => setStatus(""), 1600);
-    } catch (error) {
-      setStatus(`复制失败：${errorSummary(error)}`);
-    }
-  }
-  const copied = status === copiedStatus;
-  return (
-    <button
-      type="button"
-      className={`btn btn-sm ${className} ${copied ? "is-copied" : ""}`}
-      onClick={() => void copy()}
-      aria-label={ariaLabel}
-    >
-      {copied ? copiedText : idleText}
-      <span className={status.startsWith("复制失败") ? "log-copy-feedback" : "visually-hidden"} role="status">{status}</span>
-    </button>
   );
 }
 
@@ -317,6 +280,7 @@ export function LogDetailPanel({ entry, onCollapse, onFilterHost, onPreviewRoute
         </dl>
       </details>
 
+      <LogStoredBodyViewer entry={entry} />
       <LogCaptureViewer entry={entry} />
     </div>
   );

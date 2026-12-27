@@ -796,7 +796,7 @@
 .log-sample-groups ul { margin: 0; padding: 0; list-style: none; }
 .log-sample-groups li {
   display: grid;
-  grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr) minmax(190px, 1fr) 116px;
+  grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr) minmax(190px, 1fr) 116px auto;
   align-items: center;
   gap: 16px;
   padding: 12px 4px;
@@ -817,6 +817,7 @@
 .log-sample-metrics dd { margin: 3px 0 0; font-size: 0.85rem; font-weight: 650; font-variant-numeric: tabular-nums; }
 .log-sample-metrics .is-err { color: var(--brick); }
 .log-sample-note { margin: 0; padding: 8px 0 12px; color: var(--muted); font-size: 0.68rem; }
+.log-sample-open-logs { white-space: nowrap; }
 
 .log-recent-pattern { display: inline-flex; align-items: end; gap: 3px; min-height: 18px; }
 .log-recent-pattern i { width: 7px; height: 18px; border-radius: 2px; }
@@ -828,6 +829,7 @@
   .log-sample-source { text-align: right; max-width: 130px; }
   .log-sample-metrics { gap: 12px; }
   .log-sample-recent { justify-self: end; }
+  .log-sample-open-logs { grid-column: 1 / -1; justify-self: start; }
 }
 
 .log-summary-stack > *,

@@ -15,6 +15,7 @@ import {
   captureDownloadUrl,
   fetchCaptureRecord
 } from "./capture-client.js";
+import { CopyActionButton } from "./CopyActionButton.js";
 
 type CaptureStage =
   | "incoming_request"
@@ -290,6 +291,16 @@ function CapturePayloadPanel({
         <span>原始 {formatBytes(payload.body.byte_length)}</span>
         <span>已保存 {formatBytes(payload.body.captured_byte_length)}</span>
         {payload.body.truncated && <span className="is-warn">已截断</span>}
+        {payload.body.text ? (
+          <CopyActionButton
+            className="log-capture-copy-body"
+            ariaLabel="复制正文"
+            idleText="复制正文"
+            copiedText="已复制"
+            copiedStatus="已复制正文"
+            getText={() => payload.body.text ?? ""}
+          />
+        ) : null}
       </div>
       <details className="log-capture-headers">
         <summary>{stage.includes("response") ? "响应头" : "请求头"}</summary>

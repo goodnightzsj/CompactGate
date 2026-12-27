@@ -1,18 +1,19 @@
 import type { ComponentProps } from "react";
 import { routeLabel } from "../../shared/route-meta.js";
 import type { LogsPage } from "./LogsPage.js";
-import { LogSampleGroups } from "./LogSampleGroups.js";
+import { LogSampleGroups, type LogSampleGroupTarget } from "./LogSampleGroups.js";
 import { ALL_HOSTS_FILTER } from "./log-utils.js";
 
 type LogSamplesPageProps = Pick<ComponentProps<typeof LogsPage>,
   "logs" | "totalLogCount" | "hasMoreLogs" | "isLoadingLogs" | "isLoadingMoreLogs" |
   "hasStaleLogs" | "error" | "onRetryLogs" | "onLoadMore" | "drilldown" |
   "routeFilter" | "statusFilter" | "hostFilter" | "searchFilter"
-> & { onBack: () => void };
+> & { onBack: () => void; onOpenGroupInLogs?: (target: LogSampleGroupTarget) => void };
 
 export function LogSamplesPage({
   logs, totalLogCount, hasMoreLogs, isLoadingLogs, isLoadingMoreLogs, hasStaleLogs,
-  error, onRetryLogs, onLoadMore, drilldown, routeFilter, statusFilter, hostFilter, searchFilter, onBack
+  error, onRetryLogs, onLoadMore, drilldown, routeFilter, statusFilter, hostFilter, searchFilter, onBack,
+  onOpenGroupInLogs
 }: LogSamplesPageProps) {
   const scope = [
     drilldown?.model !== undefined ? `响应模型：${drilldown.model ?? "未识别模型"}（精确）` : null,
@@ -40,7 +41,7 @@ export function LogSamplesPage({
       </button>
     </div>}
 
-    {logs.length > 0 ? <LogSampleGroups logs={logs} stale={hasStaleLogs || isLoadingLogs} /> : (
+    {logs.length > 0 ? <LogSampleGroups logs={logs} stale={hasStaleLogs || isLoadingLogs} onOpenInLogs={onOpenGroupInLogs} /> : (
       <div className="empty-state" role="status">
         <strong>{isLoadingLogs ? "正在加载样本..." : error ? "尚无可显示的样本" : "暂无请求样本"}</strong>
         {!isLoadingLogs && <span>{error ? "可重试加载，已选筛选条件会保留。" : "当前范围内没有已加载记录，可返回请求日志调整筛选。"}</span>}

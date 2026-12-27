@@ -145,6 +145,61 @@ describe("CompactGate HTTP basics", () => {
     });
   });
 
+  it("serves persisted SQLite bodies on demand and reports purge and missing states", async () => {
+    const primary = await startUpstream(async (req, res) => {
+      await captureBody(req);
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(JSON.stringify({ ok: true }));
+    });
+    const app = await startApp(primary.url, primary.url, { logging: { persist_body: true } });
+
+    const proxyResponse = await fetch(`${app.url}/v1/responses`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ model: "gpt-test", input: "stored body marker" })
+    });
+    expect(proxyResponse.status).toBe(200);
+    await proxyResponse.text();
+    const requestId = proxyResponse.headers.get("x-compactgate-request-id");
+    expect(requestId).toEqual(expect.any(String));
+
+    // Metadata responses still omit bodies; only the explicit body route returns them.
+    const metadataResponse = await fetch(`${app.url}/api/logs/${requestId}`);
+    expect(metadataResponse.status).toBe(200);
+    expect(await metadataResponse.json()).toMatchObject({
+      request_id: requestId,
+      body_status: "present",
+      incoming_request_body: null
+    });
+
+    const bodyResponse = await fetch(`${app.url}/api/logs/${requestId}/body`);
+    expect(bodyResponse.status).toBe(200);
+    expect(bodyResponse.headers.get("cache-control")).toBe("no-store");
+    expect(await bodyResponse.json()).toMatchObject({
+      request_id: requestId,
+      body_status: "present",
+      incoming_request_body: expect.stringContaining("stored body marker"),
+      upstream_request_body: expect.stringContaining("stored body marker"),
+      upstream_response_body: expect.stringContaining("ok"),
+      client_response_body: null
+    });
+
+    expect((await fetch(`${app.url}/api/logs/missing-request-id/body`)).status).toBe(404);
+
+    const purgeResponse = await fetch(`${app.url}/api/logs/maintenance/purge-bodies`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ confirm: true })
+    });
+    expect(purgeResponse.status).toBe(200);
+    const purgedResponse = await fetch(`${app.url}/api/logs/${requestId}/body`);
+    expect(purgedResponse.status).toBe(410);
+    expect(await purgedResponse.json()).toMatchObject({
+      request_id: requestId,
+      body_status: "purged"
+    });
+  });
+
   it("serves managed captures without exposing filesystem paths", async () => {
     const captureDir = await mkdtemp(path.join(os.tmpdir(), "compactgate-capture-api-"));
     cleanup.push(() => rm(captureDir, { recursive: true, force: true }));

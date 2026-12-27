@@ -1422,6 +1422,105 @@ describe("getByRequestId", () => {
   });
 });
 
+describe("getStoredBodies", () => {
+  it("returns persisted bodies for present rows, none for metadata-only rows and not_found otherwise", async () => {
+    const dir = await mkdtemp(path.join(os.tmpdir(), "compactgate-logger-"));
+    cleanup.push(() => rm(dir, { recursive: true, force: true }));
+    const logger = new RequestLogger(10, path.join(dir, "compactgate-logs.sqlite"));
+    try {
+      logger.add({ ...logEntry(1, "{\"stored\":true}"), client_response_body: "{\"reply\":1}" });
+      logger.add(logEntry(2));
+      expect(logger.getStoredBodies("request-1")).toEqual({
+        status: "found",
+        bodies: {
+          request_id: "request-1",
+          body_status: "present",
+          incoming_request_body: "{\"stored\":true}",
+          upstream_request_body: "{\"stored\":true}",
+          upstream_response_body: "{\"stored\":true}",
+          client_response_body: "{\"reply\":1}"
+        }
+      });
+      expect(logger.getStoredBodies("request-2")).toEqual({
+        status: "found",
+        bodies: {
+          request_id: "request-2",
+          body_status: "none",
+          incoming_request_body: null,
+          upstream_request_body: null,
+          upstream_response_body: null,
+          client_response_body: null
+        }
+      });
+      expect(logger.getStoredBodies("missing")).toEqual({ status: "not_found" });
+    } finally {
+      logger.close();
+    }
+  });
+
+  it("reports purged rows without returning their cleared columns", async () => {
+    const dir = await mkdtemp(path.join(os.tmpdir(), "compactgate-logger-"));
+    cleanup.push(() => rm(dir, { recursive: true, force: true }));
+    const logger = new RequestLogger(10, path.join(dir, "compactgate-logs.sqlite"));
+    try {
+      logger.add(logEntry(1, "{\"stored\":true}"));
+      await logger.purgeStoredBodies();
+      expect(logger.getStoredBodies("request-1")).toEqual({
+        status: "found",
+        bodies: {
+          request_id: "request-1",
+          body_status: "purged",
+          incoming_request_body: null,
+          upstream_request_body: null,
+          upstream_response_body: null,
+          client_response_body: null
+        }
+      });
+    } finally {
+      logger.close();
+    }
+  });
+
+  it("reports duplicate legacy request IDs as multiple", async () => {
+    const dir = await mkdtemp(path.join(os.tmpdir(), "compactgate-logger-"));
+    cleanup.push(() => rm(dir, { recursive: true, force: true }));
+    const databasePath = path.join(dir, "compactgate-logs.sqlite");
+    const db = new DatabaseSync(databasePath);
+    try {
+      db.exec(`
+        CREATE TABLE request_logs (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          time TEXT NOT NULL,
+          route TEXT NOT NULL,
+          method TEXT NOT NULL,
+          path TEXT NOT NULL,
+          source_model TEXT,
+          target_model TEXT,
+          status INTEGER NOT NULL,
+          duration_ms INTEGER NOT NULL,
+          upstream_host TEXT NOT NULL,
+          request_id TEXT NOT NULL
+        );
+      `);
+      const insert = db.prepare(`
+        INSERT INTO request_logs (time, route, method, path, status, duration_ms, upstream_host, request_id)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+      `);
+      for (let index = 0; index < 2; index += 1) {
+        insert.run(new Date(Date.UTC(2026, 0, 1, 0, 0, index)).toISOString(), "primary", "POST", "/v1/responses", 200, 1, "legacy.example", "duplicate-body-id");
+      }
+    } finally {
+      db.close();
+    }
+    const logger = new RequestLogger(10, databasePath);
+    try {
+      expect(logger.getStoredBodies("duplicate-body-id")).toEqual({ status: "multiple" });
+    } finally {
+      logger.close();
+    }
+  });
+});
+
 describe("runtime configuration", () => {
   it("applies a lower database byte cap immediately", async () => {
     const dir = await mkdtemp(path.join(os.tmpdir(), "compactgate-logger-"));

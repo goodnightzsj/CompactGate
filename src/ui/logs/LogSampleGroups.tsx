@@ -23,7 +23,18 @@ export function buildLogSampleGroups(logs: RequestLogEntry[]) {
   return [...groups.values()].sort((a, b) => b.count - a.count);
 }
 
-export function LogSampleGroups({ logs, stale }: { logs: RequestLogEntry[]; stale: boolean }) {
+/** The host/route/model identity of one sample group, used to reopen it in the logs page. */
+export interface LogSampleGroupTarget {
+  host: string;
+  model: string | null;
+  route: RequestLogEntry["route"];
+}
+
+export function LogSampleGroups({ logs, stale, onOpenInLogs }: {
+  logs: RequestLogEntry[];
+  stale: boolean;
+  onOpenInLogs?: (target: LogSampleGroupTarget) => void;
+}) {
   const headingId = useId();
   const descriptionId = useId();
   const searchRef = useRef<HTMLInputElement>(null);
@@ -73,6 +84,14 @@ export function LogSampleGroups({ logs, stale }: { logs: RequestLogEntry[]; stal
               {recent.map((ok, index) => <i key={index} className={ok ? "is-ok" : "is-err"} aria-hidden="true" />)}
             </span>
           </div>
+          {onOpenInLogs && <button
+            type="button"
+            className="btn btn-sm log-sample-open-logs"
+            aria-label={`在日志中查看 ${group.host}${group.model ? ` ${group.model}` : ""}`}
+            onClick={() => onOpenInLogs({ host: group.host, model: group.model, route: group.route })}
+          >
+            在日志中查看
+          </button>}
         </li>;
       })}</ul>
     </div>

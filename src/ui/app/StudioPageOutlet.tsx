@@ -1,6 +1,7 @@
 import { Component, lazy, Suspense, useRef, useState, type ComponentProps, type ReactNode } from "react";
 import type { StudioPage } from "../app-types.js";
 import type { LogDrilldownFilter, RequestLogEntry } from "../../shared/types.js";
+import type { LogSampleGroupTarget } from "../logs/LogSampleGroups.js";
 import { DashboardPage } from "../dashboard/DashboardPage.js";
 import type { ConfigDisplayScope } from "../config/ConfigPage.js";
 import type { UsagePreferences } from "../analytics/UsageAnalyticsPage.js";
@@ -37,6 +38,8 @@ export type StudioPageOutletProps = {
   onLogOpen: (requestId: string) => void;
   /** Prefills the route test form with this request's method, path and body. */
   onLogPreview: (entry: RequestLogEntry) => void;
+  /** Narrows the log filters to one sample group (host, route, model search). */
+  onLogSampleFilter: (target: LogSampleGroupTarget) => void;
   routesPage: ComponentProps<typeof RoutesPage>;
 };
 
@@ -55,6 +58,7 @@ export function StudioPageOutlet({
   onLogDrilldown,
   onLogOpen,
   onLogPreview,
+  onLogSampleFilter,
   routesPage
 }: StudioPageOutletProps & { onNavigate: (page: StudioPage) => void }) {
   // Keep preferences and one successful snapshot per analytics page outside the keyed boundary, without
@@ -120,7 +124,10 @@ export function StudioPageOutlet({
 
       {currentPage === "logs" && <LogsPage {...logsPage} onOpenSamples={() => onNavigate("samples")} onPreviewRoute={previewLogRequest} />}
 
-      {currentPage === "samples" && <LogSamplesPage {...logsPage} onBack={() => onNavigate("logs")} />}
+      {currentPage === "samples" && <LogSamplesPage {...logsPage} onBack={() => onNavigate("logs")} onOpenGroupInLogs={(target) => {
+        onLogSampleFilter(target);
+        onNavigate("logs");
+      }} />}
     </div>
   );
 

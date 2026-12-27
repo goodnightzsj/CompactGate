@@ -55,6 +55,39 @@ export async function handleLogApi(
     return true;
   }
 
+  const bodyMatch = url.pathname.match(/^\/api\/logs\/([^/]+)\/body$/);
+  if (req.method === "GET" && bodyMatch) {
+    const requestId = bodyMatch[1];
+    const result = logger.getStoredBodies(requestId);
+    if (result.status === "not_found") {
+      sendJson(res, 404, { error: "Request ID not found", request_id: requestId });
+      return true;
+    }
+    if (result.status === "multiple") {
+      sendJson(res, 409, { error: "Request ID not unique", request_id: requestId });
+      return true;
+    }
+    res.setHeader("cache-control", "no-store");
+    if (result.bodies.body_status === "purged") {
+      sendJson(res, 410, {
+        error: "Stored bodies have been purged",
+        request_id: requestId,
+        body_status: "purged"
+      });
+      return true;
+    }
+    if (result.bodies.body_status !== "present") {
+      sendJson(res, 404, {
+        error: "Stored bodies not available",
+        request_id: requestId,
+        body_status: result.bodies.body_status
+      });
+      return true;
+    }
+    sendJson(res, 200, result.bodies);
+    return true;
+  }
+
   const captureMatch = url.pathname.match(
     /^\/api\/logs\/([^/]+)\/capture(?:\/(download))?$/
   );

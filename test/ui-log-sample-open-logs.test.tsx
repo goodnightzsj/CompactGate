@@ -1,0 +1,73 @@
+// @vitest-environment jsdom
+import { act } from "react";
+import { createRoot } from "react-dom/client";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import type { RequestLogEntry } from "../src/shared/types.js";
+import { LogSamplesPage } from "../src/ui/logs/LogSamplesPage.js";
+import { LogSampleGroups } from "../src/ui/logs/LogSampleGroups.js";
+import { ALL_HOSTS_FILTER } from "../src/ui/logs/log-utils.js";
+
+function log(id: string, overrides: Partial<RequestLogEntry> = {}): RequestLogEntry {
+  return {
+    request_id: id, sequence: 1, time: "2026-12-27T00:00:00Z", completed_at: "2026-12-27T00:00:01Z",
+    route: "primary", method: "POST", path: "/v1/responses", endpoint: "/responses", request_type: "http",
+    reasoning_effort: null, request_summary: null, incoming_request_body: null, upstream_request_body: null,
+    upstream_response_body: null, client_response_body: null, body_status: "none", compact_response_normalized: false,
+    compact_response_normalize_reason: null, compact_response_synthetic_source: null, source_model: "gpt-a",
+    target_model: "gpt-a", response_model: "gpt-a", status: 200, duration_ms: 10, first_token_ms: 5,
+    input_tokens: 1, output_tokens: 1, cached_input_tokens: null, cached_output_tokens: null,
+    cache_read_input_tokens: null, cache_creation_input_tokens: null, reasoning_tokens: null,
+    additive_cached_input_tokens: false, additive_cached_output_tokens: false, total_tokens: 2,
+    upstream_host: "upstream.example", user_agent: null, key_name: null, error_summary: null,
+    capture_path: null, capture_status: "none", decision_trace: null,
+    ...overrides
+  } as RequestLogEntry;
+}
+
+afterEach(() => {
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+  document.body.replaceChildren();
+});
+
+describe("sample group open in logs", () => {
+  it("opens the logs page filter for a group's host, route and model", async () => {
+    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+    const onOpenGroupInLogs = vi.fn();
+    const logs = [log("a"), log("b", { status: 502 }), log("c", { route: "claude", target_model: "claude-x" })];
+    const container = document.createElement("div");
+    document.body.append(container);
+    const root = createRoot(container);
+    try {
+      await act(async () => root.render(
+        <LogSamplesPage
+          logs={logs} totalLogCount={logs.length} hasMoreLogs={false}
+          isLoadingLogs={false} isLoadingMoreLogs={false} hasStaleLogs={false} error={null}
+          onRetryLogs={() => {}} onLoadMore={() => {}} onBack={() => {}}
+          drilldown={undefined} routeFilter="all" statusFilter="all" hostFilter={ALL_HOSTS_FILTER} searchFilter=""
+          onOpenGroupInLogs={onOpenGroupInLogs}
+        />
+      ));
+      const buttons = [...container.querySelectorAll<HTMLButtonElement>(".log-sample-open-logs")];
+      expect(buttons).toHaveLength(2);
+      expect(buttons[0].getAttribute("aria-label")).toBe("在日志中查看 upstream.example gpt-a");
+      await act(async () => { buttons[0].click(); });
+      expect(onOpenGroupInLogs).toHaveBeenCalledWith({ host: "upstream.example", model: "gpt-a", route: "primary" });
+    } finally {
+      await act(async () => root.unmount());
+    }
+  });
+
+  it("hides the action when no handler is provided", async () => {
+    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+    const container = document.createElement("div");
+    document.body.append(container);
+    const root = createRoot(container);
+    try {
+      await act(async () => root.render(<LogSampleGroups logs={[log("a")]} stale={false} />));
+      expect(container.querySelector(".log-sample-open-logs")).toBeNull();
+    } finally {
+      await act(async () => root.unmount());
+    }
+  });
+});

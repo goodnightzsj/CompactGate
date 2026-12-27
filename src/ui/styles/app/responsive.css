@@ -143,6 +143,7 @@
 
   .log-error-filter,
   .logs-time-preset,
+  .log-sample-open-logs,
   .log-table .token-tooltip,
   .sidebar .theme-switch button {
     min-width: 44px;
@@ -888,6 +889,9 @@
   .analytics-breakdown-grid {
     grid-template-columns: minmax(0, 1fr);
   }
+
+  .log-sample-groups li { grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr) minmax(170px, 1fr) auto; }
+  .log-sample-open-logs { grid-column: 1 / -1; justify-self: start; }
 }
 
 @media (max-width: 760px) {

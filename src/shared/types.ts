@@ -584,6 +584,20 @@ export interface RequestLogEntry {
   capture_status: "none" | "pending" | "present" | "purged";
 }
 
+/**
+ * Persisted SQLite body columns for one request. List, SSE and by-ID responses
+ * never include these; the Studio reads them on demand through
+ * `GET /api/logs/:request_id/body`.
+ */
+export interface StoredLogBodies {
+  request_id: string;
+  body_status: RequestLogEntry["body_status"];
+  incoming_request_body: string | null;
+  upstream_request_body: string | null;
+  upstream_response_body: string | null;
+  client_response_body: string | null;
+}
+
 export interface ProviderStatePortabilityLog {
   decision: "not_applicable" | "disabled" | "observed" | "recovery";
   trigger: "none" | "explicit_400" | "profile_switch_failure" | "legacy_failure_threshold" | "cached_recovery" | "confirmed_window_retry";

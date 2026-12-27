@@ -1,5 +1,15 @@
 # 变更与验证记录
 
+## 2026-12-27 · 设计深化第八轮：SQLite 正文按需查看、复制正文与样本分组下钻
+
+在 49f2c5b 基础上继续按用户“设计可以比现在优秀 100 倍，大刀阔斧调整，不限前后端”的授权深化，保持既有行为、配置格式与管理 API 兼容。详见本地报告 `docs/2026-12-27-studio-2-round8.md`。
+
+- SQLite 正文按需查看（后端）：新增 `StoredLogBodies` 类型、`RequestLogger.getStoredBodies` 与 `GET /api/logs/:request_id/body`（仅 `body_status=present` 返回 200 与 `cache-control: no-store`；不存在 404、重复 ID 409、已清理 410、未保存 404）；列表、SSE 与按 ID 元数据响应仍不返回正文。
+- SQLite 正文查看器（前端）：新增 `LogStoredBodyViewer`，仅 `body_status=present` 时显示，点击“查看 SQLite 正文”后按需加载四阶段正文（入站请求/上游请求/上游响应/客户端响应），支持键盘切页签、复制正文、失败重试。
+- 复制正文：`CopyActionButton` 抽取为独立模块；抓包正文面板与 SQLite 正文面板新增“复制正文”。
+- 样本分组下钻：样本概览每组新增“在日志中查看”，把该分组的通道、上游 Host 与模型搜索写入日志筛选并跳转日志页；窄屏与平板布局同步调整。
+- 验证：隔离副本完整 `npm run check` 通过：505 个测试文件、7,170 项通过、1 项既有私有抓包 fixture 跳过，`check:diff`、`lint:style`、`typecheck:strict` 与构建通过。隔离预览 `http://127.0.0.1:65298`（合成数据；仅预览临时配置经 PATCH 开启 `logging.persist_body=true`）验证：日志详情出现“SQLite 正文”区，点击“查看 SQLite 正文”按需加载四阶段正文并切换页签，入站请求与客户端响应内容正确，“复制正文”复制当前正文；抓包正文面板同样显示“复制正文”；样本概览分组点击“在日志中查看”跳到 `#logs?route=primary&host=127.0.0.1%3A1&q=synthetic` 并显示对应筛选与 1 条记录；本会话未写入根 `dist/` 或向 7865 发信号，根服务保持 PID 15001、根 `dist/` 指纹 `a0eb9776…`、`/api/health` 200；未部署、未切换现有服务；已按用户要求更新文档并提交推送。真实上游、生产负载与屏幕阅读器未实测。
+
 ## 2026-12-27 · 设计深化第七轮：日志复制为 cURL、快捷时间范围、深链按 ID 读取与未保存草稿保护
 
 在 d78fa4a 基础上继续按用户“设计可以比现在优秀 100 倍，大刀阔斧调整，不限前后端”的授权深化，保持既有行为、配置格式与管理 API 兼容。详见本地报告 `docs/2026-12-27-studio-2-round7.md`。
