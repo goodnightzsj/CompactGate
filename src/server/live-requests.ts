@@ -9,11 +9,15 @@ export const MAX_LIVE_REQUESTS = 64;
  * diagnostic metadata only (ids, method, pathname, selection labels), never
  * bodies, headers or credentials, and the tracker never grows past
  * `maxEntries`: the oldest in-flight entry is evicted when a burst exceeds it.
+ * Every mutation that changes the snapshot dispatches a `change` Event so the
+ * Studio event stream can push updates instead of waiting for a poll.
  */
-export class LiveRequestTracker {
+export class LiveRequestTracker extends EventTarget {
   private readonly entries = new Map<string, LiveRequestEntry>();
 
-  constructor(private readonly maxEntries = MAX_LIVE_REQUESTS) {}
+  constructor(private readonly maxEntries = MAX_LIVE_REQUESTS) {
+    super();
+  }
 
   get size(): number {
     return this.entries.size;
@@ -33,6 +37,7 @@ export class LiveRequestTracker {
       phase: "reading",
       attempt: 0
     });
+    this.notifyChange();
   }
 
   annotate(
@@ -41,15 +46,32 @@ export class LiveRequestTracker {
   ): void {
     const entry = this.entries.get(requestId);
     if (!entry) return;
-    if (patch.route !== undefined) entry.route = patch.route;
-    if (patch.profile_id !== undefined) entry.profile_id = patch.profile_id;
-    if (patch.upstream_host !== undefined) entry.upstream_host = patch.upstream_host;
-    if (patch.phase !== undefined) entry.phase = patch.phase;
-    if (patch.attempt !== undefined) entry.attempt = patch.attempt;
+    let changed = false;
+    if (patch.route !== undefined && entry.route !== patch.route) {
+      entry.route = patch.route;
+      changed = true;
+    }
+    if (patch.profile_id !== undefined && entry.profile_id !== patch.profile_id) {
+      entry.profile_id = patch.profile_id;
+      changed = true;
+    }
+    if (patch.upstream_host !== undefined && entry.upstream_host !== patch.upstream_host) {
+      entry.upstream_host = patch.upstream_host;
+      changed = true;
+    }
+    if (patch.phase !== undefined && entry.phase !== patch.phase) {
+      entry.phase = patch.phase;
+      changed = true;
+    }
+    if (patch.attempt !== undefined && entry.attempt !== patch.attempt) {
+      entry.attempt = patch.attempt;
+      changed = true;
+    }
+    if (changed) this.notifyChange();
   }
 
   end(requestId: string): void {
-    this.entries.delete(requestId);
+    if (this.entries.delete(requestId)) this.notifyChange();
   }
 
   snapshot(now = Date.now()): LiveRequestSnapshotEntry[] {
@@ -60,5 +82,9 @@ export class LiveRequestTracker {
         elapsed_ms: Number.isFinite(started) ? Math.max(0, Math.round(now - started)) : 0
       };
     });
+  }
+
+  private notifyChange(): void {
+    this.dispatchEvent(new Event("change"));
   }
 }

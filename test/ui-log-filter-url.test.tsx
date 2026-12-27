@@ -1,0 +1,156 @@
+// @vitest-environment jsdom
+import { act } from "react";
+import { createRoot } from "react-dom/client";
+import { afterEach, expect, it, vi } from "vitest";
+import { useLogFeed } from "../src/ui/hooks/useLogFeed.js";
+import {
+  logFilterHash,
+  logFiltersToQuery,
+  readLogFiltersFromHash,
+  writeLogFiltersToHash
+} from "../src/ui/logs/log-filter-url.js";
+import { ALL_HOSTS_FILTER, emptyLogPage } from "../src/ui/logs/log-utils.js";
+
+// Stable identities: the feed's stream effect re-runs when its callbacks change.
+const noop = () => undefined;
+const feedStubs = {
+  applyRemoteConfig: noop,
+  onServerRecovered: noop,
+  setHealth: noop,
+  setCodexStatus: noop
+};
+
+afterEach(() => {
+  document.body.replaceChildren();
+  window.history.replaceState(null, "", "/");
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+});
+
+const DRILLDOWN = {
+  from: "2026-12-01T00:00:00.000Z",
+  to: "2026-12-02T00:00:00.000Z",
+  calendar_tz: "Asia/Shanghai",
+  model: "gpt-5-codex"
+};
+
+it("reads defaults from an empty or unrelated hash", () => {
+  expect(readLogFiltersFromHash("")).toEqual({
+    route: "all", status: "all", host: ALL_HOSTS_FILTER, search: ""
+  });
+  expect(readLogFiltersFromHash("#logs")).toEqual({
+    route: "all", status: "all", host: ALL_HOSTS_FILTER, search: ""
+  });
+  expect(readLogFiltersFromHash("#logs?route=bogus&status=weird&host=__all_hosts__")).toEqual({
+    route: "all", status: "all", host: ALL_HOSTS_FILTER, search: ""
+  });
+  expect(readLogFiltersFromHash("#logs?from=2026-12-01T00:00:00.000Z")).toEqual({
+    route: "all", status: "all", host: ALL_HOSTS_FILTER, search: ""
+  });
+});
+
+it("round-trips filters and drilldown through the hash query", () => {
+  const filters = {
+    route: "claude" as const,
+    status: "error" as const,
+    host: "api.example.test",
+    search: "timeout 504",
+    drilldown: DRILLDOWN
+  };
+  const query = logFiltersToQuery(filters);
+  const hash = logFilterHash(filters, "#logs");
+  expect(hash).toBe(`#logs?${query}`);
+  expect(readLogFiltersFromHash(hash!)).toEqual(filters);
+
+  const unobserved = { ...filters, drilldown: { ...DRILLDOWN, model: null } };
+  expect(readLogFiltersFromHash(logFilterHash(unobserved, "#samples")!)).toEqual(unobserved);
+
+  const noModel = { ...filters, drilldown: { from: DRILLDOWN.from, to: DRILLDOWN.to } };
+  expect(readLogFiltersFromHash(logFilterHash(noModel, "#logs")!)).toEqual(noModel);
+  expect(logFiltersToQuery({ route: "all", status: "all", host: ALL_HOSTS_FILTER, search: "" })).toBe("");
+});
+
+it("only encodes filters on the log-backed pages", () => {
+  const filters = { route: "primary" as const, status: "all" as const, host: ALL_HOSTS_FILTER, search: "" };
+  expect(logFilterHash(filters, "#logs")).toBe("#logs?route=primary");
+  expect(logFilterHash(filters, "#samples?route=claude")).toBe("#samples?route=primary");
+  expect(logFilterHash(filters, "#analytics")).toBeNull();
+  expect(logFilterHash(filters, "")).toBeNull();
+  expect(logFilterHash({ route: "all", status: "all", host: ALL_HOSTS_FILTER, search: "" }, "#logs?route=claude"))
+    .toBe("#logs");
+});
+
+it("replaces the current history entry instead of pushing a new one", () => {
+  window.history.replaceState({ marker: 1 }, "", "/#logs");
+  const lengthBefore = window.history.length;
+  writeLogFiltersToHash({ route: "compact", status: "normal", host: "upstream.test", search: "abc" });
+  expect(window.location.hash).toBe("#logs?route=compact&status=normal&host=upstream.test&q=abc");
+  expect(window.history.length).toBe(lengthBefore);
+  expect(window.history.state).toEqual({ marker: 1 });
+
+  window.history.replaceState(null, "", "/#analytics");
+  writeLogFiltersToHash({ route: "claude", status: "all", host: ALL_HOSTS_FILTER, search: "" });
+  expect(window.location.hash).toBe("#analytics");
+});
+
+it("restores filters from the hash on mount and mirrors changes back", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  window.history.replaceState(null, "", "/#logs?route=claude&status=error&host=api.example.test&q=timeout" +
+    "&from=2026-12-01T00:00:00.000Z&to=2026-12-02T00:00:00.000Z&tz=Asia%2FShanghai&model=gpt-5-codex");
+  const fetchMock = vi.fn(async (_input: RequestInfo | URL, _init?: RequestInit) => new Response(
+    JSON.stringify(emptyLogPage(50)),
+    { status: 200, headers: { "content-type": "application/json" } }
+  ));
+  vi.stubGlobal("fetch", fetchMock);
+  let latest: ReturnType<typeof useLogFeed> | null = null;
+  function Harness() {
+    const feed = useLogFeed({
+      enabled: true,
+      filterLogs: true,
+      hasConfig: true,
+      logPageLimit: 50,
+      ...feedStubs
+    });
+    latest = feed;
+    return <div>{feed.hostFilter}</div>;
+  }
+  const container = document.createElement("div");
+  document.body.append(container);
+  const root = createRoot(container);
+  try {
+    await act(async () => { root.render(<Harness />); });
+    await act(async () => { await Promise.resolve(); await Promise.resolve(); });
+    expect(latest!.routeFilter).toBe("claude");
+    expect(latest!.statusFilter).toBe("error");
+    expect(latest!.hostFilter).toBe("api.example.test");
+    expect(latest!.searchFilter).toBe("timeout");
+    expect(latest!.drilldown).toEqual({
+      from: "2026-12-01T00:00:00.000Z",
+      to: "2026-12-02T00:00:00.000Z",
+      calendar_tz: "Asia/Shanghai",
+      model: "gpt-5-codex"
+    });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    const url = String(fetchMock.mock.calls[0][0]);
+    expect(url).toContain("/api/logs/recent?");
+    const params = new URL(url, "http://localhost").searchParams;
+    expect(params.get("route")).toBe("claude");
+    expect(params.get("status")).toBe("error");
+    expect(params.get("host")).toBe("api.example.test");
+    expect(params.get("search")).toBe("timeout");
+    expect(params.get("from")).toBe("2026-12-01T00:00:00.000Z");
+    expect(params.get("to")).toBe("2026-12-02T00:00:00.000Z");
+    expect(params.get("calendar_tz")).toBe("Asia/Shanghai");
+    expect(params.get("model")).toBe("gpt-5-codex");
+    expect(window.location.hash).toContain("#logs?route=claude&status=error&host=api.example.test&q=timeout");
+
+    await act(async () => { latest!.setHostFilter("other.example.test"); });
+    expect(window.location.hash).toContain("host=other.example.test");
+    expect(window.location.hash).toContain("route=claude");
+
+    await act(async () => { latest!.setRouteFilter("all"); latest!.setStatusFilter("all"); latest!.setSearchFilter(""); latest!.setHostFilter(ALL_HOSTS_FILTER); latest!.setDrilldown(undefined); });
+    expect(window.location.hash).toBe("#logs");
+  } finally {
+    await act(async () => root.unmount());
+  }
+});

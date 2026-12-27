@@ -32,7 +32,8 @@ export function detectPageFromLocation(location: LocationLike): PageMode {
   if (location.pathname === "/config" || location.pathname.startsWith("/config/")) {
     return "config";
   }
-  const hash = location.hash.slice(1);
+  // Log filters live in the hash query (`#logs?route=claude`); page detection ignores it.
+  const hash = location.hash.slice(1).split("?")[0];
   if (
     hash === "analytics" ||
     hash === "usage" ||

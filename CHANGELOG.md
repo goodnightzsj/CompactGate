@@ -1,5 +1,14 @@
 # 变更与验证记录
 
+## 2026-12-27 · 设计深化第四轮：在途请求实时推送、日志筛选深链与上游客户端分层
+
+在 8227f28 基础上继续按用户“设计可以比现在优秀 100 倍，大刀阔斧调整，不限前后端”的授权深化，保持既有行为、配置格式与管理 API 兼容（`/api/live` 保留）。详见本地报告 `docs/2026-12-27-studio-2-round4.md`。
+
+- 实时在途推送：`LiveRequestTracker` 继承 `EventTarget`，在进入、实际改变字段的注解与结束时派发 `change`；`StudioEventBroadcaster` 新增 `broadcastLive` 与 `live` 事件（`StudioLiveEvent`），`/api/events` 订阅时在 `snapshot` 后立即发送当前在途快照；`createCompactGateServer` 将 tracker 变更接到广播。总览“在途请求”面板改为订阅 `live` 事件实时更新、每秒在本地推进已耗时，EventSource 不可用或中断时回退 2 秒轮询 `/api/live`，重连后切回实时。
+- 日志筛选深链：新增 `src/ui/logs/log-filter-url.ts`，把通道、状态、上游、搜索与下钻（`from`/`to`/`tz`/`model`，未识别模型 `model_none=1`）编码进 `#logs?…` / `#samples?…`；`useLogFeed` 挂载时恢复、筛选变化时用 `replaceState` 同步；`routing.ts` 的页面识别忽略 hash 查询串，非日志页面不写 hash。
+- 上游客户端分层：`upstream-client.ts`（1,011 行）拆为 `upstream-client-shared.ts`（323 行）、`upstream-client-buffered.ts`（595 行）、`upstream-client-stream.ts`（128 行）与 barrel（19 行），既有导入路径与导出集合不变；新增三条边界规则。
+- 验证：隔离副本完整 `npm run check` 通过：494 个测试文件、7,130 项通过、1 项既有私有抓包 fixture 跳过，`check:diff`、`lint:style`、`typecheck:strict` 与构建通过。隔离预览 `http://127.0.0.1:63082`（合成数据）验证实时在途推送与本地计时、日志筛选深链（恢复/筛同上游写回/清除）；本会话未写入根 `dist/` 或向 7865 发信号，根服务保持 PID 15001、根 `dist/` 指纹 `a0eb9776…`、`/api/health` 200；未部署、未切换现有服务；已按用户要求更新文档并提交推送。真实上游、生产负载与屏幕阅读器未实测。
+
 ## 2026-12-27 · 设计深化第三轮：在途阶段、抓包状态收口与请求检查器
 
 在 6c5b6cd 基础上继续按用户“设计可以比现在优秀 100 倍，大刀阔斧调整，不限前后端”的授权深化，保持既有行为、配置格式与管理 API 兼容。详见本地报告 `docs/2026-12-27-studio-2-round3.md`。

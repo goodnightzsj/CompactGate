@@ -126,6 +126,7 @@ export async function createCompactGateServer(
   const releaseUpstreamAgents = retainUpstreamProxyAgents();
   const primaryFailover = new PrimaryFailoverState();
   const claudeKeyPool = new ClaudeKeyPoolState();
+  const liveRequests = new LiveRequestTracker();
   const runtime: ServerRuntime = {
     configStore,
     logger: actualLogger,
@@ -136,8 +137,11 @@ export async function createCompactGateServer(
     codexVersionMonitor,
     claudeKeyPool,
     clientIdentity,
-    liveRequests: new LiveRequestTracker()
+    liveRequests
   };
+  liveRequests.addEventListener("change", () => {
+    studioEvents.broadcastLive(liveRequests.snapshot());
+  });
   const stopIdentityUpdates = clientIdentity.subscribe(() => {
     studioEvents.broadcastSnapshot(runtimeStudioSnapshot(runtime));
   });

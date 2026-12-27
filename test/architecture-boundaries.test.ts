@@ -161,6 +161,21 @@ const BOUNDARY_RULES: BoundaryRule[] = [
     reason: "Claude scene routing sits below the claude-models facade",
     pattern: /^src\/server\/claude-scene\.ts$/,
     forbidden: ["./claude-models.js", "./claude-proxy.js"]
+  },
+  {
+    reason: "upstream client modules import shared helpers, not the public barrel",
+    pattern: /^src\/server\/upstream-client-(?:shared|buffered|stream)\.ts$/,
+    forbidden: ["./upstream-client.js"]
+  },
+  {
+    reason: "upstream client shared helpers sit below the buffered and stream modules",
+    pattern: /^src\/server\/upstream-client-shared\.ts$/,
+    forbidden: ["./upstream-client-buffered.js", "./upstream-client-stream.js"]
+  },
+  {
+    reason: "upstream client buffered transport sits below the retrying stream wrapper",
+    pattern: /^src\/server\/upstream-client-buffered\.ts$/,
+    forbidden: ["./upstream-client-stream.js"]
   }
 ];
 

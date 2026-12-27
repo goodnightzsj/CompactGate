@@ -1,5 +1,5 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
-import type { ConfigProfileScope, RequestLogEntry, StudioKeyActivityEvent, StudioLogEvent, StudioSnapshotEvent } from "../shared/types.js";
+import type { ConfigProfileScope, LiveRequestSnapshotEntry, RequestLogEntry, StudioKeyActivityEvent, StudioLiveEvent, StudioLogEvent, StudioSnapshotEvent } from "../shared/types.js";
 import type { ConfigStore } from "./config.js";
 import { healthForConfig } from "./health.js";
 import type { RequestLogger } from "./logger.js";
@@ -44,7 +44,8 @@ export class StudioEventBroadcaster {
   subscribe(
     req: IncomingMessage,
     res: ServerResponse,
-    snapshot: StudioSnapshotEvent
+    snapshot: StudioSnapshotEvent,
+    live?: LiveRequestSnapshotEntry[]
   ): void {
     if (this.clients.size >= this.maxClients) {
       res.writeHead(429, {
@@ -84,7 +85,10 @@ export class StudioEventBroadcaster {
     res.once("error", client.cleanup);
     this.clients.add(client);
 
-    this.enqueue(client, Buffer.from(`event: snapshot\ndata: ${JSON.stringify(snapshot)}\n\n`));
+    this.enqueue(client, encodeSseFrame("snapshot", snapshot));
+    if (live) {
+      this.enqueue(client, encodeSseFrame("live", { requests: live }));
+    }
   }
 
   broadcastLog(
@@ -103,6 +107,10 @@ export class StudioEventBroadcaster {
     this.broadcast("snapshot", snapshot);
   }
 
+  broadcastLive(requests: LiveRequestSnapshotEntry[]): void {
+    this.broadcast("live", { requests });
+  }
+
   broadcastKeyActivity(scope: ConfigProfileScope, profileId: string | null, keyId: string | null, configRevision: string): void {
     if (!keyId) return;
     this.broadcast("key_activity", {
@@ -117,7 +125,10 @@ export class StudioEventBroadcaster {
     }
   }
 
-  private broadcast(event: "log" | "snapshot" | "key_activity", payload: StudioLogEvent | StudioSnapshotEvent | StudioKeyActivityEvent): void {
+  private broadcast(
+    event: "log" | "snapshot" | "key_activity" | "live",
+    payload: StudioLogEvent | StudioSnapshotEvent | StudioKeyActivityEvent | StudioLiveEvent
+  ): void {
     if (this.clients.size === 0) {
       return;
     }
@@ -125,7 +136,7 @@ export class StudioEventBroadcaster {
     // Serialized once for the whole fan-out. A snapshot carries a full
     // `keep_recent` page, so stringifying it per client repeated megabytes of work
     // for every open Studio tab.
-    const frame = Buffer.from(`event: ${event}\ndata: ${JSON.stringify(payload)}\n\n`);
+    const frame = encodeSseFrame(event, payload);
     for (const client of [...this.clients]) {
       this.enqueue(client, frame);
     }
@@ -187,6 +198,10 @@ export class StudioEventBroadcaster {
       client.res.end();
     }
   }
+}
+
+function encodeSseFrame(event: string, payload: unknown): Buffer {
+  return Buffer.from(`event: ${event}\ndata: ${JSON.stringify(payload)}\n\n`);
 }
 
 export function createStudioSnapshot(

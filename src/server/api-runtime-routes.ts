@@ -139,7 +139,7 @@ export async function handleRuntimeApi(
   if (await handleLogApi(req, res, url, runtime)) return true;
 
   if (req.method === "GET" && url.pathname === "/api/events") {
-    studioEvents.subscribe(req, res, runtimeStudioSnapshot(runtime));
+    studioEvents.subscribe(req, res, runtimeStudioSnapshot(runtime), runtime.liveRequests.snapshot());
     return true;
   }
 

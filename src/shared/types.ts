@@ -943,6 +943,11 @@ export interface StudioKeyActivityEvent {
   config_revision: string;
 }
 
+/** Pushed on the Studio event stream whenever the in-flight set changes. */
+export interface StudioLiveEvent {
+  requests: LiveRequestSnapshotEntry[];
+}
+
 /** A proxy request currently being handled (GET /api/live). */
 export type LiveRequestPhase = "reading" | "preparing" | "upstream" | "settling";
 

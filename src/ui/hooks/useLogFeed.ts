@@ -29,6 +29,11 @@ import {
   logPageQueryKey,
   logQueryForView
 } from "../logs/log-feed-query.js";
+import {
+  readLogFiltersFromHash,
+  writeLogFiltersToHash,
+  type LogFilterState
+} from "../logs/log-filter-url.js";
 import { errorSummary } from "../shared/api.js";
 
 const STREAM_RECONNECTING_MESSAGE = "实时日志流暂时断开，浏览器正在重连。";
@@ -119,11 +124,16 @@ export function useLogFeed({
     syncVersion: 0,
     liveInsertIds: []
   }));
-  const [routeFilter, setRouteFilter] = useState<"all" | RouteKind>("all");
-  const [statusFilter, setStatusFilter] = useState<"all" | LogStatusKind>("all");
-  const [hostFilter, setHostFilter] = useState(ALL_HOSTS_FILTER);
-  const [searchFilter, setSearchFilter] = useState("");
-  const [drilldown, setDrilldown] = useState<LogDrilldownFilter>();
+  const [initialFilters] = useState<LogFilterState>(() =>
+    typeof window === "undefined"
+      ? { route: "all", status: "all", host: ALL_HOSTS_FILTER, search: "" }
+      : readLogFiltersFromHash(window.location.hash)
+  );
+  const [routeFilter, setRouteFilter] = useState<"all" | RouteKind>(initialFilters.route);
+  const [statusFilter, setStatusFilter] = useState<"all" | LogStatusKind>(initialFilters.status);
+  const [hostFilter, setHostFilter] = useState(initialFilters.host);
+  const [searchFilter, setSearchFilter] = useState(initialFilters.search);
+  const [drilldown, setDrilldown] = useState<LogDrilldownFilter | undefined>(initialFilters.drilldown);
   const [requestError, setRequestError] = useState<LogRequestError | null>(null);
   const [streamError, setStreamError] = useState<string | null>(null);
   const [polling, setPolling] = useState(false);
@@ -140,13 +150,20 @@ export function useLogFeed({
   const pendingRefreshRef = useRef<PendingLogLoad | null>(null);
   const lastRequestedQueryRef = useRef<LogPageQuery | null>(null);
   const appliedQueryRef = useRef<LogPageQuery>({
-    route: "all",
-    status: "all",
-    host: ALL_HOSTS_FILTER,
-    search: "",
+    route: initialFilters.route,
+    status: initialFilters.status,
+    host: initialFilters.host,
+    search: initialFilters.search,
+    drilldown: initialFilters.drilldown,
     limit: DEFAULT_LOG_PAGE_LIMIT
   });
   const [pageQueryKey, setPageQueryKey] = useState(() => logPageQueryKey(appliedQueryRef.current));
+  // Filters are only meaningful on the log-backed pages; mirror them into the
+  // hash there so a refresh or shared link restores the same investigation.
+  useEffect(() => {
+    if (!filterLogs) return;
+    writeLogFiltersToHash({ route: routeFilter, status: statusFilter, host: hostFilter, search: searchFilter, drilldown });
+  }, [filterLogs, routeFilter, statusFilter, hostFilter, searchFilter, drilldown]);
   const requestedQuery = logQueryForView({
     route: routeFilter, status: statusFilter, host: hostFilter, search: searchFilter, drilldown, limit: logPageLimit
   }, filterLogs);
