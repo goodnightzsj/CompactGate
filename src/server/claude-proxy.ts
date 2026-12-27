@@ -153,7 +153,7 @@ export async function proxyClaudeRequest(
         path: url.pathname,
         method: req.method ?? "GET"
       });
-    liveRequests.annotate(requestId, { route: "claude", profile_id: routing.profileId });
+    liveRequests.annotate(requestId, { route: "claude", profile_id: routing.profileId, phase: "preparing" });
     if (claudeKeyPool) {
       claudeKeySelection = claudeKeyPool.select(config, routing.profileId, req.headers, !modelList);
     }
@@ -310,6 +310,7 @@ export async function proxyClaudeRequest(
       trace.add("recovery", "host_short_circuit", `命中 host 短路 ${shortCircuit.id}`, {
         short_circuit: shortCircuit.id
       });
+      liveRequests.annotate(requestId, { phase: "settling" });
       transaction.status = 200;
       transaction.responseBody = shortCircuit.body;
       transaction.responseHeaders = { "content-type": "application/json" };
@@ -378,6 +379,7 @@ export async function proxyClaudeRequest(
         trace.add("upstream", "attempt_started", `第 ${upstreamAttempts} 次请求上游 ${upstream.host}`, {
           attempt: upstreamAttempts, upstream_host: upstream.host
         });
+        liveRequests.annotate(requestId, { phase: "upstream", attempt: upstreamAttempts });
         upstreamAttempted = true;
         if (!modelList) studioEvents.broadcastKeyActivity("claude", routing?.profileId ?? null,
           claudeKeySelection?.keyId ?? enabledApiKeyPool(config.claude.primary)[0]?.id ?? null, configRevision);
@@ -450,6 +452,7 @@ export async function proxyClaudeRequest(
         first_token_ms: completedResult.firstTokenMs,
         error: traceErrorSummary(completedResult.errorSummary)
       });
+    liveRequests.annotate(requestId, { phase: "settling" });
   } catch (error) {
     if (error instanceof UpstreamRequestError) {
       applyUpstreamFailureToTransaction(transaction, error.details);

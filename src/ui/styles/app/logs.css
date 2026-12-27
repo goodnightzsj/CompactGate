@@ -1787,3 +1787,40 @@
   border-color: color-mix(in srgb, var(--jade) 40%, var(--hairline));
   color: var(--jade);
 }
+
+/* Studio 2.0 round 3: request summary strip. */
+.log-detail-summary {
+  grid-column: 1 / -1;
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 10px 16px;
+  margin: 0;
+  padding: 10px 12px;
+  border: 1px solid var(--line-soft);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+}
+
+.log-detail-summary > div {
+  min-width: 0;
+  display: grid;
+  gap: 2px;
+}
+
+.log-detail-summary dt {
+  color: var(--muted);
+  font-family: var(--font-mono);
+  font-size: 0.6rem;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.log-detail-summary dd {
+  margin: 0;
+  color: var(--ink);
+  font-family: var(--font-mono);
+  font-size: 0.9rem;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}

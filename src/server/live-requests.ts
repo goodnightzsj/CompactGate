@@ -29,19 +29,23 @@ export class LiveRequestTracker {
       ...entry,
       route: null,
       profile_id: null,
-      upstream_host: null
+      upstream_host: null,
+      phase: "reading",
+      attempt: 0
     });
   }
 
   annotate(
     requestId: string,
-    patch: Partial<Pick<LiveRequestEntry, "route" | "profile_id" | "upstream_host">>
+    patch: Partial<Pick<LiveRequestEntry, "route" | "profile_id" | "upstream_host" | "phase" | "attempt">>
   ): void {
     const entry = this.entries.get(requestId);
     if (!entry) return;
     if (patch.route !== undefined) entry.route = patch.route;
     if (patch.profile_id !== undefined) entry.profile_id = patch.profile_id;
     if (patch.upstream_host !== undefined) entry.upstream_host = patch.upstream_host;
+    if (patch.phase !== undefined) entry.phase = patch.phase;
+    if (patch.attempt !== undefined) entry.attempt = patch.attempt;
   }
 
   end(requestId: string): void {

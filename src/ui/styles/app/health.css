@@ -501,6 +501,116 @@
   white-space: pre;
 }
 
+.health-runtime {
+  display: grid;
+  gap: 12px;
+}
+
+.health-runtime-empty {
+  margin: 0;
+  padding: 14px 16px;
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+  color: var(--muted);
+  font-size: var(--text-small);
+}
+
+.health-runtime-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.health-runtime-card {
+  display: grid;
+  align-content: start;
+  gap: 10px;
+  min-width: 0;
+  padding: 14px 16px;
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+  box-shadow: var(--shadow-md);
+}
+
+.health-runtime-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.health-runtime-card-head h3 {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: 0.95rem;
+  font-weight: 700;
+  color: var(--ink);
+}
+
+.health-runtime-badge {
+  display: inline-flex;
+  align-items: center;
+  min-height: 22px;
+  padding: 0 8px;
+  border: 1px solid var(--line-soft);
+  border-radius: 999px;
+  background: var(--surface-muted);
+  color: var(--muted);
+  font-family: var(--font-mono);
+  font-size: 0.64rem;
+  white-space: nowrap;
+}
+
+.health-runtime-badge.is-good {
+  color: var(--forest);
+  border-color: color-mix(in srgb, var(--forest) 35%, var(--hairline));
+  background: var(--forest-soft);
+}
+
+.health-runtime-badge.is-bad {
+  color: var(--brick);
+  border-color: color-mix(in srgb, var(--brick) 35%, var(--hairline));
+  background: var(--brick-soft);
+}
+
+.health-runtime-card dl {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+}
+
+.health-runtime-card dl > div {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+
+.health-runtime-card dt {
+  color: var(--muted);
+  font-family: var(--font-mono);
+  font-size: 0.6rem;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.health-runtime-card dd {
+  margin: 0;
+  color: var(--ink-soft);
+  font-size: 0.76rem;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.health-runtime-card dd code {
+  font-family: var(--font-mono);
+  font-size: 0.72rem;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+
 @media (max-width: 1280px) {
   .health-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -509,7 +619,8 @@
 
 @media (max-width: 920px) {
   .health-hero,
-  .health-detail-grid {
+  .health-detail-grid,
+  .health-runtime-grid {
     grid-template-columns: minmax(0, 1fr);
   }
 

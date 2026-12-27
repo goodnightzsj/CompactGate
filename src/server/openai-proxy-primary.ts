@@ -72,6 +72,7 @@ export async function proxyPrimaryRequest(
       trace.add("upstream", "attempt_started", `第 ${upstreamAttempts} 次请求上游 ${upstream.host}`, {
         attempt: upstreamAttempts, upstream_host: upstream.host
       });
+      runtime.liveRequests.annotate(requestId, { phase: "upstream", attempt: upstreamAttempts });
       if (!attemptedUpstream && !modelList) {
         studioEvents.broadcastKeyActivity("codex", primarySelection?.profileId ?? null,
           primarySelection?.keyId ?? enabledApiKeyPool(primarySelection?.config.primary ?? config.primary)[0]?.id ?? null,
@@ -176,7 +177,8 @@ export async function proxyPrimaryRequest(
     primarySelection = plan.primarySelection;
     runtime.liveRequests.annotate(requestId, {
       profile_id: primarySelection?.profileId ?? requestProfile?.profileId ?? null,
-      upstream_host: plan.upstream.host
+      upstream_host: plan.upstream.host,
+      phase: "preparing"
     });
     if (requestProfile) {
       trace.add("profile", "explicit_profile",
@@ -442,6 +444,7 @@ export async function proxyPrimaryRequest(
         first_token_ms: result.firstTokenMs,
         error: traceErrorSummary(result.errorSummary)
       });
+    runtime.liveRequests.annotate(requestId, { phase: "settling" });
     if (searchRequestBody) transaction.upstreamBody = searchRequestBody;
     const clientResponseHeaders = result.clientResponseHeaders ?? transaction.responseHeaders;
     transaction.requestType = responseTransport(clientResponseHeaders) ?? transaction.requestType;

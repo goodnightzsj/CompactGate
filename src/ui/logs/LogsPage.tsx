@@ -232,6 +232,7 @@ export function LogsPage({
               detailId={`mobile-log-detail-${entry.request_id}`}
               expanded={expandedLogKey === logKey}
               onToggle={toggleLog}
+              onFilterHost={onHostFilterChange}
             />
           </LogMotionCard>
         );
@@ -294,7 +295,7 @@ export function LogsPage({
                   exit={{ height: 0 }}
                   transition={effectiveDetailTransition}
                 >
-                  <LogDetailPanel entry={entry} onCollapse={() => {
+                  <LogDetailPanel entry={entry} onFilterHost={onHostFilterChange} onCollapse={() => {
                     toggleLog(logKey);
                     document.getElementById(`${detailId}-trigger`)?.focus({ preventScroll: true });
                   }} />
@@ -306,7 +307,7 @@ export function LogsPage({
 
         return rows;
       })
-  ), [narrowViewport, expandedLogKey, reduceMotion, effectiveRowTransition, effectiveDetailTransition, toggleLog, handleRowKeyDown, keyboardHintId, showAllColumns]);
+  ), [narrowViewport, expandedLogKey, reduceMotion, effectiveRowTransition, effectiveDetailTransition, toggleLog, handleRowKeyDown, keyboardHintId, showAllColumns, onHostFilterChange]);
 
   const renderedLogs = useMemo(() => {
     // An exact tail trim cannot move surviving groups. All other changes retain

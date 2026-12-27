@@ -944,6 +944,8 @@ export interface StudioKeyActivityEvent {
 }
 
 /** A proxy request currently being handled (GET /api/live). */
+export type LiveRequestPhase = "reading" | "preparing" | "upstream" | "settling";
+
 export interface LiveRequestEntry {
   request_id: string;
   method: string;
@@ -952,6 +954,9 @@ export interface LiveRequestEntry {
   route: RouteKind | null;
   profile_id: string | null;
   upstream_host: string | null;
+  phase: LiveRequestPhase;
+  /** 0 before the first upstream attempt; 2 means the second attempt is in flight. */
+  attempt: number;
 }
 
 export interface LiveRequestSnapshotEntry extends LiveRequestEntry {

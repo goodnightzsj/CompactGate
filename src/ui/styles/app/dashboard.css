@@ -1341,7 +1341,7 @@
 
 .dashboard-live-item {
   display: grid;
-  grid-template-columns: auto minmax(0, 1fr) minmax(0, 0.6fr) minmax(0, 0.6fr) auto;
+  grid-template-columns: auto minmax(0, 1fr) auto minmax(0, 0.6fr) minmax(0, 0.6fr) auto;
   align-items: center;
   gap: 10px;
   padding: 6px 8px;
@@ -1357,6 +1357,35 @@
   font-family: var(--font-mono);
   font-size: 0.78rem;
   color: var(--ink);
+}
+
+.dashboard-live-phase {
+  padding: 1px 7px;
+  border-radius: 999px;
+  border: 1px solid var(--line-soft);
+  background: var(--surface);
+  color: var(--ink-soft);
+  font-family: var(--font-mono);
+  font-size: 0.66rem;
+  white-space: nowrap;
+}
+
+.dashboard-live-phase.is-preparing {
+  color: var(--accent-strong);
+  border-color: color-mix(in srgb, var(--accent) 30%, var(--line-soft));
+  background: var(--accent-soft);
+}
+
+.dashboard-live-phase.is-upstream {
+  color: var(--amber);
+  border-color: color-mix(in srgb, var(--amber) 32%, var(--line-soft));
+  background: var(--amber-soft);
+}
+
+.dashboard-live-phase.is-settling {
+  color: var(--jade);
+  border-color: color-mix(in srgb, var(--jade) 32%, var(--line-soft));
+  background: var(--jade-soft);
 }
 
 .dashboard-live-meta {

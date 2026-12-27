@@ -1,0 +1,78 @@
+import { renderToStaticMarkup } from "react-dom/server";
+import { expect, it } from "vitest";
+import type { HealthResponse } from "../src/shared/types.js";
+import { HealthRuntimeSection } from "../src/ui/health/HealthRuntimeSection.js";
+
+function health(overrides: {
+  logger?: Partial<HealthResponse["logger"]>;
+  codex?: Partial<HealthResponse["codex"]>;
+  identity?: Partial<HealthResponse["client_identity"]>;
+} = {}): HealthResponse {
+  return {
+    logger: {
+      database_path: "/synthetic/compactgate-logs.sqlite",
+      persist_error_count: 0,
+      last_persist_error: null,
+      last_persist_error_at: null,
+      ...overrides.logger
+    },
+    codex: {
+      local_client: { name: "codex", raw_version: "0.140.0", base_version: "0.140.0", variant: null, is_fork: false },
+      local_source: "local_cli",
+      last_checked_at: "2026-12-27T00:00:00.000Z",
+      observed_clients: [],
+      observed_protocol: "remote_v2",
+      observed_at: null,
+      protocol_source: "version_baseline",
+      confidence: "inferred",
+      v2_default_from: "0.140.0",
+      ...overrides.codex
+    },
+    client_identity: {
+      enabled: true,
+      resolved: {
+        codex: { user_agent: "codex_cli_rs/0.140.0", source: "extracted", fell_back: false, remote_version_stale: false },
+        claude: { user_agent: null, source: null, fell_back: false, remote_version_stale: false }
+      },
+      ...overrides.identity
+    }
+  } as unknown as HealthResponse;
+}
+
+it("shows a waiting state before the first health sample", () => {
+  const markup = renderToStaticMarkup(<HealthRuntimeSection health={null} />);
+  expect(markup).toContain("存储与客户端");
+  expect(markup).toContain("等待健康采样");
+});
+
+it("renders log persistence, Codex client and client identity details", () => {
+  const markup = renderToStaticMarkup(<HealthRuntimeSection health={health()} />);
+  expect(markup).toContain("日志库持久化");
+  expect(markup).toContain("正常");
+  expect(markup).toContain("/synthetic/compactgate-logs.sqlite");
+  expect(markup).toContain("Codex 客户端");
+  expect(markup).toContain("codex 0.140.0");
+  expect(markup).toContain("Remote V2");
+  expect(markup).toContain("版本基线推断");
+  expect(markup).toContain("客户端身份");
+  expect(markup).toContain("已启用");
+  expect(markup).toContain("codex_cli_rs/0.140.0");
+  expect(markup).toContain("本机提取");
+  expect(markup).toContain("未解析");
+});
+
+it("surfaces persistence failures with their timestamp", () => {
+  const markup = renderToStaticMarkup(<HealthRuntimeSection health={health({
+    logger: {
+      persist_error_count: 2,
+      last_persist_error: "database is locked",
+      last_persist_error_at: "2026-12-27T00:00:05.000Z"
+    },
+    codex: { observed_protocol: "mixed", protocol_source: "request", confidence: "observed", observed_at: "2026-12-27T00:00:06.000Z" }
+  })} />);
+  expect(markup).toContain("2 次写入失败");
+  expect(markup).toContain("database is locked");
+  expect(markup).toContain("混合协议");
+  expect(markup).toContain("实际观测");
+  expect(markup).toContain("来自真实请求");
+});

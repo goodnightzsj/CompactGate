@@ -1,10 +1,16 @@
 import { useEffect, useState } from "react";
 import { routeLabel } from "../../shared/route-meta.js";
-import type { LiveRequestSnapshotEntry } from "../../shared/types.js";
+import type { LiveRequestPhase, LiveRequestSnapshotEntry } from "../../shared/types.js";
 import { api, errorSummary } from "../shared/api.js";
 import { formatDurationMs } from "../shared/format.js";
 
 const LIVE_POLL_MS = 2000;
+const PHASE_LABELS: Record<LiveRequestPhase, string> = {
+  reading: "读取请求",
+  preparing: "准备上游",
+  upstream: "等待上游",
+  settling: "结算中"
+};
 
 /**
  * "Now" view of the proxy: requests that are still being handled, polled only
@@ -86,6 +92,10 @@ export function DashboardLiveRequests() {
                 ? <span className={`route-chip ${entry.route}`}>{routeLabel(entry.route)}</span>
                 : <span className="route-chip">路由中</span>}
               <code className="dashboard-live-path">{entry.method} {entry.path}</code>
+              <span className={`dashboard-live-phase is-${entry.phase}`}>
+                {PHASE_LABELS[entry.phase] ?? entry.phase}
+                {entry.attempt > 1 ? ` · 第 ${entry.attempt} 次尝试` : ""}
+              </span>
               <span className="dashboard-live-meta">{entry.profile_id ?? "—"}</span>
               <span className="dashboard-live-meta">{entry.upstream_host ?? "—"}</span>
               <span className="dashboard-live-elapsed">{formatDurationMs(entry.elapsed_ms)}</span>

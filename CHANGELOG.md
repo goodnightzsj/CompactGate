@@ -1,5 +1,14 @@
 # 变更与验证记录
 
+## 2026-12-27 · 设计深化第三轮：在途阶段、抓包状态收口与请求检查器
+
+在 6c5b6cd 基础上继续按用户“设计可以比现在优秀 100 倍，大刀阔斧调整，不限前后端”的授权深化，保持既有行为、配置格式与管理 API 兼容。详见本地报告 `docs/2026-12-27-studio-2-round3.md`。
+
+- 在途生命周期：`LiveRequestEntry` 增加 `phase`（`reading`/`preparing`/`upstream`/`settling`）与 `attempt`；OpenAI 主/压缩与 Claude 路径在分类/计划、上游尝试、结果落地后标注阶段（压缩缓存命中与 Claude host 短路同样标记）；`GET /api/live` 与总览“在途请求”面板显示阶段标签与“第 N 次尝试”。
+- 存储与场景收口：`RequestLogger` 的抓包状态方法（含 `reconcileInterruptedCaptures`）抽取为 `src/server/logger-capture-state.ts` 的 `CaptureStateLogStore`，`logger.ts` 1,179 → 1,088 行；`claude-models.ts` 的场景检测与请求路由移到 `src/server/claude-scene.ts`（206 行），`claude-models.ts` 保留 434 行并重新导出既有名称；新增两条边界规则。
+- Studio：日志详情新增请求摘要条（总耗时/首响应/Token/缓存命中/生成速度）与“筛同上游”快捷筛选（桌面与移动，写入现有 Host 筛选）；健康页新增“存储与客户端”区（日志库持久化、Codex 客户端、客户端身份解析）。
+- 验证：隔离副本完整 `npm run check` 通过：493 个测试文件、7,119 项通过、1 项既有私有抓包 fixture 跳过，`check:diff`、`lint:style`、`typecheck:strict` 与构建通过。隔离预览 `http://127.0.0.1:55364`（合成数据）验证在途阶段、日志摘要条与筛同上游、健康页运行时区；本会话未写入根 `dist/` 或向 7865 发信号，期间用户执行 `npm restart`（21:14:28），于 21:14:37–41 以 `6c5b6cd` 重建根 `dist/` 并 kickstart 服务（PID 12204 → 15001），此后根 `dist/` 指纹保持 `a0eb9776…`、`/api/health` 返回 200；未部署、未切换现有服务；已按用户要求更新文档并提交推送。真实上游、生产负载与屏幕阅读器未实测。
+
 ## 2026-12-27 · 设计深化第二轮：在途请求、代理管道分层与日志键盘导航
 
 在 9b366b8 基础上继续按用户“设计可以比现在优秀 100 倍，大刀阔斧调整，不限前后端”的授权深化，保持既有行为、配置格式与管理 API 兼容。详见本地报告 `docs/2026-12-27-studio-2-round2.md`。

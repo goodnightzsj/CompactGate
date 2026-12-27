@@ -110,7 +110,8 @@ export async function proxyCompactRequest(
     upstream = plan.upstream;
     runtime.liveRequests.annotate(requestId, {
       profile_id: selectedPrimary?.profileId ?? requestProfile?.profileId ?? null,
-      upstream_host: plan.upstream.host
+      upstream_host: plan.upstream.host,
+      phase: "preparing"
     });
     const selectedConfig = selectedPrimary?.config ?? config;
     const oauthProvider = await prepareOAuthRequest(
@@ -176,6 +177,7 @@ export async function proxyCompactRequest(
         upstream_host: plan.upstream.host,
         status: cachedCompactResponse.status
       });
+      runtime.liveRequests.annotate(requestId, { phase: "settling" });
       compactResponseItemCount = cachedCompactResponse.compactResponseItemCount;
       if ((config.primary_failover.state_recovery_retention_hours ?? 0) > 0) {
         const observer = createOpenAiStreamObserver(cachedCompactResponse.responseHeaders);
@@ -235,6 +237,7 @@ export async function proxyCompactRequest(
           trace.add("upstream", "attempt_started", `第 ${compactUpstreamAttempts} 次请求上游 ${upstream.host}`, {
             attempt: compactUpstreamAttempts, upstream_host: upstream.host
           });
+          runtime.liveRequests.annotate(requestId, { phase: "upstream", attempt: compactUpstreamAttempts });
           if (attempts++ > 0) statusRetriesRemaining--;
           if (!attemptedUpstream && selectedConfig.compact.upstream_mode === "primary") {
             studioEvents.broadcastKeyActivity("codex", primarySelection?.profileId ?? requestProfile?.profileId ?? null,
@@ -292,6 +295,7 @@ export async function proxyCompactRequest(
         first_token_ms: result.firstTokenMs,
         error: traceErrorSummary(result.errorSummary)
       });
+    runtime.liveRequests.annotate(requestId, { phase: "settling" });
     if (canDedupeCompactResponse && transaction.streamOutcome === "success" && !result.streamSummary &&
       parseResponseJson(result.responseBody, result.responseHeaders)?.status === "cancelled") {
       transaction.streamOutcome = "upstream_stream_incomplete";

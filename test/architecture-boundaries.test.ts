@@ -151,6 +151,16 @@ const BOUNDARY_RULES: BoundaryRule[] = [
     reason: "runtime API domain handlers sit below the dispatcher",
     pattern: /^src\/server\/api-(?:log|model)-routes\.ts$/,
     forbidden: ["./api-runtime-routes.js"]
+  },
+  {
+    reason: "capture state store sits below RequestLogger",
+    pattern: /^src\/server\/logger-capture-state\.ts$/,
+    forbidden: ["./logger.js"]
+  },
+  {
+    reason: "Claude scene routing sits below the claude-models facade",
+    pattern: /^src\/server\/claude-scene\.ts$/,
+    forbidden: ["./claude-models.js", "./claude-proxy.js"]
   }
 ];
 

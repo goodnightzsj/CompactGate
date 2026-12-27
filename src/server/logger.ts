@@ -36,6 +36,7 @@ import { LogStatsReader } from "./log-stats-reader.js";
 import { readFacetTotal, readLogPage, readLogRows } from "./logger-page.js";
 import type { ProviderStateBinding } from "./provider-state-binding.js";
 import { ProviderStateLogStore } from "./logger-provider-state.js";
+import { CaptureStateLogStore } from "./logger-capture-state.js";
 import { extractResponseModelFromText } from "./response-model.js";
 import { ProviderStateRecoveryStore } from "./provider-state-recovery-store.js";
 
@@ -52,7 +53,6 @@ const STORAGE_PRUNE_MAX_DELETE_FRACTION = 0.9;
 const STORAGE_PRUNE_MIN_DELETE_ROWS = 100;
 const STORAGE_PRUNE_MAX_PASSES = 20;
 /** Under SQLite's bound-parameter ceiling, with room to spare on older builds. */
-const CAPTURE_PURGE_CHUNK_SIZE = 400;
 const DATABASE_SIZE_CHECK_INTERVAL_MS = 30_000;
 const STORAGE_PRUNE_YIELD_MS = 5;
 const STORAGE_RECLAIM_PAGES = 256;
@@ -95,6 +95,8 @@ export class RequestLogger extends EventTarget {
   private readonly db: DatabaseSync;
 
   private readonly providerState: ProviderStateLogStore;
+
+  private readonly captureState: CaptureStateLogStore;
 
   private readonly databasePath: string;
 
@@ -147,6 +149,10 @@ export class RequestLogger extends EventTarget {
       databasePath: this.databasePath,
       recordPersistenceFailure: (operation, error) => this.recordPersistenceFailure(operation, error)
     });
+    this.captureState = new CaptureStateLogStore({
+      db: this.db,
+      recordPersistenceFailure: (operation, error) => this.recordPersistenceFailure(operation, error)
+    });
     this.db.exec("PRAGMA journal_mode = WAL;");
     this.db.exec("PRAGMA busy_timeout = 5000;");
     try {
@@ -169,7 +175,7 @@ export class RequestLogger extends EventTarget {
     });
     this.migratePersistedSchema();
     this.ensureFacetSummary();
-    this.reconcileInterruptedCaptures();
+    this.captureState.reconcileInterruptedCaptures();
     this.backfillResponseModels();
     this.backfillResponseModelSources();
     if (this.deferStoragePrune) {
@@ -826,19 +832,6 @@ export class RequestLogger extends EventTarget {
     }
   }
 
-  private reconcileInterruptedCaptures(): void {
-    this.db
-      .prepare(
-        `
-          UPDATE request_logs
-          SET capture_path = NULL, capture_status = 'none'
-          WHERE capture_status = 'pending'
-        `
-      )
-      .run();
-  }
-
-
   private prunePersistedStorage(): void {
     const steps = this.prunePersistedStorageSteps();
     while (!steps.next().done) { /* Synchronous callers keep their completion contract. */ }
@@ -1025,90 +1018,15 @@ export class RequestLogger extends EventTarget {
   }
 
   markCapturePurged(capturePath: string): RequestLogEntry[] {
-    return this.markCapturesPurged([capturePath], 1);
+    return this.captureState.markCapturePurged(capturePath);
   }
 
-  /**
-   * Batched on purpose. Doing this one path at a time meant a fresh `prepare` plus
-   * a full-column `SELECT` plus another `prepare` and `UPDATE` per file, all
-   * synchronous on the event loop — measured 489 ms for 5,000 rows, so lowering
-   * `capture_dir_max_bytes` on a large directory froze proxying for seconds.
-   * Batching only the SSE frames fixed half of that stall and left this half.
-   *
-   * `maxEntries` skips the expensive row read entirely when the caller is going to
-   * discard the entries and broadcast one snapshot instead: those full-row SELECTs
-   * previously ran and were thrown away in exactly the case that hurt most.
-   */
   markCapturesPurged(capturePaths: string[], maxEntries: number): RequestLogEntry[] {
-    if (capturePaths.length === 0) {
-      return [];
-    }
-
-    const wantEntries = capturePaths.length <= maxEntries;
-    const purged: RequestLogEntry[] = [];
-    try {
-      // Chunked under SQLite's bound-parameter ceiling, which a 20 GiB directory
-      // purge would otherwise blow straight through.
-      for (let offset = 0; offset < capturePaths.length; offset += CAPTURE_PURGE_CHUNK_SIZE) {
-        const chunk = capturePaths.slice(offset, offset + CAPTURE_PURGE_CHUNK_SIZE);
-        const placeholders = chunk.map(() => "?").join(",");
-        const entries = wantEntries
-          ? (
-            this.db
-              .prepare(
-                `
-                  SELECT ${RECENT_LOG_FIELDS}
-                  FROM request_logs
-                  WHERE capture_path IN (${placeholders})
-                `
-              )
-              .all(...chunk) as Array<Record<string, unknown>>
-          ).map(rowToLogEntry)
-          : [];
-        const result = this.db
-          .prepare(
-            `UPDATE request_logs SET capture_path = NULL, capture_status = 'purged' WHERE capture_path IN (${placeholders})`
-          )
-          .run(...chunk);
-        if (Number(result.changes) === 0) {
-          continue;
-        }
-        purged.push(...entries.map((entry) => ({
-          ...entry,
-          capture_path: null,
-          capture_status: "purged" as const
-        })));
-      }
-      return purged;
-    } catch (error) {
-      this.recordPersistenceFailure("mark captures purged", error);
-      return [];
-    }
+    return this.captureState.markCapturesPurged(capturePaths, maxEntries);
   }
 
   markCapturePurgedByRequestId(requestId: string): RequestLogEntry | null {
-    try {
-      const existing = this.getByRequestId(requestId);
-      if (existing.status !== "found") {
-        return null;
-      }
-      const result = this.db
-        .prepare(
-          "UPDATE request_logs SET capture_path = NULL, capture_status = 'purged' WHERE request_id = ?"
-        )
-        .run(requestId);
-      if (Number(result.changes) === 0) {
-        return null;
-      }
-      return {
-        ...existing.entry,
-        capture_path: null,
-        capture_status: "purged"
-      };
-    } catch (error) {
-      this.recordPersistenceFailure("mark request capture purged", error);
-      return null;
-    }
+    return this.captureState.markCapturePurgedByRequestId(requestId);
   }
 
   updateCapture(
@@ -1116,16 +1034,7 @@ export class RequestLogger extends EventTarget {
     capturePath: string | null,
     captureStatus: "none" | "present"
   ): void {
-    try {
-      this.db
-        .prepare(
-          "UPDATE request_logs SET capture_path = ?, capture_status = ? WHERE request_id = ? AND capture_status = 'pending'"
-        )
-        .run(capturePath, captureStatus, requestId);
-    } catch (error) {
-      this.recordPersistenceFailure("update request capture", error);
-      throw error;
-    }
+    this.captureState.updateCapture(requestId, capturePath, captureStatus);
   }
 
   private checkDatabaseSize(now = Date.now()): void {

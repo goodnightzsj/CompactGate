@@ -18,6 +18,7 @@ export const LogMobileCard = memo(function LogMobileCard({
   detailId,
   expanded,
   onToggle,
+  onFilterHost,
   reduceMotion
 }: {
   entry: RequestLogEntry;
@@ -25,6 +26,7 @@ export const LogMobileCard = memo(function LogMobileCard({
   detailId: string;
   expanded: boolean;
   onToggle: (logKey: string) => void;
+  onFilterHost?: (host: string) => void;
   reduceMotion: boolean;
 }) {
   const hasError = logStatusKind(entry) === "error";
@@ -69,7 +71,7 @@ export const LogMobileCard = memo(function LogMobileCard({
             exit={{ opacity: 0, y: reduceMotion ? 0 : -4 }}
             transition={reduceMotion ? { duration: 0.01 } : { duration: 0.2, ease: [0.16, 1, 0.3, 1] }}
           >
-            <LogDetailPanel entry={entry} onCollapse={() => {
+            <LogDetailPanel entry={entry} onFilterHost={onFilterHost} onCollapse={() => {
               onToggle(logKey);
               document.getElementById(`${detailId}-trigger`)?.focus({ preventScroll: true });
             }} />

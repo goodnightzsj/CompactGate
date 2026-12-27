@@ -110,9 +110,10 @@ function DetailField({ label, children }: { label: string; children: ReactNode }
   return <div className="log-detail-field"><dt>{label}</dt><dd>{children}</dd></div>;
 }
 
-export function LogDetailPanel({ entry, onCollapse }: {
+export function LogDetailPanel({ entry, onCollapse, onFilterHost }: {
   entry: RequestLogEntry;
   onCollapse?: () => void;
+  onFilterHost?: (host: string) => void;
 }) {
   const hasError = logStatusKind(entry) === "error";
   return (
@@ -129,12 +130,30 @@ export function LogDetailPanel({ entry, onCollapse }: {
           </div>
         </div>
         <div className="log-detail-actions">
+          {onFilterHost && entry.upstream_host && (
+            <button
+              type="button"
+              className="btn btn-sm log-detail-filter-host"
+              onClick={() => onFilterHost(entry.upstream_host)}
+              aria-label={`筛选同上游 ${entry.upstream_host}`}
+            >
+              筛同上游
+            </button>
+          )}
           <DiagnosticsCopyButton entry={entry} />
           {onCollapse && <button className="log-detail-close" type="button" onClick={onCollapse}>
             收起详情 <span aria-hidden="true">⌃</span>
           </button>}
         </div>
       </header>
+
+      <dl className="log-detail-summary" aria-label="请求摘要">
+        <div><dt>总耗时</dt><dd>{formatDurationMs(entry.duration_ms)}</dd></div>
+        <div><dt>首响应</dt><dd>{formatDurationMs(entry.first_token_ms)}</dd></div>
+        <div><dt>Token</dt><dd>{formatMetricNumber(displayTotalTokens(entry))}</dd></div>
+        <div><dt>缓存命中</dt><dd>{formatCacheHitRate(entry)}</dd></div>
+        <div><dt>生成速度</dt><dd>{generationThroughputLabel(entry)}</dd></div>
+      </dl>
 
       {hasError && <section className="log-detail-error" aria-label="错误信息">
         <strong>请求异常</strong>

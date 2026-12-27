@@ -31,6 +31,8 @@ it("polls /api/live, shows in-flight rows and clears them when idle", async () =
         route: "primary",
         profile_id: "codex-main",
         upstream_host: "api.example.test",
+        phase: "upstream",
+        attempt: 2,
         elapsed_ms: 1500
       }]
     },
@@ -54,6 +56,7 @@ it("polls /api/live, shows in-flight rows and clears them when idle", async () =
     expect(container.textContent).toContain("codex-main");
     expect(container.textContent).toContain("api.example.test");
     expect(container.textContent).toContain("1.50s");
+    expect(container.textContent).toContain("等待上游 · 第 2 次尝试");
     expect(container.textContent).toContain("1 正在处理");
 
     await act(async () => { await vi.advanceTimersByTimeAsync(2000); });

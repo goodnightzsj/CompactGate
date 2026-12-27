@@ -14,16 +14,22 @@ it("tracks begin, annotate, elapsed and end", () => {
     route: null,
     profile_id: null,
     upstream_host: null,
+    phase: "reading",
+    attempt: 0,
     elapsed_ms: 1500
   }]);
 
-  tracker.annotate("r1", { route: "compact", profile_id: "codex-main", upstream_host: "upstream.invalid" });
+  tracker.annotate("r1", { route: "compact", profile_id: "codex-main", upstream_host: "upstream.invalid", phase: "preparing" });
   expect(tracker.snapshot(0)[0]).toMatchObject({
     route: "compact",
     profile_id: "codex-main",
     upstream_host: "upstream.invalid",
+    phase: "preparing",
+    attempt: 0,
     elapsed_ms: 0
   });
+  tracker.annotate("r1", { phase: "upstream", attempt: 2 });
+  expect(tracker.snapshot(0)[0]).toMatchObject({ phase: "upstream", attempt: 2 });
 
   tracker.annotate("missing", { route: "claude" });
   tracker.end("missing");
@@ -73,7 +79,9 @@ it("serves in-flight proxy requests from /api/live and clears them on completion
       method: "POST",
       path: "/v1/responses",
       route: "primary",
-      upstream_host: new URL(primary.url).host
+      upstream_host: new URL(primary.url).host,
+      phase: "upstream",
+      attempt: 1
     });
     expect(live.requests[0].request_id).toEqual(expect.any(String));
     expect(live.requests[0].elapsed_ms).toBeGreaterThanOrEqual(0);

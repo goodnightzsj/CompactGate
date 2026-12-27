@@ -2,6 +2,7 @@ import type { ConfigProfileScope, HealthResponse } from "../../shared/types.js";
 import { HealthDetailGrid } from "./HealthDetailGrid.js";
 import { HealthEndpointCard } from "./HealthEndpointCard.js";
 import { HealthHeroSection } from "./HealthHeroSection.js";
+import { HealthRuntimeSection } from "./HealthRuntimeSection.js";
 import {
   overallHealthBadge,
   upstreamHealthBadge
@@ -109,6 +110,8 @@ export function HealthPage({
           <small>所有 Claude Messages 请求使用这个入口。</small>
         </div>
       </section>
+
+      <HealthRuntimeSection health={health} />
 
       <HealthDetailGrid
         health={health}
