@@ -824,6 +824,11 @@
     padding: 0 6px;
   }
 
+  .logs-toolbar .usage-date-picker {
+    grid-column: 1 / -1;
+    min-width: 0;
+  }
+
   .logs-filter-fields {
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));

@@ -1125,6 +1125,11 @@
   background: var(--paper-warm);
 }
 
+.usage-date-trigger.is-active {
+  border-color: color-mix(in srgb, var(--accent) 48%, var(--hairline));
+  color: var(--accent-strong);
+}
+
 .usage-date-trigger > span {
   overflow: hidden;
   text-overflow: ellipsis;

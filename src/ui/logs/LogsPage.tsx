@@ -14,6 +14,7 @@ import type {
   StreamOutcome
 } from "../../shared/types.js";
 import { CustomSelect } from "../shared/CustomSelect.js";
+import { DateRangePicker } from "../analytics/DateRangePicker.js";
 import { LogDetailPanel } from "./LogDetailRow.js";
 import { LogMobileCard } from "./LogMobileCard.js";
 import { LogRowCells } from "./LogRowCells.js";
@@ -26,7 +27,14 @@ import { readOpenLogIdFromHash, writeOpenLogIdToHash, logFiltersToQuery, type Lo
 import type { LogSavedView } from "./log-views.js";
 import { LogSavedViews } from "./LogSavedViews.js";
 import { CopyActionButton } from "./CopyActionButton.js";
-import { activeLogTimePreset, applyLogTimePreset, LOG_TIME_PRESETS } from "./log-time-presets.js";
+import {
+  activeLogTimePreset,
+  applyLogDateRange,
+  applyLogTimePreset,
+  LOG_TIME_PRESETS,
+  logDrilldownDateInputs,
+  logDrilldownRange
+} from "./log-time-presets.js";
 import { useLogTableScroll } from "./useLogTableScroll.js";
 import { useMediaQuery, useNarrowViewport } from "./useNarrowViewport.js";
 import { groupLogAnimations, isLogTailTrim, sameLogEntries, ROW_SPRING_TRANSITION } from "./useStaggeredLogs.js";
@@ -191,6 +199,7 @@ export function LogsPage({
   });
   const hasActiveFilters = Boolean(drilldown) || responseModelFilter !== undefined || keyNameFilter !== undefined || outcomeFilter !== undefined || endpointFilter !== undefined || statusCodeFilter !== undefined || errorSummaryFilter !== undefined || minDurationMs !== undefined || maxDurationMs !== undefined || routeFilter !== "all" || statusFilter !== "all" || hostFilter !== ALL_HOSTS_FILTER || searchFilter.trim().length > 0;
   const activePreset = activeLogTimePreset(drilldown);
+  const pickerDates = useMemo(() => logDrilldownDateInputs(drilldown), [drilldown]);
   // The loaded window supplies endpoint choices; the active filter stays listed
   // even when the current page has no matching rows left.
   const endpointOptions = useMemo(() => {
@@ -649,8 +658,7 @@ export function LogsPage({
             label="开始时间范围"
             value="selected"
             options={[
-              { value: "selected", label: `${new Date(drilldown.from).toLocaleString()} → ${new Date(drilldown.to).toLocaleString()}`,
-                meta: "本地时间 · 含起点，不含终点" },
+              { value: "selected", ...logDrilldownRange(drilldown) },
               { value: "all", label: "移除时间与模型限定", meta: "保留通道、状态、上游和搜索条件" }
             ]}
             onChange={(value) => { if (value === "all") clearDrilldown(); }}
@@ -795,6 +803,13 @@ export function LogsPage({
             );
           })}
         </div>
+        <DateRangePicker
+          from={pickerDates.from}
+          to={pickerDates.to}
+          triggerLabel={drilldown?.calendar_tz ? undefined : "选择日期"}
+          active={Boolean(drilldown?.calendar_tz)}
+          onApply={(from, to) => onDrilldownChange(applyLogDateRange(drilldown, from, to))}
+        />
         <label className="logs-search">
           <span className="logs-search-label">搜索</span>
           <input

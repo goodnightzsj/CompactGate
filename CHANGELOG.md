@@ -1,5 +1,14 @@
 # 变更与验证记录
 
+## 2026-12-28 · 设计深化第二十一轮：日志页自定义日历日期范围
+
+在 04bcbdb 基础上继续按用户“设计可以比现在优秀 100 倍，大刀阔斧调整，不限前后端”的授权深化，保持既有行为、日志 API、URL 合同与用量页默认行为兼容。详见本地报告 `docs/2026-12-28-studio-2-round21.md`。
+
+- 选择器复用：`DateRangePicker` 新增可选 `triggerLabel`（覆盖触发器文案，日志页未限定日历范围时显示“选择日期”）与 `active`（日历范围生效时触发器加 `is-active`）；样式补 `.usage-date-trigger.is-active`、日志工具栏宽度与窄屏整行规则。
+- 日志下钻辅助：`log-time-presets.ts` 新增 `logDrilldownDateInputs(drilldown, now?)`（下钻换算为含首尾本地日历日输入，无下钻 / 非法 / 倒置 / 超过 31 天回退默认近 7 天）、`applyLogDateRange(drilldown, from, to)`（复用 `dateInputsToRange` 生成带 `calendar_tz` 的本地日历日范围并保留精确 `model`，含 `null`）与 `logDrilldownRange(drilldown)`（日历下钻返回 `YYYY-MM-DD → YYYY-MM-DD` 与“本地日历日 · 含首尾”）。
+- 日志页与样本页：`LogsPage` 工具栏快捷窗口后渲染 `DateRangePicker`，应用调用 `onDrilldownChange(applyLogDateRange(...))` 写入 hash（`from` / `to` / `tz` / `model`），下钻“开始时间范围”下拉改用 `logDrilldownRange`；`LogSamplesPage` 范围文案复用同一 helper。
+- 验证：针对性 5 文件 / 100 项、全 UI 109 文件 / 887 项、场景 44 文件 / 544 项通过；隔离副本完整 `npm run check` 通过：516 个测试文件、7,241 项通过、1 项既有私有抓包 fixture 跳过，`check:diff`、`lint:style`、`typecheck:strict` 与构建通过（`built in 776ms`）。隔离预览 `http://127.0.0.1:49621`（合成数据，PID 98526）验证：API 日历日过滤（昨天 `dr-3`、今天 `dr-5`/`dr-4`、今天 + `model=gpt-a` 仅 `dr-4`）；`#logs` 选择器选“昨天”应用后 hash 写入 `from`/`to`/`tz`、行仅 `dr-3`、触发器“2026/12/27 - 12/27”高亮、下拉“2026-12-27 → 2026-12-27 / 本地日历日 · 含首尾”、chip“限定时间与模型 ×”；带 `model=gpt-a` 的日历下钻应用“昨天”后保留 `model=gpt-a` 与“gpt-a ×”chip；点击“最近 24 小时”后去掉 `tz`、触发器回到“选择日期”、预设高亮并保留模型；窄屏 390×844 选择器整行 366px、触发器高 44、弹层 352px 位于视口内且无横向溢出；`#samples` 范围显示“开始时间：2026-12-27 → 2026-12-27（本地日历日 · 含首尾）”；控制台 0 错误。本会话未写入根 `dist/`、未向 7865 发信号；核对时根服务 PID 94042（`/api/health` 200，`dist/server/main.js` 修改时间 01:11:51，与上一轮开始时一致）；未部署、未切换现有服务；已按用户要求更新文档并提交推送。真实上游、生产负载与屏幕阅读器未实测。
+
 ## 2026-12-28 · 设计深化第二十轮：模型耗时画像（每模型总耗时 P50 / P95）
 
 在 209923d 基础上继续按用户“设计可以比现在优秀 100 倍，大刀阔斧调整，不限前后端”的授权深化，保持既有行为、配置格式与管理 API 兼容。详见本地报告 `docs/2026-12-28-studio-2-round20.md`。

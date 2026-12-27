@@ -157,6 +157,11 @@
   background: var(--surface-muted);
 }
 
+.logs-toolbar .usage-date-picker {
+  flex: 0 1 220px;
+  min-width: 200px;
+}
+
 .logs-time-preset {
   min-height: 30px;
   padding: 0 10px;

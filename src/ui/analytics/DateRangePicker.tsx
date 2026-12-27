@@ -22,11 +22,17 @@ const PRESETS: DatePreset[] = [
 export function DateRangePicker({
   from,
   to,
-  onApply
+  onApply,
+  triggerLabel,
+  active = false
 }: {
   from: string;
   to: string;
   onApply: (from: string, to: string) => void;
+  /** Replaces the formatted range in the trigger while no calendar range is shown. */
+  triggerLabel?: string;
+  /** Highlights the trigger while a calendar range is the active filter. */
+  active?: boolean;
 }) {
   const [open, setOpen] = useState(false);
   const [draftFrom, setDraftFrom] = useState(from);
@@ -202,7 +208,7 @@ export function DateRangePicker({
       <button
         ref={triggerRef}
         type="button"
-        className="usage-date-trigger"
+        className={`usage-date-trigger${active ? " is-active" : ""}`}
         aria-haspopup="dialog"
         aria-expanded={open}
         aria-controls={panelId}
@@ -215,7 +221,7 @@ export function DateRangePicker({
         }}
       >
         <CalendarIcon />
-        <span>{formatRange(from, to)}</span>
+        <span>{triggerLabel ?? formatRange(from, to)}</span>
         <ChevronIcon open={open} />
       </button>
 

@@ -4,6 +4,7 @@ import { streamOutcomeLabel } from "../../shared/stream-outcome.js";
 import { formatDurationMs } from "../shared/format.js";
 import type { LogsPage } from "./LogsPage.js";
 import { LogSampleGroups, type LogSampleGroupTarget } from "./LogSampleGroups.js";
+import { logDrilldownRange } from "./log-time-presets.js";
 import { ALL_HOSTS_FILTER } from "./log-utils.js";
 
 type LogSamplesPageProps = Pick<ComponentProps<typeof LogsPage>,
@@ -17,9 +18,10 @@ export function LogSamplesPage({
   error, onRetryLogs, onLoadMore, drilldown, routeFilter, statusFilter, hostFilter, searchFilter, keyNameFilter, outcomeFilter, endpointFilter, statusCodeFilter, errorSummaryFilter, minDurationMs, maxDurationMs, onBack,
   onOpenGroupInLogs
 }: LogSamplesPageProps) {
+  const drilldownRange = drilldown ? logDrilldownRange(drilldown) : null;
   const scope = [
     drilldown?.model !== undefined ? `响应模型：${drilldown.model ?? "未识别模型"}（精确）` : null,
-    drilldown ? `开始时间：${new Date(drilldown.from).toLocaleString()} → ${new Date(drilldown.to).toLocaleString()}（本地时间，含起点、不含终点）` : null,
+    drilldownRange ? `开始时间：${drilldownRange.label}（${drilldownRange.meta}）` : null,
     routeFilter !== "all" ? routeLabel(routeFilter) : null,
     statusFilter !== "all" ? (statusFilter === "error" ? "错误" : "正常") : null,
     hostFilter !== ALL_HOSTS_FILTER ? `上游：${hostFilter}` : null,

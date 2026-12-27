@@ -369,11 +369,22 @@ describe("LogsPage loaded rows", () => {
     });
     expect(markup).toContain("<h2>样本概览</h2>");
     expect(markup).toContain("返回请求日志");
-    expect(markup).toContain("含起点、不含终点");
+    expect(markup).toContain("本地时间 · 含起点，不含终点");
     expect(markup).toContain("错误 · 上游：example.invalid · 搜索：needle");
     expect(markup).toContain("已加载 1 条 · 1 个分组 · 非全库");
     if (model === undefined) expect(markup).not.toContain("响应模型：");
     else expect(markup).toContain(`响应模型：${model ?? "未识别模型"}（精确）`);
+  });
+
+  it("labels calendar-day drilldowns as inclusive local days on the samples page", () => {
+    const markup = renderSamplesPage([requestLog("sample")], {
+      drilldown: {
+        from: new Date(2026, 8, 24).toISOString(),
+        to: new Date(2026, 9, 1).toISOString(),
+        calendar_tz: "Asia/Shanghai"
+      }
+    });
+    expect(markup).toContain("开始时间：2026-09-24 → 2026-09-30（本地日历日 · 含首尾）");
   });
 
   it("keeps stale samples with retry and disables further pagination", () => {
