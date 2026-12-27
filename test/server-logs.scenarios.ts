@@ -1,6 +1,7 @@
 import { mkdtemp, rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { describe, expect, it } from "vitest";
 import type { CaptureSerializedBody, StudioSnapshotEvent } from "../src/shared/types.js";
 import { decodeCaptureBody } from "../src/server/capture-body-decode.js";
@@ -313,6 +314,46 @@ describe("CompactGate logs and capture", () => {
       upstream_request_body: null,
       upstream_response_body: null
     });
+  });
+
+  it("filters log pages by exact effective response model and the unknown group", async () => {
+    const app = await startApp();
+    const db = new DatabaseSync(path.join(app.dir, "compactgate-logs.sqlite"));
+    try {
+      const insert = db.prepare(`
+        INSERT INTO request_logs (
+          time, route, method, path, status, duration_ms, upstream_host, request_id,
+          source_model, target_model, response_model, response_model_source
+        ) VALUES (?, ?, 'POST', '/v1/responses', ?, 1, ?, ?, ?, ?, ?, ?)
+      `);
+      const now = new Date().toISOString();
+      insert.run(now, "primary", 200, "a.example", "rm-1", "gpt-src", "gpt-a", "gpt-a", "upstream");
+      insert.run(now, "primary", 200, "a.example", "rm-2", "gpt-src", "gpt-a", "gpt-a", "upstream");
+      insert.run(now, "compact", 502, "b.example", "rm-3", "gpt-src", "gpt-b", "gpt-b", "upstream");
+      insert.run(now, "claude", 200, "c.example", "rm-4", "claude-src", "claude-x", null, "unavailable");
+      insert.run(now, "primary", 200, "a.example", "rm-5", "gpt-src", "gpt-target-fallback", "gpt-target-fallback", "target_fallback");
+    } finally {
+      db.close();
+    }
+
+    const exact = await fetchLogPage(app.url, `?${new URLSearchParams({ response_model: "gpt-a" })}`);
+    expect(exact.logs.map((entry) => entry.request_id).sort()).toEqual(["rm-1", "rm-2"]);
+    expect(exact.total).toBe(2);
+    expect(exact.counts).toEqual({ all: 2, primary: 2, compact: 0, claude: 0 });
+    expect(exact.status_counts).toEqual({ all: 2, normal: 2, error: 0 });
+    expect(exact.host_counts.map((entry) => entry.host)).toEqual(["a.example"]);
+
+    const fallback = await fetchLogPage(app.url, `?${new URLSearchParams({ response_model: "gpt-target-fallback" })}`);
+    expect(fallback.logs.map((entry) => entry.request_id)).toEqual(["rm-5"]);
+
+    const unknown = await fetchLogPage(app.url, "?response_model=");
+    expect(unknown.logs.map((entry) => entry.request_id)).toEqual(["rm-4"]);
+    expect(unknown.counts).toEqual({ all: 1, primary: 0, compact: 0, claude: 1 });
+
+    const combined = await fetchLogPage(app.url, `?${new URLSearchParams({ response_model: "gpt-a", status: "error" })}`);
+    expect(combined.total).toBe(0);
+    const tooLong = await fetch(app.url + `/api/logs/recent?${new URLSearchParams({ response_model: "x".repeat(8193) })}`);
+    expect(tooLong.status).toBe(400);
   });
 
   it("filters log pages by a search keyword across models and request ids", async () => {

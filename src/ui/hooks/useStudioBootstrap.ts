@@ -95,6 +95,9 @@ export function useStudioBootstrap(pageMode: PageMode) {
     (value) => dispatchConfig({ type: "set_form", value }),
     []
   );
+  const discardDraft = useCallback(() => {
+    dispatchConfig({ type: "discard_form" });
+  }, []);
   const applyRemoteConfig = useCallback((config: PublicConfig) => {
     // Receive order must survive React batching before the reducer renders.
     latestConfig.current = config;
@@ -168,6 +171,7 @@ export function useStudioBootstrap(pageMode: PageMode) {
     pageErrorRevision: configState.pageErrorRevision,
     form: configState.form,
     setForm,
+    discardDraft,
     draftRevision: configState.draftRevision,
     formRevision: configState.formRevision,
     formBaseline: configState.formBaseline,

@@ -51,6 +51,7 @@ export type StudioConfigAction =
   | { type: "draft_write"; id: symbol; pending: boolean }
   | { type: "set_config"; value: PublicConfig; form?: ConfigWriteForm }
   | { type: "set_form"; value: SetStateAction<ConfigFormState> }
+  | { type: "discard_form" }
   | { type: "remote_config"; config: PublicConfig }
   | { type: "apply_profile"; submittedForm: ConfigFormState; config: PublicConfig; scope: ConfigProfileScope; baselineConfig: PublicConfig | null; baselineRevision: string | null }
   | { type: "commit_config"; config: PublicConfig; submittedRevision: number; submittedForm: ConfigFormState }
@@ -125,6 +126,21 @@ export function reduceStudioConfigState(
           ? adoptImportedConnections(formAfterConfigConflict(nextForm, state.formBaseline!, state.config!), state.config!)
           : nextForm,
         ...(adoptedConnections ? { formBaseline: state.config, formRevision: state.config!.revision } : {}),
+        draftRevision: state.draftRevision + 1,
+        pendingDraftWrites: state.pendingDraftWrites.size
+          ? new Map(Array.from(state.pendingDraftWrites.keys(), id => [id, true]))
+          : state.pendingDraftWrites
+      };
+    }
+    case "discard_form": {
+      // Restore the saved configuration and re-anchor the draft to it, so a
+      // later save or export no longer carries the abandoned form's revision.
+      if (!state.config) return state;
+      return {
+        ...state,
+        form: formFromConfig(state.config),
+        formRevision: state.config.revision,
+        formBaseline: state.config,
         draftRevision: state.draftRevision + 1,
         pendingDraftWrites: state.pendingDraftWrites.size
           ? new Map(Array.from(state.pendingDraftWrites.keys(), id => [id, true]))

@@ -55,7 +55,8 @@ export function fetchLogStats<View extends AnalyticsView = "full">(
   range: AnalyticsRange | AnalyticsPreset,
   includeOverview = false,
   signal?: AbortSignal,
-  view?: View
+  view?: View,
+  compare?: "previous"
 ): Promise<AnalyticsSnapshot<View>> {
   // Resolve relative ranges at request time, including timer/visibility refreshes.
   const { from, to, calendar_tz } = typeof range === "string" ? rangeForPreset(range) : range;
@@ -64,7 +65,21 @@ export function fetchLogStats<View extends AnalyticsView = "full">(
   if (zone) query.set("calendar_tz", zone);
   if (includeOverview) query.set("overview", "1");
   if (view === "usage") query.set("view", view);
+  if (compare === "previous") query.set("compare", "previous");
   return api<AnalyticsSnapshot<View>>(`/api/logs/stats?${query.toString()}`, { signal });
+}
+
+/**
+ * Human-readable change against the equally long previous window, or null when
+ * the snapshot carries no previous period. Percentages keep one decimal so a
+ * small shift never reads as a flat line.
+ */
+export function periodDeltaLabel(current: number, previous: number | null | undefined): string | null {
+  if (previous === null || previous === undefined) return null;
+  if (previous === 0) return current === 0 ? "较上一周期持平" : "上一周期无数据";
+  const change = ((current - previous) / previous) * 100;
+  if (Math.abs(change) < 0.05) return "较上一周期持平";
+  return `较上一周期 ${change > 0 ? "+" : "-"}${Math.abs(change).toFixed(1)}%`;
 }
 
 export function useLogStats<View extends AnalyticsView = "full">(
@@ -74,10 +89,11 @@ export function useLogStats<View extends AnalyticsView = "full">(
     transitionUpdates?: boolean;
     view?: View;
     snapshot?: RefObject<AnalyticsSnapshotCache<View> | null>;
+    compare?: "previous";
   } = {}
 ) {
-  const { includeOverview = false, transitionUpdates = false, view, snapshot } = options;
-  const key = JSON.stringify([view ?? "full", includeOverview, typeof range === "string" ? range : [range.from, range.to, range.calendar_tz]]);
+  const { includeOverview = false, transitionUpdates = false, view, snapshot, compare } = options;
+  const key = JSON.stringify([view ?? "full", includeOverview, typeof range === "string" ? range : [range.from, range.to, range.calendar_tz], compare ?? null]);
   const [initial] = useState(() => snapshot?.current?.key === key ? snapshot.current : null);
   const [result, setResult] = useState<AnalyticsSnapshotCache<View> | null>(initial);
   const data = result?.data ?? null;
@@ -120,7 +136,7 @@ export function useLogStats<View extends AnalyticsView = "full">(
     };
     setError(null);
     setLoading(true);
-    void fetchLogStats(range, includeOverview, controller.signal, view).then(async (nextData) => {
+    void fetchLogStats(range, includeOverview, controller.signal, view, compare).then(async (nextData) => {
       if (controller.signal.aborted) return;
       const commit = () => {
         if (controller.signal.aborted) return;
@@ -160,7 +176,7 @@ export function useLogStats<View extends AnalyticsView = "full">(
       controller.abort();
       transition?.skipTransition();
     };
-  }, [documentVisible, includeOverview, key, range, revision, snapshot, transitionUpdates, view]);
+  }, [compare, documentVisible, includeOverview, key, range, revision, snapshot, transitionUpdates, view]);
 
   // Poll only while the tab is visible: a hidden tab re-reading a large log
   // query every minute is pure cost, and its numbers would be stale the moment

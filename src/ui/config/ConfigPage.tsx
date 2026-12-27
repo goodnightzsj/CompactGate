@@ -284,6 +284,7 @@ export function ConfigPage({
             changedAreas={changedAreas}
             profileErrors={profileErrors}
             onSaveConfig={actions.saveConfig}
+            onDiscardDraft={actions.discardDraft}
             onOverrideSaveConflict={actions.overrideSaveConflict}
             onSaveProfileAsNew={actions.saveConfigProfile}
           />

@@ -37,6 +37,27 @@ describe("Studio config ownership", () => {
     expect(state.form.codexPrimaryBaseUrl).toBe("http://127.0.0.1:9901/v1");
   });
 
+  it("restores the saved configuration and re-anchors the draft on discard_form", async () => {
+    const store = await loadStore();
+    const current = store.toPublicConfig();
+    let state = reduceStudioConfigState(INITIAL_STUDIO_CONFIG_STATE, {
+      type: "bootstrap",
+      baselineConfig: null,
+      config: current
+    });
+    state = reduceStudioConfigState(state, {
+      type: "set_form",
+      value: (form) => ({ ...form, codexPrimaryBaseUrl: "http://127.0.0.1:9902/v1" })
+    });
+    expect(isFormDirty(state.config!, state.form)).toBe(true);
+
+    state = reduceStudioConfigState(state, { type: "discard_form" });
+    expect(state.form.codexPrimaryBaseUrl).toBe(current.primary.base_url);
+    expect(isFormDirty(state.config!, state.form)).toBe(false);
+    expect(state.formRevision).toBe(current.revision);
+    expect(state.formBaseline).toBe(current);
+  });
+
   it("preserves a dirty draft when remote runtime config changes", async () => {
     const store = await loadStore();
     const current = store.toPublicConfig();

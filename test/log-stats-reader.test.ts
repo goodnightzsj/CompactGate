@@ -56,6 +56,30 @@ describe("log statistics reader", () => {
     expect(updated.by_route.reduce((sum, row) => sum + row.requests, 0)).toBe(5);
   });
 
+  it("adds the equally long window before the range when compare=previous is requested", async () => {
+    const { writer } = await fixture();
+    writer.exec(`
+      INSERT INTO request_logs(time, route, method, path, status, duration_ms, upstream_host, request_id, input_tokens, total_tokens, error_summary)
+      VALUES ('2026-08-06T12:00:00.000Z', 'primary', 'POST', '/v1/responses', 200, 30, 'fixture.invalid', 'prev-1', 5, 5, NULL),
+             ('2026-08-06T13:00:00.000Z', 'primary', 'POST', '/v1/responses', 500, 50, 'fixture.invalid', 'prev-2', 0, 0, 'boom'),
+             ('2026-08-07T12:00:00.000Z', 'primary', 'POST', '/v1/responses', 200, 10, 'fixture.invalid', 'current-1', 7, 7, NULL)
+    `);
+    expect(readLogStats(writer, range).previous).toBeUndefined();
+    const compared = readLogStats(writer, { ...range, compare: "previous" });
+    expect(compared.summary.requests).toBe(2);
+    expect(compared.previous).toMatchObject({
+      from: "2026-08-06T00:00:00.000Z",
+      to: "2026-08-07T00:00:00.000Z",
+      summary: {
+        requests: 2,
+        error_requests: 1,
+        total_tokens: 5,
+        duration_p50_ms: 30,
+        duration_p95_ms: 50
+      }
+    });
+  });
+
   it("bounds pending work, removes queued cancellations and ignores a cancelled active result", async () => {
     const { logger } = await fixture();
     const activeController = new AbortController();

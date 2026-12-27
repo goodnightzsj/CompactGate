@@ -186,6 +186,7 @@ export async function fetchLogPage({
   status,
   host,
   search,
+  responseModel,
   drilldown,
   limit,
   offset,
@@ -195,6 +196,7 @@ export async function fetchLogPage({
   status: "all" | LogStatusKind;
   host: string;
   search: string;
+  responseModel?: string | null;
   drilldown?: LogDrilldownFilter;
   limit: number;
   offset: number;
@@ -214,6 +216,10 @@ export async function fetchLogPage({
 
   if (host !== ALL_HOSTS_FILTER) {
     params.set("host", host);
+  }
+
+  if (responseModel !== undefined) {
+    params.set("response_model", responseModel ?? "");
   }
 
   const keyword = search.trim();
@@ -271,7 +277,8 @@ export function mergeLiveLogPage(
   hostFilter: string,
   searchFilter: string,
   operation: "insert" | "update" = "insert",
-  drilldown?: LogDrilldownFilter
+  drilldown?: LogDrilldownFilter,
+  responseModelFilter?: string | null
 ): RequestLogPage {
   if (operation === "update") {
     const existingIndex = previous.logs.findIndex(
@@ -292,10 +299,10 @@ export function mergeLiveLogPage(
   const duplicate = (nextEntry.sequence !== undefined && previous.latest_sequence !== undefined &&
     nextEntry.sequence <= previous.latest_sequence) ||
     previous.logs.some((entry) => entry.request_id === nextEntry.request_id);
-  const matchesFilter = logEntryMatchesFilter(nextEntry, routeFilter, statusFilter, hostFilter, searchFilter, drilldown);
-  const matchesRouteCountScope = logEntryMatchesFilter(nextEntry, "all", statusFilter, hostFilter, searchFilter, drilldown);
-  const matchesStatusCountScope = logEntryMatchesFilter(nextEntry, routeFilter, "all", hostFilter, searchFilter, drilldown);
-  const matchesHostCountScope = logEntryMatchesFilter(nextEntry, routeFilter, statusFilter, ALL_HOSTS_FILTER, searchFilter, drilldown);
+  const matchesFilter = logEntryMatchesFilter(nextEntry, routeFilter, statusFilter, hostFilter, searchFilter, drilldown, responseModelFilter);
+  const matchesRouteCountScope = logEntryMatchesFilter(nextEntry, "all", statusFilter, hostFilter, searchFilter, drilldown, responseModelFilter);
+  const matchesStatusCountScope = logEntryMatchesFilter(nextEntry, routeFilter, "all", hostFilter, searchFilter, drilldown, responseModelFilter);
+  const matchesHostCountScope = logEntryMatchesFilter(nextEntry, routeFilter, statusFilter, ALL_HOSTS_FILTER, searchFilter, drilldown, responseModelFilter);
   const loadedWindowSize = Math.max(previous.limit, previous.logs.length);
   const matchingLogs = matchesFilter
     ? mergeUniqueLogs([nextEntry, ...previous.logs.filter((entry) => entry.request_id !== nextEntry.request_id)])
@@ -341,7 +348,8 @@ export function replayLiveLogEvents(
   statusFilter: "all" | LogStatusKind,
   hostFilter: string,
   searchFilter: string,
-  drilldown?: LogDrilldownFilter
+  drilldown?: LogDrilldownFilter,
+  responseModelFilter?: string | null
 ): RequestLogPage {
   return events.reduce(
     (current, event) => mergeLiveLogPage(
@@ -352,7 +360,8 @@ export function replayLiveLogEvents(
       hostFilter,
       searchFilter,
       event.operation ?? "insert",
-      drilldown
+      drilldown,
+      responseModelFilter
     ),
     page
   );
@@ -381,18 +390,20 @@ function logEntryMatchesFilter(
   statusFilter: "all" | LogStatusKind,
   hostFilter: string,
   searchFilter: string,
-  drilldown?: LogDrilldownFilter
+  drilldown?: LogDrilldownFilter,
+  responseModelFilter?: string | null
 ): boolean {
   const routeMatches = routeFilter === "all" || entry.route === routeFilter;
   const statusMatches = statusFilter === "all" || logStatusKind(entry) === statusFilter;
   const hostMatches = hostFilter === ALL_HOSTS_FILTER || entry.upstream_host === hostFilter;
   const searchMatches = logEntryMatchesSearch(entry, searchFilter);
   const model = entry.response_model_source === "target_fallback" ? entry.target_model : entry.response_model;
+  const responseModelMatches = responseModelFilter === undefined || model === responseModelFilter;
   const drilldownMatches = !drilldown || (
     entry.time >= drilldown.from && entry.time < drilldown.to &&
     (drilldown.model === undefined || model === drilldown.model)
   );
-  return routeMatches && statusMatches && hostMatches && searchMatches && drilldownMatches;
+  return routeMatches && statusMatches && hostMatches && searchMatches && responseModelMatches && drilldownMatches;
 }
 
 function logEntryMatchesSearch(entry: RequestLogEntry, searchFilter: string): boolean {

@@ -591,7 +591,8 @@
 }
 
 .config-save-bar.is-clean .config-save-copy > span,
-.config-save-bar.is-clean .btn-primary { display: none; }
+.config-save-bar.is-clean .btn-primary,
+.config-save-bar.is-clean .config-save-discard { display: none; }
 .config-save-bar.is-clean .config-save-actions { display: flex; }
 
 .config-save-actions {
@@ -605,6 +606,32 @@
 
 .config-save-actions .ghost-button {
   white-space: nowrap;
+}
+
+.config-save-discard-confirm {
+  grid-column: 1 / -1;
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  justify-content: space-between;
+  padding: 12px;
+  border: 1px solid color-mix(in srgb, var(--amber) 36%, var(--hairline));
+  border-radius: var(--radius-sm);
+  background: var(--amber-soft);
+  color: var(--ink);
+}
+
+.config-save-discard-confirm p {
+  margin: 0;
+  color: inherit;
+  font-size: 0.76rem;
+  line-height: 1.5;
+}
+
+.config-save-discard-confirm > div {
+  display: flex;
+  flex: 0 0 auto;
+  gap: 8px;
 }
 
 .config-save-bar .btn-primary:disabled {

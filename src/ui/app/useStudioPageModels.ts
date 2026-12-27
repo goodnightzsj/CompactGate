@@ -48,6 +48,7 @@ export function useStudioPageModels({
     pageErrorRevision,
     form,
     setForm,
+    discardDraft,
     draftRevision,
     formRevision,
     formBaseline,
@@ -101,6 +102,7 @@ export function useStudioPageModels({
   const configActions = useConfigActions({
     config,
     form,
+    discardDraft,
     linkedCompactModel,
     draftRevision,
     formRevision,
@@ -145,6 +147,7 @@ export function useStudioPageModels({
         logFeed.setStatusFilter("all");
         logFeed.setHostFilter(host ?? ALL_HOSTS_FILTER);
         logFeed.setSearchFilter("");
+        logFeed.setResponseModelFilter(undefined);
         logFeed.setDrilldown(filter);
       },
       onLogOpen: (requestId: string) => {
@@ -152,6 +155,7 @@ export function useStudioPageModels({
         logFeed.setStatusFilter("all");
         logFeed.setHostFilter(ALL_HOSTS_FILTER);
         logFeed.setSearchFilter("");
+        logFeed.setResponseModelFilter(undefined);
         logFeed.setDrilldown(undefined);
         writeOpenLogIdToHash(requestId);
       },
@@ -168,6 +172,7 @@ export function useStudioPageModels({
         logFeed.setStatusFilter("all");
         logFeed.setHostFilter(target.host);
         logFeed.setSearchFilter(target.model ?? "");
+        logFeed.setResponseModelFilter(undefined);
         logFeed.setDrilldown(undefined);
       },
       // An export error does not change whether the loaded data is stale.
@@ -253,12 +258,14 @@ export function useStudioPageModels({
         statusFilter: logFeed.statusFilter,
         hostFilter: logFeed.hostFilter,
         searchFilter: logFeed.searchFilter,
+        responseModelFilter: logFeed.responseModelFilter,
         drilldown: logFeed.drilldown,
         onDrilldownChange: logFeed.setDrilldown,
         onRouteFilterChange: logFeed.setRouteFilter,
         onStatusFilterChange: logFeed.setStatusFilter,
         onHostFilterChange: logFeed.setHostFilter,
         onSearchFilterChange: logFeed.setSearchFilter,
+        onResponseModelFilterChange: logFeed.setResponseModelFilter,
         onLoadMore: logFeed.loadMoreLogs,
         onRetryLogs: logFeed.retryLogs,
         error: logFeed.logError

@@ -10,6 +10,7 @@ import {
   dateInputsToRange,
   fetchLogStats,
   groupTrend,
+  periodDeltaLabel,
   platformBreakdown,
   rangeForPreset,
   usageCsv
@@ -93,6 +94,37 @@ describe("analytics data helpers", () => {
     expect(query.has("overview")).toBe(false);
     vi.spyOn(analyticsData, "useLogStats").mockReturnValue({ data: usage, preset: null, loading: false, error: null, refresh: vi.fn() });
     expect(renderToStaticMarkup(createElement(UsageAnalyticsPage, pageProps))).toContain("保留日志用量");
+  });
+
+  it("labels the previous-period delta and requests it only when asked", async () => {
+    expect(periodDeltaLabel(10, undefined)).toBeNull();
+    expect(periodDeltaLabel(0, 0)).toBe("较上一周期持平");
+    expect(periodDeltaLabel(5, 0)).toBe("上一周期无数据");
+    expect(periodDeltaLabel(100, 100)).toBe("较上一周期持平");
+    expect(periodDeltaLabel(112, 100)).toBe("较上一周期 +12.0%");
+    expect(periodDeltaLabel(87, 100)).toBe("较上一周期 -13.0%");
+    const fetcher = vi.spyOn(globalThis, "fetch").mockImplementation(async () => Response.json(snapshot([])));
+    await fetchLogStats("24h", true, undefined, undefined, "previous");
+    await fetchLogStats("24h", true);
+    const first = new URL(String(fetcher.mock.calls[0][0]), "https://synthetic.example").searchParams;
+    const second = new URL(String(fetcher.mock.calls[1][0]), "https://synthetic.example").searchParams;
+    expect(first.get("compare")).toBe("previous");
+    expect(second.has("compare")).toBe(false);
+  });
+
+  it("renders previous-period deltas on the history metrics", () => {
+    const stats = snapshot([{ bucket_start: "2026-08-07T02:00:00.000Z", ...metric({ requests: 15, error_requests: 3, total_tokens: 900 }) }]);
+    stats.summary = { ...stats.summary, requests: 15, error_requests: 3, total_tokens: 900 };
+    stats.previous = {
+      from: "2026-08-06T21:00:00.000Z",
+      to: "2026-08-07T00:00:00.000Z",
+      summary: { ...stats.summary, requests: 10, error_requests: 6, total_tokens: 600 }
+    };
+    vi.spyOn(analyticsData, "useLogStats").mockReturnValue({ data: stats, preset: null, loading: false, error: null, refresh: vi.fn() });
+    const markup = renderToStaticMarkup(createElement(AnalyticsDashboardPage, pageProps));
+    expect(markup).toContain("较上一周期 +50.0%");
+    expect(markup).toContain("较上一周期 -50.0%");
+    expect(markup).toContain('class="analytics-metric-delta"');
   });
 
   it("formats analytics-scale values without changing precise formatters", () => {
@@ -197,7 +229,7 @@ describe("analytics data helpers", () => {
   it("keeps existing statistics visible and announces a refresh", () => {
     const stats = vi.spyOn(analyticsData, "useLogStats").mockReturnValue({ data: snapshot([]), preset: null, loading: true, error: null, refresh: vi.fn() });
     const markup = renderToStaticMarkup(createElement(AnalyticsDashboardPage, pageProps));
-    expect(stats).toHaveBeenCalledWith("24h", { includeOverview: true, transitionUpdates: true, snapshot: undefined });
+    expect(stats).toHaveBeenCalledWith("24h", { includeOverview: true, transitionUpdates: true, snapshot: undefined, compare: "previous" });
     expect(markup).toContain("正在更新，当前显示上次统计");
     expect(markup).toMatch(/analytics-refresh[^>]*disabled/);
     expect(markup).toContain('aria-busy="true"');

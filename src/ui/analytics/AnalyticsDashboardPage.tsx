@@ -21,6 +21,7 @@ import {
 } from "./AnalyticsShared.js";
 import {
   groupTrend,
+  periodDeltaLabel,
   platformBreakdown,
   type AnalyticsPreset,
   type AnalyticsSnapshotCache,
@@ -63,7 +64,7 @@ export function AnalyticsDashboardPage({ preferences, onPreferencesChange, onNav
     preset: "24h", sourceDimension: "platform", sourceMeasure: "requests", modelMeasure: "requests"
   };
   const { preset, sourceDimension, sourceMeasure, modelMeasure } = current;
-  const stats = useLogStats(preset, { includeOverview: true, transitionUpdates: true, snapshot });
+  const stats = useLogStats(preset, { includeOverview: true, transitionUpdates: true, snapshot, compare: "previous" });
   const displayedPreset = stats.preset ?? preset;
   const granularity = displayedPreset === "24h" ? "hour" : "day";
   const trend = useMemo(
@@ -75,6 +76,10 @@ export function AnalyticsDashboardPage({ preferences, onPreferencesChange, onNav
     [stats.data]
   );
   const rangeLabel = PRESETS.find((item) => item.value === displayedPreset)?.label ?? "所选范围";
+  const previous = stats.data?.previous?.summary ?? null;
+  const requestsDelta = periodDeltaLabel(stats.data?.summary.requests ?? 0, previous?.requests);
+  const errorsDelta = periodDeltaLabel(stats.data?.summary.error_requests ?? 0, previous?.error_requests);
+  const tokensDelta = periodDeltaLabel(stats.data?.summary.total_tokens ?? 0, previous?.total_tokens);
   const oneMinute = stats.data?.overview?.recent.one_minute;
   const fiveMinutes = stats.data?.overview?.recent.five_minutes;
   // A failed refresh may leave yesterday's sample visible after midnight.
@@ -124,23 +129,38 @@ export function AnalyticsDashboardPage({ preferences, onPreferencesChange, onNav
                     label: `${rangeLabel}请求`,
                     value: formatCompactMetricNumber(stats.data.summary.requests),
                     exactValue: formatMetricNumber(stats.data.summary.requests),
-                    meta: `${dayLabel} ${formatCompactMetricNumber(stats.data.overview?.today.summary.requests ?? 0)} · 保留累计 ${formatCompactMetricNumber(stats.data.overview?.retained.summary.requests ?? 0)}`,
+                    meta: (
+                      <>
+                        <span>{`${dayLabel} ${formatCompactMetricNumber(stats.data.overview?.today.summary.requests ?? 0)} · 保留累计 ${formatCompactMetricNumber(stats.data.overview?.retained.summary.requests ?? 0)}`}</span>
+                        {requestsDelta !== null && <span className="analytics-metric-delta">{requestsDelta}</span>}
+                      </>
+                    ),
                     tone: "is-request"
                   },
                   {
                     label: `${rangeLabel}错误`,
                     value: formatCompactMetricNumber(stats.data.summary.error_requests),
                     exactValue: formatMetricNumber(stats.data.summary.error_requests),
-                    meta: stats.data.summary.requests > 0
-                      ? `占请求 ${((stats.data.summary.error_requests / stats.data.summary.requests) * 100).toFixed(1)}%`
-                      : "所选范围暂无请求",
+                    meta: (
+                      <>
+                        <span>{stats.data.summary.requests > 0
+                          ? `占请求 ${((stats.data.summary.error_requests / stats.data.summary.requests) * 100).toFixed(1)}%`
+                          : "所选范围暂无请求"}</span>
+                        {errorsDelta !== null && <span className="analytics-metric-delta">{errorsDelta}</span>}
+                      </>
+                    ),
                     tone: stats.data.summary.error_requests > 0 ? "is-error" : undefined
                   },
                   {
                     label: `${rangeLabel} Token`,
                     value: formatCompactMetricNumber(stats.data.summary.total_tokens),
                     exactValue: formatMetricNumber(stats.data.summary.total_tokens),
-                    meta: `${dayLabel} ${formatCompactMetricNumber(stats.data.overview?.today.summary.total_tokens ?? 0)} · 保留累计 ${formatCompactMetricNumber(stats.data.overview?.retained.summary.total_tokens ?? 0)}`,
+                    meta: (
+                      <>
+                        <span>{`${dayLabel} ${formatCompactMetricNumber(stats.data.overview?.today.summary.total_tokens ?? 0)} · 保留累计 ${formatCompactMetricNumber(stats.data.overview?.retained.summary.total_tokens ?? 0)}`}</span>
+                        {tokensDelta !== null && <span className="analytics-metric-delta">{tokensDelta}</span>}
+                      </>
+                    ),
                     tone: "is-token"
                   }
                 ]} />

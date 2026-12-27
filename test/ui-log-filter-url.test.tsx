@@ -73,6 +73,18 @@ it("round-trips filters and drilldown through the hash query", () => {
   expect(logFiltersToQuery({ route: "all", status: "all", host: ALL_HOSTS_FILTER, search: "" })).toBe("");
 });
 
+it("round-trips an exact response model filter, including the unknown group", () => {
+  const base = { route: "all" as const, status: "all" as const, host: ALL_HOSTS_FILTER, search: "" };
+  const exact = { ...base, responseModel: "gpt-5-codex" };
+  expect(readLogFiltersFromHash(logFilterHash(exact, "#logs")!)).toEqual(exact);
+  const unknown = { ...base, responseModel: null };
+  const unknownHash = logFilterHash(unknown, "#logs")!;
+  expect(unknownHash).toBe("#logs?response_model=");
+  expect(readLogFiltersFromHash(unknownHash)).toEqual(unknown);
+  expect(readLogFiltersFromHash("#logs?response_model=gpt-a&q=x")).toMatchObject({ responseModel: "gpt-a", search: "x" });
+  expect(readLogFiltersFromHash("#logs")).not.toHaveProperty("responseModel");
+});
+
 it("only encodes filters on the log-backed pages", () => {
   const filters = { route: "primary" as const, status: "all" as const, host: ALL_HOSTS_FILTER, search: "" };
   expect(logFilterHash(filters, "#logs")).toBe("#logs?route=primary");

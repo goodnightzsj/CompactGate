@@ -763,6 +763,13 @@ export interface LogStatsSummary extends LogStatsMetric {
   average_tpm: number;
 }
 
+/** The equally long window immediately before the requested range (`compare=previous`). */
+export interface LogStatsPreviousPeriod {
+  from: string;
+  to: string;
+  summary: LogStatsSummary;
+}
+
 export interface LogStatsSnapshot {
   generated_at: string;
   range: Pick<LogDrilldownFilter, "from" | "to" | "calendar_tz"> & {
@@ -773,6 +780,8 @@ export interface LogStatsSnapshot {
     newest_at: string | null;
   };
   summary: LogStatsSummary;
+  /** Present only when the request asked for `compare=previous` on the full view. */
+  previous?: LogStatsPreviousPeriod | null;
   trend: Array<LogStatsMetric & { bucket_start: string }>;
   /** Dates covered by [from, to) in calendar_tz, including dates with no requests. */
   daily_trend?: Array<LogStatsMetric & { date: string }>;
@@ -816,7 +825,7 @@ export interface LogStatsSnapshot {
 }
 
 export type LogUsageStatsSnapshot = Omit<LogStatsSnapshot,
-  "summary" | "by_route" | "by_host" | "model_mappings" | "overview"
+  "summary" | "by_route" | "by_host" | "model_mappings" | "overview" | "previous"
 > & {
   view: "usage";
   summary: Omit<LogStatsSummary,

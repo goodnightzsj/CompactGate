@@ -16,7 +16,7 @@ function Page({ tab, scope = "codex", config = null }: { tab: ConfigTab; scope?:
   const noop = () => undefined;
   const asyncNoop = async () => undefined;
   const actions = useConfigActions({
-    config, form, linkedCompactModel: "", draftRevision: 0, formRevision: null, formBaseline: null,
+    config, form, discardDraft: noop, linkedCompactModel: "", draftRevision: 0, formRevision: null, formBaseline: null,
     trackDraftWrite: write => write(), commitConfig: asyncNoop, applyWrittenConfig: asyncNoop,
     applyProfileConfig: asyncNoop, setConfig: asyncNoop, setForm: noop, refreshHealthAfterWrite: asyncNoop
   });

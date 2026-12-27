@@ -22,6 +22,7 @@ import { useLogBodyMaintenance } from "./useLogBodyMaintenance.js";
 export function useConfigActions({
   config,
   form,
+  discardDraft = () => undefined,
   linkedCompactModel,
   draftRevision,
   formRevision,
@@ -36,6 +37,8 @@ export function useConfigActions({
 }: {
   config: PublicConfig | null;
   form: ConfigFormState;
+  /** Restores the saved configuration; callers without a bootstrap use a no-op. */
+  discardDraft?: () => void;
   linkedCompactModel: string;
   draftRevision: number;
   formRevision: string | null;
@@ -232,6 +235,7 @@ export function useConfigActions({
     claudeProfileName,
     claudeProfileCreateMode,
     claudeProfileState,
+    discardDraft,
     exportConfig,
     exportError,
     exportSavedConfig: () => exportConfig(false),

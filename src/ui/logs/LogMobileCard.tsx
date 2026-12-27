@@ -19,6 +19,7 @@ export const LogMobileCard = memo(function LogMobileCard({
   expanded,
   onToggle,
   onFilterHost,
+  onFilterModel,
   onPreviewRoute,
   reduceMotion
 }: {
@@ -28,6 +29,7 @@ export const LogMobileCard = memo(function LogMobileCard({
   expanded: boolean;
   onToggle: (logKey: string) => void;
   onFilterHost?: (host: string) => void;
+  onFilterModel?: (model: string | null) => void;
   onPreviewRoute?: (entry: RequestLogEntry) => void;
   reduceMotion: boolean;
 }) {
@@ -73,7 +75,7 @@ export const LogMobileCard = memo(function LogMobileCard({
             exit={{ opacity: 0, y: reduceMotion ? 0 : -4 }}
             transition={reduceMotion ? { duration: 0.01 } : { duration: 0.2, ease: [0.16, 1, 0.3, 1] }}
           >
-            <LogDetailPanel entry={entry} onFilterHost={onFilterHost}
+            <LogDetailPanel entry={entry} onFilterHost={onFilterHost} onFilterModel={onFilterModel}
               onPreviewRoute={onPreviewRoute ? () => onPreviewRoute(entry) : undefined}
               onCollapse={() => {
               onToggle(logKey);

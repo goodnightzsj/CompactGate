@@ -415,7 +415,7 @@ export class RequestLogger extends EventTarget {
   async pageAsync(options: LogPageOptions, signal?: AbortSignal): Promise<RequestLogPage> {
     if (signal?.aborted) throw signal.reason;
     if (this.closed) throw new Error("Request logger is closed.");
-    if (!options.search && !options.drilldown && !options.host && !options.status) return this.page(options);
+    if (!options.search && !options.drilldown && !options.host && !options.status && options.responseModel === undefined) return this.page(options);
     this.statsReader ??= new LogStatsReader(this.databasePath);
     return this.statsReader.readPage(options, signal);
   }

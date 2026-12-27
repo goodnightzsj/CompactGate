@@ -213,13 +213,23 @@ describe("log stats API", () => {
     expect(stats.overview?.recent.five_minutes.average_rpm).toBe(0);
     expect(stats.range.from < stats.range.to).toBe(true);
 
+    const compared = await fetch(`${app.url}/api/logs/stats?compare=previous&from=2026-08-07T00:00:00.000Z&to=2026-08-08T00:00:00.000Z`);
+    expect(compared.status).toBe(200);
+    expect(await compared.json()).toMatchObject({
+      summary: { requests: 0 },
+      previous: { from: "2026-08-06T00:00:00.000Z", to: "2026-08-07T00:00:00.000Z", summary: { requests: 0 } }
+    });
+    const withoutCompare = await fetch(`${app.url}/api/logs/stats?from=2026-08-07T00:00:00.000Z&to=2026-08-08T00:00:00.000Z`);
+    expect(withoutCompare.status).toBe(200);
+    expect(await withoutCompare.json()).not.toHaveProperty("previous");
+
     const usage = await fetch(`${app.url}/api/logs/stats?view=usage`);
     expect(usage.status).toBe(200);
     const usageStats = await usage.json();
     expect(usageStats).toMatchObject({ view: "usage", summary: { requests: 0 }, overview: null });
     expect(usageStats).not.toHaveProperty("by_host");
     expect(usageStats.summary).not.toHaveProperty("duration_p95_ms");
-    for (const suffix of ["view=unknown", "view=usage&overview=1"]) {
+    for (const suffix of ["view=unknown", "view=usage&overview=1", "compare=next", "view=usage&compare=previous"]) {
       const invalidView = await fetch(`${app.url}/api/logs/stats?${suffix}`);
       expect(invalidView.status).toBe(400);
       await invalidView.arrayBuffer();

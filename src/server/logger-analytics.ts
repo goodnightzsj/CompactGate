@@ -16,6 +16,8 @@ import {
 
 export type LogStatsOptions = LogStatsSnapshot["range"] & {
   view?: "usage";
+  /** Adds the equally long window immediately before `from` as `previous`. */
+  compare?: "previous";
 };
 
 const validToken = (column: string) =>
@@ -210,6 +212,7 @@ function readStatsSnapshot(db: DatabaseSync, options: LogStatsOptions): LogAnaly
     ...common,
     range: options,
     summary: readSummary(db, options, summaryMetric),
+    ...(options.compare === "previous" ? { previous: readPreviousPeriod(db, options) } : {}),
     by_route: routes.map((row) => ({
       route: normalizeRoute(row.key1),
       ...readMetric(row)
@@ -322,6 +325,16 @@ function readOverview(
       )
     }
   };
+}
+
+function readPreviousPeriod(
+  db: DatabaseSync,
+  options: LogStatsOptions
+): NonNullable<LogStatsSnapshot["previous"]> {
+  const fromMs = Date.parse(options.from);
+  const span = Date.parse(options.to) - fromMs;
+  const range = { from: new Date(fromMs - span).toISOString(), to: options.from };
+  return { ...range, summary: readSummary(db, range, readSummaryMetric(db, range.from, range.to)) };
 }
 
 function readSummary(db: DatabaseSync, options: LogStatsOptions, metric?: LogStatsMetric): LogStatsSummary {

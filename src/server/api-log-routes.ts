@@ -258,6 +258,12 @@ function readLogPageQuery(url: URL, configStore: ConfigStore) {
   const status = parseStatusFilter(url.searchParams.get("status"));
   const host = parseHostFilter(url.searchParams.get("host"));
   const search = parseSearchFilter(url.searchParams.get("search"));
+  const responseModelParam = url.searchParams.get("response_model");
+  let responseModel: string | null | undefined;
+  if (responseModelParam !== null) {
+    if (responseModelParam.length > 8192) throw new ConfigError("Log response model filter is too long.");
+    responseModel = responseModelParam === "" ? null : responseModelParam;
+  }
   let drilldown: LogDrilldownFilter | undefined;
   if (["from", "to", "model", "calendar_tz"].some((key) => url.searchParams.has(key))) {
     if (!url.searchParams.get("from") || !url.searchParams.get("to")) {
@@ -280,7 +286,11 @@ function readLogPageQuery(url: URL, configStore: ConfigStore) {
   if (beforeSequence === 0 || (beforeSequence !== undefined && offset !== 0)) {
     throw new ConfigError("Log before_sequence must be a positive safe integer and cannot be combined with a nonzero offset.");
   }
-  return { route, status, host, search, drilldown, limit, offset, beforeSequence };
+  return {
+    route, status, host, search, drilldown,
+    ...(responseModel !== undefined ? { responseModel } : {}),
+    limit, offset, beforeSequence
+  };
 }
 
 function readLogStatsRange(url: URL): Pick<LogStatsOptions, "from" | "to" | "calendar_tz"> {
@@ -334,11 +344,19 @@ function readLogStatsQuery(url: URL): LogStatsOptions {
   if (view === "usage" && url.searchParams.get("overview") === "1") {
     throw new ConfigError("logs stats overview is unavailable for the usage view.");
   }
+  const compare = url.searchParams.get("compare");
+  if (compare !== null && compare !== "previous") {
+    throw new ConfigError("logs stats compare must be previous when supplied.");
+  }
+  if (compare === "previous" && view === "usage") {
+    throw new ConfigError("logs stats compare is unavailable for the usage view.");
+  }
 
   return {
     ...range,
     includeOverview: url.searchParams.get("overview") === "1",
-    ...(view === "usage" ? { view } : {})
+    ...(view === "usage" ? { view } : {}),
+    ...(compare === "previous" ? { compare } : {})
   };
 }
 

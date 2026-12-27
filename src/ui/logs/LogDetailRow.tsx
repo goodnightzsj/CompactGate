@@ -126,14 +126,19 @@ function DetailField({ label, children }: { label: string; children: ReactNode }
   return <div className="log-detail-field"><dt>{label}</dt><dd>{children}</dd></div>;
 }
 
-export function LogDetailPanel({ entry, onCollapse, onFilterHost, onPreviewRoute }: {
+export function LogDetailPanel({ entry, onCollapse, onFilterHost, onFilterModel, onPreviewRoute }: {
   entry: RequestLogEntry;
   onCollapse?: () => void;
   onFilterHost?: (host: string) => void;
+  /** Filters the log list to this request's effective response model (null = unknown). */
+  onFilterModel?: (model: string | null) => void;
   /** Prefills the route test form with this request and opens the routes page. */
   onPreviewRoute?: () => void;
 }) {
   const hasError = logStatusKind(entry) === "error";
+  const effectiveModel = entry.response_model_source === "target_fallback"
+    ? entry.target_model
+    : entry.response_model ?? null;
   return (
     <div className="log-detail-panel">
       <header className="log-detail-header">
@@ -166,6 +171,16 @@ export function LogDetailPanel({ entry, onCollapse, onFilterHost, onPreviewRoute
               aria-label={`筛选同上游 ${entry.upstream_host}`}
             >
               筛同上游
+            </button>
+          )}
+          {onFilterModel && (
+            <button
+              type="button"
+              className="btn btn-sm log-detail-filter-model"
+              onClick={() => onFilterModel(effectiveModel)}
+              aria-label={`筛选同响应模型 ${effectiveModel ?? "未识别模型"}`}
+            >
+              筛同模型
             </button>
           )}
           <CurlCopyButton entry={entry} />

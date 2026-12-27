@@ -351,6 +351,11 @@
   line-height: 1.5;
 }
 
+.analytics-metric-delta {
+  color: var(--ink-soft);
+  font-variant-numeric: tabular-nums;
+}
+
 .analytics-metric.is-request > span { color: var(--accent); }
 .analytics-metric.is-token > span { color: var(--amber); }
 .analytics-metric.is-cache > span { color: var(--jade); }

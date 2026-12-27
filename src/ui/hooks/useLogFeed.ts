@@ -72,7 +72,8 @@ export async function fetchPendingLogPage(
     query.status,
     query.host,
     query.search,
-    query.drilldown
+    query.drilldown,
+    query.responseModel
   );
 }
 
@@ -89,7 +90,7 @@ export async function fetchMoreLogPage(
   // pending. Start from its original window and grow it before replaying.
   const merged = replayLiveLogEvents({
     ...appendLogPage(baseline, next), limit: baseline.logs.length + query.limit
-  }, pending.liveEvents, query.route, query.status, query.host, query.search, query.drilldown);
+  }, pending.liveEvents, query.route, query.status, query.host, query.search, query.drilldown, query.responseModel);
   return { ...merged, limit: query.limit };
 }
 
@@ -133,6 +134,7 @@ export function useLogFeed({
   const [statusFilter, setStatusFilter] = useState<"all" | LogStatusKind>(initialFilters.status);
   const [hostFilter, setHostFilter] = useState(initialFilters.host);
   const [searchFilter, setSearchFilter] = useState(initialFilters.search);
+  const [responseModelFilter, setResponseModelFilter] = useState<string | null | undefined>(initialFilters.responseModel);
   const [drilldown, setDrilldown] = useState<LogDrilldownFilter | undefined>(initialFilters.drilldown);
   const [requestError, setRequestError] = useState<LogRequestError | null>(null);
   const [streamError, setStreamError] = useState<string | null>(null);
@@ -154,6 +156,7 @@ export function useLogFeed({
     status: initialFilters.status,
     host: initialFilters.host,
     search: initialFilters.search,
+    responseModel: initialFilters.responseModel,
     drilldown: initialFilters.drilldown,
     limit: DEFAULT_LOG_PAGE_LIMIT
   });
@@ -162,10 +165,10 @@ export function useLogFeed({
   // hash there so a refresh or shared link restores the same investigation.
   useEffect(() => {
     if (!filterLogs) return;
-    writeLogFiltersToHash({ route: routeFilter, status: statusFilter, host: hostFilter, search: searchFilter, drilldown });
-  }, [filterLogs, routeFilter, statusFilter, hostFilter, searchFilter, drilldown]);
+    writeLogFiltersToHash({ route: routeFilter, status: statusFilter, host: hostFilter, search: searchFilter, responseModel: responseModelFilter, drilldown });
+  }, [filterLogs, routeFilter, statusFilter, hostFilter, searchFilter, responseModelFilter, drilldown]);
   const requestedQuery = logQueryForView({
-    route: routeFilter, status: statusFilter, host: hostFilter, search: searchFilter, drilldown, limit: logPageLimit
+    route: routeFilter, status: statusFilter, host: hostFilter, search: searchFilter, responseModel: responseModelFilter, drilldown, limit: logPageLimit
   }, filterLogs);
   const hasStaleLogs = (requestError !== null && requestError.operation !== "more") || pageQueryKey !== logPageQueryKey(requestedQuery);
 
@@ -203,6 +206,7 @@ export function useLogFeed({
       status: requestedQuery.status,
       host: requestedQuery.host,
       search: requestedQuery.search,
+      responseModel: requestedQuery.responseModel,
       drilldown: requestedQuery.drilldown,
       limit: logPageLimit
     };
@@ -265,7 +269,7 @@ export function useLogFeed({
       pendingRefreshRef.current?.controller.abort();
       pendingRefreshRef.current = null;
     };
-  }, [requestedQuery.route, requestedQuery.status, requestedQuery.host, requestedQuery.search, requestedQuery.drilldown, enabled, hasConfig, logPageLimit, reloadToken]);
+  }, [requestedQuery.route, requestedQuery.status, requestedQuery.host, requestedQuery.search, requestedQuery.responseModel, requestedQuery.drilldown, enabled, hasConfig, logPageLimit, reloadToken]);
 
   useEffect(() => {
     setKeyActivity([]);
@@ -445,7 +449,8 @@ export function useLogFeed({
             appliedQuery.host,
             appliedQuery.search,
             operation,
-            appliedQuery.drilldown
+            appliedQuery.drilldown,
+            appliedQuery.responseModel
           );
           const existing = previous.page.logs.some(
             (entry) => entry.request_id === payload.entry.request_id
@@ -584,6 +589,8 @@ export function useLogFeed({
     setHostFilter,
     searchFilter,
     setSearchFilter,
+    responseModelFilter,
+    setResponseModelFilter,
     drilldown,
     setDrilldown,
     hostOptions,

@@ -54,7 +54,7 @@ describe("profile operations that do not submit a draft", () => {
         const baselineConfig = state.config;
         const baselineRevision = state.formRevision;
         actions = useConfigActions({
-          ...state, linkedCompactModel: "synthetic",
+          ...state, discardDraft: () => undefined, linkedCompactModel: "synthetic",
           trackDraftWrite: write => write(),
           commitConfig: async (config, submittedRevision, submittedForm) => dispatch({ type: "commit_config", config, submittedRevision, submittedForm }),
           applyWrittenConfig: async (config) => dispatch({ type: "remote_config", config }),
@@ -94,7 +94,7 @@ describe("config writes and their health follow-up", () => {
     vi.stubGlobal("window", { setTimeout: vi.fn() });
     let actions!: ReturnType<typeof useConfigActions>;
     function Harness() {
-      actions = useConfigActions({ ...state, linkedCompactModel: "synthetic",
+      actions = useConfigActions({ ...state, discardDraft: () => undefined, linkedCompactModel: "synthetic",
         trackDraftWrite: write => write(),
         commitConfig: async (config, submittedRevision, submittedForm) => dispatch({ type: "commit_config", config, submittedRevision, submittedForm }),
         applyWrittenConfig: async (config) => dispatch({ type: "remote_config", config }),
@@ -212,7 +212,7 @@ async function setup(writeStatus: number, healthStatus: number, activeProfile = 
       setHealth: value => callbacks.setHealth(typeof value === "function" ? value(null) : value),
       applyHealthRefreshResult: error => callbacks.setPageError(error)
     });
-    actions = useConfigActions({ config, form: formFromConfig(config), linkedCompactModel: "synthetic",
+    actions = useConfigActions({ config, form: formFromConfig(config), discardDraft: () => undefined, linkedCompactModel: "synthetic",
       draftRevision: 3, formRevision: config.revision, formBaseline: config, ...callbacks, trackDraftWrite: write => write(),
       refreshHealthAfterWrite: healthRefresh.refreshHealthAfterWrite });
     return null;

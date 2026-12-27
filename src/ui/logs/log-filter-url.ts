@@ -7,6 +7,8 @@ export interface LogFilterState {
   status: "all" | LogStatusKind;
   host: string;
   search: string;
+  /** Exact effective response model; null selects the unknown-model group. */
+  responseModel?: string | null;
   drilldown?: LogDrilldownFilter;
 }
 
@@ -43,6 +45,10 @@ export function readLogFiltersFromHash(hash: string): LogFilterState {
   if (host && host !== ALL_HOSTS_FILTER) state.host = host;
   const search = params.get("q");
   if (search) state.search = search;
+  if (params.has("response_model")) {
+    const responseModel = params.get("response_model") ?? "";
+    state.responseModel = responseModel === "" ? null : responseModel;
+  }
   const from = params.get("from");
   const to = params.get("to");
   if (from && to) {
@@ -67,6 +73,7 @@ export function logFiltersToQuery(filters: LogFilterState): string {
   if (filters.status !== "all") params.set("status", filters.status);
   if (filters.host !== ALL_HOSTS_FILTER && filters.host) params.set("host", filters.host);
   if (filters.search) params.set("q", filters.search);
+  if (filters.responseModel !== undefined) params.set("response_model", filters.responseModel ?? "");
   if (filters.drilldown) {
     params.set("from", filters.drilldown.from);
     params.set("to", filters.drilldown.to);

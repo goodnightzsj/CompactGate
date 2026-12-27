@@ -89,8 +89,9 @@ export function LogsPage({
   logs, pendingLogCount = 0,
   logCounts, providerCounts, statusCounts, totalLogCount, allLogCount,
   hostOptions, hasMoreLogs, isLoadingLogs, isLoadingMoreLogs, hasStaleLogs,
-  routeFilter, statusFilter, hostFilter, searchFilter, drilldown, onDrilldownChange,
-  onRouteFilterChange, onStatusFilterChange, onHostFilterChange, onSearchFilterChange, onLoadMore, onRetryLogs, onOpenSamples, onPreviewRoute, error
+  routeFilter, statusFilter, hostFilter, searchFilter, responseModelFilter, drilldown, onDrilldownChange,
+  onRouteFilterChange, onStatusFilterChange, onHostFilterChange, onSearchFilterChange, onResponseModelFilterChange,
+  onLoadMore, onRetryLogs, onOpenSamples, onPreviewRoute, error
 }: {
   logs: RequestLogEntry[];
   pendingLogCount?: number;
@@ -100,12 +101,15 @@ export function LogsPage({
   hasMoreLogs: boolean; isLoadingLogs: boolean; isLoadingMoreLogs: boolean;
   hasStaleLogs: boolean;
   routeFilter: "all" | RouteKind; statusFilter: "all" | LogStatusKind; hostFilter: string; searchFilter: string;
+  /** Exact effective response model filter; null means the unknown-model group. */
+  responseModelFilter?: string | null;
   drilldown?: LogDrilldownFilter;
   onDrilldownChange: (filter: LogDrilldownFilter | undefined) => void;
   onRouteFilterChange: (route: "all" | RouteKind) => void;
   onStatusFilterChange: (status: "all" | LogStatusKind) => void;
   onHostFilterChange: (host: string) => void;
   onSearchFilterChange: (search: string) => void;
+  onResponseModelFilterChange?: (model: string | null | undefined) => void;
   onOpenSamples: () => void;
   /** Prefills the route test form with this request and opens the routes page. */
   onPreviewRoute?: (entry: RequestLogEntry) => void;
@@ -153,7 +157,7 @@ export function LogsPage({
     narrowViewport,
     onLoadMore
   });
-  const hasActiveFilters = Boolean(drilldown) || routeFilter !== "all" || statusFilter !== "all" || hostFilter !== ALL_HOSTS_FILTER || searchFilter.trim().length > 0;
+  const hasActiveFilters = Boolean(drilldown) || responseModelFilter !== undefined || routeFilter !== "all" || statusFilter !== "all" || hostFilter !== ALL_HOSTS_FILTER || searchFilter.trim().length > 0;
   const activePreset = activeLogTimePreset(drilldown);
 
   // useCallback not for this function's own sake: LogMobileCard is memoized, so
@@ -325,6 +329,7 @@ export function LogsPage({
               expanded={expandedLogKey === logKey}
               onToggle={toggleLog}
               onFilterHost={onHostFilterChange}
+              onFilterModel={onResponseModelFilterChange}
               onPreviewRoute={onPreviewRoute}
             />
           </LogMotionCard>
@@ -389,6 +394,7 @@ export function LogsPage({
                   transition={effectiveDetailTransition}
                 >
                   <LogDetailPanel entry={entry} onFilterHost={onHostFilterChange}
+                    onFilterModel={onResponseModelFilterChange}
                     onPreviewRoute={onPreviewRoute ? () => onPreviewRoute(entry) : undefined}
                     onCollapse={() => {
                     toggleLog(logKey);
@@ -402,7 +408,7 @@ export function LogsPage({
 
         return rows;
       })
-  ), [narrowViewport, expandedLogKey, reduceMotion, effectiveRowTransition, effectiveDetailTransition, toggleLog, handleRowKeyDown, keyboardHintId, showAllColumns, onHostFilterChange, onPreviewRoute]);
+  ), [narrowViewport, expandedLogKey, reduceMotion, effectiveRowTransition, effectiveDetailTransition, toggleLog, handleRowKeyDown, keyboardHintId, showAllColumns, onHostFilterChange, onResponseModelFilterChange, onPreviewRoute]);
 
   const renderedLogs = useMemo(() => {
     // An exact tail trim cannot move surviving groups. All other changes retain
@@ -418,6 +424,7 @@ export function LogsPage({
     onStatusFilterChange("all");
     onHostFilterChange(ALL_HOSTS_FILTER);
     onSearchFilterChange("");
+    onResponseModelFilterChange?.(undefined);
     clearDrilldown();
   }
 
@@ -527,6 +534,7 @@ export function LogsPage({
           <summary>
             筛选
             <span>{[
+              responseModelFilter !== undefined ? `响应模型：${responseModelFilter ?? "未识别模型"}` : null,
               drilldown?.model !== undefined ? `响应模型：${drilldown.model ?? "未识别模型"}` : null,
               drilldown ? "已限定时间" : null,
               routeFilter !== "all" ? routeLabel(routeFilter) : null,
@@ -638,6 +646,7 @@ export function LogsPage({
         {statusFilter !== "all" && <button type="button" onClick={() => removeFilter(() => onStatusFilterChange("all"))} aria-label="移除状态筛选">{statusFilter === "error" ? "错误" : "正常"} ×</button>}
         {hostFilter !== ALL_HOSTS_FILTER && <button type="button" title={hostFilter} onClick={() => removeFilter(() => onHostFilterChange(ALL_HOSTS_FILTER))} aria-label={`移除上游筛选 ${hostFilter}`}>{hostFilter} ×</button>}
         {searchFilter.trim() && <button type="button" title={searchFilter} onClick={() => removeFilter(() => onSearchFilterChange(""))} aria-label="移除搜索条件">搜索：{searchFilter} ×</button>}
+        {responseModelFilter !== undefined && <button type="button" onClick={() => removeFilter(() => onResponseModelFilterChange?.(undefined))} aria-label="移除响应模型筛选">响应模型：{responseModelFilter ?? "未识别模型"} ×</button>}
         {drilldown?.model !== undefined && <button type="button" onClick={() => removeFilter(() => onDrilldownChange({ ...drilldown, model: undefined }))} aria-label="移除响应模型筛选">{drilldown.model ?? "未识别模型"} ×</button>}
         {drilldown && <button type="button" onClick={clearDrilldown} aria-label="移除时间与模型范围">限定时间与模型 ×</button>}
       </div>}

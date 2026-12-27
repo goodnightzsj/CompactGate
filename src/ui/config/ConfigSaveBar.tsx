@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import type * as React from "react";
 import type { ConfigProfileScope, PublicConfig } from "../../shared/types.js";
 import { ConfigSaveAsNewProfileDialog } from "./ConfigSaveAsNewProfileDialog.js";
@@ -15,6 +15,7 @@ export function ConfigSaveBar({
   changedAreas = [],
   profileErrors,
   onSaveConfig,
+  onDiscardDraft,
   onOverrideSaveConflict,
   onSaveProfileAsNew
 }: {
@@ -28,10 +29,16 @@ export function ConfigSaveBar({
   /** Passed to the dialog: this bar is on every config tab, its error was not. */
   profileErrors: Record<ConfigProfileScope, string | null>;
   onSaveConfig: (event: React.FormEvent) => void;
+  /** Restores the saved configuration, dropping every unsaved draft edit. */
+  onDiscardDraft?: () => void;
   onOverrideSaveConflict: (event: React.FormEvent) => void;
   onSaveProfileAsNew: (scope: ConfigProfileScope, name: string) => void | Promise<boolean>;
 }) {
   const [asNewOpen, setAsNewOpen] = useState(false);
+  const [confirmingDiscard, setConfirmingDiscard] = useState(false);
+  useEffect(() => {
+    if (!hasPendingChanges) setConfirmingDiscard(false);
+  }, [hasPendingChanges]);
   const applyTarget = activeProfileApplyTarget(config);
   const isClean = Boolean(config) && !hasPendingChanges && !saveError && saveState !== "saving" && saveState !== "error";
 
@@ -70,6 +77,17 @@ export function ConfigSaveBar({
         >
           {saveButtonLabel(saveState, hasPendingChanges, applyTarget.savesActiveProfiles)}
         </button>
+        {onDiscardDraft && (
+          <button
+            type="button"
+            className="ghost-button config-save-discard"
+            disabled={saveState === "saving" || !hasPendingChanges}
+            title="放弃未保存的草稿修改，恢复为已保存配置。"
+            onClick={() => setConfirmingDiscard(true)}
+          >
+            放弃更改
+          </button>
+        )}
         <button
           type="button"
           className="ghost-button"
@@ -80,6 +98,27 @@ export function ConfigSaveBar({
           另存为新档案
         </button>
       </div>
+      {onDiscardDraft && confirmingDiscard && hasPendingChanges && (
+        <div className="config-save-discard-confirm" role="alert">
+          <p>放弃后，当前未保存的草稿修改将恢复为已保存配置，无法撤销。</p>
+          <div>
+            <button
+              type="button"
+              className="solid-button danger-solid-button"
+              onClick={() => { setConfirmingDiscard(false); onDiscardDraft(); }}
+            >
+              确认放弃更改
+            </button>
+            <button
+              type="button"
+              className="ghost-button"
+              onClick={() => setConfirmingDiscard(false)}
+            >
+              取消
+            </button>
+          </div>
+        </div>
+      )}
       {asNewOpen && (
         <ConfigSaveAsNewProfileDialog
           config={config}

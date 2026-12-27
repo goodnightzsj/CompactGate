@@ -47,6 +47,8 @@ export interface LogPageOptions {
   status?: LogStatusKind;
   host?: string;
   search?: string;
+  /** Exact effective response model; null selects the unknown-model group. */
+  responseModel?: string | null;
   drilldown?: LogDrilldownFilter;
   limit: number;
   offset: number;
@@ -128,6 +130,15 @@ export function buildWhereClause(options: Omit<LogPageOptions, "limit" | "offset
   if (options.host) {
     conditions.push("upstream_host = ?");
     params.push(options.host);
+  }
+
+  if (options.responseModel !== undefined) {
+    if (options.responseModel === null) {
+      conditions.push(`(${LOG_EFFECTIVE_MODEL_SQL}) IS NULL`);
+    } else {
+      conditions.push(`(${LOG_EFFECTIVE_MODEL_SQL}) = ?`);
+      params.push(options.responseModel);
+    }
   }
 
   const keyword = options.search?.trim();

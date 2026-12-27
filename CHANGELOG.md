@@ -1,5 +1,15 @@
 # 变更与验证记录
 
+## 2026-12-27 · 设计深化第九轮：仪表盘上一周期对比、响应模型精确筛选与配置放弃更改
+
+在 543c29e 基础上继续按用户“设计可以比现在优秀 100 倍，大刀阔斧调整，不限前后端”的授权深化，保持既有行为、配置格式与管理 API 兼容。详见本地报告 `docs/2026-12-27-studio-2-round9.md`。
+
+- 上一周期对比（后端）：`GET /api/logs/stats?compare=previous` 在完整视图附带等长前移窗口 `previous: { from, to, summary }`（含耗时与首响应分位数）；`view=usage` 或非法取值返回 400，未带参数时响应不变。
+- 仪表盘环比（前端）：`useLogStats`/`fetchLogStats` 支持 `compare: "previous"`，历史范围三张指标卡显示“较上一周期 ±x.x% / 持平 / 上一周期无数据”（`periodDeltaLabel`）。
+- 响应模型精确筛选：`GET /api/logs/recent?response_model=`（空值=未识别模型）按有效响应模型精确过滤并约束分面计数、走只读 worker；日志筛选 URL `#logs?response_model=…` 同步；日志详情新增“筛同模型”。
+- 放弃草稿：`discard_form` 动作还原已保存配置并重新锚定草稿版本；配置保存栏新增“放弃更改”两步确认，放弃后未保存标题标记与 `beforeunload` 一并解除。
+- 验证：隔离副本完整 `npm run check` 通过：507 个测试文件、7,180 项通过、1 项既有私有抓包 fixture 跳过，`check:diff`、`lint:style`、`typecheck:strict` 与构建通过。隔离预览 `http://127.0.0.1:51686`（合成数据）验证：`/api/logs/stats?compare=previous` 返回前移窗口、非法 `compare` 与 `view=usage&compare=previous` 返回 400；注入 502 请求后仪表盘三张历史指标卡显示“上一周期无数据 / 较上一周期持平”；日志详情出现“筛同模型（未识别模型）”，点击后地址栏写入 `response_model=`、chip 显示“响应模型：未识别模型 ×”，API `response_model=` 返回该记录而 `response_model=gpt-a` 为 0 条；配置页修改“基础地址”草稿后点击“放弃更改”出现两步确认，确认后字段还原、标题回到“配置 · CompactGate”、保存栏回到干净状态且离页不再触发离开确认；本会话未写入根 `dist/` 或向 7865 发信号，根服务保持 PID 15001、根 `dist/` 指纹 `a0eb9776…`、`/api/health` 200；未部署、未切换现有服务；已按用户要求更新文档并提交推送。真实上游、生产负载与屏幕阅读器未实测。
+
 ## 2026-12-27 · 设计深化第八轮：SQLite 正文按需查看、复制正文与样本分组下钻
 
 在 49f2c5b 基础上继续按用户“设计可以比现在优秀 100 倍，大刀阔斧调整，不限前后端”的授权深化，保持既有行为、配置格式与管理 API 兼容。详见本地报告 `docs/2026-12-27-studio-2-round8.md`。
