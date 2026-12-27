@@ -8,6 +8,7 @@ import type {
 } from "../src/shared/types.js";
 import {
   dateInputsToRange,
+  durationBucketLabel,
   fetchLogStats,
   groupTrend,
   hourlyProfile,
@@ -19,6 +20,7 @@ import {
 import * as analyticsData from "../src/ui/analytics/analytics-data.js";
 import {
   AnalyticsDistribution,
+  AnalyticsDurationHistogram,
   AnalyticsHourProfile,
   AnalyticsRefreshStatus,
   AnalyticsTokenBreakdownChart,
@@ -274,6 +276,41 @@ describe("analytics data helpers", () => {
     expect(markup).toContain("峰值 14:00–14:59");
   });
 
+  it("labels duration histogram buckets and summarizes percentile markers", () => {
+    expect(durationBucketLabel({ min_ms: 0, max_ms: 100 })).toBe("< 100ms");
+    expect(durationBucketLabel({ min_ms: 100, max_ms: 300 })).toBe("100–300ms");
+    expect(durationBucketLabel({ min_ms: 300, max_ms: 1_000 })).toBe("300ms–1s");
+    expect(durationBucketLabel({ min_ms: 1_000, max_ms: 3_000 })).toBe("1–3s");
+    expect(durationBucketLabel({ min_ms: 3_000, max_ms: 10_000 })).toBe("3–10s");
+    expect(durationBucketLabel({ min_ms: 10_000, max_ms: 30_000 })).toBe("10–30s");
+    expect(durationBucketLabel({ min_ms: 30_000, max_ms: null })).toBe("≥ 30s");
+    const buckets = [
+      { min_ms: 0, max_ms: 100, requests: 2, error_requests: 0 },
+      { min_ms: 100, max_ms: 300, requests: 6, error_requests: 3 },
+      { min_ms: 300, max_ms: 1_000, requests: 0, error_requests: 0 },
+      { min_ms: 1_000, max_ms: 3_000, requests: 0, error_requests: 0 },
+      { min_ms: 3_000, max_ms: 10_000, requests: 0, error_requests: 0 },
+      { min_ms: 10_000, max_ms: 30_000, requests: 0, error_requests: 0 },
+      { min_ms: 30_000, max_ms: null, requests: 0, error_requests: 0 }
+    ];
+    const markup = renderToStaticMarkup(createElement(AnalyticsDurationHistogram, {
+      buckets,
+      summary: { duration_p50_ms: 240, duration_p95_ms: 1_250, average_duration_ms: 310 }
+    }));
+    expect(markup).toContain('aria-label="响应耗时分布：P50 240ms，P95 1.25s，峰值 100–300ms 6 请求，共 8 请求，3 错误"');
+    expect(markup).toContain("P50 240ms · P95 1.25s · 平均 310ms · 错误以砖红色叠在柱底 · 8 条含耗时样本");
+    expect(markup).toContain('title="100–300ms：6 请求，3 错误"');
+    expect(markup).toContain("analytics-hour-error");
+    expect(markup).toContain("&lt; 100ms");
+    expect(markup).toContain("≥ 30s");
+    const empty = renderToStaticMarkup(createElement(AnalyticsDurationHistogram, {
+      buckets: buckets.map((bucket) => ({ ...bucket, requests: 0, error_requests: 0 })),
+      summary: { duration_p50_ms: null, duration_p95_ms: null, average_duration_ms: null }
+    }));
+    expect(empty).toContain('aria-label="响应耗时分布：所选范围暂无带耗时样本的请求"');
+    expect(empty).toContain("所选范围暂无带耗时样本的请求。");
+  });
+
   it("renders average total duration trends with duration formatting", () => {
     const stats = snapshot([
       { bucket_start: "2026-08-07T00:00:00.000Z", ...metric({ requests: 2, average_duration_ms: 1_500, average_first_token_ms: 400 }) },
@@ -373,6 +410,12 @@ describe("analytics data helpers", () => {
     const stats = snapshot([]);
     stats.summary.average_rpm = 99;
     stats.summary.average_tpm = 999_999;
+    stats.summary.average_duration_ms = 180;
+    stats.summary.average_first_token_ms = 60;
+    stats.summary.duration_p50_ms = 120;
+    stats.summary.duration_p95_ms = 900;
+    stats.summary.first_token_p50_ms = 40;
+    stats.summary.first_token_p95_ms = 200;
     stats.overview = {
       recent: {
         one_minute: metric({ requests: 3, total_tokens: 21_200 }),
@@ -422,10 +465,17 @@ describe("analytics data helpers", () => {
     expect(markup).toContain("近 5 分钟总耗时 P50 / P95");
     expect(markup).not.toContain("99.00 RPM");
     const latency = markup.match(/<section class="analytics-metric-section analytics-latency-metrics"[^>]*>(.*?)<\/section>/)?.[1] ?? "";
-    expect(latency.match(/<article /g)).toHaveLength(2);
+    expect(latency.match(/<article /g)).toHaveLength(4);
+    expect(latency).toContain("近 5 分钟与所选范围 · P50 / P95 与平均值");
     expect(latency).toContain("30ms / 80ms");
     expect(latency).toContain("200ms / 500ms");
     expect(latency).toContain("平均 40ms");
+    expect(latency).toContain("24 小时首响应 P50 / P95");
+    expect(latency).toContain("24 小时总耗时 P50 / P95");
+    expect(latency).toContain("40ms / 200ms");
+    expect(latency).toContain("120ms / 900ms");
+    expect(latency).toContain("平均 60ms");
+    expect(latency).toContain("平均 180ms");
     expect(latency).toContain('<h3 id="analytics-latency-heading">响应耗时</h3>');
     expect(markup.slice(0, markup.indexOf('<section class="analytics-metric-section analytics-latency-metrics"')).match(/<article /g)).toHaveLength(5);
     expect(markup).toContain("24 小时错误");
@@ -562,6 +612,8 @@ function snapshot(trend: LogStatsSnapshot["trend"]): LogStatsSnapshot {
     by_endpoint: [],
     by_status: [],
     by_credential: [],
+    duration_histogram: [],
+    slowest_requests: [],
     model_mappings: [],
     overview: null
   };

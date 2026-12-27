@@ -129,6 +129,46 @@ describe("log statistics reader", () => {
     expect(readLogStats(writer, { ...range, view: "usage" })).not.toHaveProperty("by_credential");
   });
 
+  it("buckets total duration and returns the slowest requests in the full view only", async () => {
+    const { writer } = await fixture();
+    writer.exec(`
+      INSERT INTO request_logs(time, route, method, path, status, duration_ms, upstream_host, request_id, first_token_ms, error_summary)
+      VALUES
+        ('2026-08-07T00:00:00.000Z', 'primary', 'POST', '/v1/responses', 200, 50, 'fixture.invalid', 'd-50', 20, NULL),
+        ('2026-08-07T00:01:00.000Z', 'primary', 'POST', '/v1/responses', 200, 150, 'fixture.invalid', 'd-150', 60, NULL),
+        ('2026-08-07T00:02:00.000Z', 'compact', 'POST', '/v1/responses/compact', 502, 450, 'fixture.invalid', 'd-450', NULL, 'upstream down'),
+        ('2026-08-07T00:03:00.000Z', 'primary', 'POST', '/v1/responses', 200, 1500, 'fixture.invalid', 'd-1500', 400, NULL),
+        ('2026-08-07T00:04:00.000Z', 'primary', 'POST', '/v1/responses', 200, 5000, 'fixture.invalid', 'd-5000', 900, NULL),
+        ('2026-08-07T00:05:00.000Z', 'primary', 'POST', '/v1/responses', 200, 15000, 'fixture.invalid', 'd-15000', 1200, NULL),
+        ('2026-08-07T00:06:00.000Z', 'primary', 'POST', '/v1/responses', 200, 40000, 'fixture.invalid', 'd-40000', 3000, NULL),
+        ('2026-08-07T00:07:00.000Z', 'primary', 'POST', '/v1/responses', 200, 40001, 'fixture.invalid', 'd-40001', 3001, NULL),
+        ('2026-08-07T00:08:00.000Z', 'primary', 'POST', '/v1/responses', 500, 120, 'fixture.invalid', 'd-120', NULL, 'boom')
+    `);
+    const full = readLogStats(writer, range);
+    expect(full.duration_histogram).toEqual([
+      { min_ms: 0, max_ms: 100, requests: 2, error_requests: 0 },
+      { min_ms: 100, max_ms: 300, requests: 2, error_requests: 1 },
+      { min_ms: 300, max_ms: 1_000, requests: 1, error_requests: 1 },
+      { min_ms: 1_000, max_ms: 3_000, requests: 1, error_requests: 0 },
+      { min_ms: 3_000, max_ms: 10_000, requests: 1, error_requests: 0 },
+      { min_ms: 10_000, max_ms: 30_000, requests: 1, error_requests: 0 },
+      { min_ms: 30_000, max_ms: null, requests: 2, error_requests: 0 }
+    ]);
+    expect(full.slowest_requests.map((row) => [
+      row.request_id, row.duration_ms, row.status, row.route, row.endpoint,
+      row.response_model, row.first_token_ms, row.is_error, row.time
+    ])).toEqual([
+      ["d-40001", 40001, 200, "primary", "/v1/responses", null, 3001, false, "2026-08-07T00:07:00.000Z"],
+      ["d-40000", 40000, 200, "primary", "/v1/responses", null, 3000, false, "2026-08-07T00:06:00.000Z"],
+      ["d-15000", 15000, 200, "primary", "/v1/responses", null, 1200, false, "2026-08-07T00:05:00.000Z"],
+      ["d-5000", 5000, 200, "primary", "/v1/responses", null, 900, false, "2026-08-07T00:04:00.000Z"],
+      ["d-1500", 1500, 200, "primary", "/v1/responses", null, 400, false, "2026-08-07T00:03:00.000Z"]
+    ]);
+    const usage = readLogStats(writer, { ...range, view: "usage" });
+    expect(usage).not.toHaveProperty("duration_histogram");
+    expect(usage).not.toHaveProperty("slowest_requests");
+  });
+
   it("bounds pending work, removes queued cancellations and ignores a cancelled active result", async () => {
     const { logger } = await fixture();
     const activeController = new AbortController();

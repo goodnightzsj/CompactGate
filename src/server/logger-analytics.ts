@@ -1,6 +1,7 @@
 import type { DatabaseSync } from "node:sqlite";
 import { DAY_MS } from "../shared/log-range.js";
 import type {
+  LogDurationBucket,
   LogStatsMetric,
   LogStatsSnapshot,
   LogStatsSummary,
@@ -70,6 +71,7 @@ const DISPLAY_ENDPOINT = `COALESCE(
 
 const ANALYTICS_ROWS_SQL = `
     SELECT
+      request_id,
       time,
       status,
       route,
@@ -108,6 +110,22 @@ const METRIC_SQL = `
   AVG(duration_ms) AS average_duration_ms,
   AVG(first_token_ms) AS average_first_token_ms
 `;
+
+// Ascending total-duration buckets; the SQL CASE keys and the response rows
+// both come from this list so their boundaries cannot drift apart.
+const DURATION_BUCKETS: ReadonlyArray<Pick<LogDurationBucket, "min_ms" | "max_ms">> = [
+  { min_ms: 0, max_ms: 100 },
+  { min_ms: 100, max_ms: 300 },
+  { min_ms: 300, max_ms: 1_000 },
+  { min_ms: 1_000, max_ms: 3_000 },
+  { min_ms: 3_000, max_ms: 10_000 },
+  { min_ms: 10_000, max_ms: 30_000 },
+  { min_ms: 30_000, max_ms: null }
+];
+const DURATION_BUCKET_KEY_SQL = `CASE ${DURATION_BUCKETS.map((bucket, index) =>
+  bucket.max_ms === null ? `ELSE '${index}'` : `WHEN duration_ms < ${bucket.max_ms} THEN '${index}'`
+).join(" ")} END`;
+const SLOWEST_REQUEST_LIMIT = 5;
 
 export function readLogStats(db: DatabaseSync, options: LogStatsOptions & { view: "usage" }): LogUsageStatsSnapshot;
 export function readLogStats(db: DatabaseSync, options: LogStatsOptions & { view?: undefined }): LogStatsSnapshot;
@@ -162,6 +180,10 @@ function readStatsSnapshot(db: DatabaseSync, options: LogStatsOptions): LogAnaly
       SELECT key_name AS key1, NULL, NULL, NULL, ${METRIC_SQL}
       FROM analytics_rows GROUP BY key_name ORDER BY requests DESC, key1 LIMIT 12
     )
+    UNION ALL SELECT 'duration', * FROM (
+      SELECT ${DURATION_BUCKET_KEY_SQL} AS key1, NULL, NULL, NULL, ${METRIC_SQL}
+      FROM analytics_rows WHERE duration_ms IS NOT NULL GROUP BY key1
+    )
     UNION ALL SELECT 'route', * FROM (
       SELECT route AS key1, NULL, NULL, NULL, ${METRIC_SQL}
       FROM analytics_rows GROUP BY route ORDER BY requests DESC, key1
@@ -185,6 +207,7 @@ function readStatsSnapshot(db: DatabaseSync, options: LogStatsOptions): LogAnaly
   const endpoints = rows.filter(row => row.dimension === "endpoint");
   const statuses = rows.filter(row => row.dimension === "status");
   const credentials = rows.filter(row => row.dimension === "credential");
+  const durations = rows.filter(row => row.dimension === "duration");
   const mappings = rows.filter(row => row.dimension === "mapping");
   const summaryMetric = readMetric(rows.find(row => row.dimension === "summary")!);
   const dailyRows = new Map(rows.filter(row => row.dimension === "day").map(row => [row.key1, row]));
@@ -255,6 +278,16 @@ function readStatsSnapshot(db: DatabaseSync, options: LogStatsOptions): LogAnaly
       total_tokens: readNumber(row.total_tokens),
       average_duration_ms: readFiniteNumber(row.average_duration_ms)
     })),
+    duration_histogram: DURATION_BUCKETS.map((bucket, index) => {
+      const row = durations.find(candidate => candidate.key1 === String(index));
+      return {
+        min_ms: bucket.min_ms,
+        max_ms: bucket.max_ms,
+        requests: row ? readNumber(row.requests) : 0,
+        error_requests: row ? readNumber(row.error_requests) : 0
+      };
+    }),
+    slowest_requests: readSlowestRequests(db, options),
     model_mappings: mappings.map((row) => ({
       host: readString(row.key1) ?? "未知 Host",
       source_model: readString(row.key2),
@@ -476,6 +509,29 @@ function readNumber(value: unknown): number {
 
 function readFiniteNumber(value: unknown): number | null {
   return typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : null;
+}
+
+function readSlowestRequests(db: DatabaseSync, options: LogStatsOptions): LogStatsSnapshot["slowest_requests"] {
+  const statement = db.prepare(`
+    WITH analytics_rows AS MATERIALIZED (${ANALYTICS_ROWS_SQL})
+    SELECT request_id, time, status, route, endpoint, response_model, is_error, duration_ms, first_token_ms
+    FROM analytics_rows
+    WHERE duration_ms IS NOT NULL
+    ORDER BY duration_ms DESC, time DESC, request_id
+    LIMIT ${SLOWEST_REQUEST_LIMIT}
+  `);
+  const rows = statement.all(options.from, options.to) as Array<Record<string, unknown>>;
+  return rows.map((row) => ({
+    request_id: String(row.request_id),
+    time: String(row.time),
+    status: readNumber(row.status),
+    route: normalizeRoute(row.route),
+    endpoint: readString(row.endpoint) ?? "未知端点",
+    response_model: readString(row.response_model),
+    duration_ms: readFiniteNumber(row.duration_ms) ?? 0,
+    first_token_ms: readFiniteNumber(row.first_token_ms),
+    is_error: readNumber(row.is_error) === 1
+  }));
 }
 
 function readString(value: unknown): string | null {

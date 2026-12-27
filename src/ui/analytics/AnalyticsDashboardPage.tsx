@@ -8,6 +8,7 @@ import {
 } from "../shared/format.js";
 import {
   AnalyticsDistribution,
+  AnalyticsDurationHistogram,
   AnalyticsEmptyState,
   AnalyticsHourProfile,
   AnalyticsLoadState,
@@ -15,6 +16,7 @@ import {
   AnalyticsPanel,
   AnalyticsRefreshStatus,
   AnalyticsSegmented,
+  AnalyticsSlowestRequests,
   AnalyticsTrendChart,
   cacheHitRate,
   durationPair,
@@ -55,11 +57,12 @@ export interface AnalyticsPreferences {
   modelMeasure: DistributionMeasure;
 }
 
-export function AnalyticsDashboardPage({ preferences, onPreferencesChange, onNavigate, onOpenLogs, snapshot }: {
+export function AnalyticsDashboardPage({ preferences, onPreferencesChange, onNavigate, onOpenLogs, onOpenLog, snapshot }: {
   preferences: AnalyticsPreferences | null;
   onPreferencesChange: (preferences: AnalyticsPreferences) => void;
   onNavigate: (page: StudioPage) => void;
   onOpenLogs: (filter: LogDrilldownFilter & { host?: string; search?: string; keyName?: string | null }) => void;
+  onOpenLog?: (requestId: string) => void;
   snapshot?: RefObject<AnalyticsSnapshotCache | null>;
 }) {
   const current: AnalyticsPreferences = preferences ?? {
@@ -208,7 +211,7 @@ export function AnalyticsDashboardPage({ preferences, onPreferencesChange, onNav
             <section className="analytics-metric-section analytics-latency-metrics" aria-labelledby="analytics-latency-heading">
               <div className="analytics-metric-section-header">
                 <h3 id="analytics-latency-heading">响应耗时</h3>
-                <span>近 5 分钟 · P50 / P95 与平均值</span>
+                <span>近 5 分钟与所选范围 · P50 / P95 与平均值</span>
               </div>
               <AnalyticsMetricGrid items={[
                 {
@@ -226,6 +229,22 @@ export function AnalyticsDashboardPage({ preferences, onPreferencesChange, onNav
                     fiveMinutes?.duration_p95_ms ?? null
                   ),
                   meta: `平均 ${formatDurationMs(roundMetric(fiveMinutes?.average_duration_ms ?? null))}`
+                },
+                {
+                  label: `${rangeLabel}首响应 P50 / P95`,
+                  value: durationPair(
+                    stats.data.summary.first_token_p50_ms,
+                    stats.data.summary.first_token_p95_ms
+                  ),
+                  meta: `平均 ${formatDurationMs(roundMetric(stats.data.summary.average_first_token_ms))} · 首个响应数据块，非首个生成 Token`
+                },
+                {
+                  label: `${rangeLabel}总耗时 P50 / P95`,
+                  value: durationPair(
+                    stats.data.summary.duration_p50_ms,
+                    stats.data.summary.duration_p95_ms
+                  ),
+                  meta: `平均 ${formatDurationMs(roundMetric(stats.data.summary.average_duration_ms))}`
                 }
               ]} />
             </section>
@@ -393,15 +412,25 @@ export function AnalyticsDashboardPage({ preferences, onPreferencesChange, onNav
             )}
 
             {stats.data.summary.requests > 0 && (
-              <AnalyticsPanel title="响应耗时趋势" meta={granularity === "hour" ? "按小时 · 平均总耗时" : "按天 · 平均总耗时"}>
-                <AnalyticsTrendChart points={trend} metric="average_duration_ms" />
-              </AnalyticsPanel>
+              <div className="analytics-chart-grid">
+                <AnalyticsPanel title="响应耗时趋势" meta={granularity === "hour" ? "按小时 · 平均总耗时" : "按天 · 平均总耗时"}>
+                  <AnalyticsTrendChart points={trend} metric="average_duration_ms" />
+                </AnalyticsPanel>
+                <AnalyticsPanel title="耗时分布" meta="按总耗时 · 请求与错误">
+                  <AnalyticsDurationHistogram buckets={stats.data.duration_histogram} summary={stats.data.summary} />
+                </AnalyticsPanel>
+              </div>
             )}
 
             {stats.data.summary.requests > 0 && (
-              <AnalyticsPanel title="时段分布" meta="按本地小时 · 请求与错误">
-                <AnalyticsHourProfile buckets={hourProfile} />
-              </AnalyticsPanel>
+              <div className="analytics-chart-grid">
+                <AnalyticsPanel title="时段分布" meta="按本地小时 · 请求与错误">
+                  <AnalyticsHourProfile buckets={hourProfile} />
+                </AnalyticsPanel>
+                <AnalyticsPanel title="最慢请求" meta="总耗时 Top 5 · 点击在日志中打开">
+                  <AnalyticsSlowestRequests rows={stats.data.slowest_requests} onOpenLog={onOpenLog} />
+                </AnalyticsPanel>
+              </div>
             )}
 
             <RetainedRange stats={stats.data} />

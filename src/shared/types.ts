@@ -793,6 +793,28 @@ export interface LogCredentialBucket {
   average_duration_ms: number | null;
 }
 
+/** One total-duration histogram bucket from the stats snapshot (full view only). */
+export interface LogDurationBucket {
+  min_ms: number;
+  /** Exclusive upper bound; null for the open-ended last bucket. */
+  max_ms: number | null;
+  requests: number;
+  error_requests: number;
+}
+
+/** A slowest request with a duration sample (full view only). */
+export interface LogSlowestRequest {
+  request_id: string;
+  time: string;
+  status: number;
+  route: RouteKind;
+  endpoint: string;
+  response_model: string | null;
+  duration_ms: number;
+  first_token_ms: number | null;
+  is_error: boolean;
+}
+
 export interface LogStatsSnapshot {
   generated_at: string;
   range: Pick<LogDrilldownFilter, "from" | "to" | "calendar_tz"> & {
@@ -831,6 +853,10 @@ export interface LogStatsSnapshot {
   by_status: LogStatusBucket[];
   /** Top upstream credential labels by request count (full view only). */
   by_credential: LogCredentialBucket[];
+  /** Total-duration histogram in ascending bucket order (full view only). */
+  duration_histogram: LogDurationBucket[];
+  /** Slowest requests with a duration sample, descending (full view only). */
+  slowest_requests: LogSlowestRequest[];
   model_mappings: Array<{
     host: string;
     source_model: string | null;
@@ -854,7 +880,7 @@ export interface LogStatsSnapshot {
 }
 
 export type LogUsageStatsSnapshot = Omit<LogStatsSnapshot,
-  "summary" | "by_route" | "by_host" | "by_status" | "by_credential" | "model_mappings" | "overview" | "previous"
+  "summary" | "by_route" | "by_host" | "by_status" | "by_credential" | "duration_histogram" | "slowest_requests" | "model_mappings" | "overview" | "previous"
 > & {
   view: "usage";
   summary: LogUsageSummary;

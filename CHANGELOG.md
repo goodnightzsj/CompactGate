@@ -1,5 +1,14 @@
 # 变更与验证记录
 
+## 2026-12-28 · 设计深化第十五轮：耗时分布直方图、范围 P50 / P95 与最慢请求
+
+在 12071c4 基础上继续按用户“设计可以比现在优秀 100 倍，大刀阔斧调整，不限前后端”的授权深化，保持既有行为、配置格式与管理 API 兼容。详见本地报告 `docs/2026-12-28-studio-2-round15.md`。
+
+- 耗时分布直方图：`LogStatsSnapshot` 新增 `duration_histogram`（7 档 `LogDurationBucket { min_ms, max_ms, requests, error_requests }`，`DURATION_BUCKETS` 同时生成 SQL CASE 与响应桶，`ANALYTICS_ROWS_SQL` 增选 `request_id`），usage 视图 `Omit` 排除；`durationBucketLabel` 生成 `< 100ms` / `100–300ms` / `300ms–1s` / `1–3s` / `3–10s` / `10–30s` / `≥ 30s`；`AnalyticsDurationHistogram` 复用 `.analytics-hour-*` 柱状样式（7 列、错误砖红叠底、P50/P95/峰值/样本数说明与 aria-label），仪表盘新增“耗时分布”面板与“响应耗时趋势”并排。
+- 范围 P50 / P95：仪表盘“响应耗时”区新增 `${rangeLabel}首响应 P50 / P95` 与 `${rangeLabel}总耗时 P50 / P95` 两张卡（读取 `summary` 已有分位数与平均值），与近 5 分钟两张卡组成 2×2 网格。
+- 最慢请求：`LogStatsSnapshot` 新增 `slowest_requests`（`readSlowestRequests` 在完整视图查询带耗时样本的总耗时 Top 5，含 request_id/time/status/route/endpoint/response_model/duration_ms/first_token_ms/is_error），usage 视图 `Omit` 排除；`AnalyticsSlowestRequests` 面板与“时段分布”并排，点击行经 `AnalyticsDashboardPage.onOpenLog` → `StudioPageOutlet.openLogRequest` 在日志页深链打开（`#logs?open=<request_id>`）；移动端三行布局。
+- 验证：隔离副本完整 `npm run check` 通过：513 个测试文件、7,210 项通过、1 项既有私有抓包 fixture 跳过，`check:diff`、`lint:style`、`typecheck:strict` 与构建通过（`built in 785ms`）。隔离预览 `http://127.0.0.1:64016`（合成数据，PID 66356）验证：`/api/logs/stats?overview=1` 返回 `duration_histogram`（`<100ms` 5、`1–3s` 1、`3–10s` 2）与 `slowest_requests` 5 条（9611/3846/1279/6/6ms 降序），`view=usage` 不含这两个字段；`#analytics` 4 张耗时卡、耗时分布 7 柱（aria-label 与 note 含 P50 6ms / P95 9.61s / 平均 1.84s）、最慢请求 5 行且点击首行跳转 `#logs?open=45d8c8f6-…` 并展开 9.61s 请求；375px 视口无横向溢出；控制台 0 错误；本会话未写入根 `dist/` 或向 7865 发信号，根服务保持 PID 15001、根 `dist/` 指纹 `a0eb9776…`、`/api/health` 200；未部署、未切换现有服务；已按用户要求更新文档并提交推送。真实上游、生产负载与屏幕阅读器未实测。
+
 ## 2026-12-28 · 设计深化第十四轮：分布桶平均耗时、响应耗时趋势首响应叠加与样本分组平均耗时
 
 在 c162e9e 基础上继续按用户“设计可以比现在优秀 100 倍，大刀阔斧调整，不限前后端”的授权深化，保持既有行为、配置格式与管理 API 兼容。详见本地报告 `docs/2026-12-28-studio-2-round14.md`。

@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState, useSyncExternalStore, type RefObject } from "react";
 import { flushSync } from "react-dom";
-import type { LogStatsMetric, LogStatsSnapshot, LogUsageStatsSnapshot } from "../../shared/types.js";
+import type { LogDurationBucket, LogStatsMetric, LogStatsSnapshot, LogUsageStatsSnapshot } from "../../shared/types.js";
 import { DAY_MS, MAX_LOG_RANGE_DAYS } from "../../shared/log-range.js";
 import { api, errorSummary } from "../shared/api.js";
+import { formatDurationMs } from "../shared/format.js";
 
 export type AnalyticsGranularity = "hour" | "day";
 export type AnalyticsRange = LogStatsSnapshot["range"];
@@ -77,6 +78,21 @@ export function hourlyProfile(trend: LogStatsSnapshot["trend"]): HourlyProfileBu
     bucket.total_tokens += point.total_tokens;
   }
   return buckets;
+}
+
+function durationBoundLabel(ms: number): string {
+  return ms >= 1000 && ms % 1000 === 0 ? `${ms / 1000}s` : formatDurationMs(ms);
+}
+
+/** Compact axis label for one duration histogram bucket, e.g. "100–300ms" or "≥ 30s". */
+export function durationBucketLabel(bucket: Pick<LogDurationBucket, "min_ms" | "max_ms">): string {
+  if (bucket.max_ms === null) return `≥ ${durationBoundLabel(bucket.min_ms)}`;
+  if (bucket.min_ms === 0) return `< ${durationBoundLabel(bucket.max_ms)}`;
+  if (bucket.max_ms < 1000) return `${bucket.min_ms}–${bucket.max_ms}ms`;
+  if (bucket.min_ms % 1000 === 0 && bucket.max_ms % 1000 === 0) {
+    return `${bucket.min_ms / 1000}–${bucket.max_ms / 1000}s`;
+  }
+  return `${durationBoundLabel(bucket.min_ms)}–${durationBoundLabel(bucket.max_ms)}`;
 }
 
 export function fetchLogStats<View extends AnalyticsView = "full">(

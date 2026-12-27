@@ -47,6 +47,8 @@ function snapshot(): LogStatsSnapshot {
       { credential: "primary-a", requests: 2, error_requests: 1, total_tokens: 10, average_duration_ms: 1_500 },
       { credential: null, requests: 1, error_requests: 1, total_tokens: 0, average_duration_ms: null }
     ],
+    duration_histogram: [],
+    slowest_requests: [],
     model_mappings: [],
     overview: null
   };
@@ -95,6 +97,75 @@ describe("dashboard secondary breakdowns", () => {
       expect(onOpenLogs).toHaveBeenLastCalledWith({ ...data.range, keyName: "primary-a" });
       await act(async () => { credentialButtons[1].click(); });
       expect(onOpenLogs).toHaveBeenLastCalledWith({ ...data.range, keyName: null });
+    } finally {
+      await act(async () => root.unmount());
+    }
+  });
+
+  it("renders the duration histogram and opens the slowest request in the logs", async () => {
+    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+    vi.stubGlobal("ResizeObserver", Observer);
+    const data = snapshot();
+    data.summary.duration_p50_ms = 240;
+    data.summary.duration_p95_ms = 1_200;
+    data.summary.average_duration_ms = 320;
+    data.duration_histogram = [
+      { min_ms: 0, max_ms: 100, requests: 1, error_requests: 0 },
+      { min_ms: 100, max_ms: 300, requests: 1, error_requests: 0 },
+      { min_ms: 300, max_ms: 1_000, requests: 0, error_requests: 0 },
+      { min_ms: 1_000, max_ms: 3_000, requests: 1, error_requests: 1 },
+      { min_ms: 3_000, max_ms: 10_000, requests: 0, error_requests: 0 },
+      { min_ms: 10_000, max_ms: 30_000, requests: 0, error_requests: 0 },
+      { min_ms: 30_000, max_ms: null, requests: 0, error_requests: 0 }
+    ];
+    data.slowest_requests = [
+      {
+        request_id: "req-slow-1", time: "2026-08-07T02:30:00.000Z", status: 502, route: "compact",
+        endpoint: "/v1/responses/compact", response_model: null, duration_ms: 3_850, first_token_ms: null, is_error: true
+      },
+      {
+        request_id: "req-slow-2", time: "2026-08-07T02:10:00.000Z", status: 200, route: "primary",
+        endpoint: "/v1/responses", response_model: "gpt-5.2", duration_ms: 1_200, first_token_ms: 400, is_error: false
+      }
+    ];
+    vi.spyOn(analyticsData, "useLogStats").mockReturnValue({ data, preset: null, loading: false, error: null, refresh: vi.fn() });
+    const onOpenLog = vi.fn();
+    const container = document.createElement("div");
+    document.body.append(container);
+    const root = createRoot(container);
+    try {
+      await act(async () => root.render(
+        <AnalyticsDashboardPage
+          preferences={null}
+          onPreferencesChange={() => undefined}
+          onNavigate={() => undefined}
+          onOpenLogs={() => undefined}
+          onOpenLog={onOpenLog}
+        />
+      ));
+      const panels = [...container.querySelectorAll(".analytics-panel")];
+      const histogram = panels.find((panel) => panel.querySelector("h3")?.textContent === "耗时分布")!;
+      expect(histogram.querySelector(".analytics-hour-bars")?.getAttribute("aria-label"))
+        .toBe("响应耗时分布：P50 240ms，P95 1.20s，峰值 < 100ms 1 请求，共 3 请求，1 错误");
+      expect(histogram.textContent).toContain("P50 240ms · P95 1.20s · 平均 320ms");
+      expect(histogram.textContent).toContain("≥ 30s");
+      expect(histogram.querySelectorAll(".analytics-hour-error")).toHaveLength(1);
+
+      const slowest = panels.find((panel) => panel.querySelector("h3")?.textContent === "最慢请求")!;
+      const buttons = [...slowest.querySelectorAll<HTMLButtonElement>(".analytics-slowest-item")];
+      expect(buttons.map((button) => button.getAttribute("aria-label"))).toEqual([
+        "在日志中打开请求 req-slow-1",
+        "在日志中打开请求 req-slow-2"
+      ]);
+      expect(buttons[0].textContent).toContain("3.85s");
+      expect(buttons[0].textContent).toContain("502");
+      expect(buttons[0].textContent).toContain("压缩");
+      expect(buttons[0].textContent).toContain("/v1/responses/compact");
+      expect(buttons[0].textContent).toContain("未识别模型");
+      expect(buttons[1].textContent).toContain("gpt-5.2");
+      expect(buttons[1].textContent).toContain("首响应 400ms");
+      await act(async () => { buttons[0].click(); });
+      expect(onOpenLog).toHaveBeenCalledWith("req-slow-1");
     } finally {
       await act(async () => root.unmount());
     }

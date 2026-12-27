@@ -1,5 +1,6 @@
 import { useEffect, useId, useState, type CSSProperties, type PointerEvent, type ReactNode } from "react";
-import type { LogStatsSnapshot } from "../../shared/types.js";
+import type { LogDurationBucket, LogSlowestRequest, LogStatsSnapshot, LogStatsSummary } from "../../shared/types.js";
+import { routeLabel } from "../../shared/route-meta.js";
 import type { StudioPage } from "../app-types.js";
 import {
   clamp,
@@ -9,7 +10,7 @@ import {
   formatMetricNumber,
   formatShortDateTime
 } from "../shared/format.js";
-import type { AnalyticsTrendPoint, HourlyProfileBucket } from "./analytics-data.js";
+import { durationBucketLabel, type AnalyticsTrendPoint, type HourlyProfileBucket } from "./analytics-data.js";
 
 export function AnalyticsMetricGrid({
   items
@@ -277,6 +278,101 @@ export function AnalyticsHourProfile({ buckets }: { buckets: HourlyProfileBucket
           : `峰值 ${hourLabel(peak.hour)}（${formatCompactMetricNumber(peak.requests)} 请求）· 错误以砖红色叠在柱底 · 按本地小时`}
       </p>
     </div>
+  );
+}
+
+export function AnalyticsDurationHistogram({
+  buckets,
+  summary
+}: {
+  buckets: LogDurationBucket[];
+  summary: Pick<LogStatsSummary, "duration_p50_ms" | "duration_p95_ms" | "average_duration_ms">;
+}) {
+  if (buckets.length === 0) {
+    return <div className="analytics-inline-empty">暂无耗时分布数据</div>;
+  }
+  const samples = buckets.reduce((sum, bucket) => sum + bucket.requests, 0);
+  const errors = buckets.reduce((sum, bucket) => sum + bucket.error_requests, 0);
+  const peak = buckets.reduce((best, bucket) => bucket.requests > best.requests ? bucket : best, buckets[0]);
+  const max = Math.max(1, ...buckets.map((bucket) => bucket.requests));
+  const roundDuration = (value: number | null) => value === null ? null : Math.round(value);
+  const p50 = formatDurationMs(roundDuration(summary.duration_p50_ms));
+  const p95 = formatDurationMs(roundDuration(summary.duration_p95_ms));
+  const average = formatDurationMs(roundDuration(summary.average_duration_ms));
+  const summaryLabel = samples === 0
+    ? "响应耗时分布：所选范围暂无带耗时样本的请求"
+    : `响应耗时分布：P50 ${p50}，P95 ${p95}，峰值 ${durationBucketLabel(peak)} ${peak.requests} 请求，共 ${samples} 请求，${errors} 错误`;
+  return (
+    <div className="analytics-hour-profile analytics-duration-histogram">
+      <div className="analytics-hour-bars" role="img" aria-label={summaryLabel}>
+        {buckets.map((bucket) => {
+          const label = durationBucketLabel(bucket);
+          const height = bucket.requests === 0 ? 0 : Math.max(4, Math.round((bucket.requests / max) * 100));
+          const errorShare = bucket.requests === 0
+            ? 0
+            : Math.min(100, Math.round((bucket.error_requests / bucket.requests) * 100));
+          return (
+            <span
+              key={label}
+              className={`analytics-hour-column ${bucket.requests > 0 ? "has-requests" : ""}`}
+              title={`${label}：${bucket.requests} 请求，${bucket.error_requests} 错误`}
+            >
+              <span className="analytics-hour-track">
+                <span className="analytics-hour-fill" style={{ height: `${height}%` }}>
+                  {errorShare > 0 && <span className="analytics-hour-error" style={{ height: `${errorShare}%` }} />}
+                </span>
+              </span>
+              <small>{label}</small>
+            </span>
+          );
+        })}
+      </div>
+      <p className="analytics-hour-note">
+        {samples === 0
+          ? "所选范围暂无带耗时样本的请求。"
+          : `P50 ${p50} · P95 ${p95} · 平均 ${average} · 错误以砖红色叠在柱底 · ${formatCompactMetricNumber(samples)} 条含耗时样本`}
+      </p>
+    </div>
+  );
+}
+
+export function AnalyticsSlowestRequests({
+  rows,
+  onOpenLog
+}: {
+  rows: LogSlowestRequest[];
+  onOpenLog?: (requestId: string) => void;
+}) {
+  if (rows.length === 0) {
+    return <div className="analytics-inline-empty">所选范围暂无带耗时样本的请求</div>;
+  }
+  return (
+    <ol className="analytics-slowest-list">
+      {rows.map((row, index) => (
+        <li key={row.request_id}>
+          <button
+            type="button"
+            className="analytics-slowest-item"
+            disabled={!onOpenLog}
+            aria-label={`在日志中打开请求 ${row.request_id}`}
+            onClick={() => onOpenLog?.(row.request_id)}
+          >
+            <span className="analytics-slowest-rank">{index + 1}</span>
+            <strong className="analytics-slowest-duration">{formatDurationMs(Math.round(row.duration_ms))}</strong>
+            <span className={`log-status ${row.is_error ? "is-err" : "is-ok"}`}>{row.status}</span>
+            <span className={`route-chip ${row.route}`}>{routeLabel(row.route)}</span>
+            <code className="analytics-slowest-endpoint" title={row.endpoint}>{row.endpoint}</code>
+            <span className="analytics-slowest-meta">
+              {[
+                row.response_model ?? "未识别模型",
+                row.first_token_ms === null ? null : `首响应 ${formatDurationMs(Math.round(row.first_token_ms))}`,
+                formatDateTime(row.time)
+              ].filter(Boolean).join(" · ")}
+            </span>
+          </button>
+        </li>
+      ))}
+    </ol>
   );
 }
 
