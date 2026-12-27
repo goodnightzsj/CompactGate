@@ -927,6 +927,10 @@
   .dashboard-live { padding: 12px 14px; }
   .dashboard-live-item { grid-template-columns: auto minmax(0, 1fr) auto auto; }
   .dashboard-live-meta { display: none; }
+  .dashboard-error-item { grid-template-columns: auto auto auto minmax(0, 1fr) auto; row-gap: 4px; }
+  .dashboard-error-summary { grid-column: 1 / -1; white-space: normal; overflow-wrap: anywhere; }
+  .analytics-hour-bars { gap: 2px; height: 112px; }
+  .analytics-hour-column small { font-size: 0.56rem; }
   .log-detail-summary { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .command-backdrop { padding: 24px 10px; }
   .command-palette { max-height: 78vh; border-radius: 14px; }

@@ -51,6 +51,8 @@ export interface LogPageOptions {
   responseModel?: string | null;
   /** Exact upstream credential label; null selects the unlabeled group. */
   keyName?: string | null;
+  /** Minimum request duration in milliseconds; slower or equal rows only. */
+  minDurationMs?: number;
   drilldown?: LogDrilldownFilter;
   limit: number;
   offset: number;
@@ -102,10 +104,10 @@ export const LOG_EFFECTIVE_MODEL_SQL = "CASE WHEN response_model_source = 'targe
 
 export function buildWhereClause(options: Omit<LogPageOptions, "limit" | "offset">): {
   sql: string;
-  params: Array<RouteKind | string>;
+  params: Array<RouteKind | string | number>;
 } {
   const conditions: string[] = [];
-  const params: Array<RouteKind | string> = [];
+  const params: Array<RouteKind | string | number> = [];
 
   if (options.drilldown) {
     conditions.push("time >= ? AND time < ?");
@@ -150,6 +152,11 @@ export function buildWhereClause(options: Omit<LogPageOptions, "limit" | "offset
       conditions.push("key_name = ?");
       params.push(options.keyName);
     }
+  }
+
+  if (options.minDurationMs !== undefined) {
+    conditions.push("duration_ms >= ?");
+    params.push(options.minDurationMs);
   }
 
   const keyword = options.search?.trim();

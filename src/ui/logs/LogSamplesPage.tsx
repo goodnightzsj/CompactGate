@@ -1,5 +1,6 @@
 import type { ComponentProps } from "react";
 import { routeLabel } from "../../shared/route-meta.js";
+import { formatDurationMs } from "../shared/format.js";
 import type { LogsPage } from "./LogsPage.js";
 import { LogSampleGroups, type LogSampleGroupTarget } from "./LogSampleGroups.js";
 import { ALL_HOSTS_FILTER } from "./log-utils.js";
@@ -7,12 +8,12 @@ import { ALL_HOSTS_FILTER } from "./log-utils.js";
 type LogSamplesPageProps = Pick<ComponentProps<typeof LogsPage>,
   "logs" | "totalLogCount" | "hasMoreLogs" | "isLoadingLogs" | "isLoadingMoreLogs" |
   "hasStaleLogs" | "error" | "onRetryLogs" | "onLoadMore" | "drilldown" |
-  "routeFilter" | "statusFilter" | "hostFilter" | "searchFilter" | "keyNameFilter"
+  "routeFilter" | "statusFilter" | "hostFilter" | "searchFilter" | "keyNameFilter" | "minDurationMs"
 > & { onBack: () => void; onOpenGroupInLogs?: (target: LogSampleGroupTarget) => void };
 
 export function LogSamplesPage({
   logs, totalLogCount, hasMoreLogs, isLoadingLogs, isLoadingMoreLogs, hasStaleLogs,
-  error, onRetryLogs, onLoadMore, drilldown, routeFilter, statusFilter, hostFilter, searchFilter, keyNameFilter, onBack,
+  error, onRetryLogs, onLoadMore, drilldown, routeFilter, statusFilter, hostFilter, searchFilter, keyNameFilter, minDurationMs, onBack,
   onOpenGroupInLogs
 }: LogSamplesPageProps) {
   const scope = [
@@ -22,6 +23,7 @@ export function LogSamplesPage({
     statusFilter !== "all" ? (statusFilter === "error" ? "错误" : "正常") : null,
     hostFilter !== ALL_HOSTS_FILTER ? `上游：${hostFilter}` : null,
     keyNameFilter !== undefined ? `凭据：${keyNameFilter ?? "未标注凭据"}` : null,
+    minDurationMs !== undefined ? `耗时 ≥ ${formatDurationMs(minDurationMs)}` : null,
     searchFilter ? `搜索：${searchFilter}` : null
   ].filter(Boolean).join(" · ");
 

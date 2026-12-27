@@ -270,6 +270,14 @@ function readLogPageQuery(url: URL, configStore: ConfigStore) {
     if (keyNameParam.length > 8192) throw new ConfigError("Log key name filter is too long.");
     keyName = keyNameParam === "" ? null : keyNameParam;
   }
+  const minDurationParam = url.searchParams.get("min_duration_ms");
+  let minDurationMs: number | undefined;
+  if (minDurationParam !== null) {
+    minDurationMs = /^\d+$/.test(minDurationParam) ? Number(minDurationParam) : Number.NaN;
+    if (!Number.isSafeInteger(minDurationMs) || minDurationMs < 1) {
+      throw new ConfigError("Log min_duration_ms must be a positive safe integer.");
+    }
+  }
   let drilldown: LogDrilldownFilter | undefined;
   if (["from", "to", "model", "calendar_tz"].some((key) => url.searchParams.has(key))) {
     if (!url.searchParams.get("from") || !url.searchParams.get("to")) {
@@ -296,6 +304,7 @@ function readLogPageQuery(url: URL, configStore: ConfigStore) {
     route, status, host, search, drilldown,
     ...(responseModel !== undefined ? { responseModel } : {}),
     ...(keyName !== undefined ? { keyName } : {}),
+    ...(minDurationMs !== undefined ? { minDurationMs } : {}),
     limit, offset, beforeSequence
   };
 }

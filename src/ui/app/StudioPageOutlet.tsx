@@ -34,6 +34,8 @@ export type StudioPageOutletProps = {
   hasStaleData: boolean;
   onRetry: () => void;
   onLogDrilldown: (filter: LogDrilldownFilter & { host?: string; search?: string; keyName?: string | null }) => void;
+  /** Clears log filters and selects the error status for the logs page. */
+  onLogErrorFilter: () => void;
   /** Resets log filters and writes `open=<request_id>` for the logs page. */
   onLogOpen: (requestId: string) => void;
   /** Prefills the route test form with this request's method, path and body. */
@@ -56,6 +58,7 @@ export function StudioPageOutlet({
   onRetry,
   onNavigate,
   onLogDrilldown,
+  onLogErrorFilter,
   onLogOpen,
   onLogPreview,
   onLogSampleFilter,
@@ -82,6 +85,10 @@ export function StudioPageOutlet({
     onNavigate("logs");
     onLogOpen(requestId);
   };
+  const openErrorLogs = () => {
+    onLogErrorFilter();
+    onNavigate("logs");
+  };
   const previewLogRequest = (entry: RequestLogEntry) => {
     onLogPreview(entry);
     onNavigate("routes");
@@ -103,7 +110,7 @@ export function StudioPageOutlet({
         </div>
       )}
 
-      {currentPage === "dashboard" && <DashboardPage {...dashboardPage} onNavigate={onNavigate} onOpenLog={openLogRequest} />}
+      {currentPage === "dashboard" && <DashboardPage {...dashboardPage} onNavigate={onNavigate} onOpenLog={openLogRequest} onOpenErrorLogs={openErrorLogs} />}
 
       {currentPage === "analytics" && <AnalyticsDashboardPage preferences={analyticsPreferences} onPreferencesChange={setAnalyticsPreferences} onNavigate={onNavigate} onOpenLogs={openLogs} snapshot={analyticsSnapshot} />}
 

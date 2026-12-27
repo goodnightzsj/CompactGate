@@ -21,6 +21,80 @@
   justify-content: flex-end;
 }
 
+.dashboard-errors {
+  margin-bottom: 0;
+}
+
+.dashboard-errors .card-header {
+  flex-wrap: wrap;
+  gap: 8px 12px;
+}
+
+.dashboard-errors-meta {
+  color: var(--muted);
+  font-family: var(--font-mono);
+  font-size: var(--text-caption);
+}
+
+.dashboard-errors-open {
+  margin-left: auto;
+}
+
+.dashboard-error-list {
+  display: grid;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.dashboard-error-list li + li { border-top: 1px solid var(--hairline); }
+
+.dashboard-error-item {
+  display: grid;
+  grid-template-columns: auto auto auto minmax(72px, 0.5fr) auto minmax(0, 2fr);
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 9px 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.dashboard-error-item:hover { background: var(--surface-muted); }
+.dashboard-error-item:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.dashboard-error-item:disabled { cursor: default; }
+
+.dashboard-error-item time,
+.dashboard-error-duration {
+  color: var(--muted);
+  font-family: var(--font-mono);
+  font-size: var(--text-caption);
+  white-space: nowrap;
+}
+
+.dashboard-error-item strong {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--text-small);
+}
+
+.dashboard-error-item .route-chip { justify-self: start; }
+
+.dashboard-error-summary {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--muted);
+  font-size: var(--text-small);
+}
+
+.dashboard-errors-empty { padding: 14px 0 6px; }
+
 .dashboard-routing {
   padding: var(--space-lg);
   border: 1px solid var(--hairline);
@@ -540,6 +614,68 @@
 }
 
 .analytics-chart text.analytics-chart-rate-axis { fill: var(--forest); }
+
+.analytics-hour-profile {
+  display: grid;
+  gap: 8px;
+}
+
+.analytics-hour-bars {
+  display: grid;
+  grid-template-columns: repeat(24, minmax(0, 1fr));
+  gap: 4px;
+  height: 140px;
+}
+
+.analytics-hour-column {
+  display: grid;
+  grid-template-rows: minmax(0, 1fr) auto;
+  gap: 4px;
+  height: 100%;
+  min-width: 0;
+}
+
+.analytics-hour-track {
+  display: flex;
+  align-items: flex-end;
+  min-height: 0;
+}
+
+.analytics-hour-fill {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  width: 100%;
+  min-height: 2px;
+  border-radius: 3px 3px 0 0;
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+}
+
+.analytics-hour-column.has-requests .analytics-hour-fill {
+  background: linear-gradient(180deg, var(--accent) 0%, color-mix(in srgb, var(--accent) 62%, transparent) 100%);
+}
+
+.analytics-hour-error {
+  display: block;
+  width: 100%;
+  border-radius: 3px 3px 0 0;
+  background: var(--brick);
+}
+
+.analytics-hour-column small {
+  min-height: 1em;
+  color: var(--muted);
+  font-family: var(--font-mono);
+  font-size: 0.62rem;
+  text-align: center;
+}
+
+.analytics-hour-note {
+  margin: 0;
+  color: var(--muted);
+  font-size: var(--text-caption);
+}
 
 .analytics-chart-hit-target {
   fill: transparent;

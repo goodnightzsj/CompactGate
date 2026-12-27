@@ -97,6 +97,18 @@ it("round-trips an exact upstream credential filter, including the unlabeled gro
   expect(readLogFiltersFromHash("#logs")).not.toHaveProperty("keyName");
 });
 
+it("round-trips a minimum duration filter and ignores invalid thresholds", () => {
+  const base = { route: "all" as const, status: "all" as const, host: ALL_HOSTS_FILTER, search: "" };
+  const slow = { ...base, minDurationMs: 5000 };
+  const hash = logFilterHash(slow, "#logs")!;
+  expect(hash).toBe("#logs?min_duration_ms=5000");
+  expect(readLogFiltersFromHash(hash)).toEqual(slow);
+  expect(readLogFiltersFromHash("#logs")).not.toHaveProperty("minDurationMs");
+  for (const invalid of ["0", "abc", "-5", "1.5"]) {
+    expect(readLogFiltersFromHash(`#logs?min_duration_ms=${invalid}`)).not.toHaveProperty("minDurationMs");
+  }
+});
+
 it("only encodes filters on the log-backed pages", () => {
   const filters = { route: "primary" as const, status: "all" as const, host: ALL_HOSTS_FILTER, search: "" };
   expect(logFilterHash(filters, "#logs")).toBe("#logs?route=primary");

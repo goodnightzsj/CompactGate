@@ -10,6 +10,7 @@ import {
   dateInputsToRange,
   fetchLogStats,
   groupTrend,
+  hourlyProfile,
   periodDeltaLabel,
   platformBreakdown,
   rangeForPreset,
@@ -18,6 +19,7 @@ import {
 import * as analyticsData from "../src/ui/analytics/analytics-data.js";
 import {
   AnalyticsDistribution,
+  AnalyticsHourProfile,
   AnalyticsRefreshStatus,
   AnalyticsTokenBreakdownChart,
   AnalyticsTrendChart,
@@ -250,6 +252,26 @@ describe("analytics data helpers", () => {
     expect(markup).toContain('aria-label="请求趋势时段"');
     expect(markup).toContain("12 请求，错误 2");
     expect(markup).toContain('max="2"');
+  });
+
+  it("folds hourly buckets into a local hour-of-day profile and renders the peak summary", () => {
+    const local = (day: number, hour: number) => new Date(2026, 7, day, hour, 0, 0, 0).toISOString();
+    const profile = hourlyProfile([
+      { bucket_start: local(7, 14), ...metric({ requests: 3, error_requests: 1, total_tokens: 30 }) },
+      { bucket_start: local(8, 14), ...metric({ requests: 1, error_requests: 0, total_tokens: 5 }) },
+      { bucket_start: local(7, 3), ...metric({ requests: 2, error_requests: 2, total_tokens: 0 }) }
+    ]);
+    expect(profile).toHaveLength(24);
+    expect(profile[14]).toEqual({ hour: 14, requests: 4, error_requests: 1, total_tokens: 35 });
+    expect(profile[3]).toEqual({ hour: 3, requests: 2, error_requests: 2, total_tokens: 0 });
+    expect(profile[0]).toEqual({ hour: 0, requests: 0, error_requests: 0, total_tokens: 0 });
+
+    const markup = renderToStaticMarkup(createElement(AnalyticsHourProfile, { buckets: profile }));
+    expect(markup).toContain('role="img"');
+    expect(markup).toContain("峰值 14 时 4 请求，共 6 请求，3 错误");
+    expect(markup).toContain("analytics-hour-error");
+    expect((markup.match(/class="analytics-hour-column/g) ?? []).length).toBe(24);
+    expect(markup).toContain("峰值 14:00–14:59");
   });
 
   it("renders average total duration trends with duration formatting", () => {

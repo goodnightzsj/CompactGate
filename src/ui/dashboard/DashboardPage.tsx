@@ -8,6 +8,7 @@ import { saveLabel } from "../config/save-state.js";
 import type { SaveState } from "../config/types.js";
 import { DashboardLiveRequests } from "./DashboardLiveRequests.js";
 import { DashboardPulse } from "./DashboardPulse.js";
+import { DashboardRecentErrors } from "./DashboardRecentErrors.js";
 import { DashboardRecentRequests } from "./DashboardRecentRequests.js";
 import { DashboardStatsGrid } from "./DashboardStatsGrid.js";
 import { profileScopeState } from "../config/profile-utils.js";
@@ -24,7 +25,8 @@ export function DashboardPage({
   hasPendingChanges,
   onExport,
   onNavigate,
-  onOpenLog
+  onOpenLog,
+  onOpenErrorLogs
 }: {
   config: PublicConfig | null;
   health: HealthResponse | null;
@@ -37,6 +39,8 @@ export function DashboardPage({
   onExport: () => void | Promise<void>;
   onNavigate: (page: StudioPage) => void;
   onOpenLog?: (requestId: string) => void;
+  /** Clears log filters and opens the logs page filtered to errors. */
+  onOpenErrorLogs?: () => void;
 }) {
   const listen = health?.listen ?? null;
 
@@ -99,7 +103,10 @@ export function DashboardPage({
         </div>
       </section>}
 
-      {logCounts && listen ? <DashboardRecentRequests logs={logs} totalCount={logCounts.all} listen={listen} onOpenLog={onOpenLog} /> :
+      {logCounts && listen ? <>
+        <DashboardRecentErrors logs={logs} onOpenLog={onOpenLog} onOpenErrorLogs={onOpenErrorLogs} />
+        <DashboardRecentRequests logs={logs} totalCount={logCounts.all} listen={listen} onOpenLog={onOpenLog} />
+      </> :
         <p role="status">{!listen ? "等待监听地址以显示最近请求。" : logError ? "尚未取得全局请求数据。" : "正在读取全局最近请求…"}</p>}
     </div>
   );

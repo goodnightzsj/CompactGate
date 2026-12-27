@@ -11,6 +11,8 @@ export interface LogFilterState {
   responseModel?: string | null;
   /** Exact upstream credential label; null selects the unlabeled group. */
   keyName?: string | null;
+  /** Minimum request duration in milliseconds (positive integer). */
+  minDurationMs?: number;
   drilldown?: LogDrilldownFilter;
 }
 
@@ -55,6 +57,11 @@ export function readLogFiltersFromHash(hash: string): LogFilterState {
     const keyName = params.get("key_name") ?? "";
     state.keyName = keyName === "" ? null : keyName;
   }
+  const minDuration = params.get("min_duration_ms");
+  if (minDuration && /^\d+$/.test(minDuration)) {
+    const parsed = Number(minDuration);
+    if (Number.isSafeInteger(parsed) && parsed >= 1) state.minDurationMs = parsed;
+  }
   const from = params.get("from");
   const to = params.get("to");
   if (from && to) {
@@ -81,6 +88,7 @@ export function logFiltersToQuery(filters: LogFilterState): string {
   if (filters.search) params.set("q", filters.search);
   if (filters.responseModel !== undefined) params.set("response_model", filters.responseModel ?? "");
   if (filters.keyName !== undefined) params.set("key_name", filters.keyName ?? "");
+  if (filters.minDurationMs !== undefined) params.set("min_duration_ms", String(filters.minDurationMs));
   if (filters.drilldown) {
     params.set("from", filters.drilldown.from);
     params.set("to", filters.drilldown.to);

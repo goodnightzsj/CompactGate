@@ -391,6 +391,40 @@ describe("CompactGate logs and capture", () => {
     expect(tooLong.status).toBe(400);
   });
 
+  it("filters log pages by a minimum request duration", async () => {
+    const app = await startApp();
+    const db = new DatabaseSync(path.join(app.dir, "compactgate-logs.sqlite"));
+    try {
+      const insert = db.prepare(`
+        INSERT INTO request_logs (
+          time, route, method, path, status, duration_ms, upstream_host, request_id
+        ) VALUES (?, ?, 'POST', '/v1/responses', ?, ?, ?, ?)
+      `);
+      const now = new Date().toISOString();
+      insert.run(now, "primary", 200, 120, "a.example", "md-1");
+      insert.run(now, "primary", 200, 1000, "a.example", "md-2");
+      insert.run(now, "claude", 502, 8000, "c.example", "md-3");
+    } finally {
+      db.close();
+    }
+
+    const slow = await fetchLogPage(app.url, "?min_duration_ms=1000");
+    expect(slow.logs.map((entry) => entry.request_id).sort()).toEqual(["md-2", "md-3"]);
+    expect(slow.total).toBe(2);
+    expect(slow.counts).toEqual({ all: 2, primary: 1, compact: 0, claude: 1 });
+    expect(slow.status_counts).toEqual({ all: 2, normal: 1, error: 1 });
+    expect(slow.host_counts.map((entry) => entry.host).sort()).toEqual(["a.example", "c.example"]);
+
+    const slowErrors = await fetchLogPage(app.url, "?min_duration_ms=1000&status=error");
+    expect(slowErrors.logs.map((entry) => entry.request_id)).toEqual(["md-3"]);
+
+    for (const bad of ["0", "abc", "-5", "1.5"]) {
+      const response = await fetch(`${app.url}/api/logs/recent?min_duration_ms=${bad}`);
+      expect(response.status).toBe(400);
+      await response.arrayBuffer();
+    }
+  });
+
   it("filters log pages by a search keyword across models and request ids", async () => {
     const primary = await startJsonUpstream({ ok: true });
     const compact = await startJsonUpstream({

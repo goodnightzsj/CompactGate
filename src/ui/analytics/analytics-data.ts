@@ -53,6 +53,32 @@ export interface AnalyticsTrendPoint {
   average_first_token_ms: number | null;
 }
 
+export interface HourlyProfileBucket {
+  hour: number;
+  requests: number;
+  error_requests: number;
+  total_tokens: number;
+}
+
+/**
+ * Folds the UTC hourly trend buckets into a local hour-of-day profile (0-23).
+ * Sums are exact; the dashboard sends the viewer's IANA timezone as
+ * `calendar_tz`, so the browser's local hour is the same calendar the server
+ * groups by.
+ */
+export function hourlyProfile(trend: LogStatsSnapshot["trend"]): HourlyProfileBucket[] {
+  const buckets = Array.from({ length: 24 }, (_, hour) => ({ hour, requests: 0, error_requests: 0, total_tokens: 0 }));
+  for (const point of trend) {
+    const date = new Date(point.bucket_start);
+    if (Number.isNaN(date.getTime())) continue;
+    const bucket = buckets[date.getHours()];
+    bucket.requests += point.requests;
+    bucket.error_requests += point.error_requests;
+    bucket.total_tokens += point.total_tokens;
+  }
+  return buckets;
+}
+
 export function fetchLogStats<View extends AnalyticsView = "full">(
   range: AnalyticsRange | AnalyticsPreset,
   includeOverview = false,

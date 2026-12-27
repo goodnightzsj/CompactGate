@@ -9,7 +9,7 @@ import {
   formatMetricNumber,
   formatShortDateTime
 } from "../shared/format.js";
-import type { AnalyticsTrendPoint } from "./analytics-data.js";
+import type { AnalyticsTrendPoint, HourlyProfileBucket } from "./analytics-data.js";
 
 export function AnalyticsMetricGrid({
   items
@@ -215,6 +215,48 @@ export function AnalyticsTrendChart({
         onSelect={cursor.selectIndex}
         description={`${points[cursor.index].label}：${trendMetricLabel(points[cursor.index], metric)}${metric === "requests" ? ` 请求，错误 ${points[cursor.index].error_requests}` : isDuration ? "" : " Token"}`}
       />
+    </div>
+  );
+}
+
+export function AnalyticsHourProfile({ buckets }: { buckets: HourlyProfileBucket[] }) {
+  const peak = buckets.reduce((best, bucket) => bucket.requests > best.requests ? bucket : best, buckets[0]);
+  const total = buckets.reduce((sum, bucket) => sum + bucket.requests, 0);
+  const errors = buckets.reduce((sum, bucket) => sum + bucket.error_requests, 0);
+  const max = Math.max(1, ...buckets.map((bucket) => bucket.requests));
+  const summary = total === 0
+    ? "按本地小时请求分布：暂无请求"
+    : `按本地小时请求分布：峰值 ${peak.hour} 时 ${peak.requests} 请求，共 ${total} 请求，${errors} 错误`;
+  const hourLabel = (hour: number) => `${String(hour).padStart(2, "0")}:00–${String(hour).padStart(2, "0")}:59`;
+  return (
+    <div className="analytics-hour-profile">
+      <div className="analytics-hour-bars" role="img" aria-label={summary}>
+        {buckets.map((bucket) => {
+          const height = bucket.requests === 0 ? 0 : Math.max(4, Math.round((bucket.requests / max) * 100));
+          const errorShare = bucket.requests === 0
+            ? 0
+            : Math.min(100, Math.round((bucket.error_requests / bucket.requests) * 100));
+          return (
+            <span
+              key={bucket.hour}
+              className={`analytics-hour-column ${bucket.requests > 0 ? "has-requests" : ""}`}
+              title={`${hourLabel(bucket.hour)}：${bucket.requests} 请求，${bucket.error_requests} 错误，${formatCompactMetricNumber(bucket.total_tokens)} Token`}
+            >
+              <span className="analytics-hour-track">
+                <span className="analytics-hour-fill" style={{ height: `${height}%` }}>
+                  {errorShare > 0 && <span className="analytics-hour-error" style={{ height: `${errorShare}%` }} />}
+                </span>
+              </span>
+              <small aria-hidden="true">{bucket.hour % 3 === 0 ? bucket.hour : ""}</small>
+            </span>
+          );
+        })}
+      </div>
+      <p className="analytics-hour-note">
+        {total === 0
+          ? "所选范围暂无请求。"
+          : `峰值 ${hourLabel(peak.hour)}（${formatCompactMetricNumber(peak.requests)} 请求）· 错误以砖红色叠在柱底 · 按本地小时`}
+      </p>
     </div>
   );
 }

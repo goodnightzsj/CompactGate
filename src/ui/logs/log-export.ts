@@ -9,6 +9,7 @@ export interface LogExportFilters {
   search: string;
   responseModel?: string | null;
   keyName?: string | null;
+  minDurationMs?: number;
   drilldown?: LogDrilldownFilter;
 }
 

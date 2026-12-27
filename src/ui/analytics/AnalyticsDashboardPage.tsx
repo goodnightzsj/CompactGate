@@ -9,6 +9,7 @@ import {
 import {
   AnalyticsDistribution,
   AnalyticsEmptyState,
+  AnalyticsHourProfile,
   AnalyticsLoadState,
   AnalyticsMetricGrid,
   AnalyticsPanel,
@@ -21,6 +22,7 @@ import {
 } from "./AnalyticsShared.js";
 import {
   groupTrend,
+  hourlyProfile,
   periodDeltaLabel,
   platformBreakdown,
   type AnalyticsPreset,
@@ -73,6 +75,10 @@ export function AnalyticsDashboardPage({ preferences, onPreferencesChange, onNav
   );
   const platforms = useMemo(
     () => stats.data ? platformBreakdown(stats.data.by_route) : [],
+    [stats.data]
+  );
+  const hourProfile = useMemo(
+    () => stats.data ? hourlyProfile(stats.data.trend) : [],
     [stats.data]
   );
   const rangeLabel = PRESETS.find((item) => item.value === displayedPreset)?.label ?? "所选范围";
@@ -374,6 +380,12 @@ export function AnalyticsDashboardPage({ preferences, onPreferencesChange, onNav
             {stats.data.summary.requests > 0 && (
               <AnalyticsPanel title="响应耗时趋势" meta={granularity === "hour" ? "按小时 · 平均总耗时" : "按天 · 平均总耗时"}>
                 <AnalyticsTrendChart points={trend} metric="average_duration_ms" />
+              </AnalyticsPanel>
+            )}
+
+            {stats.data.summary.requests > 0 && (
+              <AnalyticsPanel title="时段分布" meta="按本地小时 · 请求与错误">
+                <AnalyticsHourProfile buckets={hourProfile} />
               </AnalyticsPanel>
             )}
 

@@ -149,7 +149,18 @@ export function useStudioPageModels({
         logFeed.setSearchFilter(search ?? "");
         logFeed.setResponseModelFilter(undefined);
         logFeed.setKeyNameFilter(keyName);
+        logFeed.setMinDurationMs(undefined);
         logFeed.setDrilldown(filter);
+      },
+      onLogErrorFilter: () => {
+        logFeed.setRouteFilter("all");
+        logFeed.setStatusFilter("error");
+        logFeed.setHostFilter(ALL_HOSTS_FILTER);
+        logFeed.setSearchFilter("");
+        logFeed.setResponseModelFilter(undefined);
+        logFeed.setKeyNameFilter(undefined);
+        logFeed.setMinDurationMs(undefined);
+        logFeed.setDrilldown(undefined);
       },
       onLogOpen: (requestId: string) => {
         logFeed.setRouteFilter("all");
@@ -158,6 +169,7 @@ export function useStudioPageModels({
         logFeed.setSearchFilter("");
         logFeed.setResponseModelFilter(undefined);
         logFeed.setKeyNameFilter(undefined);
+        logFeed.setMinDurationMs(undefined);
         logFeed.setDrilldown(undefined);
         writeOpenLogIdToHash(requestId);
       },
@@ -176,6 +188,7 @@ export function useStudioPageModels({
         logFeed.setSearchFilter(target.model ?? "");
         logFeed.setResponseModelFilter(undefined);
         logFeed.setKeyNameFilter(undefined);
+        logFeed.setMinDurationMs(undefined);
         logFeed.setDrilldown(undefined);
       },
       // An export error does not change whether the loaded data is stale.
@@ -263,6 +276,7 @@ export function useStudioPageModels({
         searchFilter: logFeed.searchFilter,
         responseModelFilter: logFeed.responseModelFilter,
         keyNameFilter: logFeed.keyNameFilter,
+        minDurationMs: logFeed.minDurationMs,
         drilldown: logFeed.drilldown,
         onDrilldownChange: logFeed.setDrilldown,
         onRouteFilterChange: logFeed.setRouteFilter,
@@ -271,6 +285,7 @@ export function useStudioPageModels({
         onSearchFilterChange: logFeed.setSearchFilter,
         onResponseModelFilterChange: logFeed.setResponseModelFilter,
         onKeyNameFilterChange: logFeed.setKeyNameFilter,
+        onMinDurationMsChange: logFeed.setMinDurationMs,
         onLoadMore: logFeed.loadMoreLogs,
         onRetryLogs: logFeed.retryLogs,
         error: logFeed.logError

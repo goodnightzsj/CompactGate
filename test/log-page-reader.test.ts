@@ -84,6 +84,18 @@ describe("log page reader", () => {
     expect(unlabeled.logs.every((entry) => entry.key_name === null)).toBe(true);
   });
 
+  it("serves min_duration_ms filters through the read worker with the same contract", async () => {
+    const { logger, writer } = await fixture();
+    writer.exec("UPDATE request_logs SET duration_ms = 5000 WHERE id <= 20");
+    const options = { minDurationMs: 1000, limit: 5, offset: 0 };
+    const page = await logger.pageAsync(options);
+    expect(page).toEqual(logger.page(options));
+    expect(page.total).toBe(20);
+    expect(page.logs.every((entry) => entry.duration_ms >= 1000)).toBe(true);
+    const all = await logger.pageAsync({ minDurationMs: 1, limit: 5, offset: 0 });
+    expect(all.total).toBe(100);
+  });
+
   it("retains paging, facet exclusions and committed updates", async () => {
     const { logger, writer } = await fixture();
     const page = await logger.pageAsync({ limit: 10, offset: 0, search: "fixture", route: "compact" });
