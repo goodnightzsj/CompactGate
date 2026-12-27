@@ -1,5 +1,15 @@
 # 变更与验证记录
 
+## 2026-12-27 · 设计深化第六轮：日志路由试算、分析视图深链、快捷键帮助与协议请求转换拆分
+
+在 98f95cf 基础上继续按用户“设计可以比现在优秀 100 倍，大刀阔斧调整，不限前后端”的授权深化，保持既有行为、配置格式与管理 API 兼容。详见本地报告 `docs/2026-12-27-studio-2-round6.md`。
+
+- 日志 → 路由试算：`previewInputFromLog` 由日志条目的 `method`/`path`/`incoming_request_body` 生成试算预填（GET 保留、其余按 POST，headers 重置为 `{}`）；`LogDetailPanel` 新增“路由试算”按钮，`LogsPage`/`LogMobileCard` 透传，`StudioPageOutlet` 预填并清空旧结果后导航到路由页。
+- 分析视图深链：新增 `src/ui/analytics/analytics-url.ts`，仪表盘与用量页偏好编码进 `#analytics?…` / `#usage?…`（默认值不写入、非法值忽略），`StudioPageOutlet` 挂载恢复、页面打开时 `replaceState` 同步。
+- 键盘快捷键帮助：新增 `KeyboardHelpDialog`，`?` 或命令面板“查看键盘快捷键”打开；`isEditableTarget` 移到 `studio-commands.ts` 共用；日志页键盘导航在模态对话框打开时让出按键。
+- 协议请求转换收口：`protocol-conversion-requests-anthropic.ts`（853 行）拆为 `protocol-conversion-requests-to-anthropic.ts`（376 行）、`protocol-conversion-requests-from-anthropic.ts`（501 行）与 14 行 facade，既有导入路径不变；新增边界规则。
+- 验证：隔离副本完整 `npm run check` 通过：499 个测试文件、7,150 项通过、1 项既有私有抓包 fixture 跳过，`check:diff`、`lint:style`、`typecheck:strict` 与构建通过。隔离预览 `http://127.0.0.1:60247`（合成数据）验证路由试算跳转、分析视图深链与快捷键帮助；本会话未写入根 `dist/` 或向 7865 发信号，根服务保持 PID 15001、根 `dist/` 指纹 `a0eb9776…`、`/api/health` 200；未部署、未切换现有服务；已按用户要求更新文档并提交推送。真实上游、生产负载与屏幕阅读器未实测。
+
 ## 2026-12-27 · 设计深化第五轮：耗时分布条、请求深链与日志迁移收口
 
 在 87b8dd7 基础上继续按用户“设计可以比现在优秀 100 倍，大刀阔斧调整，不限前后端”的授权深化，保持既有行为、配置格式与管理 API 兼容。详见本地报告 `docs/2026-12-27-studio-2-round5.md`。

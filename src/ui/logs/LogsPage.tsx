@@ -24,15 +24,10 @@ import { readOpenLogIdFromHash, writeOpenLogIdToHash } from "./log-filter-url.js
 import { useLogTableScroll } from "./useLogTableScroll.js";
 import { useMediaQuery, useNarrowViewport } from "./useNarrowViewport.js";
 import { groupLogAnimations, isLogTailTrim, sameLogEntries, ROW_SPRING_TRANSITION } from "./useStaggeredLogs.js";
+import { isEditableTarget } from "../shared/studio-commands.js";
 
 function logEntryKey(entry: RequestLogEntry): string {
   return `${entry.request_id}-${entry.time}`;
-}
-
-function isEditableTarget(target: EventTarget | null): boolean {
-  if (!(target instanceof HTMLElement)) return false;
-  if (target.isContentEditable) return true;
-  return target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.tagName === "SELECT";
 }
 
 function logRowTriggers(): HTMLElement[] {
@@ -93,7 +88,7 @@ export function LogsPage({
   logCounts, providerCounts, statusCounts, totalLogCount, allLogCount,
   hostOptions, hasMoreLogs, isLoadingLogs, isLoadingMoreLogs, hasStaleLogs,
   routeFilter, statusFilter, hostFilter, searchFilter, drilldown, onDrilldownChange,
-  onRouteFilterChange, onStatusFilterChange, onHostFilterChange, onSearchFilterChange, onLoadMore, onRetryLogs, onOpenSamples, error
+  onRouteFilterChange, onStatusFilterChange, onHostFilterChange, onSearchFilterChange, onLoadMore, onRetryLogs, onOpenSamples, onPreviewRoute, error
 }: {
   logs: RequestLogEntry[];
   pendingLogCount?: number;
@@ -110,6 +105,8 @@ export function LogsPage({
   onHostFilterChange: (host: string) => void;
   onSearchFilterChange: (search: string) => void;
   onOpenSamples: () => void;
+  /** Prefills the route test form with this request and opens the routes page. */
+  onPreviewRoute?: (entry: RequestLogEntry) => void;
   onLoadMore: () => void; onRetryLogs: () => void; error: string | null;
 }) {
   const [expandedLogKey, setExpandedLogKey] = useState<string | null>(null);
@@ -207,6 +204,8 @@ export function LogsPage({
     function handleKeyDown(event: globalThis.KeyboardEvent) {
       if (event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey) return;
       if (isEditableTarget(event.target)) return;
+      // A modal dialog (command palette, shortcut help) owns the keyboard.
+      if (document.querySelector('[role="dialog"][aria-modal="true"]')) return;
       if (event.key === "/") {
         event.preventDefault();
         searchInputRef.current?.focus();
@@ -262,6 +261,7 @@ export function LogsPage({
               expanded={expandedLogKey === logKey}
               onToggle={toggleLog}
               onFilterHost={onHostFilterChange}
+              onPreviewRoute={onPreviewRoute}
             />
           </LogMotionCard>
         );
@@ -324,7 +324,9 @@ export function LogsPage({
                   exit={{ height: 0 }}
                   transition={effectiveDetailTransition}
                 >
-                  <LogDetailPanel entry={entry} onFilterHost={onHostFilterChange} onCollapse={() => {
+                  <LogDetailPanel entry={entry} onFilterHost={onHostFilterChange}
+                    onPreviewRoute={onPreviewRoute ? () => onPreviewRoute(entry) : undefined}
+                    onCollapse={() => {
                     toggleLog(logKey);
                     document.getElementById(`${detailId}-trigger`)?.focus({ preventScroll: true });
                   }} />
@@ -336,7 +338,7 @@ export function LogsPage({
 
         return rows;
       })
-  ), [narrowViewport, expandedLogKey, reduceMotion, effectiveRowTransition, effectiveDetailTransition, toggleLog, handleRowKeyDown, keyboardHintId, showAllColumns, onHostFilterChange]);
+  ), [narrowViewport, expandedLogKey, reduceMotion, effectiveRowTransition, effectiveDetailTransition, toggleLog, handleRowKeyDown, keyboardHintId, showAllColumns, onHostFilterChange, onPreviewRoute]);
 
   const renderedLogs = useMemo(() => {
     // An exact tail trim cannot move surviving groups. All other changes retain

@@ -112,8 +112,13 @@ const BOUNDARY_RULES: BoundaryRule[] = [
   },
   {
     reason: "protocol conversion direction modules import shared helpers, not the public barrel",
-    pattern: /^src\/server\/protocol-conversion-(?:shared|requests-anthropic|requests-chat|responses)\.ts$/,
+    pattern: /^src\/server\/protocol-conversion-(?:shared|requests-anthropic|requests-to-anthropic|requests-from-anthropic|requests-chat|responses)\.ts$/,
     forbidden: ["./protocol-conversion.js"]
+  },
+  {
+    reason: "protocol conversion request directions sit below the requests-anthropic facade",
+    pattern: /^src\/server\/protocol-conversion-requests-(?:to|from)-anthropic\.ts$/,
+    forbidden: ["./protocol-conversion-requests-anthropic.js"]
   },
   {
     reason: "protocol stream direction modules import shared helpers, not the public barrel",

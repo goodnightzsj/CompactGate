@@ -607,3 +607,75 @@ textarea:hover,
 
 .command-hints { display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap; }
 .command-feedback { color: var(--jade); font-weight: 600; overflow-wrap: anywhere; }
+
+/* Round 6: keyboard shortcut reference dialog (same backdrop as the command palette). */
+.keyboard-help {
+  width: min(560px, 100%);
+  max-height: min(560px, 76vh);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  background: var(--surface-raised);
+  border: 1px solid var(--hairline-strong);
+  border-radius: 16px;
+  box-shadow: var(--shadow-pop);
+  animation: command-palette-in 160ms var(--ease-out) both;
+}
+
+.keyboard-help-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 14px;
+  border-bottom: 1px solid var(--hairline);
+}
+
+.keyboard-help-head h2 {
+  margin: 0;
+  font-size: 1rem;
+}
+
+.keyboard-help-groups {
+  display: grid;
+  gap: 14px;
+  padding: 12px 14px 16px;
+  overflow-y: auto;
+}
+
+.keyboard-help-group h3 {
+  margin: 0 0 6px;
+  color: var(--muted);
+  font-family: var(--font-mono);
+  font-size: 0.58rem;
+  font-weight: 600;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+}
+
+.keyboard-help-group dl {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+}
+
+.keyboard-help-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.keyboard-help-row dt {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin: 0;
+}
+
+.keyboard-help-row dd {
+  margin: 0;
+  color: var(--ink-soft);
+  font-size: var(--text-small);
+  text-align: right;
+}

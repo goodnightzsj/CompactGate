@@ -1,11 +1,16 @@
 import { Component, lazy, Suspense, useRef, useState, type ComponentProps, type ReactNode } from "react";
 import type { StudioPage } from "../app-types.js";
-import type { LogDrilldownFilter } from "../../shared/types.js";
+import type { LogDrilldownFilter, RequestLogEntry } from "../../shared/types.js";
 import { DashboardPage } from "../dashboard/DashboardPage.js";
 import type { ConfigDisplayScope } from "../config/ConfigPage.js";
 import type { UsagePreferences } from "../analytics/UsageAnalyticsPage.js";
 import type { AnalyticsPreferences } from "../analytics/AnalyticsDashboardPage.js";
 import type { AnalyticsSnapshotCache } from "../analytics/analytics-data.js";
+import {
+  readAnalyticsPreferencesFromHash,
+  readUsagePreferencesFromHash,
+  useAnalyticsPreferencesUrl
+} from "../analytics/analytics-url.js";
 
 const AnalyticsDashboardPage = lazy(() => import("../analytics/AnalyticsDashboardPage.js").then((page) => ({ default: page.AnalyticsDashboardPage })));
 const UsageAnalyticsPage = lazy(() => import("../analytics/UsageAnalyticsPage.js").then((page) => ({ default: page.UsageAnalyticsPage })));
@@ -30,6 +35,8 @@ export type StudioPageOutletProps = {
   onLogDrilldown: (filter: LogDrilldownFilter & { host?: string }) => void;
   /** Resets log filters and writes `open=<request_id>` for the logs page. */
   onLogOpen: (requestId: string) => void;
+  /** Prefills the route test form with this request's method, path and body. */
+  onLogPreview: (entry: RequestLogEntry) => void;
   routesPage: ComponentProps<typeof RoutesPage>;
 };
 
@@ -47,13 +54,19 @@ export function StudioPageOutlet({
   onNavigate,
   onLogDrilldown,
   onLogOpen,
+  onLogPreview,
   routesPage
 }: StudioPageOutletProps & { onNavigate: (page: StudioPage) => void }) {
   // Keep preferences and one successful snapshot per analytics page outside the keyed boundary, without
   // retaining hidden pages or their polling effects.
   const [configScope, setConfigScope] = useState<ConfigDisplayScope>("codex");
-  const [usagePreferences, setUsagePreferences] = useState<UsagePreferences | null>(null);
-  const [analyticsPreferences, setAnalyticsPreferences] = useState<AnalyticsPreferences | null>(null);
+  const [usagePreferences, setUsagePreferences] = useState<UsagePreferences | null>(() =>
+    typeof window === "undefined" ? null : readUsagePreferencesFromHash(window.location.hash)
+  );
+  const [analyticsPreferences, setAnalyticsPreferences] = useState<AnalyticsPreferences | null>(() =>
+    typeof window === "undefined" ? null : readAnalyticsPreferencesFromHash(window.location.hash)
+  );
+  useAnalyticsPreferencesUrl(currentPage, analyticsPreferences, usagePreferences);
   const analyticsSnapshot = useRef<AnalyticsSnapshotCache | null>(null);
   const usageSnapshot = useRef<AnalyticsSnapshotCache<"usage"> | null>(null);
   const openLogs = (filter: LogDrilldownFilter & { host?: string }) => {
@@ -64,6 +77,10 @@ export function StudioPageOutlet({
   const openLogRequest = (requestId: string) => {
     onNavigate("logs");
     onLogOpen(requestId);
+  };
+  const previewLogRequest = (entry: RequestLogEntry) => {
+    onLogPreview(entry);
+    onNavigate("routes");
   };
   const content = healthMode ? <HealthPage {...healthPage} onConfigure={(scope) => {
     setConfigScope(scope);
@@ -101,7 +118,7 @@ export function StudioPageOutlet({
         </div>
       )}
 
-      {currentPage === "logs" && <LogsPage {...logsPage} onOpenSamples={() => onNavigate("samples")} />}
+      {currentPage === "logs" && <LogsPage {...logsPage} onOpenSamples={() => onNavigate("samples")} onPreviewRoute={previewLogRequest} />}
 
       {currentPage === "samples" && <LogSamplesPage {...logsPage} onBack={() => onNavigate("logs")} />}
     </div>

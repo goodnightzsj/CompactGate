@@ -11,6 +11,13 @@ export function isCommandPaletteShortcut(
   return (event.metaKey || event.ctrlKey) && !event.altKey && event.key.toLowerCase() === "k";
 }
 
+/** Text controls keep their own keys; page-level shortcuts stay out of them. */
+export function isEditableTarget(target: EventTarget | null): boolean {
+  if (!(target instanceof HTMLElement)) return false;
+  if (target.isContentEditable) return true;
+  return target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.tagName === "SELECT";
+}
+
 /** Shortcut hint shown in the sidebar trigger; matches the platform's modifier key. */
 export function commandPaletteShortcutLabel(
   navigatorLike: { platform?: string; userAgent?: string } = navigator
@@ -55,7 +62,8 @@ export function buildStudioCommands({
   onThemeModeChange,
   onExport,
   onRefreshHealth,
-  onRefreshLogs
+  onRefreshLogs,
+  onShowShortcuts
 }: {
   onNavigate: (page: StudioPage) => void;
   onNavigateConfigTab?: (tab: ConfigTab) => void;
@@ -66,6 +74,7 @@ export function buildStudioCommands({
   onExport?: () => void | Promise<void>;
   onRefreshHealth?: () => void;
   onRefreshLogs?: () => void;
+  onShowShortcuts?: () => void;
 }): CommandPaletteCommand[] {
   const commands: CommandPaletteCommand[] = PAGE_COMMANDS.map(({ page, label, keywords }) => ({
     id: `page-${page}`,
@@ -128,6 +137,17 @@ export function buildStudioCommands({
       group: "操作",
       keywords: "refresh logs requests 刷新 日志 请求",
       run: () => { onRefreshLogs(); }
+    });
+  }
+
+  if (onShowShortcuts) {
+    commands.push({
+      id: "show-shortcuts",
+      label: "查看键盘快捷键",
+      hint: "?",
+      group: "操作",
+      keywords: "keyboard shortcuts help keys 快捷键 帮助 键盘",
+      run: () => { onShowShortcuts(); }
     });
   }
 

@@ -11,8 +11,9 @@ import { useLogFeed } from "../hooks/useLogFeed.js";
 import { useStudioBootstrap } from "../hooks/useStudioBootstrap.js";
 import { ALL_HOSTS_FILTER, DEFAULT_LOG_PAGE_LIMIT } from "../logs/log-utils.js";
 import { writeOpenLogIdToHash } from "../logs/log-filter-url.js";
+import { previewInputFromLog } from "../routes/route-preview-from-log.js";
 import { useStaggeredLogs } from "../logs/useStaggeredLogs.js";
-import type { HealthResponse } from "../../shared/types.js";
+import type { HealthResponse, RequestLogEntry } from "../../shared/types.js";
 import type { ProfileDeleteDialogHostProps } from "./ProfileDeleteDialogHost.js";
 import type { StudioPageOutletProps } from "./StudioPageOutlet.js";
 
@@ -151,6 +152,14 @@ export function useStudioPageModels({
         logFeed.setSearchFilter("");
         logFeed.setDrilldown(undefined);
         writeOpenLogIdToHash(requestId);
+      },
+      onLogPreview: (entry: RequestLogEntry) => {
+        const input = previewInputFromLog(entry);
+        configActions.clearPreview();
+        configActions.setPreviewMethod(input.method);
+        configActions.setPreviewPath(input.path);
+        configActions.setPreviewBody(input.body);
+        configActions.setPreviewHeaders(input.headers);
       },
       // An export error does not change whether the loaded data is stale.
       hasStaleData: hasConfig && bootstrapFailed,

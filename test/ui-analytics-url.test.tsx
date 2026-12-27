@@ -1,0 +1,133 @@
+// @vitest-environment jsdom
+import { act, useState } from "react";
+import { createRoot } from "react-dom/client";
+import { afterEach, expect, it, vi } from "vitest";
+import type { StudioPage } from "../src/ui/app-types.js";
+import type { AnalyticsPreferences } from "../src/ui/analytics/AnalyticsDashboardPage.js";
+import type { UsagePreferences } from "../src/ui/analytics/UsageAnalyticsPage.js";
+import { defaultUsageDates } from "../src/ui/analytics/analytics-data.js";
+import {
+  analyticsPreferencesHash,
+  analyticsPreferencesQuery,
+  readAnalyticsPreferencesFromHash,
+  readUsagePreferencesFromHash,
+  usagePreferencesHash,
+  usagePreferencesQuery,
+  useAnalyticsPreferencesUrl,
+  writeAnalyticsPreferencesToHash,
+  writeUsagePreferencesToHash
+} from "../src/ui/analytics/analytics-url.js";
+
+afterEach(() => {
+  document.body.replaceChildren();
+  window.history.replaceState(null, "", "/");
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+});
+
+const DEFAULT_ANALYTICS = {
+  preset: "24h" as const,
+  sourceDimension: "platform" as const,
+  sourceMeasure: "requests" as const,
+  modelMeasure: "requests" as const
+};
+
+it("reads dashboard preferences only from the analytics hash", () => {
+  expect(readAnalyticsPreferencesFromHash("#logs?preset=7d")).toBeNull();
+  expect(readAnalyticsPreferencesFromHash("#analytics")).toBeNull();
+  expect(readAnalyticsPreferencesFromHash("#analytics?preset=1y&source=unknown")).toBeNull();
+  expect(readAnalyticsPreferencesFromHash("#analytics?preset=7d&source=host")).toEqual({
+    ...DEFAULT_ANALYTICS, preset: "7d", sourceDimension: "host"
+  });
+  expect(readAnalyticsPreferencesFromHash("#analytics?source_measure=total_tokens&model_measure=total_tokens")).toEqual({
+    ...DEFAULT_ANALYTICS, sourceMeasure: "total_tokens", modelMeasure: "total_tokens"
+  });
+});
+
+it("serializes only non-default dashboard preferences", () => {
+  expect(analyticsPreferencesQuery(DEFAULT_ANALYTICS)).toBe("");
+  const custom = { ...DEFAULT_ANALYTICS, preset: "30d" as const, sourceDimension: "host" as const, modelMeasure: "total_tokens" as const };
+  expect(analyticsPreferencesQuery(custom)).toBe("preset=30d&source=host&model_measure=total_tokens");
+  expect(analyticsPreferencesHash(DEFAULT_ANALYTICS, "#analytics")).toBe("#analytics");
+  expect(analyticsPreferencesHash(custom, "#analytics")).toBe("#analytics?preset=30d&source=host&model_measure=total_tokens");
+  expect(analyticsPreferencesHash(custom, "#logs")).toBeNull();
+  expect(readAnalyticsPreferencesFromHash(analyticsPreferencesHash(custom, "#analytics")!)).toEqual(custom);
+});
+
+it("reads and serializes usage preferences against the default range", () => {
+  const defaults = defaultUsageDates();
+  expect(readUsagePreferencesFromHash("#analytics?from=2026-12-01")).toBeNull();
+  expect(readUsagePreferencesFromHash("#usage")).toBeNull();
+  expect(readUsagePreferencesFromHash("#usage?from=2026-12-10&to=2026-12-01")).toBeNull();
+  expect(readUsagePreferencesFromHash("#usage?granularity=hour&endpoint=total_tokens")).toEqual({
+    ...defaults, granularity: "hour", endpointMeasure: "total_tokens"
+  });
+  const custom = { from: "2026-12-01", to: "2026-12-07", granularity: "hour" as const, endpointMeasure: "total_tokens" as const };
+  expect(usagePreferencesQuery(custom)).toBe("from=2026-12-01&to=2026-12-07&granularity=hour&endpoint=total_tokens");
+  expect(usagePreferencesHash({ ...defaults, granularity: "day", endpointMeasure: "requests" }, "#usage")).toBe("#usage");
+  expect(usagePreferencesHash(custom, "#usage")).toBe("#usage?from=2026-12-01&to=2026-12-07&granularity=hour&endpoint=total_tokens");
+  expect(usagePreferencesHash(custom, "#analytics")).toBeNull();
+  expect(readUsagePreferencesFromHash(usagePreferencesHash(custom, "#usage")!)).toEqual(custom);
+});
+
+it("writes preferences with replaceState and leaves other pages alone", () => {
+  window.history.replaceState({ marker: 1 }, "", "/#analytics");
+  writeAnalyticsPreferencesToHash({ ...DEFAULT_ANALYTICS, preset: "7d" });
+  expect(window.location.hash).toBe("#analytics?preset=7d");
+  expect(window.history.state).toEqual({ marker: 1 });
+  writeAnalyticsPreferencesToHash(DEFAULT_ANALYTICS);
+  expect(window.location.hash).toBe("#analytics");
+
+  window.history.replaceState(null, "", "/#usage");
+  const defaults = defaultUsageDates();
+  writeUsagePreferencesToHash({ ...defaults, granularity: "hour", endpointMeasure: "requests" });
+  expect(window.location.hash).toBe("#usage?granularity=hour");
+  writeUsagePreferencesToHash({ ...defaults, granularity: "day", endpointMeasure: "requests" });
+  expect(window.location.hash).toBe("#usage");
+
+  window.history.replaceState(null, "", "/#logs?route=claude");
+  writeAnalyticsPreferencesToHash({ ...DEFAULT_ANALYTICS, preset: "30d" });
+  writeUsagePreferencesToHash({ from: "2026-12-01", to: "2026-12-07", granularity: "day", endpointMeasure: "requests" });
+  expect(window.location.hash).toBe("#logs?route=claude");
+});
+
+it("mirrors preferences into the hash only while their page is open", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  const container = document.createElement("div");
+  document.body.append(container);
+  const root = createRoot(container);
+  let setPage: (page: StudioPage) => void = () => undefined;
+  let setAnalytics: (value: AnalyticsPreferences | null) => void = () => undefined;
+  let setUsage: (value: UsagePreferences | null) => void = () => undefined;
+  function Harness() {
+    const [page, changePage] = useState<StudioPage>("analytics");
+    const [analytics, changeAnalytics] = useState<AnalyticsPreferences | null>(null);
+    const [usage, changeUsage] = useState<UsagePreferences | null>(null);
+    setPage = changePage;
+    setAnalytics = changeAnalytics;
+    setUsage = changeUsage;
+    useAnalyticsPreferencesUrl(page, analytics, usage);
+    return <div>{page}</div>;
+  }
+  try {
+    window.history.replaceState(null, "", "/#analytics");
+    await act(async () => { root.render(<Harness />); });
+    expect(window.location.hash).toBe("#analytics");
+
+    await act(async () => { setAnalytics({ ...DEFAULT_ANALYTICS, preset: "7d" }); });
+    expect(window.location.hash).toBe("#analytics?preset=7d");
+
+    // Navigating away clears the hash through pushState; the effect must not rewrite it.
+    window.history.replaceState(null, "", "/#logs");
+    await act(async () => { setPage("logs"); });
+    expect(window.location.hash).toBe("#logs");
+
+    await act(async () => { setPage("usage"); });
+    window.history.replaceState(null, "", "/#usage");
+    const defaults = defaultUsageDates();
+    await act(async () => { setUsage({ ...defaults, granularity: "hour", endpointMeasure: "total_tokens" }); });
+    expect(window.location.hash).toBe("#usage?granularity=hour&endpoint=total_tokens");
+  } finally {
+    await act(async () => root.unmount());
+  }
+});

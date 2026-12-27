@@ -2,7 +2,8 @@ import { useEffect, useMemo, useState } from "react";
 import { MotionConfig } from "framer-motion";
 import { useDocumentTitle } from "../hooks/useDocumentTitle.js";
 import { CommandPalette } from "../shared/CommandPalette.js";
-import { buildStudioCommands, isCommandPaletteShortcut } from "../shared/studio-commands.js";
+import { KeyboardHelpDialog } from "../shared/KeyboardHelpDialog.js";
+import { buildStudioCommands, isCommandPaletteShortcut, isEditableTarget } from "../shared/studio-commands.js";
 import { useThemeMode } from "../hooks/useThemeMode.js";
 import { StudioSidebar } from "../layout/StudioSidebar.js";
 import { ProfileDeleteDialogHost } from "./ProfileDeleteDialogHost.js";
@@ -22,6 +23,7 @@ export function StudioApp() {
   });
   useDocumentTitle(navigation.pageMode);
   const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
+  const [keyboardHelpOpen, setKeyboardHelpOpen] = useState(false);
   const closeCommandPalette = () => setCommandPaletteOpen(false);
   const commands = useMemo(() => buildStudioCommands({
     onNavigate: navigation.navigateTo,
@@ -32,7 +34,8 @@ export function StudioApp() {
     onThemeModeChange: setThemeMode,
     onExport: pageModels.pageOutlet.dashboardPage.onExport,
     onRefreshHealth: pageModels.pageOutlet.healthPage.onRefresh,
-    onRefreshLogs: pageModels.pageOutlet.logsPage.onRetryLogs
+    onRefreshLogs: pageModels.pageOutlet.logsPage.onRetryLogs,
+    onShowShortcuts: () => setKeyboardHelpOpen(true)
   }), [
     navigation.navigateTo,
     navigation.navigateToConfigTab,
@@ -49,6 +52,11 @@ export function StudioApp() {
       if (isCommandPaletteShortcut(event)) {
         event.preventDefault();
         setCommandPaletteOpen((open) => !open);
+        return;
+      }
+      if (event.key === "?" && !event.metaKey && !event.ctrlKey && !event.altKey && !isEditableTarget(event.target)) {
+        event.preventDefault();
+        setKeyboardHelpOpen((open) => !open);
       }
     };
     window.addEventListener("keydown", handleKeyDown);
@@ -86,6 +94,7 @@ export function StudioApp() {
         )}
       </div>
       <CommandPalette open={commandPaletteOpen} onClose={closeCommandPalette} commands={commands} />
+      <KeyboardHelpDialog open={keyboardHelpOpen} onClose={() => setKeyboardHelpOpen(false)} />
     </MotionConfig>
   );
 }

@@ -145,10 +145,12 @@ function DetailField({ label, children }: { label: string; children: ReactNode }
   return <div className="log-detail-field"><dt>{label}</dt><dd>{children}</dd></div>;
 }
 
-export function LogDetailPanel({ entry, onCollapse, onFilterHost }: {
+export function LogDetailPanel({ entry, onCollapse, onFilterHost, onPreviewRoute }: {
   entry: RequestLogEntry;
   onCollapse?: () => void;
   onFilterHost?: (host: string) => void;
+  /** Prefills the route test form with this request and opens the routes page. */
+  onPreviewRoute?: () => void;
 }) {
   const hasError = logStatusKind(entry) === "error";
   return (
@@ -165,6 +167,16 @@ export function LogDetailPanel({ entry, onCollapse, onFilterHost }: {
           </div>
         </div>
         <div className="log-detail-actions">
+          {onPreviewRoute && (
+            <button
+              type="button"
+              className="btn btn-sm log-detail-preview-route"
+              onClick={onPreviewRoute}
+              aria-label="在路由页试算此请求"
+            >
+              路由试算
+            </button>
+          )}
           {onFilterHost && entry.upstream_host && (
             <button
               type="button"
