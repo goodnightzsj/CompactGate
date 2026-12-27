@@ -20,7 +20,8 @@ import type {
   PrimaryCandidate,
   PrimaryRouteRequestContext,
   PrimaryRouteResult,
-  PrimaryRouteSelection
+  PrimaryRouteSelection,
+  PrimarySelectionReason
 } from "./primary-failover-types.js";
 
 export { primaryRouteRequestContextFromBody } from "./primary-failover-context.js";
@@ -28,7 +29,8 @@ export { classifyPrimaryRouteResult } from "./primary-failover-result.js";
 export type {
   PrimaryRouteRequestContext,
   PrimaryRouteResult,
-  PrimaryRouteSelection
+  PrimaryRouteSelection,
+  PrimarySelectionReason
 } from "./primary-failover-types.js";
 
 const FAILOVER_FAILURE_THRESHOLD = 11;
@@ -362,21 +364,27 @@ export class PrimaryFailoverState {
         generation: this.generation,
         healthVersion: 0,
         healthFailures: 0,
-        context: normalizedContext
+        context: normalizedContext,
+        reason: "empty"
       };
     }
     // Applying an opted-out profile pins the route until the operator changes
     // it again, including new sessions and process restarts. The one-shot force
     // above only overrides old stickiness/health; it is not the saved choice.
-    let selected = forcedCandidate;
-    if (!selected) {
-      if (!config.primary_failover.auto_schedule || candidates.some(candidate => candidate.active && candidate.rotationOptOut)) {
-        selected = candidates.find(candidate => candidate.active) ?? candidates[0];
-      } else {
-        const now = this.elapsedNow();
-        this.cleanupExpiredState(now);
-        selected = this.selectCandidate(candidates, normalizedContext, now);
-      }
+    let selected: PrimaryCandidate;
+    let reason: PrimarySelectionReason;
+    if (forcedCandidate) {
+      selected = forcedCandidate;
+      reason = "forced_profile";
+    } else if (!config.primary_failover.auto_schedule || candidates.some(candidate => candidate.active && candidate.rotationOptOut)) {
+      selected = candidates.find(candidate => candidate.active) ?? candidates[0];
+      reason = "fixed_active";
+    } else {
+      const now = this.elapsedNow();
+      this.cleanupExpiredState(now);
+      const picked = this.selectCandidate(candidates, normalizedContext, now);
+      selected = picked.candidate;
+      reason = picked.reason;
     }
     const health = this.health.forProfile(selected.id);
     return {
@@ -389,7 +397,8 @@ export class PrimaryFailoverState {
       generation: this.generation,
       healthVersion: health.version,
       healthFailures: health.failures,
-      context: normalizedContext
+      context: normalizedContext,
+      reason
     };
   }
 
@@ -397,7 +406,7 @@ export class PrimaryFailoverState {
     candidates: PrimaryCandidate[],
     context: Required<PrimaryRouteRequestContext>,
     now: number
-  ): PrimaryCandidate {
+  ): { candidate: PrimaryCandidate; reason: PrimarySelectionReason } {
     // Account-bound credentials stay reachable through manual apply or a pinned
     // active profile, but automatic rotation never hands them traffic — a
     // failover to one would silently reuse the bound account's authorization
@@ -415,7 +424,7 @@ export class PrimaryFailoverState {
       ? this.usableCandidate(selectionPool, context, now, stickyProfileId)
       : null;
     if (sticky) {
-      return sticky;
+      return { candidate: sticky, reason: "sticky" };
     }
 
     // Three-zone admission (sub2api's window-cost reserve, mapped onto the
@@ -428,9 +437,12 @@ export class PrimaryFailoverState {
         !this.isStickyOnly(candidate, now)
     );
     if (eligible.length === 0) {
-      return firstRecoveringCandidate(selectionPool, candidate => this.health.blockedUntil(
-        candidate.id, deriveOpenAiModel(context.model, candidate, context.modelRoute), now
-      ), now, this.random);
+      return {
+        candidate: firstRecoveringCandidate(selectionPool, candidate => this.health.blockedUntil(
+          candidate.id, deriveOpenAiModel(context.model, candidate, context.modelRoute), now
+        ), now, this.random),
+        reason: "recovering"
+      };
     }
 
     // Priority is an admission tier, not a score bonus that load penalties can
@@ -451,13 +463,13 @@ export class PrimaryFailoverState {
         : left.candidate.order - right.candidate.order);
     const best = scored[0];
     if (!best) {
-      return candidates[0];
+      return { candidate: candidates[0], reason: "recovering" };
     }
 
     const cutoff = scored[Math.min(TOP_K_CANDIDATES, scored.length) - 1].score;
     const topK = scored.filter((candidate) =>
       best.score - candidate.score <= TOP_K_SCORE_WINDOW && candidate.score >= cutoff);
-    return topK.length <= 1 ? best.candidate : weightedChoice(topK, this.random);
+    return { candidate: topK.length <= 1 ? best.candidate : weightedChoice(topK, this.random), reason: "priority" };
   }
 
   private scoreCandidate(candidate: PrimaryCandidate, now: number): number {

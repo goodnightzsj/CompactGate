@@ -1,5 +1,5 @@
 import type { IncomingHttpHeaders, IncomingMessage, ServerResponse } from "node:http";
-import { ConfigError } from "./config.js";
+import { ConfigError } from "./config-internals.js";
 import type { LogStatusKind, RouteKind } from "../shared/types.js";
 import { isRecord, readTrimmedString } from "../shared/records.js";
 import { decodeContentBody } from "./content-coding.js";

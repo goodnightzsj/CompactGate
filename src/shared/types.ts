@@ -1,4 +1,5 @@
-import type { OAuthAccountStatus } from "./oauth.js";
+/** Shared with oauth.ts; defined here so the two shared modules stay acyclic. */
+export type OAuthAccountStatus = "connected" | "expired" | "needs_reauth" | "disconnected" | "missing";
 
 export type RouteKind = "primary" | "compact" | "claude";
 export type ProviderFamily = "openai" | "claude";
@@ -440,6 +441,15 @@ export interface PublicConfig {
   revision: string;
 }
 
+export type PrimarySelectionReason =
+  | "explicit_profile"
+  | "forced_profile"
+  | "fixed_active"
+  | "sticky"
+  | "priority"
+  | "recovering"
+  | "empty";
+
 export interface RoutePreviewResponse {
   route: RouteKind;
   compaction_mode: OpenAiCompactionMode | null;
@@ -457,6 +467,8 @@ export interface RoutePreviewResponse {
   stream_removed: boolean;
   profile_id?: string | null;
   profile_source?: "explicit" | "scene" | "active";
+  /** Why the primary profile/key was chosen; present for Codex primary plans. */
+  profile_selection_reason?: PrimarySelectionReason;
   claude_scene?: ClaudeScene;
   scene_text_bytes?: number;
 }
@@ -468,6 +480,38 @@ export interface GenerationSample {
   /** First meaningful output to the source protocol's successful terminal event. */
   duration_ms: number;
   output_tokens: number;
+}
+
+export type DecisionStage =
+  | "route"
+  | "profile"
+  | "credential"
+  | "protocol"
+  | "upstream"
+  | "recovery"
+  | "result";
+
+/**
+ * One bounded step of the per-request decision timeline. Values in `detail`
+ * are primitives only — ids, labels, hosts, status codes, reason codes — never
+ * headers, credentials, bodies or free-form upstream text.
+ */
+export interface DecisionTraceEvent {
+  /** 1-based position in the request's event stream; gaps mean middle events were dropped. */
+  seq: number;
+  /** Milliseconds since the request started. */
+  at_ms: number;
+  stage: DecisionStage;
+  outcome: string;
+  summary: string;
+  detail?: Record<string, string | number | boolean | null>;
+}
+
+export interface RequestDecisionTrace {
+  version: 1;
+  events: DecisionTraceEvent[];
+  /** Events removed from the middle when the timeline exceeded its bound. */
+  dropped_events: number;
 }
 
 export interface RequestLogEntry {
@@ -534,6 +578,8 @@ export interface RequestLogEntry {
   error_summary: string | null;
   provider_state_portability?: ProviderStatePortabilityLog | null;
   web_search_recovery?: WebSearchRecoveryLog | null;
+  /** Why this request took the path it did; absent on legacy rows. */
+  decision_trace?: RequestDecisionTrace | null;
   capture_path: string | null;
   capture_status: "none" | "pending" | "present" | "purged";
 }

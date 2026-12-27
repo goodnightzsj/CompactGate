@@ -4,6 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { ConfigStore } from "../src/server/config.js";
+import { ClaudeKeyPoolState } from "../src/server/claude-key-pool.js";
 import { ClientIdentityStore } from "../src/server/client-identity-store.js";
 import { CodexVersionMonitor } from "../src/server/codex-version.js";
 import { CompactionBridgeStore } from "../src/server/compaction-bridge.js";
@@ -11,6 +12,7 @@ import { DebugCaptureWriter } from "../src/server/debug-capture.js";
 import { RequestLogger } from "../src/server/logger.js";
 import { proxyOpenAiRequest } from "../src/server/openai-proxy.js";
 import { classifyPrimaryRouteResult, PrimaryFailoverState } from "../src/server/primary-failover.js";
+import type { ServerRuntime } from "../src/server/server-runtime.js";
 import { StudioEventBroadcaster } from "../src/server/studio-events.js";
 import { sendBufferedUpstreamRequest, UpstreamRequestError } from "../src/server/upstream-client.js";
 import { listen, trackServer } from "./helpers/server-test-lifecycle.js";
@@ -52,11 +54,15 @@ async function proxyFixture(upstreamUrl: string, onResponse: (res: ServerRespons
     events.close();
     logger.close();
   });
+  const runtime: ServerRuntime = {
+    configStore: config, logger, captureWriter: capture, compactionBridge: bridge,
+    studioEvents: events, primaryFailover: state, codexVersionMonitor: monitor,
+    claudeKeyPool: new ClaudeKeyPoolState(), clientIdentity: identity
+  };
   const requests: Promise<void>[] = [];
   const server = http.createServer((req, res) => {
     onResponse(res);
-    requests.push(proxyOpenAiRequest(req, res, new URL(req.url ?? "/", "http://localhost"),
-      config, logger, capture, bridge, events, state, monitor, identity));
+    requests.push(proxyOpenAiRequest(req, res, new URL(req.url ?? "/", "http://localhost"), runtime));
   });
   await listen(server);
   trackServer(server);

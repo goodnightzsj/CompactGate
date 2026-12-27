@@ -1,4 +1,5 @@
-import type { UpstreamProtocol } from "./types.js";
+import type { OAuthAccountStatus, UpstreamProtocol } from "./types.js";
+export type { OAuthAccountStatus };
 
 export type OAuthProviderId =
   | "openai-codex"
@@ -9,7 +10,6 @@ export type OAuthProviderId =
   | "github-copilot"
   | "openrouter";
 export type OAuthMethod = "browser" | "device_code";
-export type OAuthAccountStatus = "connected" | "expired" | "needs_reauth" | "disconnected" | "missing";
 
 export interface OAuthProviderInfo {
   id: OAuthProviderId;

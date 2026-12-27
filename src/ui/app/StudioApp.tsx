@@ -1,5 +1,8 @@
+import { useEffect, useMemo, useState } from "react";
 import { MotionConfig } from "framer-motion";
 import { useDocumentTitle } from "../hooks/useDocumentTitle.js";
+import { CommandPalette } from "../shared/CommandPalette.js";
+import { buildStudioCommands, isCommandPaletteShortcut } from "../shared/studio-commands.js";
 import { useThemeMode } from "../hooks/useThemeMode.js";
 import { StudioSidebar } from "../layout/StudioSidebar.js";
 import { ProfileDeleteDialogHost } from "./ProfileDeleteDialogHost.js";
@@ -18,6 +21,39 @@ export function StudioApp() {
     onConfigTabChange: navigation.navigateToConfigTab
   });
   useDocumentTitle(navigation.pageMode);
+  const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
+  const closeCommandPalette = () => setCommandPaletteOpen(false);
+  const commands = useMemo(() => buildStudioCommands({
+    onNavigate: navigation.navigateTo,
+    onNavigateConfigTab: navigation.navigateToConfigTab,
+    onClose: closeCommandPalette,
+    health: pageModels.sidebarHealth,
+    themeMode,
+    onThemeModeChange: setThemeMode,
+    onExport: pageModels.pageOutlet.dashboardPage.onExport,
+    onRefreshHealth: pageModels.pageOutlet.healthPage.onRefresh,
+    onRefreshLogs: pageModels.pageOutlet.logsPage.onRetryLogs
+  }), [
+    navigation.navigateTo,
+    navigation.navigateToConfigTab,
+    pageModels.sidebarHealth,
+    pageModels.pageOutlet.dashboardPage.onExport,
+    pageModels.pageOutlet.healthPage.onRefresh,
+    pageModels.pageOutlet.logsPage.onRetryLogs,
+    themeMode,
+    setThemeMode
+  ]);
+
+  useEffect(() => {
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (isCommandPaletteShortcut(event)) {
+        event.preventDefault();
+        setCommandPaletteOpen((open) => !open);
+      }
+    };
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, []);
 
   return (
     <MotionConfig reducedMotion="user">
@@ -35,6 +71,7 @@ export function StudioApp() {
         <StudioSidebar
           currentPage={navigation.currentPage}
           onNavigate={navigation.navigateTo}
+          onOpenCommandPalette={() => setCommandPaletteOpen(true)}
           health={pageModels.sidebarHealth}
           themeMode={themeMode}
           onThemeModeChange={setThemeMode}
@@ -48,6 +85,7 @@ export function StudioApp() {
           <ProfileDeleteDialogHost {...pageModels.profileDeleteDialog} />
         )}
       </div>
+      <CommandPalette open={commandPaletteOpen} onClose={closeCommandPalette} commands={commands} />
     </MotionConfig>
   );
 }

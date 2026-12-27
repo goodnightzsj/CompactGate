@@ -26,6 +26,14 @@ async function collect(stream: Duplex, source: string) {
   return text;
 }
 
+it("keeps an untyped Responses error terminal even before a late completion", async () => {
+  const wire = 'data: {"error":{"message":"Synthetic failure"}}\n\n' + responses(true);
+  const frames = sseDataFrames(await collect(createResponsesToAnthropicStream(), wire));
+  expect(frames.map(data => JSON.parse(data))).toEqual([
+    { type: "error", error: { type: "api_error", message: "Synthetic failure" } }
+  ]);
+});
+
 for (const redundant of [false, true]) {
   it(`Responses conversion accepts the existing named terminal contract (type=${redundant})`, async () => {
     const source = responses(redundant);

@@ -16,22 +16,68 @@ export function selectMenuPlacement(
   rect: Pick<DOMRect, "left" | "top" | "bottom" | "width">,
   viewport: { width: number; height: number },
   contentHeight: number,
-  wide = false
+  wide = false,
+  limit = 320
 ): CSSProperties {
   const padding = 12;
   const gap = 8;
   const width = Math.min(Math.max(0, viewport.width - padding * 2), wide ? Math.max(rect.width, 420) : rect.width);
   const below = Math.max(0, viewport.height - rect.bottom - padding - gap);
   const above = Math.max(0, rect.top - padding - gap);
-  const openAbove = below < Math.min(320, contentHeight) && above > below;
+  const openAbove = below < Math.min(limit, contentHeight) && above > below;
   return {
     left: clamp(rect.left, padding, Math.max(padding, viewport.width - width - padding)),
     width,
-    maxHeight: Math.min(320, openAbove ? above : below),
+    maxHeight: Math.min(limit, openAbove ? above : below),
     // Anchor the near edge, not an assumed height: a two-option menu is much
     // shorter than maxHeight and must still sit directly beside its trigger.
     ...(openAbove ? { bottom: viewport.height - rect.top + gap } : { top: rect.bottom + gap })
   };
+}
+
+export function useSelectMenu<T extends HTMLElement>(
+  open: boolean, options: readonly unknown[], { wide = false, compact = false, limit = 320 } = {}
+) {
+  const triggerRef = useRef<T>(null);
+  const menuRef = useRef<HTMLDivElement>(null);
+  const [style, setStyle] = useState<CSSProperties | null>(null);
+
+  useLayoutEffect(() => {
+    if (!open) return;
+    let frame: number | undefined;
+    function place() {
+      frame = undefined;
+      const trigger = triggerRef.current;
+      const menu = menuRef.current;
+      if (!trigger || !menu) return;
+      setStyle(selectMenuPlacement(trigger.getBoundingClientRect(), {
+        width: window.innerWidth, height: window.innerHeight
+      }, menu.scrollHeight + menu.offsetHeight - menu.clientHeight, wide, limit));
+    }
+    function schedule() {
+      frame ??= requestAnimationFrame(place);
+    }
+    place();
+    window.addEventListener("resize", schedule);
+    window.addEventListener("scroll", schedule, true);
+    return () => {
+      window.removeEventListener("resize", schedule);
+      window.removeEventListener("scroll", schedule, true);
+      if (frame !== undefined) cancelAnimationFrame(frame);
+    };
+  }, [open, options, wide, compact, limit]);
+
+  const menuStyle: CSSProperties = style ?? { visibility: "hidden", maxHeight: limit };
+  return { triggerRef, menuRef, menuStyle };
+}
+
+// Scroll only the portaled menu, never the page behind it.
+export function scrollMenuOption(menu: HTMLElement | null, option: HTMLElement) {
+  if (!menu) return;
+  const item = option.getBoundingClientRect();
+  const top = menu.getBoundingClientRect().top + menu.clientTop;
+  const bottom = top + menu.clientHeight;
+  menu.scrollTop += item.top < top ? item.top - top : Math.max(0, item.bottom - bottom);
 }
 
 export function CustomSelect({
@@ -58,18 +104,9 @@ export function CustomSelect({
     0,
     options.findIndex((option) => option.value === selected.value)
   );
-  const triggerRef = useRef<HTMLButtonElement | null>(null);
-  const menuRef = useRef<HTMLDivElement | null>(null);
+  const { triggerRef, menuRef, menuStyle } = useSelectMenu<HTMLButtonElement>(open && !disabled, options, { wide, compact });
   const optionRefs = useRef<Array<HTMLButtonElement | null>>([]);
   const focusedValueRef = useRef<string | null>(null);
-  const [menuStyle, setMenuStyle] = useState<CSSProperties | null>(null);
-  const rafRef = useRef<number | null>(null);
-
-  useEffect(() => () => {
-    if (rafRef.current !== null) {
-      cancelAnimationFrame(rafRef.current);
-    }
-  }, []);
 
   useLayoutEffect(() => {
     if (!open || disabled) {
@@ -77,7 +114,6 @@ export function CustomSelect({
       return;
     }
 
-    updateMenuPlacement();
     const frame = window.requestAnimationFrame(() => {
       if (optionRefs.current.some(option => option === document.activeElement && !option?.disabled)) return;
       // Catalogue refreshes may remove or move the focused node without changing the option count.
@@ -100,29 +136,11 @@ export function CustomSelect({
       setOpen(false);
     }
 
-    function scheduleReposition() {
-      if (rafRef.current !== null) {
-        return;
-      }
-      rafRef.current = requestAnimationFrame(() => {
-        rafRef.current = null;
-        updateMenuPlacement();
-      });
-    }
-
     document.addEventListener("pointerdown", handleOutsideFocusOrPointer);
     document.addEventListener("focusin", handleOutsideFocusOrPointer);
-    window.addEventListener("resize", scheduleReposition);
-    window.addEventListener("scroll", scheduleReposition, true);
     return () => {
       document.removeEventListener("pointerdown", handleOutsideFocusOrPointer);
       document.removeEventListener("focusin", handleOutsideFocusOrPointer);
-      window.removeEventListener("resize", scheduleReposition);
-      window.removeEventListener("scroll", scheduleReposition, true);
-      if (rafRef.current !== null) {
-        cancelAnimationFrame(rafRef.current);
-        rafRef.current = null;
-      }
     };
   }, [open]);
 
@@ -139,32 +157,11 @@ export function CustomSelect({
       if (!options[next].disabled) {
         const option = optionRefs.current[next];
         option?.focus({ preventScroll: true });
-        // Scroll only the portaled menu, never the page behind it.
-        const menu = menuRef.current;
-        if (menu && option) {
-          const item = option.getBoundingClientRect();
-          const box = menu.getBoundingClientRect();
-          const top = box.top + menu.clientTop;
-          const bottom = top + menu.clientHeight;
-          menu.scrollTop += item.top < top ? item.top - top : Math.max(0, item.bottom - bottom);
-        }
+        if (option) scrollMenuOption(menuRef.current, option);
         return;
       }
     }
     triggerRef.current?.focus();
-  }
-
-  function updateMenuPlacement() {
-    const trigger = triggerRef.current;
-    if (!trigger) {
-      return;
-    }
-
-    const menu = menuRef.current;
-    if (!menu) return;
-    setMenuStyle(selectMenuPlacement(trigger.getBoundingClientRect(), {
-      width: window.innerWidth, height: window.innerHeight
-    }, menu.scrollHeight + menu.offsetHeight - menu.clientHeight, wide));
   }
 
   function handleTriggerKeyDown(event: KeyboardEvent<HTMLButtonElement>) {
@@ -254,7 +251,7 @@ export function CustomSelect({
           className={`custom-select-menu ${wide ? "is-wide" : ""} ${compact ? "is-compact" : ""}`}
           role="listbox"
           aria-label={label}
-          style={menuStyle ?? { visibility: "hidden", maxHeight: 320 }}
+          style={menuStyle}
         >
           {options.map((option, optionIndex) => (
             <button

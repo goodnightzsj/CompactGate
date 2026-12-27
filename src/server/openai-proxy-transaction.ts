@@ -7,6 +7,7 @@ import type {
   OpenAiCompactionMode,
   OpenAiRequestDetectionSource,
   ProviderStatePortabilityLog,
+  RequestDecisionTrace,
   RequestTransport,
   RouteKind,
   StreamOutcome,
@@ -136,6 +137,7 @@ export interface OpenAiProxyTransactionInput {
   errorSummary: string | null;
   providerStatePortability?: ProviderStatePortabilityLog | null;
   webSearchRecovery?: WebSearchRecoveryLog | null;
+  decisionTrace?: RequestDecisionTrace | null;
   compactBridgeReplacements: number;
   rawBody: Buffer;
   requestHeaders: Record<string, string>;
@@ -450,6 +452,7 @@ export async function finalizeOpenAiProxyTransaction(input: OpenAiProxyTransacti
     errorSummary: input.errorSummary,
     providerStatePortability: input.providerStatePortability ?? null,
     webSearchRecovery: input.webSearchRecovery ?? null,
+    decisionTrace: input.decisionTrace ?? null,
     compactResponseNormalized: input.compactResponseNormalized,
     compactResponseNormalizeReason: input.compactResponseNormalizeReason,
     compactResponseSyntheticSource: input.compactResponseSyntheticSource,

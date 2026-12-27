@@ -1,9 +1,23 @@
 import { expect, it } from "vitest";
+import {
+  chatCompletionToAnthropic, chatCompletionToResponses, chatCompletionToResponsesCompaction,
+  openAiInputTokensToAnthropic, openAiResponseToAnthropic
+} from "../src/server/protocol-conversion.js";
 import { createChatToResponsesCompactionResponseTransform } from "../src/server/protocol-stream.js";
 import { sseDataFrames } from "../src/server/sse-frames.js";
 import { postJson, startApp, startJsonUpstream, waitForLogEntry } from "./helpers/server-test-utils.js";
 
 const errors = [undefined, null, "Synthetic generation failed", "", false, { message: "Synthetic generation failed" }];
+for (const convert of [chatCompletionToResponses, chatCompletionToResponsesCompaction, chatCompletionToAnthropic,
+  openAiInputTokensToAnthropic, openAiResponseToAnthropic]) it(`${convert.name} prioritizes an explicit error over partial output`, () => {
+  const source = { type: "error", message: "Synthetic failure", input_tokens: 42, output_text: "Partial",
+    choices: [{ index: 0, message: { role: "assistant", content: "Partial" }, finish_reason: "stop" }] };
+  const output = JSON.parse(convert(Buffer.from(JSON.stringify(source)), 200).toString());
+  expect(output.error?.message).toBe(source.message);
+  expect(output).not.toHaveProperty("input_tokens");
+  expect(output).not.toHaveProperty("output");
+});
+
 for (const client of ["responses", "messages", "count_tokens"] as const) {
   it.each(errors)(`preserves non-null JSON errors for ${client}: %j`, async error => {
     const counting = client === "count_tokens";

@@ -1621,3 +1621,169 @@
     min-height: 44px;
   }
 }
+
+/* ── Studio 2.0: request inspector timeline and tables ──── */
+.log-detail-panel {
+  border-radius: var(--radius-card);
+  border: 1px solid var(--line-soft);
+  box-shadow: var(--shadow-card);
+}
+
+.log-trace-section { grid-column: 1 / -1; }
+
+.decision-timeline {
+  list-style: none;
+  margin: 10px 0 0;
+  padding: 0 0 0 4px;
+  display: grid;
+  gap: 0;
+}
+
+.decision-event {
+  position: relative;
+  display: grid;
+  grid-template-columns: 14px minmax(0, 1fr);
+  gap: 10px;
+  padding-bottom: 12px;
+}
+
+.decision-event:last-child { padding-bottom: 0; }
+
+.decision-event::before {
+  content: "";
+  position: absolute;
+  left: 6px;
+  top: 14px;
+  bottom: 0;
+  width: 1px;
+  background: var(--hairline);
+}
+
+.decision-event:last-child::before { display: none; }
+
+.decision-event-dot {
+  width: 9px;
+  height: 9px;
+  margin: 5px 0 0 2px;
+  border-radius: 50%;
+  background: var(--muted);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--muted) 16%, transparent);
+  position: relative;
+  z-index: 1;
+}
+
+.decision-event.stage-route .decision-event-dot { background: var(--accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 18%, transparent); }
+.decision-event.stage-profile .decision-event-dot,
+.decision-event.stage-credential .decision-event-dot { background: var(--amber); box-shadow: 0 0 0 3px color-mix(in srgb, var(--amber) 18%, transparent); }
+.decision-event.stage-protocol .decision-event-dot { background: var(--jade); box-shadow: 0 0 0 3px color-mix(in srgb, var(--jade) 18%, transparent); }
+.decision-event.stage-recovery .decision-event-dot { background: var(--amber); box-shadow: 0 0 0 3px color-mix(in srgb, var(--amber) 18%, transparent); }
+.decision-event.stage-result .decision-event-dot { background: var(--forest); box-shadow: 0 0 0 3px color-mix(in srgb, var(--forest) 18%, transparent); }
+.decision-event.is-failure .decision-event-dot { background: var(--brick); box-shadow: 0 0 0 3px color-mix(in srgb, var(--brick) 18%, transparent); }
+
+.decision-event-body { min-width: 0; display: grid; gap: 4px; }
+
+.decision-event-head {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 6px 8px;
+}
+
+.decision-stage-chip {
+  display: inline-flex;
+  align-items: center;
+  height: 19px;
+  padding: 0 6px;
+  border-radius: 5px;
+  background: var(--paper-warm);
+  color: var(--muted);
+  font-family: var(--font-mono);
+  font-size: 0.58rem;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  flex-shrink: 0;
+}
+
+.decision-stage-chip.stage-route { background: var(--accent-soft); color: var(--accent); }
+.decision-stage-chip.stage-profile,
+.decision-stage-chip.stage-credential,
+.decision-stage-chip.stage-recovery { background: var(--amber-soft); color: var(--amber); }
+.decision-stage-chip.stage-protocol { background: var(--jade-soft); color: var(--jade); }
+.decision-stage-chip.stage-result { background: var(--forest-soft); color: var(--forest); }
+
+.decision-event-summary {
+  color: var(--ink);
+  font-size: 0.78rem;
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+
+.decision-event-time {
+  margin-left: auto;
+  color: var(--muted);
+  font-family: var(--font-mono);
+  font-size: 0.62rem;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.decision-event-detail summary {
+  cursor: pointer;
+  color: var(--muted);
+  font-size: 0.66rem;
+  width: fit-content;
+}
+
+.decision-event-detail summary:hover { color: var(--ink-soft); }
+
+.decision-event-detail dl {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+  margin: 6px 0 0;
+}
+
+.decision-event-detail dl > div {
+  display: inline-flex;
+  gap: 5px;
+  align-items: baseline;
+  font-family: var(--font-mono);
+  font-size: 0.62rem;
+}
+
+.decision-event-detail dt { color: var(--muted); }
+.decision-event-detail dd { margin: 0; color: var(--ink-soft); overflow-wrap: anywhere; }
+
+
+.log-table thead th,
+.dashboard-request-table thead th {
+  font-family: var(--font-mono);
+  font-size: 0.6rem;
+  font-weight: 600;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.log-table tbody tr {
+  transition: background-color 120ms var(--ease);
+}
+
+.log-table tbody tr:hover {
+  background: color-mix(in srgb, var(--paper-warm) 55%, transparent);
+}
+
+/* Studio 2.0: request detail actions and diagnostics copy. */
+.log-detail-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.log-detail-copy-diagnostics.is-copied {
+  border-color: color-mix(in srgb, var(--jade) 40%, var(--hairline));
+  color: var(--jade);
+}

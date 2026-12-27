@@ -15,6 +15,7 @@ import type {
   StreamOutcome,
   WebSearchRecoveryLog
 } from "../shared/types.js";
+import { readDecisionTrace } from "./decision-trace.js";
 import { effectiveResponseModel } from "./response-model.js";
 import { parseCodexClientUserAgent } from "./codex-version.js";
 import { readNumber as readNullableNumber } from "./usage-utils.js";
@@ -231,6 +232,7 @@ export function rowToLogEntry(row: Record<string, unknown>): RequestLogEntry {
     error_summary: readNullableString(row.error_summary),
     provider_state_portability: readProviderStatePortability(row.provider_state_portability),
     web_search_recovery: readWebSearchRecovery(row.web_search_recovery),
+    decision_trace: readDecisionTrace(row.decision_trace),
     capture_path: readNullableString(row.capture_path),
     capture_status: readCaptureStatus(row.capture_status)
   };

@@ -8,6 +8,7 @@ import { PassThrough, Readable, Writable } from "node:stream";
 import { gzipSync } from "node:zlib";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { proxyClaudeRequest } from "../src/server/claude-proxy.js";
+import { ClaudeKeyPoolState } from "../src/server/claude-key-pool.js";
 import { ClientIdentityStore } from "../src/server/client-identity-store.js";
 import { CodexVersionMonitor } from "../src/server/codex-version.js";
 import { CompactionBridgeStore } from "../src/server/compaction-bridge.js";
@@ -17,6 +18,7 @@ import type { DebugCaptureWriter } from "../src/server/debug-capture.js";
 import { RequestLogger } from "../src/server/logger.js";
 import { proxyOpenAiRequest } from "../src/server/openai-proxy.js";
 import { PrimaryFailoverState } from "../src/server/primary-failover.js";
+import type { ServerRuntime } from "../src/server/server-runtime.js";
 import { StudioEventBroadcaster } from "../src/server/studio-events.js";
 import { createOpenAiStreamObserver } from "../src/server/upstream-openai-stream.js";
 import { extractResponseUsage } from "../src/server/usage.js";
@@ -89,6 +91,11 @@ async function harness(config = syntheticConfig()) {
   const captures = { isEnabled: () => false } as unknown as DebugCaptureWriter;
   const bridge = new CompactionBridgeStore();
   const failover = new PrimaryFailoverState();
+  const runtime: ServerRuntime = {
+    configStore: store, logger, captureWriter: captures, compactionBridge: bridge,
+    studioEvents: events, primaryFailover: failover, codexVersionMonitor: monitor,
+    claudeKeyPool: new ClaudeKeyPoolState(), clientIdentity: identity
+  };
   const from = new Date(Date.now() - 60_000).toISOString();
   return {
     async invoke(endpoint: string, body: object, headers: IncomingHttpHeaders = {}) {
@@ -99,8 +106,8 @@ async function harness(config = syntheticConfig()) {
       const sink = new ResponseSink();
       const res = sink as unknown as ServerResponse;
       const url = new URL(endpoint, "http://gateway.invalid");
-      if (endpoint.startsWith("/anthropic/")) await proxyClaudeRequest(req, res, url, store, logger, captures, events);
-      else await proxyOpenAiRequest(req, res, url, store, logger, captures, bridge, events, failover, monitor, identity);
+      if (endpoint.startsWith("/anthropic/")) await proxyClaudeRequest(req, res, url, runtime);
+      else await proxyOpenAiRequest(req, res, url, runtime);
       const entry = logger.recent()[0];
       expect(entry, "the proxy must persist the completed request").toBeDefined();
       expect(entry.error_summary).toBeNull();

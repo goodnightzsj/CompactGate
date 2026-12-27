@@ -13,22 +13,8 @@ afterEach(async () => {
   vi.unstubAllGlobals();
 });
 
-it.each(["ArrowDown", "ArrowUp"])("keeps keyboard suggestions visible from %s without moving input focus or the page", async (firstKey) => {
+async function openSuggestions() {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
-  // jsdom has no layout; model a real overflowing menu at the DOM boundary.
-  vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function (this: Element) {
-    if (this.classList.contains("route-url-suggestions")) return new DOMRect(10, 100, 600, 230);
-    if (this.classList.contains("route-url-suggestion")) {
-      const menu = this.parentElement!;
-      const index = [...menu.children].indexOf(this);
-      return new DOMRect(18, 108 + index * 80 - menu.scrollTop, 584, 72);
-    }
-    return new DOMRect(10, 60, 600, 34);
-  });
-  vi.spyOn(Element.prototype, "clientHeight", "get").mockImplementation(function (this: Element) {
-    return this.classList.contains("route-url-suggestions") ? 228 : 0;
-  });
-  vi.spyOn(Element.prototype, "clientTop", "get").mockReturnValue(1);
   const suggestions = Array.from({ length: 24 }, (_, index) => ({
     baseUrl: `https://preset-${index}.invalid/v1`, credentialPresetId: `preset-${index}`,
     apiKeyEnv: "", storedApiKey: false, apiKeyConfigured: false,
@@ -48,6 +34,40 @@ it.each(["ArrowDown", "ArrowUp"])("keeps keyboard suggestions visible from %s wi
   const input = host.querySelector<HTMLInputElement>('input[role="combobox"]')!;
   document.documentElement.scrollTop = 240;
   await act(async () => input.focus());
+  return { input, suggestions, selected };
+}
+
+it.each([50, 70])("fits URL suggestions beside the input in a short viewport (top=%i)", async top => {
+  vi.stubGlobal("innerWidth", 320);
+  vi.stubGlobal("innerHeight", 180);
+  vi.spyOn(Element.prototype, "getBoundingClientRect").mockReturnValue(new DOMRect(10, top, 330, 44));
+  vi.spyOn(Element.prototype, "scrollHeight", "get").mockReturnValue(400);
+  const { input } = await openSuggestions();
+  const menu = document.querySelector<HTMLElement>(".route-url-suggestions")!;
+  const above = top === 70;
+  const offset = parseFloat(above ? menu.style.bottom : menu.style.top);
+  expect(offset).toBeGreaterThan(above ? innerHeight - top : top + 44);
+  expect(offset + parseFloat(menu.style.maxHeight)).toBeLessThanOrEqual(innerHeight - 12);
+  expect(parseFloat(menu.style.left) + parseFloat(menu.style.width)).toBeLessThanOrEqual(innerWidth - 12);
+  expect(document.activeElement).toBe(input);
+});
+
+it.each(["ArrowDown", "ArrowUp"])("keeps keyboard suggestions visible from %s without moving input focus or the page", async (firstKey) => {
+  // jsdom has no layout; model a real overflowing menu at the DOM boundary.
+  vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function (this: Element) {
+    if (this.classList.contains("route-url-suggestions")) return new DOMRect(10, 100, 600, 230);
+    if (this.classList.contains("route-url-suggestion")) {
+      const menu = this.parentElement!;
+      const index = [...menu.children].indexOf(this);
+      return new DOMRect(18, 108 + index * 80 - menu.scrollTop, 584, 72);
+    }
+    return new DOMRect(10, 60, 600, 34);
+  });
+  vi.spyOn(Element.prototype, "clientHeight", "get").mockImplementation(function (this: Element) {
+    return this.classList.contains("route-url-suggestions") ? 228 : 0;
+  });
+  vi.spyOn(Element.prototype, "clientTop", "get").mockReturnValue(1);
+  const { input, suggestions, selected } = await openSuggestions();
   async function press(key: string) {
     await act(async () => input.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true })));
     expect(document.activeElement).toBe(input);

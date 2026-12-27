@@ -1,5 +1,19 @@
 # 变更与验证记录
 
+## 2026-12-27 · Studio 2.0 设计重构
+
+按用户“设计可以比现在优秀 100 倍，大刀阔斧调整，不限前后端”的授权，在保留既有行为、配置格式、管理 API 与全部回归的前提下重构运行时、协议层、可解释性与 Studio。详见本地报告 `docs/2026-12-27-studio-2-redesign.md`。
+
+- 运行时组合根：新增 `src/server/server-runtime.ts`（`ServerRuntime` 统一持有九个服务、统一快照构造/广播）；`proxyOpenAiRequest`/`proxyClaudeRequest`/`handleConfigApi`/`handleRuntimeApi` 改为接收 runtime；`openai-proxy.ts` 以 `OpenAiRequestScope` 归组每请求状态。`http.ts` 拆为 `server-lifecycle.ts`（构造、资源所有权、排空、shutdown）与 `request-router.ts`（跨站校验、顶层分发），`http.ts` 保留原有导出路径。
+- 依赖环：`http-utils.ts` 改从 `config-internals.ts` 取 `ConfigError`；`OAuthAccountStatus` 移入 `shared/types.ts` 并由 `shared/oauth.ts` 重新导出。全仓源码模块图无环，新增 `test/architecture-boundaries.test.ts` 的无环校验与四条边界规则（协议方向模块不得导入公共 barrel、共享层位于方向模块之下、`decision-trace.ts` 保持叶子）。
+- 协议层拆分：`protocol-stream.ts`（2,106 行）拆为 `protocol-stream-shared.ts`、`protocol-stream-anthropic.ts`、`protocol-stream-responses-to-anthropic.ts`、`protocol-stream-chat.ts` 与 barrel；`protocol-conversion.ts`（2,006 行）拆为 `protocol-conversion-shared.ts`、`protocol-conversion-requests-anthropic.ts`、`protocol-conversion-requests-chat.ts`、`protocol-conversion-responses.ts` 与 barrel。导出集合逐项比对一致，仅移动代码。
+- 请求决策时间线：新增 `decision-trace.ts`（64 条上限、超限从中间省略并累计 `dropped_events`、detail 仅原始类型并截断、`sk-`/`Bearer`/`api_key=` 等模式脱敏、容错读取）；`request_logs` 新增可空 `decision_trace` 列（启动迁移，旧行 `null`），经现有 recovery UPDATE 写入；OpenAI 主路径、压缩路径与 Claude 路径记录路由、档案/密钥选择、协议转换、上游尝试、状态恢复与结果；日志列表与详情 API 返回该字段。
+- 选择原因：`PrimaryFailoverState.preview` 返回 `forced_profile` / `fixed_active` / `sticky` / `priority` / `recovering` / `empty`（显式档案为 `explicit_profile`）；Claude 密钥池返回 `rotation_opt_out` / `session_pin` / `priority_fill` / `priority_spread` / `recovering`，且保留预约对象身份；`/api/test-route` 返回 `profile_selection_reason` 并在试算面板显示。
+- Studio 2.0：新增语义令牌与样式细化（并入既有归属文件：tokens/layout/primitives/dashboard/logs/health/motion/responsive，`lint:style` 通过）；命令面板（⌘K / Ctrl+K：页面跳转、配置页签、刷新健康/日志、主题三态、导出配置、复制端点、焦点圈闭与复制反馈，侧栏提示按平台显示）；日志详情“决策时间线”（阶段色点、耗时、字段展开、失败态、空状态）与“复制诊断摘要”（显式白名单 JSON，不含正文/请求头/UA/凭据标签/抓包路径/上游自由文本错误）；总览“实时脉搏”（最近 30 分钟每分钟柱与错误占比）；路由试算显示档案选择原因。
+- 存储边界：`RequestLogger` 的 provider-state 绑定与恢复证据方法抽取为 `logger-provider-state.ts`（`ProviderStateLogStore`），`logger.ts` 由 1,317 行降至 1,179 行，持久化失败仍走同一 recorder。
+- 验证：隔离副本完整 `npm run check` 通过：488 个测试文件、7,106 项通过、1 项既有私有抓包 fixture 跳过，`check:diff`、`lint:style`、`typecheck:strict` 与构建通过。隔离预览 `scripts/isolated-e2e.mjs --keep-alive` 在新空闲端口 `http://127.0.0.1:49258` 用合成数据运行，注入合成请求验证 502 决策轨迹、诊断摘要复制、命令面板扩展与界面渲染；亮色、暗色与 390px 窄屏截图通过。根服务 PID 12204 / `127.0.0.1:7865` 与根 `dist/` 指纹未变；未部署，本轮已按用户要求更新文档并提交推送（工作区既有第 17 轮修改随本轮一并提交）。真实上游、生产负载与屏幕阅读器未实测。
+
+
 ## 2026-12-15 · 第16轮：交叉复核
 
 基于第15轮已通过完整检查的同一份代码，复核身份写队列、协议失败交付、关停排空和静态文件生命周期。用构建产物验证：写入失败后在下一次写入排队期间关闭，排队操作与 `flush()` 均保留同一原始错误；普通和压缩转换的 14 组成功、失败及带类型错误输入符合预期。

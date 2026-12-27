@@ -1,6 +1,6 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type { CompactGateConfig, ConfigProfileScope } from "../shared/types.js";
-import { ConfigError, type ConfigStore } from "./config.js";
+import { ConfigError } from "./config.js";
 import { FileCommitError } from "./config-file-repository.js";
 import {
   isRecord,
@@ -8,33 +8,21 @@ import {
   sendJson,
   summaryForError
 } from "./http-utils.js";
-import type { RequestLogger } from "./logger.js";
-import { createStudioSnapshot, type StudioEventBroadcaster } from "./studio-events.js";
-import type { DebugCaptureWriter } from "./debug-capture.js";
-import type { CodexVersionMonitor } from "./codex-version.js";
-import type { ClientIdentityStore } from "./client-identity-store.js";
-import type { PrimaryFailoverState } from "./primary-failover.js";
+import { broadcastRuntimeSnapshot, type ServerRuntime } from "./server-runtime.js";
 import { handleOAuthApi } from "./api-oauth-routes.js";
 
 export async function handleConfigApi(
   req: IncomingMessage,
   res: ServerResponse,
   url: URL,
-  configStore: ConfigStore,
-  logger: RequestLogger,
-  captureWriter: DebugCaptureWriter,
-  studioEvents: StudioEventBroadcaster,
-  codexVersionMonitor: CodexVersionMonitor,
-  primaryFailover: PrimaryFailoverState,
-  clientIdentity: ClientIdentityStore
+  runtime: ServerRuntime
 ): Promise<boolean> {
+  const { configStore, primaryFailover } = runtime;
   try {
-    if (await handleOAuthApi(req, res, url, configStore, () =>
-      broadcastConfigSnapshot(configStore, logger, captureWriter, studioEvents, codexVersionMonitor, clientIdentity)
-    )) return true;
+    if (await handleOAuthApi(req, res, url, configStore, () => broadcastConfigSnapshot(runtime))) return true;
   } catch (error) {
     if (error instanceof FileCommitError) {
-      broadcastConfigSnapshot(configStore, logger, captureWriter, studioEvents, codexVersionMonitor, clientIdentity, false, [error]);
+      broadcastConfigSnapshot(runtime, false, [error]);
     }
     throw error;
   }
@@ -51,7 +39,7 @@ export async function handleConfigApi(
       failures.push(error);
     }
     // Post-rename failure must not leave runtime consumers on the old config.
-    broadcastConfigSnapshot(configStore, logger, captureWriter, studioEvents, codexVersionMonitor, clientIdentity, syncLogging, failures);
+    broadcastConfigSnapshot(runtime, syncLogging, failures);
   }
 
   function applyManualProfileSwitch(next: CompactGateConfig, previous: CompactGateConfig): void {
@@ -221,15 +209,11 @@ export async function handleConfigApi(
 }
 
 function broadcastConfigSnapshot(
-  configStore: ConfigStore,
-  logger: RequestLogger,
-  captureWriter: DebugCaptureWriter,
-  studioEvents: StudioEventBroadcaster,
-  codexVersionMonitor: CodexVersionMonitor,
-  clientIdentity: ClientIdentityStore,
+  runtime: ServerRuntime,
   syncLogging = false,
   failures: unknown[] = []
 ): void {
+  const { configStore, logger, captureWriter } = runtime;
   const synchronize = (action: () => void): void => {
     try { action(); } catch (error) { failures.push(error); }
   };
@@ -247,7 +231,7 @@ function broadcastConfigSnapshot(
       logging.capture_dir_max_bytes
     ));
   }
-  synchronize(() => studioEvents.broadcastSnapshot(createStudioSnapshot(configStore, studioEvents.listen, logger, codexVersionMonitor, clientIdentity)));
+  synchronize(() => broadcastRuntimeSnapshot(runtime));
   if (failures.length === 1) throw failures[0];
   if (failures.length > 1) throw new AggregateError(failures,
     `Changes were committed, but synchronization failed: ${failures.map(summaryForError).join("; ")}`, { cause: failures[0] });

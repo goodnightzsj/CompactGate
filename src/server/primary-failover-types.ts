@@ -1,6 +1,8 @@
 import type { IncomingHttpHeaders } from "node:http";
-import type { CompactGateConfig, StreamOutcome } from "../shared/types.js";
+import type { CompactGateConfig, PrimarySelectionReason, StreamOutcome } from "../shared/types.js";
 import type { TokenUsageMetrics } from "./usage-types.js";
+
+export type { PrimarySelectionReason };
 
 export type PrimaryResultCategory =
   | "success"
@@ -39,6 +41,8 @@ export interface PrimaryRouteSelection {
   healthVersion: number;
   healthFailures: number;
   context: Required<PrimaryRouteRequestContext>;
+  /** Why this candidate won; recorded in the request decision timeline. */
+  reason?: PrimarySelectionReason;
 }
 
 export interface PrimaryRouteResult {

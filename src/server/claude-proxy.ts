@@ -2,7 +2,7 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import { randomUUID } from "node:crypto";
 import { profileIdHeader } from "./profile-id-header.js";
 import type { RouteKind } from "../shared/types.js";
-import { ConfigError, type ConfigStore } from "./config.js";
+import { ConfigError } from "./config.js";
 import { prepareOAuthRequest } from "./oauth-transport.js";
 import { waitForRequestPreparation } from "./request-preparation.js";
 import { createCodexResponseTransform } from "./oauth-response.js";
@@ -17,9 +17,9 @@ import {
   rewriteClaudeModelBody,
   stripClaudeToolReferenceBlocks
 } from "./claude-models.js";
-import type { DebugCaptureWriter } from "./debug-capture.js";
-import type { ClaudeKeyPoolState } from "./claude-key-pool.js";
-import type { ClientIdentityStore } from "./client-identity-store.js";
+import type { ServerRuntime } from "./server-runtime.js";
+import { DecisionTraceCollector, recordTraceResult, traceErrorSummary } from "./decision-trace.js";
+import type { ClaudeKeySelection, ClaudeKeySelectionReason } from "./claude-key-pool.js";
 import {
   applyClientIdentityUserAgent,
   isNativeClaudeUserAgent,
@@ -35,7 +35,6 @@ import {
   readRawBody,
   summaryForError
 } from "./http-utils.js";
-import type { RequestLogger } from "./logger.js";
 import {
   applyOpenAiProxyUpstreamResult,
   applyUpstreamFailureToTransaction,
@@ -45,7 +44,6 @@ import {
   finalizeFromTransaction,
   sendTransactionJson
 } from "./openai-proxy-transaction.js";
-import { StudioEventBroadcaster } from "./studio-events.js";
 import {
   extractRequestMetadata,
   extractSourceModel,
@@ -86,15 +84,12 @@ export async function proxyClaudeRequest(
   req: IncomingMessage,
   res: ServerResponse,
   url: URL,
-  configStore: ConfigStore,
-  logger: RequestLogger,
-  captureWriter: DebugCaptureWriter,
-  studioEvents: StudioEventBroadcaster,
-  claudeKeyPool?: ClaudeKeyPoolState,
-  clientIdentity?: ClientIdentityStore
+  runtime: ServerRuntime
 ): Promise<void> {
+  const { configStore, logger, captureWriter, studioEvents, claudeKeyPool, clientIdentity } = runtime;
   const startedAtIso = new Date().toISOString();
   const startedAt = performance.now();
+  const trace = new DecisionTraceCollector(startedAt);
   // Only a real Claude Code request feeds the extracted UA. Recording anything
   // else would make the proxy impersonate whatever last called it — and once
   // rewriting is on, re-record its own synthesized value.
@@ -112,7 +107,7 @@ export async function proxyClaudeRequest(
   let upstream = buildClaudeUpstreamUrl(config.claude.primary.base_url, upstreamPath, url.search);
   let routing: ReturnType<typeof resolveClaudeRequestRouting> | null = null;
   const transaction = createOpenAiProxyTransactionState();
-  let claudeKeySelection: { keyId: string; apiKey: string } | null = null;
+  let claudeKeySelection: ClaudeKeySelection | null = null;
   let upstreamAttempted = false;
   let searchHealthResult: BufferedUpstreamResult | null = null;
   let searchUsage: TokenUsageMetrics | null = null;
@@ -142,6 +137,16 @@ export async function proxyClaudeRequest(
       req.socket.remoteAddress
     );
     config = routing.config;
+    trace.add("route", "route_classified",
+      `Claude 场景 ${routing.scene}${routing.profileId ? ` → 档案 ${routing.profileName ?? routing.profileId}` : ""}`, {
+        route: "claude",
+        scene: routing.scene,
+        profile_id: routing.profileId,
+        profile_name: routing.profileName,
+        profile_source: routing.profileSource,
+        path: url.pathname,
+        method: req.method ?? "GET"
+      });
     if (claudeKeyPool) {
       claudeKeySelection = claudeKeyPool.select(config, routing.profileId, req.headers, !modelList);
     }
@@ -179,6 +184,18 @@ export async function proxyClaudeRequest(
         // No pool — or the pool's own key — means the profile's key carried it.
         keyName = routing.profileName ?? routing.profileId;
       }
+    }
+    if (claudeKeySelection) {
+      trace.add("credential", "key_selected",
+        `选择密钥 ${keyName ?? claudeKeySelection.keyId}：${claudeKeyReasonLabel(claudeKeySelection.reason)}`, {
+          key_id: claudeKeySelection.keyId,
+          key_label: keyName,
+          reason: claudeKeySelection.reason ?? null
+        });
+    } else {
+      trace.add("credential", "direct_credential", "使用档案直连凭据", {
+        rotation_opt_out: config.claude.primary.rotation_opt_out === true
+      });
     }
     transaction.targetModel = routing.sceneModel ??
       resolveClaudeMappedModel(transaction.sourceModel, config, transaction.rawBody) ??
@@ -253,6 +270,15 @@ export async function proxyClaudeRequest(
     if (transaction.upstreamBody !== transaction.rawBody) {
       delete transaction.requestHeaders["content-encoding"];
     }
+    trace.add("protocol", openAiUpstream ? "translate" : "passthrough",
+      openAiUpstream ? `协议转换 → ${upstreamProtocol}` : `直通 ${upstreamProtocol}`, {
+        upstream_protocol: upstreamProtocol,
+        upstream_host: upstream.host,
+        translation: openAiUpstream ? "translate" : "passthrough",
+        source_model: transaction.sourceModel,
+        target_model: transaction.targetModel,
+        upstream_path: normalizedUpstreamPath
+      });
 
     const routeHeaders = {
       "x-compactgate-route": route,
@@ -273,6 +299,9 @@ export async function proxyClaudeRequest(
       rawBody: transaction.rawBody
     });
     if (shortCircuit) {
+      trace.add("recovery", "host_short_circuit", `命中 host 短路 ${shortCircuit.id}`, {
+        short_circuit: shortCircuit.id
+      });
       transaction.status = 200;
       transaction.responseBody = shortCircuit.body;
       transaction.responseHeaders = { "content-type": "application/json" };
@@ -330,12 +359,17 @@ export async function proxyClaudeRequest(
           onModelUsage: usage => { searchUsage = sumRoundUsage(searchUsage, usage); }
         }, sendBufferedUpstreamRequest)
       : sendBufferedUpstreamRequest(options);
+    let upstreamAttempts = 0;
     const completedResult = await send({
       req,
       res,
       upstream,
       startedAt,
       onAttemptStarted: () => {
+        upstreamAttempts += 1;
+        trace.add("upstream", "attempt_started", `第 ${upstreamAttempts} 次请求上游 ${upstream.host}`, {
+          attempt: upstreamAttempts, upstream_host: upstream.host
+        });
         upstreamAttempted = true;
         if (!modelList) studioEvents.broadcastKeyActivity("claude", routing?.profileId ?? null,
           claudeKeySelection?.keyId ?? enabledApiKeyPool(config.claude.primary)[0]?.id ?? null, configRevision);
@@ -401,6 +435,13 @@ export async function proxyClaudeRequest(
     transaction.streamOutcome = !responseWasTransformed && openAiUpstream
       ? classifyOpenAiUpstreamResult(classifiedResult)
       : classifyAnthropicUpstreamResult(classifiedResult);
+    trace.add("upstream", "upstream_result",
+      `上游 ${completedResult.status}${completedResult.errorSummary ? `：${traceErrorSummary(completedResult.errorSummary)}` : ""}`, {
+        status: completedResult.status,
+        stream_outcome: transaction.streamOutcome,
+        first_token_ms: completedResult.firstTokenMs,
+        error: traceErrorSummary(completedResult.errorSummary)
+      });
   } catch (error) {
     if (error instanceof UpstreamRequestError) {
       applyUpstreamFailureToTransaction(transaction, error.details);
@@ -446,6 +487,7 @@ export async function proxyClaudeRequest(
       }
     }
     const logUrl = new URL(`${upstreamPath}${url.search}`, "http://compactgate.local");
+    recordTraceResult(trace, transaction, startedAt);
     await finalizeFromTransaction(transaction, {
       logger,
       captureWriter,
@@ -463,6 +505,7 @@ export async function proxyClaudeRequest(
       upstreamBody: transaction.upstreamBody.byteLength > 0
         ? transaction.upstreamBody
         : transaction.rawBody,
+      decisionTrace: trace.finish(),
       persistBody: config.logging.persist_body,
       keyName
     });
@@ -490,4 +533,15 @@ function buildOpenAiRequestHeaders(
     }
   }
   return next;
+}
+
+function claudeKeyReasonLabel(reason: ClaudeKeySelectionReason | undefined): string {
+  switch (reason) {
+    case "rotation_opt_out": return "固定首个密钥";
+    case "session_pin": return "会话粘性";
+    case "priority_fill": return "优先级按序";
+    case "priority_spread": return "优先级轮转";
+    case "recovering": return "候选均在冷却，选择最早恢复";
+    default: return "默认";
+  }
 }

@@ -433,3 +433,177 @@ textarea:hover,
   color: var(--accent);
   border-bottom-color: var(--accent);
 }
+
+/* ── Studio 2.0: shared controls and command palette ────── */
+.card {
+  border-radius: var(--radius-card);
+  border-color: var(--line-soft);
+  box-shadow: var(--shadow-card);
+}
+
+.btn {
+  border-radius: 8px;
+  transition:
+    border-color 140ms var(--ease),
+    background-color 140ms var(--ease),
+    color 140ms var(--ease),
+    box-shadow 140ms var(--ease),
+    transform 140ms var(--ease);
+}
+
+.btn:hover { box-shadow: var(--shadow-sm); }
+
+.btn-primary {
+  border-color: var(--accent);
+  background: linear-gradient(180deg, color-mix(in srgb, var(--accent) 92%, #ffffff) 0%, var(--accent) 100%);
+  box-shadow: 0 1px 2px rgba(26, 28, 30, 0.12), inset 0 1px 0 rgba(255, 255, 255, 0.14);
+}
+
+.btn-primary:hover {
+  background: var(--accent-strong);
+  opacity: 1;
+  box-shadow: var(--shadow-md);
+}
+
+:where(input, select, textarea):focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+  box-shadow: 0 0 0 4px var(--focus-ring);
+}
+
+.status-pill {
+  border-radius: 999px;
+  padding-inline: 11px;
+}
+
+.route-chip {
+  border-radius: 6px;
+  letter-spacing: 0.04em;
+}
+
+
+.command-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 200;
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  padding: clamp(48px, 12vh, 132px) 16px 24px;
+  background: color-mix(in srgb, var(--ink) 26%, transparent);
+  backdrop-filter: blur(3px);
+  animation: command-backdrop-in 140ms var(--ease-out) both;
+}
+
+.command-palette {
+  width: min(620px, 100%);
+  max-height: min(520px, 72vh);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  background: var(--surface-raised);
+  border: 1px solid var(--hairline-strong);
+  border-radius: 16px;
+  box-shadow: var(--shadow-pop);
+  animation: command-palette-in 160ms var(--ease-out) both;
+}
+
+.command-input-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 12px 14px;
+  border-bottom: 1px solid var(--hairline);
+}
+
+.command-input-icon { color: var(--muted); flex-shrink: 0; }
+
+.command-input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  outline: none;
+  background: transparent;
+  color: var(--ink);
+  font-size: 0.95rem;
+  padding: 4px 0;
+}
+
+.command-input:focus-visible { box-shadow: none; outline: none; }
+
+.command-results {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 6px;
+}
+
+.command-group { padding-block: 4px; }
+
+.command-group-label {
+  padding: 6px 10px 4px;
+  font-family: var(--font-mono);
+  font-size: 0.58rem;
+  font-weight: 600;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.command-option {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  width: 100%;
+  min-height: 38px;
+  padding: 7px 10px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--ink);
+  font-size: var(--text-small);
+  font-weight: 500;
+  text-align: left;
+}
+
+.command-option.is-active {
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.command-option-label { min-width: 0; overflow-wrap: anywhere; }
+.command-option-hint {
+  color: var(--muted);
+  font-family: var(--font-mono);
+  font-size: 0.64rem;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 45%;
+}
+
+.command-empty {
+  margin: 0;
+  padding: 22px 12px;
+  color: var(--muted);
+  font-size: var(--text-small);
+  text-align: center;
+}
+
+.command-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 36px;
+  padding: 7px 14px;
+  border-top: 1px solid var(--hairline);
+  background: var(--surface);
+  color: var(--muted);
+  font-size: 0.68rem;
+}
+
+.command-hints { display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.command-feedback { color: var(--jade); font-weight: 600; overflow-wrap: anywhere; }

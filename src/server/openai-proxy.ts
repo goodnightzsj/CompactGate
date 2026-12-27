@@ -10,10 +10,9 @@ import type {
 } from "../shared/types.js";
 import {
   type CachedCompactResponse,
-  CompactionBridgeStore,
   UnresolvedCompactionStateError
 } from "./compaction-bridge.js";
-import { ConfigError, ConfigRevisionError, type ConfigStore } from "./config.js";
+import { ConfigError, ConfigRevisionError } from "./config.js";
 import { FileCommitError } from "./config-file-repository.js";
 import { credentialCandidateId, DIRECT_API_KEY_ID, enabledApiKeyPool, upstreamResourceHeaderIdentity } from "./credentials.js";
 import { codexPrimaryCandidates } from "./primary-failover-candidates.js";
@@ -21,7 +20,6 @@ import type { OAuthProviderId } from "../shared/oauth.js";
 import { prepareOAuthRequest } from "./oauth-transport.js";
 import { waitForRequestPreparation } from "./request-preparation.js";
 import { createCodexResponseTransform } from "./oauth-response.js";
-import type { DebugCaptureWriter } from "./debug-capture.js";
 import {
   endpointFromPath,
   isRecord,
@@ -31,13 +29,12 @@ import {
   readRawBody,
   summaryForError
 } from "./http-utils.js";
-import type { RequestLogger } from "./logger.js";
 import { responseFailureSummary } from "./usage-error.js";
 import { parseJsonRecord as parseResponseJson } from "./usage-utils.js";
 import {
-  PrimaryFailoverState,
   primaryRouteRequestContextFromBody,
-  type PrimaryRouteSelection
+  type PrimaryRouteSelection,
+  type PrimarySelectionReason
 } from "./primary-failover.js";
 import { normalizeRequestContext, responseResourceId } from "./primary-failover-context.js";
 import { readResponseId } from "./primary-failover-result.js";
@@ -64,10 +61,8 @@ import {
   hasRemoteV2CompactionState,
   type OpenAiRequestClassification
 } from "./routing.js";
-import {
-  createStudioSnapshot,
-  StudioEventBroadcaster
-} from "./studio-events.js";
+import { broadcastRuntimeSnapshot, type ServerRuntime } from "./server-runtime.js";
+import { DecisionTraceCollector, recordTraceResult, traceErrorSummary } from "./decision-trace.js";
 import { normalizeCompactResponse } from "./compact-response-normalizer.js";
 import {
   extractRequestMetadata,
@@ -124,26 +119,29 @@ import {
   providerStateTargetHealthKey,
   type ProviderStateTargetScope
 } from "./provider-state-evidence.js";
-import type { CodexVersionMonitor } from "./codex-version.js";
 import type { ClientIdentityStore } from "./client-identity-store.js";
 import { isNativeCodexUserAgent } from "./client-identity.js";
 import { completedResponseOutput, confirmedWindowEvidenceKey, rememberProviderCheckpoint, restoreProviderCheckpoint, recoveryPlanKey } from "./provider-state-checkpoints.js";
 import { createOpenAiStreamObserver } from "./upstream-openai-stream.js";
 import { recoveryHash } from "./provider-state-recovery-store.js";
 
+interface OpenAiRequestScope {
+  requestId: string;
+  startedAtIso: string;
+  startedAt: number;
+  checkpointGeneration: number | null;
+  requestProfile: RequestScopedProfile | null;
+  pendingSyncs: Promise<void>[];
+  trace: DecisionTraceCollector;
+}
+
 export async function proxyOpenAiRequest(
   req: IncomingMessage,
   res: ServerResponse,
   url: URL,
-  configStore: ConfigStore,
-  logger: RequestLogger,
-  captureWriter: DebugCaptureWriter,
-  compactionBridge: CompactionBridgeStore,
-  studioEvents: StudioEventBroadcaster,
-  primaryFailover: PrimaryFailoverState,
-  codexVersionMonitor: CodexVersionMonitor,
-  clientIdentity: ClientIdentityStore
+  runtime: ServerRuntime
 ): Promise<void> {
+  const { configStore, logger, clientIdentity } = runtime;
   const startedAtIso = new Date().toISOString();
   const startedAt = performance.now();
   // Observed here rather than inside the plan builders: those also run for the
@@ -160,58 +158,26 @@ export async function proxyOpenAiRequest(
   );
   const config = requestProfile?.config ?? baseConfig;
   const classification = classifyOpenAiRequest(url.pathname);
-  const requestId = randomUUID();
+  const scope: OpenAiRequestScope = {
+    requestId: randomUUID(),
+    startedAtIso,
+    startedAt,
+    checkpointGeneration,
+    requestProfile,
+    pendingSyncs: [],
+    trace: new DecisionTraceCollector(startedAt)
+  };
 
-  const pendingSyncs: Promise<void>[] = [];
   try {
     if (classification.route === "compact" && classification.compactionMode !== "remote_v2") {
-      await proxyCompactRequest(
-        req,
-        res,
-        url,
-        config,
-        configStore,
-        logger,
-        captureWriter,
-        compactionBridge,
-        studioEvents,
-        primaryFailover,
-        codexVersionMonitor,
-        clientIdentity,
-        requestId,
-        startedAtIso,
-        startedAt,
-        classification,
-        checkpointGeneration,
-        requestProfile,
-        pendingSyncs
-      );
+      await proxyCompactRequest(req, res, url, config, runtime, scope, classification);
       return;
     }
 
-    await proxyPrimaryRequest(
-      req,
-      res,
-      url,
-      config,
-      configStore,
-      logger,
-      captureWriter,
-      compactionBridge,
-      studioEvents,
-      primaryFailover,
-      codexVersionMonitor,
-      clientIdentity,
-      requestId,
-      startedAtIso,
-      startedAt,
-      checkpointGeneration,
-      requestProfile,
-      pendingSyncs
-    );
+    await proxyPrimaryRequest(req, res, url, config, runtime, scope);
   } finally {
     // Keep request ownership until timed-out profile commits and their notifications finish.
-    await Promise.all(pendingSyncs);
+    await Promise.all(scope.pendingSyncs);
   }
 }
 
@@ -220,21 +186,11 @@ async function proxyPrimaryRequest(
   res: ServerResponse,
   url: URL,
   config: CompactGateConfig,
-  configStore: ConfigStore,
-  logger: RequestLogger,
-  captureWriter: DebugCaptureWriter,
-  compactionBridge: CompactionBridgeStore,
-  studioEvents: StudioEventBroadcaster,
-  primaryFailover: PrimaryFailoverState,
-  codexVersionMonitor: CodexVersionMonitor,
-  clientIdentity: ClientIdentityStore,
-  requestId: string,
-  startedAtIso: string,
-  startedAt: number,
-  checkpointGeneration: number | null,
-  requestProfile: RequestScopedProfile | null,
-  pendingSyncs: Promise<void>[]
+  runtime: ServerRuntime,
+  scope: OpenAiRequestScope
 ): Promise<void> {
+  const { configStore, logger, captureWriter, compactionBridge, studioEvents, primaryFailover, codexVersionMonitor, clientIdentity } = runtime;
+  const { requestId, startedAtIso, startedAt, checkpointGeneration, requestProfile, pendingSyncs, trace } = scope;
   let route: RouteKind = "primary";
   let classification: OpenAiRequestClassification = {
     route: "primary",
@@ -249,11 +205,16 @@ async function proxyPrimaryRequest(
   let searchHealthResult: BufferedUpstreamResult | null = null;
   let searchUsage: TokenUsageMetrics | null = null;
   let searchRequestBody: Buffer | null = null;
+  let upstreamAttempts = 0;
   const sendUpstream: typeof sendOpenAiUpstreamRequest = (options) => {
     const send: typeof sendOpenAiUpstreamRequest = attempt => sendOpenAiUpstreamRequest({ ...attempt, requireCompleteJsonResponse: true,
       rejectHtmlResponse: modelList ||
         attempt.req.method === "POST" && ["/responses", "/chat/completions"].includes(transaction.requestMetadata?.endpoint ?? ""),
       maxObservedStreamEventBytes: DEFAULT_MAX_BUFFERED_UPSTREAM_RESPONSE_BYTES, onAttemptStarted: () => {
+      upstreamAttempts += 1;
+      trace.add("upstream", "attempt_started", `第 ${upstreamAttempts} 次请求上游 ${upstream.host}`, {
+        attempt: upstreamAttempts, upstream_host: upstream.host
+      });
       if (!attemptedUpstream && !modelList) {
         studioEvents.broadcastKeyActivity("codex", primarySelection?.profileId ?? null,
           primarySelection?.keyId ?? enabledApiKeyPool(primarySelection?.config.primary ?? config.primary)[0]?.id ?? null,
@@ -287,34 +248,22 @@ async function proxyPrimaryRequest(
     classification = classifyOpenAiRequest(url.pathname, transaction.rawBody, req.headers);
     if (classification.route === "compact" && classification.compactionMode !== "remote_v2") {
       delegatedToCompact = true;
-      await proxyCompactRequest(
-        req,
-        res,
-        url,
-        config,
-        configStore,
-        logger,
-        captureWriter,
-        compactionBridge,
-        studioEvents,
-        primaryFailover,
-        codexVersionMonitor,
-        clientIdentity,
-        requestId,
-        startedAtIso,
-        startedAt,
-        classification,
-        checkpointGeneration,
-        requestProfile,
-        pendingSyncs,
-        {
-          rawBody: transaction.rawBody,
-          requestMetadata: transaction.requestMetadata
-        }
-      );
+      await proxyCompactRequest(req, res, url, config, runtime, scope, classification, {
+        rawBody: transaction.rawBody,
+        requestMetadata: transaction.requestMetadata
+      });
       return;
     }
 
+    trace.add("route", "route_classified",
+      `路由 ${classification.route}${classification.compactionMode ? `（${classification.compactionMode}）` : ""}`,
+      {
+        route: classification.route,
+        compaction_mode: classification.compactionMode,
+        detection_source: classification.detectionSource,
+        path: url.pathname,
+        method: req.method ?? "GET"
+      });
     const primaryRequestContext = primaryRouteRequestContextFromBody(
       transaction.rawBody,
       req.headers,
@@ -340,7 +289,8 @@ async function proxyPrimaryRequest(
           generation: 0,
           healthVersion: 0,
           healthFailures: 0,
-          context: normalizeRequestContext(primaryRequestContext)
+          context: normalizeRequestContext(primaryRequestContext),
+          reason: "explicit_profile"
         }
       : primaryFailover.preview(config, primaryRequestContext, candidates);
 
@@ -366,6 +316,30 @@ async function proxyPrimaryRequest(
     route = classification.route;
     upstream = plan.upstream;
     primarySelection = plan.primarySelection;
+    if (requestProfile) {
+      trace.add("profile", "explicit_profile",
+        `显式档案 ${requestProfile.profileName ?? requestProfile.profileId}`, {
+          profile_id: requestProfile.profileId,
+          profile_name: requestProfile.profileName,
+          source: requestProfile.source,
+          key_id: explicitKey?.id ?? null,
+          key_label: explicitKey?.label ?? null
+        });
+    } else if (primarySelection?.profileId) {
+      trace.add("profile", "profile_selected",
+        `选择档案 ${primarySelection.profileName ?? primarySelection.profileId}：${selectionReasonLabel(primarySelection.reason)}`, {
+          profile_id: primarySelection.profileId,
+          profile_name: primarySelection.profileName,
+          key_id: primarySelection.keyId,
+          key_label: primarySelection.keyLabel,
+          reason: primarySelection.reason ?? null,
+          candidates: candidates.length
+        });
+    } else {
+      trace.add("profile", "no_candidates", "没有可用的 Codex 主路由候选", {
+        reason: primarySelection?.reason ?? null
+      });
+    }
     const oauthProvider = await prepareOAuthRequest(
       primarySelection?.config.primary ?? config.primary, configStore.oauth, plan, req.method,
       { req, res, startedAt, timeoutMs: plan.timeoutMs, timeoutMessage: plan.timeoutMessage }
@@ -373,15 +347,7 @@ async function proxyPrimaryRequest(
     if (res.destroyed) throw new ConfigError("Client disconnected during OAuth preparation.", 499);
     if (trackPrimarySelection) {
       await waitForRequestPreparation(() => {
-        const sync = syncScheduledPrimaryProfile({
-          configRevision,
-          configStore,
-          logger,
-          primarySelection,
-          studioEvents,
-          codexVersionMonitor,
-          clientIdentity
-        });
+        const sync = syncScheduledPrimaryProfile({ configRevision, runtime, primarySelection });
         pendingSyncs.push(sync);
         return sync;
       }, { req, res, startedAt, timeoutMs: plan.timeoutMs, timeoutMessage: plan.timeoutMessage });
@@ -398,6 +364,16 @@ async function proxyPrimaryRequest(
     transaction.requestHeaders = plan.requestHeaders;
     transaction.sensitiveHeaderNames = plan.sensitiveHeaderNames;
     transaction.compactBridgeReplacements = plan.compactBridgeReplacements;
+    trace.add("protocol", plan.translateResponses ? "translate" : "passthrough",
+      plan.translateResponses ? `协议转换 → ${plan.upstreamProtocol}` : `直通 ${plan.upstreamProtocol}`, {
+        upstream_protocol: plan.upstreamProtocol,
+        upstream_host: plan.upstream.host,
+        translation: plan.translateResponses ? "translate" : "passthrough",
+        source_model: transaction.sourceModel,
+        target_model: transaction.targetModel,
+        compact_bridge_replacements: plan.compactBridgeReplacements,
+        compaction_mode: classification.compactionMode
+      });
 
     const extraResponseHeaders = {
       "x-compactgate-route": route,
@@ -589,6 +565,21 @@ async function proxyPrimaryRequest(
 
     applyOpenAiProxyUpstreamResult(transaction, result);
     applyClientResult(transaction, result, plan, transaction.requestMetadata.requestType === "stream");
+    for (const attempt of recovery?.attempts ?? []) {
+      trace.add("recovery", "recovery_attempt", `状态恢复：${attempt.strategy}`, {
+        strategy: attempt.strategy,
+        status: attempt.status,
+        error_code: attempt.errorCode,
+        fidelity: attempt.compiled.fidelity
+      });
+    }
+    trace.add("upstream", "upstream_result",
+      `上游 ${result.status}${result.errorSummary ? `：${traceErrorSummary(result.errorSummary)}` : ""}`, {
+        status: result.status,
+        stream_outcome: transaction.streamOutcome,
+        first_token_ms: result.firstTokenMs,
+        error: traceErrorSummary(result.errorSummary)
+      });
     if (searchRequestBody) transaction.upstreamBody = searchRequestBody;
     const clientResponseHeaders = result.clientResponseHeaders ?? transaction.responseHeaders;
     transaction.requestType = responseTransport(clientResponseHeaders) ?? transaction.requestType;
@@ -742,6 +733,7 @@ async function proxyPrimaryRequest(
       }
     }
 
+      recordTraceResult(trace, transaction, startedAt);
       await finalizeFromTransaction(transaction, {
         logger,
         captureWriter,
@@ -757,6 +749,7 @@ async function proxyPrimaryRequest(
         upstream,
         requestId,
         providerStatePortability,
+        decisionTrace: trace.finish(),
         persistBody: config.logging.persist_body,
         keyName: primarySelection?.keyLabel ?? primarySelection?.profileName ?? null
       });
@@ -832,21 +825,14 @@ function observeCodexCliUserAgent(
 
 async function syncScheduledPrimaryProfile({
   configRevision,
-  configStore,
-  logger,
-  primarySelection,
-  studioEvents,
-  codexVersionMonitor,
-  clientIdentity
+  runtime,
+  primarySelection
 }: {
   configRevision: string;
-  configStore: ConfigStore;
-  logger: RequestLogger;
+  runtime: ServerRuntime;
   primarySelection: PrimaryRouteSelection | null;
-  studioEvents: StudioEventBroadcaster;
-  codexVersionMonitor: CodexVersionMonitor;
-  clientIdentity: ClientIdentityStore;
 }): Promise<void> {
+  const { configStore } = runtime;
   const selectedProfileId = primarySelection?.profileId;
   if (!selectedProfileId) {
     return;
@@ -882,9 +868,7 @@ async function syncScheduledPrimaryProfile({
     committed = error instanceof FileCommitError && error.filePath === configStore.getConfigPath();
     throw error;
   } finally {
-    if (committed) studioEvents.broadcastSnapshot(
-      createStudioSnapshot(configStore, studioEvents.listen, logger, codexVersionMonitor, clientIdentity)
-    );
+    if (committed) broadcastRuntimeSnapshot(runtime);
   }
 }
 
@@ -893,26 +877,16 @@ async function proxyCompactRequest(
   res: ServerResponse,
   url: URL,
   config: CompactGateConfig,
-  configStore: ConfigStore,
-  logger: RequestLogger,
-  captureWriter: DebugCaptureWriter,
-  compactionBridge: CompactionBridgeStore,
-  studioEvents: StudioEventBroadcaster,
-  primaryFailover: PrimaryFailoverState,
-  codexVersionMonitor: CodexVersionMonitor,
-  clientIdentity: ClientIdentityStore,
-  requestId: string,
-  startedAtIso: string,
-  startedAt: number,
+  runtime: ServerRuntime,
+  scope: OpenAiRequestScope,
   classification: Extract<OpenAiRequestClassification, { route: "compact" }>,
-  checkpointGeneration: number | null,
-  requestProfile: RequestScopedProfile | null,
-  pendingSyncs: Promise<void>[],
   prepared?: {
     rawBody: Buffer;
     requestMetadata: RequestMetadata;
   }
 ): Promise<void> {
+  const { configStore, logger, captureWriter, compactionBridge, studioEvents, primaryFailover, codexVersionMonitor, clientIdentity } = runtime;
+  const { requestId, startedAtIso, startedAt, checkpointGeneration, requestProfile, pendingSyncs, trace } = scope;
   const route: RouteKind = "compact";
   let compactResponseItemCount: number | undefined;
   let configRevision = configStore.revision;
@@ -935,6 +909,13 @@ async function proxyCompactRequest(
     }
     transaction.requestMetadata = prepared?.requestMetadata ?? extractRequestMetadata(url.pathname, transaction.rawBody);
     transaction.requestType = transaction.requestMetadata.requestType;
+    trace.add("route", "route_classified", `路由 compact（${classification.compactionMode}）`, {
+      route: "compact",
+      compaction_mode: classification.compactionMode,
+      detection_source: classification.detectionSource,
+      path: url.pathname,
+      method: req.method ?? "GET"
+    });
     const selectedPrimary = !requestProfile && config.compact.upstream_mode === "primary"
       ? primaryFailover.preview(
           config,
@@ -962,15 +943,7 @@ async function proxyCompactRequest(
       primaryFailover.reserveSelection(selectedPrimary, config.primary_failover.auto_schedule);
       primarySelection = selectedPrimary;
       await waitForRequestPreparation(() => {
-        const sync = syncScheduledPrimaryProfile({
-          configRevision,
-          configStore,
-          logger,
-          primarySelection,
-          studioEvents,
-          codexVersionMonitor,
-          clientIdentity
-        });
+        const sync = syncScheduledPrimaryProfile({ configRevision, runtime, primarySelection });
         pendingSyncs.push(sync);
         return sync;
       }, { req, res, startedAt, timeoutMs: plan.timeoutMs, timeoutMessage: plan.timeoutMessage });
@@ -989,6 +962,37 @@ async function proxyCompactRequest(
     transaction.requestHeaders = plan.requestHeaders;
     transaction.sensitiveHeaderNames = plan.sensitiveHeaderNames;
     transaction.compactBridgeReplacements = plan.compactBridgeReplacements;
+    if (requestProfile) {
+      trace.add("profile", "explicit_profile",
+        `显式档案 ${requestProfile.profileName ?? requestProfile.profileId}`, {
+          profile_id: requestProfile.profileId,
+          profile_name: requestProfile.profileName,
+          source: requestProfile.source
+        });
+    } else if (selectedPrimary?.profileId) {
+      trace.add("profile", "profile_selected",
+        `选择档案 ${selectedPrimary.profileName ?? selectedPrimary.profileId}：${selectionReasonLabel(selectedPrimary.reason)}`, {
+          profile_id: selectedPrimary.profileId,
+          profile_name: selectedPrimary.profileName,
+          key_id: selectedPrimary.keyId,
+          key_label: selectedPrimary.keyLabel,
+          reason: selectedPrimary.reason ?? null
+        });
+    } else if (config.compact.upstream_mode === "split") {
+      trace.add("credential", "compact_upstream", "压缩请求走独立压缩上游", {
+        upstream_mode: "split",
+        model_mode: config.compact.model_mode
+      });
+    }
+    trace.add("protocol", plan.upstreamProtocol === "openai_responses" ? "passthrough" : "translate",
+      `上游协议 ${plan.upstreamProtocol}`, {
+        upstream_protocol: plan.upstreamProtocol,
+        upstream_host: plan.upstream.host,
+        source_model: transaction.sourceModel,
+        target_model: transaction.targetModel,
+        compaction_mode: classification.compactionMode,
+        compact_bridge_replacements: plan.compactBridgeReplacements
+      });
 
     const dedupeInput = {
       method: req.method ?? "POST",
@@ -1005,6 +1009,10 @@ async function proxyCompactRequest(
       : null;
     if (cachedCompactResponse) {
       applyCachedCompactResponse(transaction, cachedCompactResponse);
+      trace.add("recovery", "compact_cache_hit", "命中压缩响应缓存", {
+        upstream_host: plan.upstream.host,
+        status: cachedCompactResponse.status
+      });
       compactResponseItemCount = cachedCompactResponse.compactResponseItemCount;
       if ((config.primary_failover.state_recovery_retention_hours ?? 0) > 0) {
         const observer = createOpenAiStreamObserver(cachedCompactResponse.responseHeaders);
@@ -1054,11 +1062,16 @@ async function proxyCompactRequest(
     // 需要 response.created / response.output_item.done / response.completed 事件;缓冲后转 JSON 会让客户端
     // 长时间收不到任何字节而断开(Client disconnected before upstream response completed)。
     // 完整响应同时缓冲在 transaction.responseBody,供归一化、桥接存储与 dedupe 重放使用。
+    let compactUpstreamAttempts = 0;
     const sendCompact: typeof sendOpenAiUpstreamRequest = options => {
       let attempts = 0;
       return sendOpenAiUpstreamRequest({
         ...options,
         onAttemptStarted: () => {
+          compactUpstreamAttempts += 1;
+          trace.add("upstream", "attempt_started", `第 ${compactUpstreamAttempts} 次请求上游 ${upstream.host}`, {
+            attempt: compactUpstreamAttempts, upstream_host: upstream.host
+          });
           if (attempts++ > 0) statusRetriesRemaining--;
           if (!attemptedUpstream && selectedConfig.compact.upstream_mode === "primary") {
             studioEvents.broadcastKeyActivity("codex", primarySelection?.profileId ?? requestProfile?.profileId ?? null,
@@ -1101,6 +1114,21 @@ async function proxyCompactRequest(
 
     applyOpenAiProxyUpstreamResult(transaction, result);
     applyClientResult(transaction, result, plan);
+    for (const attempt of recovery?.attempts ?? []) {
+      trace.add("recovery", "recovery_attempt", `状态恢复：${attempt.strategy}`, {
+        strategy: attempt.strategy,
+        status: attempt.status,
+        error_code: attempt.errorCode,
+        fidelity: attempt.compiled.fidelity
+      });
+    }
+    trace.add("upstream", "upstream_result",
+      `上游 ${result.status}${result.errorSummary ? `：${traceErrorSummary(result.errorSummary)}` : ""}`, {
+        status: result.status,
+        stream_outcome: transaction.streamOutcome,
+        first_token_ms: result.firstTokenMs,
+        error: traceErrorSummary(result.errorSummary)
+      });
     if (canDedupeCompactResponse && transaction.streamOutcome === "success" && !result.streamSummary &&
       parseResponseJson(result.responseBody, result.responseHeaders)?.status === "cancelled") {
       transaction.streamOutcome = "upstream_stream_incomplete";
@@ -1203,6 +1231,7 @@ async function proxyCompactRequest(
         usage: transaction.usage
       } : null);
     }
+    recordTraceResult(trace, transaction, startedAt);
     await finalizeFromTransaction(transaction, {
       logger,
       captureWriter,
@@ -1219,6 +1248,7 @@ async function proxyCompactRequest(
       upstream,
       requestId,
       providerStatePortability,
+      decisionTrace: trace.finish(),
       persistBody: config.logging.persist_body,
       keyName: null
     });
@@ -1323,4 +1353,17 @@ function applyCachedCompactResponse(
   // A replay has no new upstream response sample.
   transaction.firstTokenMs = null;
   transaction.generationSample = null;
+}
+
+function selectionReasonLabel(reason: PrimarySelectionReason | undefined): string {
+  switch (reason) {
+    case "forced_profile": return "手动切换强制";
+    case "fixed_active": return "固定当前档案";
+    case "sticky": return "会话粘性";
+    case "priority": return "优先级与健康评分";
+    case "recovering": return "候选均在冷却，选择最早恢复";
+    case "empty": return "无可用候选";
+    case "explicit_profile": return "显式档案";
+    default: return "默认";
+  }
 }

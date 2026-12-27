@@ -888,3 +888,28 @@
     justify-content: space-between;
   }
 }
+
+/* ── Studio 2.0 responsive adjustments ──────────────────── */
+@media (max-width: 1180px) {
+  .main-content { padding: 18px 20px 28px; }
+
+  .sidebar-command-trigger {
+    margin: 0;
+    padding: 8px;
+    box-shadow: none;
+  }
+
+  .sidebar-command-trigger span,
+  .sidebar-command-trigger .command-kbd { display: none; }
+}
+
+@media (max-width: 760px) {
+  .main-content { padding: 16px 12px 28px; }
+  .sidebar-command-trigger { display: none; }
+  .dashboard-pulse { grid-template-columns: minmax(0, 1fr); padding: 12px 14px 10px; }
+  .dashboard-pulse-chart { gap: 2px; height: 42px; }
+  .command-backdrop { padding: 24px 10px; }
+  .command-palette { max-height: 78vh; border-radius: 14px; }
+  .command-option-hint { display: none; }
+  .decision-event-time { margin-left: 0; }
+}

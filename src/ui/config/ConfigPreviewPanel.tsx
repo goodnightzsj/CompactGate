@@ -96,6 +96,9 @@ export function ConfigPreviewPanel({
           <div><span className="field-hint">协议路径</span><div><code>{preview.translation_mode === "translate" ? "协议转换 (translate)" : "直通 (passthrough)"}</code></div></div>
           <div><span className="field-hint">原始模型</span><div><code>{preview.source_model ?? "-"}</code></div></div>
           <div><span className="field-hint">目标模型</span><div><code>{preview.target_model ?? "-"}</code></div></div>
+          {preview.profile_selection_reason && (
+            <div><span className="field-hint">档案选择</span><div><code>{selectionReasonLabel(preview.profile_selection_reason)}</code></div></div>
+          )}
         </div>
       ) : <p className="config-preview-empty">
         <strong>{isPreviewing ? "正在试算..." : previewError ? "试算失败" : "选择路径后试算路由"}</strong>
@@ -108,4 +111,16 @@ export function ConfigPreviewPanel({
 
 function protocolPreviewLabel(protocol: RoutePreviewResponse["ingress_protocol"]): string {
   return `${upstreamProtocolLabel(protocol)} (${protocol})`;
+}
+
+function selectionReasonLabel(reason: NonNullable<RoutePreviewResponse["profile_selection_reason"]>): string {
+  switch (reason) {
+    case "explicit_profile": return "显式档案";
+    case "forced_profile": return "手动切换强制";
+    case "fixed_active": return "固定当前档案";
+    case "sticky": return "会话粘性";
+    case "priority": return "优先级与健康评分";
+    case "recovering": return "候选均在冷却，选择最早恢复";
+    case "empty": return "无可用候选";
+  }
 }

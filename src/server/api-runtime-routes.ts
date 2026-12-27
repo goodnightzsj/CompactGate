@@ -19,24 +19,20 @@ import type { LogStatsOptions } from "./logger-analytics.js";
 import { LogStatsBusyError } from "./log-stats-reader.js";
 import type { CaptureReadResult, DebugCaptureWriter } from "./debug-capture.js";
 import { fetchOpenAiModels } from "./openai-models.js";
-import {
-  PrimaryFailoverState,
-  primaryRouteRequestContextFromBody
-} from "./primary-failover.js";
+import { primaryRouteRequestContextFromBody } from "./primary-failover.js";
 import {
   classifyOpenAiRequest,
   isClaudeIngressPath,
   previewRoute
 } from "./routing.js";
-import { createStudioSnapshot, type StudioEventBroadcaster } from "./studio-events.js";
-import type { CodexVersionMonitor } from "./codex-version.js";
+import { type StudioEventBroadcaster } from "./studio-events.js";
+import { broadcastRuntimeSnapshot, runtimeStudioSnapshot, type ServerRuntime } from "./server-runtime.js";
 import {
   ClientIdentityValueError,
   type ClientIdentityKindPatch,
-  type ClientIdentityPatch,
-  type ClientIdentityStore
+  type ClientIdentityPatch
 } from "./client-identity-store.js";
-import type { ClientIdentityKind, LogDrilldownFilter } from "../shared/types.js";
+import type { ClientIdentityKind, LogDrilldownFilter, PrimarySelectionReason } from "../shared/types.js";
 import { DAY_MS, MAX_LOG_RANGE_DAYS } from "../shared/log-range.js";
 import { resolveRequestScopedProfile } from "./request-profile.js";
 import { probeCompactCapability } from "./compact-capability-probe.js";
@@ -46,14 +42,9 @@ export async function handleRuntimeApi(
   req: IncomingMessage,
   res: ServerResponse,
   url: URL,
-  configStore: ConfigStore,
-  logger: RequestLogger,
-  captureWriter: DebugCaptureWriter,
-  studioEvents: StudioEventBroadcaster,
-  primaryFailover: PrimaryFailoverState,
-  codexVersionMonitor: CodexVersionMonitor,
-  clientIdentity: ClientIdentityStore
+  runtime: ServerRuntime
 ): Promise<boolean> {
+  const { configStore, logger, captureWriter, studioEvents, primaryFailover, codexVersionMonitor, clientIdentity } = runtime;
   if (req.method === "GET" && url.pathname === "/api/client-identity") {
     sendJson(res, 200, clientIdentity.status());
     return true;
@@ -65,9 +56,7 @@ export async function handleRuntimeApi(
       const status = body.refresh === true
         ? await clientIdentity.refreshNow(readIdentityKind(body.kind))
         : await clientIdentity.update(readClientIdentityPatch(body));
-      studioEvents.broadcastSnapshot(
-        createStudioSnapshot(configStore, studioEvents.listen, logger, codexVersionMonitor, clientIdentity)
-      );
+      broadcastRuntimeSnapshot(runtime);
       sendJson(res, 200, status);
     } catch (error) {
       if (error instanceof ClientIdentityValueError) {
@@ -129,13 +118,14 @@ export async function handleRuntimeApi(
       );
       // Claude resolves its profile after scene detection, just as the proxy does.
       let previewConfig = claudeIngress ? config : requestProfile?.config ?? config;
+      let profileSelectionReason: PrimarySelectionReason | undefined;
       if (!claudeIngress) {
         const classification = classifyOpenAiRequest(parsedUrl.pathname, requestBody, previewHeaders);
         const usesPrimaryPlan = classification.route === "primary" ||
           classification.compactionMode === "remote_v2" ||
           (classification.route === "compact" && config.compact.upstream_mode === "primary");
         if (usesPrimaryPlan && !requestProfile) {
-          previewConfig = primaryFailover.preview(
+          const selection = primaryFailover.preview(
             config,
             primaryRouteRequestContextFromBody(
               Buffer.from(typeof requestBody === "string" ? requestBody : JSON.stringify(requestBody ?? {})),
@@ -144,7 +134,9 @@ export async function handleRuntimeApi(
               classification.route === "compact" && classification.compactionMode !== "remote_v2" ? "compact" : "primary",
               method
             )
-          ).config;
+          );
+          previewConfig = selection.config;
+          profileSelectionReason = selection.reason;
         }
       }
       sendJson(res, 200, {
@@ -152,9 +144,12 @@ export async function handleRuntimeApi(
         ...(requestProfile
           ? {
               profile_id: requestProfile.profileId,
-              profile_source: requestProfile.source
+              profile_source: requestProfile.source,
+              profile_selection_reason: "explicit_profile" as const
             }
-          : {})
+          : profileSelectionReason
+            ? { profile_selection_reason: profileSelectionReason }
+            : {})
       });
     } catch (error) {
       if (error instanceof ProtocolConversionError) {
@@ -257,7 +252,7 @@ export async function handleRuntimeApi(
   }
 
   if (req.method === "GET" && url.pathname === "/api/events") {
-    studioEvents.subscribe(req, res, createStudioSnapshot(configStore, studioEvents.listen, logger, codexVersionMonitor, clientIdentity));
+    studioEvents.subscribe(req, res, runtimeStudioSnapshot(runtime));
     return true;
   }
 

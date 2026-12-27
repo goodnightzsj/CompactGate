@@ -6,6 +6,7 @@ import type {
 } from "../../shared/types.js";
 import { saveLabel } from "../config/save-state.js";
 import type { SaveState } from "../config/types.js";
+import { DashboardPulse } from "./DashboardPulse.js";
 import { DashboardRecentRequests } from "./DashboardRecentRequests.js";
 import { DashboardStatsGrid } from "./DashboardStatsGrid.js";
 import { profileScopeState } from "../config/profile-utils.js";
@@ -64,6 +65,8 @@ export function DashboardPage({
         logCounts={logCounts}
         onNavigate={onNavigate}
       />
+
+      <DashboardPulse logs={logs} />
 
       {config && <section className="dashboard-routing" aria-labelledby="dashboard-routing-title">
         <div className="dashboard-routing-header">

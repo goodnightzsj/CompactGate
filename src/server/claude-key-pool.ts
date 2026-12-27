@@ -38,9 +38,17 @@ interface ClaudeKeyHealth {
   stickyOnlyUntil: number;
 }
 
-interface ClaudeKeySelection {
+export type ClaudeKeySelectionReason =
+  | "rotation_opt_out"
+  | "session_pin"
+  | "priority_fill"
+  | "priority_spread"
+  | "recovering";
+
+export interface ClaudeKeySelection {
   keyId: string;
   apiKey: string;
+  reason?: ClaudeKeySelectionReason;
 }
 
 interface ClaudeSessionPin {
@@ -104,19 +112,19 @@ export class ClaudeKeyPoolState {
     this.cleanupStickiness(stickyNow);
     const session = extractClaudeSessionKey(headers);
     const sessionKey = session === null ? null : JSON.stringify([profileId, session]);
-    const selectKey = (entry: (typeof entries)[number]) => reserve
-      ? this.reserve(entry, profileId, sessionKey, config)
-      : { keyId: entry.id, apiKey: entry.api_key };
+    const selectKey = (entry: (typeof entries)[number], reason: ClaudeKeySelectionReason) => reserve
+      ? this.reserve(entry, profileId, sessionKey, config, reason)
+      : { keyId: entry.id, apiKey: entry.api_key, reason };
     // Explicit fixed selection overrides affinity, even while the key is cooling.
     if (config.claude.primary.rotation_opt_out === true) {
-      return selectKey(entries[0]);
+      return selectKey(entries[0], "rotation_opt_out");
     }
     if (sessionKey) {
       const pin = this.sessionStickiness.get(sessionKey);
       if (pin && pin.expiresAt > stickyNow) {
         const pinned = entries.find((entry) => credentialCandidateId(profileId, entry.id) === pin.keyId);
         if (pinned && !this.isBlocked(credentialCandidateId(profileId, pinned.id), now)) {
-          return selectKey(pinned);
+          return selectKey(pinned, "session_pin");
         }
       }
     }
@@ -146,18 +154,20 @@ export class ClaudeKeyPoolState {
       ? rollAmong(eligible.filter((candidate) => (candidate.entry.priority ?? 0) === priority), this.random)
       : firstRecoveringCandidate(candidates, candidate => this.blockedUntil(candidate.id, now), now, this.random);
 
-    return selectKey(pick.entry);
+    return selectKey(pick.entry, eligible.length === 0 ? "recovering" : spread ? "priority_spread" : "priority_fill");
   }
 
   private reserve(
     key: { id: string; api_key: string },
     profileId: string | null,
     sessionKey: string | null,
-    config: CompactGateConfig
+    config: CompactGateConfig,
+    reason: ClaudeKeySelectionReason
   ): ClaudeKeySelection {
     const composite = credentialCandidateId(profileId, key.id);
     const health = this.healthFor(composite);
-    const selection = { keyId: key.id, apiKey: key.api_key };
+    // The reservation WeakMap is keyed by this exact object; never copy it.
+    const selection: ClaudeKeySelection = { keyId: key.id, apiKey: key.api_key, reason };
     this.reservations.set(selection, {
       health, version: health.version, composite, sessionKey,
       sessionPin: sessionKey ? this.sessionStickiness.get(sessionKey) : undefined,

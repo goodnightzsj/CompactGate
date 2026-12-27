@@ -39,6 +39,28 @@ describe("architecture boundaries", () => {
     expect(formatViolations(violations)).toEqual([]);
   });
 
+  it("keeps the source module graph free of import cycles", async () => {
+    const files = await readSourceFiles(SRC_DIR);
+    const known = new Set(files);
+    const resolve = (from: string, specifier: string): string | null => {
+      if (!specifier.startsWith(".")) return null;
+      const base = path.resolve(path.dirname(from), specifier).replace(/\.js$/, "");
+      for (const candidate of [`${base}.ts`, `${base}.tsx`, path.join(base, "index.ts"), path.join(base, "index.tsx")]) {
+        if (known.has(candidate)) return candidate;
+      }
+      return null;
+    };
+    const graph = new Map<string, string[]>();
+    for (const file of files) {
+      const targets = extractImportSpecifiers(await readFile(file, "utf8"))
+        .map((specifier) => resolve(file, specifier))
+        .filter((target): target is string => target !== null);
+      graph.set(file, [...new Set(targets)]);
+    }
+    const cycles = findCycles(graph).map((component) => component.map(relativePath).join(" -> "));
+    expect(cycles).toEqual([]);
+  });
+
   it("keeps persistence and proxy transaction helpers below orchestration modules", async () => {
     const imports = await readSourceImports();
     const known = new Set(imports.map((entry) => relativePath(entry.file)));
@@ -87,6 +109,33 @@ const BOUNDARY_RULES: BoundaryRule[] = [
     reason: "this module sits below the orchestration layer",
     pattern: /^src\/server\/(?:openai-proxy-transaction|proxy-support)\.ts$/,
     forbidden: ["./openai-proxy.js", "./claude-proxy.js", "./upstream-client.js"]
+  },
+  {
+    reason: "protocol conversion direction modules import shared helpers, not the public barrel",
+    pattern: /^src\/server\/protocol-conversion-(?:shared|requests-anthropic|requests-chat|responses)\.ts$/,
+    forbidden: ["./protocol-conversion.js"]
+  },
+  {
+    reason: "protocol stream direction modules import shared helpers, not the public barrel",
+    pattern: /^src\/server\/protocol-stream-(?:shared|anthropic|responses-to-anthropic|chat)\.ts$/,
+    forbidden: ["./protocol-stream.js"]
+  },
+  {
+    reason: "protocol shared helpers sit below the direction modules",
+    pattern: /^src\/server\/protocol-(?:conversion|stream)-shared\.ts$/,
+    forbidden: [
+      "./protocol-conversion-requests-anthropic.js",
+      "./protocol-conversion-requests-chat.js",
+      "./protocol-conversion-responses.js",
+      "./protocol-stream-anthropic.js",
+      "./protocol-stream-responses-to-anthropic.js",
+      "./protocol-stream-chat.js"
+    ]
+  },
+  {
+    reason: "decision trace collection stays a leaf module",
+    pattern: /^src\/server\/decision-trace\.ts$/,
+    forbidden: ["./openai-proxy.js", "./claude-proxy.js", "./logger.js", "./http.js"]
   }
 ];
 
@@ -173,6 +222,43 @@ function layerFor(file: string): Layer {
     return "ui";
   }
   return "other";
+}
+
+function findCycles(graph: Map<string, string[]>): string[][] {
+  let index = 0;
+  const indices = new Map<string, number>();
+  const lowLinks = new Map<string, number>();
+  const onStack = new Set<string>();
+  const stack: string[] = [];
+  const cycles: string[][] = [];
+  const visit = (node: string): void => {
+    indices.set(node, index);
+    lowLinks.set(node, index);
+    index += 1;
+    stack.push(node);
+    onStack.add(node);
+    for (const next of graph.get(node) ?? []) {
+      if (!indices.has(next)) {
+        visit(next);
+        lowLinks.set(node, Math.min(lowLinks.get(node)!, lowLinks.get(next)!));
+      } else if (onStack.has(next)) {
+        lowLinks.set(node, Math.min(lowLinks.get(node)!, indices.get(next)!));
+      }
+    }
+    if (lowLinks.get(node) !== indices.get(node)) return;
+    const component: string[] = [];
+    let member: string;
+    do {
+      member = stack.pop()!;
+      onStack.delete(member);
+      component.push(member);
+    } while (member !== node);
+    if (component.length > 1) cycles.push(component);
+  };
+  for (const node of graph.keys()) {
+    if (!indices.has(node)) visit(node);
+  }
+  return cycles;
 }
 
 function formatViolations(

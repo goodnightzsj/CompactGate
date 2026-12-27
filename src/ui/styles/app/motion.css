@@ -10,4 +10,8 @@
   .key-order-row,
   .key-pool-track,
   .key-pool-thumb { transition: none; }
+
+  .command-backdrop,
+  .command-palette,
+  .dashboard-pulse.is-active .dashboard-pulse-live-dot { animation: none; }
 }

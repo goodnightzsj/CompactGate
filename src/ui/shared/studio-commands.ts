@@ -1,0 +1,156 @@
+import type { HealthResponse } from "../../shared/types.js";
+import type { StudioPage, ThemeMode } from "../app-types.js";
+import { CONFIG_TABS } from "../config/config-tabs.js";
+import type { ConfigTab } from "../config/types.js";
+import type { CommandPaletteCommand } from "./CommandPalette.js";
+
+/** ⌘K on macOS, Ctrl+K elsewhere; never fires with Alt held. */
+export function isCommandPaletteShortcut(
+  event: Pick<KeyboardEvent, "key" | "metaKey" | "ctrlKey" | "altKey">
+): boolean {
+  return (event.metaKey || event.ctrlKey) && !event.altKey && event.key.toLowerCase() === "k";
+}
+
+/** Shortcut hint shown in the sidebar trigger; matches the platform's modifier key. */
+export function commandPaletteShortcutLabel(
+  navigatorLike: { platform?: string; userAgent?: string } = navigator
+): string {
+  const hint = `${navigatorLike.platform ?? ""} ${navigatorLike.userAgent ?? ""}`;
+  return /mac|iphone|ipad|ipod/i.test(hint) ? "⌘K" : "Ctrl K";
+}
+
+const PAGE_COMMANDS: Array<{ page: StudioPage; label: string; keywords: string }> = [
+  { page: "dashboard", label: "总览", keywords: "overview dashboard home 首页" },
+  { page: "analytics", label: "仪表盘", keywords: "analytics traffic 流量 趋势" },
+  { page: "usage", label: "用量", keywords: "usage token cost 统计" },
+  { page: "logs", label: "日志", keywords: "logs requests 请求" },
+  { page: "samples", label: "样本概览", keywords: "samples 样本" },
+  { page: "routes", label: "路由", keywords: "routes routing 分流 试算" },
+  { page: "config", label: "配置", keywords: "config settings 设置 档案" },
+  { page: "health", label: "健康", keywords: "health status 状态 上游" }
+];
+
+const THEME_COMMANDS: Array<{ mode: ThemeMode; label: string }> = [
+  { mode: "auto", label: "自动" },
+  { mode: "light", label: "浅色" },
+  { mode: "dark", label: "深色" }
+];
+
+async function copyText(value: string): Promise<string> {
+  try {
+    if (!navigator.clipboard) throw new Error("当前浏览器不支持剪贴板");
+    await navigator.clipboard.writeText(value);
+    return `已复制 ${value}`;
+  } catch (error) {
+    return `复制失败：${error instanceof Error ? error.message : "未知错误"}`;
+  }
+}
+
+export function buildStudioCommands({
+  onNavigate,
+  onNavigateConfigTab,
+  onClose,
+  health,
+  themeMode,
+  onThemeModeChange,
+  onExport,
+  onRefreshHealth,
+  onRefreshLogs
+}: {
+  onNavigate: (page: StudioPage) => void;
+  onNavigateConfigTab?: (tab: ConfigTab) => void;
+  onClose: () => void;
+  health: HealthResponse | null;
+  themeMode: ThemeMode;
+  onThemeModeChange: (mode: ThemeMode) => void;
+  onExport?: () => void | Promise<void>;
+  onRefreshHealth?: () => void;
+  onRefreshLogs?: () => void;
+}): CommandPaletteCommand[] {
+  const commands: CommandPaletteCommand[] = PAGE_COMMANDS.map(({ page, label, keywords }) => ({
+    id: `page-${page}`,
+    label: `前往${label}`,
+    hint: "页面",
+    group: "导航",
+    keywords,
+    run: () => { onNavigate(page); onClose(); }
+  }));
+
+  if (onNavigateConfigTab) {
+    for (const tab of CONFIG_TABS) {
+      commands.push({
+        id: `config-tab-${tab.id}`,
+        label: `前往配置·${tab.label}`,
+        hint: "配置页签",
+        group: "导航",
+        keywords: `config tab ${tab.id} 配置 ${tab.label} ${tab.title}`,
+        run: () => { onNavigateConfigTab(tab.id); onClose(); }
+      });
+    }
+  }
+
+  for (const theme of THEME_COMMANDS) {
+    commands.push({
+      id: `theme-${theme.mode}`,
+      label: `主题：${theme.label}`,
+      hint: themeMode === theme.mode ? "当前" : undefined,
+      group: "操作",
+      keywords: "theme dark light auto 主题 深色 浅色 自动",
+      run: () => { onThemeModeChange(theme.mode); }
+    });
+  }
+
+  if (onExport) {
+    commands.push({
+      id: "export-config",
+      label: "导出配置",
+      hint: "下载 JSON",
+      group: "操作",
+      keywords: "export backup download 导出 备份",
+      run: () => onExport()
+    });
+  }
+
+  if (onRefreshHealth) {
+    commands.push({
+      id: "refresh-health",
+      label: "刷新健康状态",
+      group: "操作",
+      keywords: "refresh health status 刷新 健康 状态",
+      run: () => { onRefreshHealth(); }
+    });
+  }
+
+  if (onRefreshLogs) {
+    commands.push({
+      id: "refresh-logs",
+      label: "刷新日志",
+      group: "操作",
+      keywords: "refresh logs requests 刷新 日志 请求",
+      run: () => { onRefreshLogs(); }
+    });
+  }
+
+  if (health?.listen) {
+    commands.push(
+      {
+        id: "copy-openai-endpoint",
+        label: "复制 OpenAI 端点",
+        hint: `http://${health.listen}/v1`,
+        group: "操作",
+        keywords: "copy endpoint openai codex url 复制 端点",
+        run: () => copyText(`http://${health.listen}/v1`)
+      },
+      {
+        id: "copy-claude-endpoint",
+        label: "复制 Claude 端点",
+        hint: `http://${health.listen}/anthropic`,
+        group: "操作",
+        keywords: "copy endpoint claude anthropic url 复制 端点",
+        run: () => copyText(`http://${health.listen}/anthropic`)
+      }
+    );
+  }
+
+  return commands;
+}

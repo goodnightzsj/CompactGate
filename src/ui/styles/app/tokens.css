@@ -60,6 +60,15 @@
   --space-xl: 2rem;
   --ease: cubic-bezier(0.22, 0.61, 0.36, 1);
   --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+  /* Studio 2.0 semantic tokens: surfaces, focus and elevation. */
+  --surface-muted: color-mix(in srgb, var(--paper-warm) 72%, var(--surface));
+  --line-soft: color-mix(in srgb, var(--hairline) 68%, transparent);
+  --accent-strong: color-mix(in srgb, var(--accent) 82%, var(--ink));
+  --focus-ring: color-mix(in srgb, var(--accent) 28%, transparent);
+  --shadow-card: 0 1px 2px rgba(26, 28, 30, 0.04), 0 14px 34px -26px rgba(26, 28, 30, 0.38);
+  --shadow-pop: 0 28px 72px -28px rgba(18, 20, 24, 0.5), 0 2px 10px rgba(18, 20, 24, 0.12);
+  --radius-xs: 5px;
+  --radius-card: 14px;
 }
 
 /* Dark palette, applied once the inline bootstrap in index.html has resolved
@@ -92,6 +101,8 @@
   --shadow-sm: 0 1px 2px rgba(0,0,0,0.18);
   --shadow-md: 0 2px 8px rgba(0,0,0,0.24);
   --shadow-lg: 0 4px 16px rgba(0,0,0,0.3);
+  --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.22), 0 18px 40px -28px rgba(0, 0, 0, 0.7);
+  --shadow-pop: 0 30px 80px -24px rgba(0, 0, 0, 0.75), 0 2px 10px rgba(0, 0, 0, 0.35);
 }
 
 /* Same palette without any script: covers a blocked or failed bootstrap, and any
@@ -125,5 +136,7 @@
     --shadow-sm: 0 1px 2px rgba(0,0,0,0.18);
     --shadow-md: 0 2px 8px rgba(0,0,0,0.24);
     --shadow-lg: 0 4px 16px rgba(0,0,0,0.3);
+    --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.22), 0 18px 40px -28px rgba(0, 0, 0, 0.7);
+    --shadow-pop: 0 30px 80px -24px rgba(0, 0, 0, 0.75), 0 2px 10px rgba(0, 0, 0, 0.35);
   }
 }

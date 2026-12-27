@@ -1,12 +1,11 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import type { CSSProperties } from "react";
 import type {
   PrimaryKeyStrategy,
   UpstreamProtocol
 } from "../../shared/types.js";
-import { clamp, formatClock } from "../shared/format.js";
-import { CustomSelect, type SelectOption } from "../shared/CustomSelect.js";
+import { formatClock } from "../shared/format.js";
+import { CustomSelect, scrollMenuOption, useSelectMenu, type SelectOption } from "../shared/CustomSelect.js";
 import { Field } from "./Field.js";
 import type { FormKeyPoolEntry } from "./types.js";
 import type { OAuthAccountView } from "../../shared/oauth.js";
@@ -130,13 +129,11 @@ export function RouteCredentialFields({
 
   const [urlSuggestionsOpen, setUrlSuggestionsOpen] = useState(false);
   const [activePresetId, setActivePresetId] = useState<string | null>(null);
-  const [suggestionsStyle, setSuggestionsStyle] = useState<CSSProperties | null>(null);
-  const baseUrlInputRef = useRef<HTMLInputElement | null>(null);
-  const suggestionsRef = useRef<HTMLDivElement | null>(null);
-  const repositionFrameRef = useRef<number | null>(null);
   const blurCloseTimerRef = useRef<number | null>(null);
   const suggestionsId = useId();
-  const showSuggestions = urlSuggestionsOpen && routeUrlSuggestions.length > 0;
+  const showSuggestions = !oauthAccountId && urlSuggestionsOpen && routeUrlSuggestions.length > 0;
+  const { triggerRef: baseUrlInputRef, menuRef: suggestionsRef, menuStyle: suggestionsStyle } =
+    useSelectMenu<HTMLInputElement>(showSuggestions, routeUrlSuggestions, { limit: 230 });
   const activeSuggestionIndex = routeUrlSuggestions.findIndex(suggestion => suggestion.credentialPresetId === activePresetId);
   const activeSuggestionId =
     showSuggestions && activeSuggestionIndex >= 0
@@ -154,79 +151,9 @@ export function RouteCredentialFields({
   useLayoutEffect(() => {
     const menu = suggestionsRef.current;
     const option = menu?.querySelector<HTMLElement>('[aria-selected="true"]');
-    if (!menu || !option) return;
-    // Active descendants keep input focus; scroll only their portaled menu.
-    const item = option.getBoundingClientRect();
-    const box = menu.getBoundingClientRect();
-    const top = box.top + menu.clientTop;
-    const bottom = top + menu.clientHeight;
-    menu.scrollTop += item.top < top ? item.top - top : Math.max(0, item.bottom - bottom);
-  }, [activeSuggestionId, suggestionsStyle?.maxHeight]);
+    if (option) scrollMenuOption(menu, option);
+  }, [activeSuggestionId, suggestionsStyle.maxHeight]);
 
-  /**
-   * Match `.custom-select-menu`: keep suggestions in viewport coordinates so
-   * scrolling the form or animating its parent cannot clip or offset the list.
-   */
-  useLayoutEffect(() => {
-    if (!showSuggestions) {
-      setSuggestionsStyle(null);
-      return undefined;
-    }
-
-    function place() {
-      const input = baseUrlInputRef.current;
-      if (!input) {
-        return;
-      }
-
-      const rect = input.getBoundingClientRect();
-      const viewportPadding = 12;
-      const gap = 6;
-      const availableBelow = window.innerHeight - rect.bottom - viewportPadding - gap;
-      const availableAbove = rect.top - viewportPadding - gap;
-      const openBelow = availableBelow >= availableAbove;
-      const maxHeight = Math.max(
-        120,
-        Math.min(230, openBelow ? availableBelow : availableAbove)
-      );
-
-      setSuggestionsStyle({
-        left: clamp(
-          rect.left,
-          viewportPadding,
-          Math.max(viewportPadding, window.innerWidth - rect.width - viewportPadding)
-        ),
-        top: openBelow ? rect.bottom + gap : Math.max(viewportPadding, rect.top - maxHeight - gap),
-        width: rect.width,
-        maxHeight
-      });
-    }
-
-    function scheduleReposition() {
-      if (repositionFrameRef.current !== null) {
-        return;
-      }
-      repositionFrameRef.current = requestAnimationFrame(() => {
-        repositionFrameRef.current = null;
-        place();
-      });
-    }
-
-    place();
-    window.addEventListener("resize", scheduleReposition);
-    window.addEventListener("scroll", scheduleReposition, true);
-    return () => {
-      window.removeEventListener("resize", scheduleReposition);
-      window.removeEventListener("scroll", scheduleReposition, true);
-      if (repositionFrameRef.current !== null) {
-        cancelAnimationFrame(repositionFrameRef.current);
-        repositionFrameRef.current = null;
-      }
-    };
-  }, [showSuggestions, routeUrlSuggestions.length]);
-
-  // Unmount only — the effect above re-runs on its deps, so clearing the blur timer
-  // there would cancel a close that is still legitimately pending.
   useEffect(() => () => {
     if (blurCloseTimerRef.current !== null) {
       window.clearTimeout(blurCloseTimerRef.current);
@@ -353,7 +280,7 @@ export function RouteCredentialFields({
             }}
             spellCheck={false}
           />
-          {showSuggestions && suggestionsStyle && createPortal(
+          {showSuggestions && createPortal(
             <div
               ref={suggestionsRef}
               id={suggestionsId}

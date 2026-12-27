@@ -35,6 +35,7 @@ import { readLogStats, type LogStatsOptions } from "./logger-analytics.js";
 import { LogStatsReader } from "./log-stats-reader.js";
 import { readFacetTotal, readLogPage, readLogRows } from "./logger-page.js";
 import type { ProviderStateBinding } from "./provider-state-binding.js";
+import { ProviderStateLogStore } from "./logger-provider-state.js";
 import { extractResponseModelFromText } from "./response-model.js";
 import { ProviderStateRecoveryStore } from "./provider-state-recovery-store.js";
 
@@ -52,10 +53,6 @@ const STORAGE_PRUNE_MIN_DELETE_ROWS = 100;
 const STORAGE_PRUNE_MAX_PASSES = 20;
 /** Under SQLite's bound-parameter ceiling, with room to spare on older builds. */
 const CAPTURE_PURGE_CHUNK_SIZE = 400;
-const PROVIDER_STATE_BINDING_TTL_MS = 30 * 24 * 60 * 60 * 1000;
-const MAX_PROVIDER_STATE_BINDINGS = 8_192;
-const MAX_PROVIDER_STATE_RECOVERY_EVIDENCE = 8_192;
-const PROVIDER_STATE_EXPIRY_SWEEP_INTERVAL_MS = 60_000;
 const DATABASE_SIZE_CHECK_INTERVAL_MS = 30_000;
 const STORAGE_PRUNE_YIELD_MS = 5;
 const STORAGE_RECLAIM_PAGES = 256;
@@ -97,6 +94,8 @@ export class RequestLogger extends EventTarget {
   readonly webSearchCapabilities: WebSearchCapabilityStore;
   private readonly db: DatabaseSync;
 
+  private readonly providerState: ProviderStateLogStore;
+
   private readonly databasePath: string;
 
   private statsReader: LogStatsReader | null = null;
@@ -125,8 +124,6 @@ export class RequestLogger extends EventTarget {
 
   private sizeWarningIssued = false;
 
-  private lastProviderStateSweepAt = 0;
-
   private lastDatabaseSizeCheckAt = 0;
 
   private cachedAddStatement: StatementSync | null = null;
@@ -145,6 +142,11 @@ export class RequestLogger extends EventTarget {
     this.maxDatabaseBytes = normalizeMaxDatabaseBytes(options.maxDatabaseBytes);
     this.deferStoragePrune = options.deferStoragePrune === true;
     this.db = new DatabaseSync(resolvedPath);
+    this.providerState = new ProviderStateLogStore({
+      db: this.db,
+      databasePath: this.databasePath,
+      recordPersistenceFailure: (operation, error) => this.recordPersistenceFailure(operation, error)
+    });
     this.db.exec("PRAGMA journal_mode = WAL;");
     this.db.exec("PRAGMA busy_timeout = 5000;");
     try {
@@ -202,28 +204,7 @@ export class RequestLogger extends EventTarget {
   }
 
   findProviderStateBinding(identityHashes: string[], now = Date.now()): ProviderStateBinding | null {
-    if (identityHashes.length === 0) {
-      return null;
-    }
-
-    this.sweepExpiredProviderState(now);
-    const query = this.db.prepare(`
-      SELECT state_domain_id, profile_id, generation, expires_at
-      FROM provider_state_bindings
-      WHERE identity_hash = ? AND expires_at > ?
-    `);
-    for (const identityHash of identityHashes) {
-      const row = query.get(identityHash, now) as Record<string, unknown> | undefined;
-      if (row) {
-        return {
-          stateDomainId: String(row.state_domain_id),
-          profileId: String(row.profile_id),
-          generation: Number(row.generation),
-          expiresAt: Number(row.expires_at)
-        };
-      }
-    }
-    return null;
+    return this.providerState.findProviderStateBinding(identityHashes, now);
   }
 
   rememberProviderStateBinding(
@@ -232,87 +213,11 @@ export class RequestLogger extends EventTarget {
     now = Date.now(),
     version = now
   ): boolean {
-    if (identityHashes.length === 0) {
-      return false;
-    }
-
-    const expiresAt = now + PROVIDER_STATE_BINDING_TTL_MS;
-    try {
-      this.db.exec("BEGIN IMMEDIATE;");
-      const upsert = this.db.prepare(`
-        INSERT INTO provider_state_bindings (
-          identity_hash, state_domain_id, profile_id, generation, expires_at, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?)
-        ON CONFLICT(identity_hash) DO UPDATE SET
-          state_domain_id = excluded.state_domain_id,
-          profile_id = excluded.profile_id,
-          generation = excluded.generation,
-          expires_at = excluded.expires_at,
-          updated_at = excluded.updated_at
-        WHERE excluded.updated_at >= provider_state_bindings.updated_at
-          AND excluded.generation >= provider_state_bindings.generation
-      `);
-      for (const identityHash of identityHashes) {
-        upsert.run(
-          identityHash,
-          binding.stateDomainId,
-          binding.profileId,
-          binding.generation,
-          expiresAt,
-          version
-        );
-      }
-      this.db.prepare("DELETE FROM provider_state_bindings WHERE expires_at <= ?").run(now);
-      this.db.prepare(`
-        DELETE FROM provider_state_bindings
-        WHERE identity_hash IN (
-          SELECT identity_hash
-          FROM provider_state_bindings
-          ORDER BY updated_at DESC, identity_hash DESC
-          LIMIT -1 OFFSET ?
-        )
-      `).run(MAX_PROVIDER_STATE_BINDINGS);
-      this.db.exec("COMMIT;");
-      return true;
-    } catch (error) {
-      try {
-        this.db.exec("ROLLBACK;");
-      } catch {
-        // Preserve the original SQLite failure.
-      }
-      this.recordPersistenceFailure("persist provider-state binding", error);
-      console.error(`Failed to persist provider-state binding to ${this.databasePath}.`, error);
-      return false;
-    }
+    return this.providerState.rememberProviderStateBinding(identityHashes, binding, now, version);
   }
 
   hasProviderStateRecoveryEvidence(evidenceKey: string, now = Date.now()): boolean {
-    this.sweepExpiredProviderState(now);
-    return Boolean(this.db.prepare(`
-      SELECT 1
-      FROM provider_state_recovery_evidence
-      WHERE evidence_key = ? AND expires_at > ?
-    `).get(evidenceKey, now));
-  }
-
-  /**
-   * Housekeeping only, so it is rate-limited rather than run per read. Both read
-   * paths already filter on `expires_at > now`, so correctness never depended on
-   * the delete — but each one was a WAL write transaction plus an fsync, twice per
-   * primary request, on the hot path.
-   */
-  private sweepExpiredProviderState(now: number): void {
-    if (now - this.lastProviderStateSweepAt < PROVIDER_STATE_EXPIRY_SWEEP_INTERVAL_MS) {
-      return;
-    }
-
-    this.lastProviderStateSweepAt = now;
-    try {
-      this.db.prepare("DELETE FROM provider_state_bindings WHERE expires_at <= ?").run(now);
-      this.db.prepare("DELETE FROM provider_state_recovery_evidence WHERE expires_at <= ?").run(now);
-    } catch (error) {
-      this.recordPersistenceFailure("sweep expired provider state", error);
-    }
+    return this.providerState.hasProviderStateRecoveryEvidence(evidenceKey, now);
   }
 
   rememberProviderStateRecoveryEvidence(
@@ -321,50 +226,7 @@ export class RequestLogger extends EventTarget {
     ttlMs: number,
     now = Date.now()
   ): number {
-    const expiresAt = now + ttlMs;
-    try {
-      this.db.exec("BEGIN IMMEDIATE;");
-      this.db.prepare(`
-        INSERT INTO provider_state_recovery_evidence (
-          evidence_key, evidence_kind, observation_count, observed_at, expires_at
-        ) VALUES (?, ?, 1, ?, ?)
-        ON CONFLICT(evidence_key) DO UPDATE SET
-          evidence_kind = excluded.evidence_kind,
-          observation_count = CASE
-            WHEN provider_state_recovery_evidence.expires_at > excluded.observed_at
-              THEN provider_state_recovery_evidence.observation_count + 1
-            ELSE 1
-          END,
-          observed_at = excluded.observed_at,
-          expires_at = excluded.expires_at
-      `).run(evidenceKey, kind, now, expiresAt);
-      const row = this.db.prepare(`
-        SELECT observation_count
-        FROM provider_state_recovery_evidence
-        WHERE evidence_key = ?
-      `).get(evidenceKey) as Record<string, unknown> | undefined;
-      this.db.prepare("DELETE FROM provider_state_recovery_evidence WHERE expires_at <= ?").run(now);
-      this.db.prepare(`
-        DELETE FROM provider_state_recovery_evidence
-        WHERE evidence_key IN (
-          SELECT evidence_key
-          FROM provider_state_recovery_evidence
-          ORDER BY observed_at DESC, evidence_key DESC
-          LIMIT -1 OFFSET ?
-        )
-      `).run(MAX_PROVIDER_STATE_RECOVERY_EVIDENCE);
-      this.db.exec("COMMIT;");
-      return Number(row?.observation_count ?? 1);
-    } catch (error) {
-      try {
-        this.db.exec("ROLLBACK;");
-      } catch {
-        // Preserve the original SQLite failure.
-      }
-      this.recordPersistenceFailure("persist provider-state recovery evidence", error);
-      console.error(`Failed to persist provider-state recovery evidence to ${this.databasePath}.`, error);
-      return 0;
-    }
+    return this.providerState.rememberProviderStateRecoveryEvidence(evidenceKey, kind, ttlMs, now);
   }
 
   add(entry: RequestLogEntry): number | undefined {
@@ -428,10 +290,11 @@ export class RequestLogger extends EventTarget {
           entry.capture_path,
           entry.capture_status
       );
-      if (entry.provider_state_portability || entry.web_search_recovery) {
+      if (entry.provider_state_portability || entry.web_search_recovery || entry.decision_trace) {
         this.recoveryStatement().run(
           entry.provider_state_portability ? JSON.stringify(entry.provider_state_portability) : null,
-          entry.web_search_recovery ? JSON.stringify(entry.web_search_recovery) : null
+          entry.web_search_recovery ? JSON.stringify(entry.web_search_recovery) : null,
+          entry.decision_trace ? JSON.stringify(entry.decision_trace) : null
         );
       }
       this.db.exec("COMMIT;");
@@ -533,7 +396,7 @@ export class RequestLogger extends EventTarget {
   private recoveryStatement(): StatementSync {
     this.cachedRecoveryStatement ??= this.db.prepare(`
       UPDATE request_logs
-      SET provider_state_portability = ?, web_search_recovery = ?
+      SET provider_state_portability = ?, web_search_recovery = ?, decision_trace = ?
       WHERE id = last_insert_rowid()
     `);
     return this.cachedRecoveryStatement;

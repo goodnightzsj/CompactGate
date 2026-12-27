@@ -24,6 +24,8 @@ import {
   codexClientDisplay
 } from "./log-utils.js";
 import { LogCaptureViewer } from "./LogCaptureViewer.js";
+import { LogDecisionTimeline } from "./LogDecisionTimeline.js";
+import { serializeLogDiagnostics } from "./log-diagnostics.js";
 import { GENERATION_THROUGHPUT_HINT, generationThroughputLabel, outputThroughputLabel } from "./LogSummary.js";
 import { hasResponseModelMismatch } from "./log-utils.js";
 
@@ -73,6 +75,37 @@ function CopyValue({ value }: { value: string }) {
   );
 }
 
+function DiagnosticsCopyButton({ entry }: { entry: RequestLogEntry }) {
+  const [status, setStatus] = useState("");
+  const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(() => () => {
+    if (timerRef.current !== null) clearTimeout(timerRef.current);
+  }, []);
+  async function copy() {
+    if (timerRef.current !== null) clearTimeout(timerRef.current);
+    try {
+      if (!navigator.clipboard) throw new Error("当前浏览器不支持剪贴板");
+      await navigator.clipboard.writeText(serializeLogDiagnostics(entry));
+      setStatus("已复制诊断摘要");
+      timerRef.current = setTimeout(() => setStatus(""), 1600);
+    } catch (error) {
+      setStatus(`复制失败：${errorSummary(error)}`);
+    }
+  }
+  const copied = status === "已复制诊断摘要";
+  return (
+    <button
+      type="button"
+      className={`btn btn-sm log-detail-copy-diagnostics ${copied ? "is-copied" : ""}`}
+      onClick={() => void copy()}
+      aria-label="复制诊断摘要"
+    >
+      {copied ? "已复制" : "复制诊断摘要"}
+      <span className={status.startsWith("复制失败") ? "log-copy-feedback" : "visually-hidden"} role="status">{status}</span>
+    </button>
+  );
+}
+
 function DetailField({ label, children }: { label: string; children: ReactNode }) {
   return <div className="log-detail-field"><dt>{label}</dt><dd>{children}</dd></div>;
 }
@@ -95,15 +128,20 @@ export function LogDetailPanel({ entry, onCollapse }: {
             <span>请求 ID</span><CopyValue value={entry.request_id} />
           </div>
         </div>
-        {onCollapse && <button className="log-detail-close" type="button" onClick={onCollapse}>
-          收起详情 <span aria-hidden="true">⌃</span>
-        </button>}
+        <div className="log-detail-actions">
+          <DiagnosticsCopyButton entry={entry} />
+          {onCollapse && <button className="log-detail-close" type="button" onClick={onCollapse}>
+            收起详情 <span aria-hidden="true">⌃</span>
+          </button>}
+        </div>
       </header>
 
       {hasError && <section className="log-detail-error" aria-label="错误信息">
         <strong>请求异常</strong>
         <p>{logErrorDetail(entry)}</p>
       </section>}
+
+      <LogDecisionTimeline trace={entry.decision_trace} />
 
       <section className="log-detail-performance" aria-label="性能">
         <dl className="log-detail-metrics">

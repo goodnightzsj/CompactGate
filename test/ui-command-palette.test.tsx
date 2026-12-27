@@ -1,0 +1,128 @@
+// @vitest-environment jsdom
+import { act } from "react";
+import { createRoot } from "react-dom/client";
+import { afterEach, expect, it, vi } from "vitest";
+import { CommandPalette, type CommandPaletteCommand } from "../src/ui/shared/CommandPalette.js";
+import { buildStudioCommands, commandPaletteShortcutLabel, isCommandPaletteShortcut } from "../src/ui/shared/studio-commands.js";
+
+afterEach(() => { document.body.replaceChildren(); vi.unstubAllGlobals(); });
+
+async function mountPalette(commands: CommandPaletteCommand[], onClose = vi.fn()) {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  const container = document.createElement("div");
+  document.body.append(container);
+  const root = createRoot(container);
+  await act(async () => root.render(<CommandPalette open onClose={onClose} commands={commands} />));
+  const input = document.body.querySelector<HTMLInputElement>(".command-input")!;
+  return { root, input, onClose };
+}
+
+function press(input: HTMLInputElement, key: string) {
+  input.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true }));
+}
+
+it("filters commands, moves with arrows and runs the active command on Enter", async () => {
+  const runA = vi.fn();
+  const runB = vi.fn();
+  const { root, input, onClose } = await mountPalette([
+    { id: "a", label: "前往日志", group: "导航", run: runA },
+    { id: "b", label: "复制 OpenAI 端点", group: "操作", keywords: "openai copy", run: runB }
+  ]);
+  try {
+    await act(async () => {
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
+      setter.call(input, "openai");
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    const options = [...document.body.querySelectorAll<HTMLButtonElement>(".command-option")];
+    expect(options.map((option) => option.textContent)).toEqual(["复制 OpenAI 端点"]);
+    expect(options[0].getAttribute("aria-selected")).toBe("true");
+    await act(async () => press(input, "Enter"));
+    expect(runB).toHaveBeenCalledOnce();
+    expect(runA).not.toHaveBeenCalled();
+    expect(onClose).toHaveBeenCalledOnce();
+  } finally {
+    await act(async () => root.unmount());
+  }
+});
+
+it("shows returned feedback without closing and closes on Escape", async () => {
+  const { root, input, onClose } = await mountPalette([
+    { id: "copy", label: "复制端点", group: "操作", run: () => "已复制 http://127.0.0.1:7865/v1" }
+  ]);
+  try {
+    await act(async () => press(input, "Enter"));
+    expect(onClose).not.toHaveBeenCalled();
+    expect(document.body.querySelector(".command-feedback")?.textContent).toBe("已复制 http://127.0.0.1:7865/v1");
+    await act(async () => press(input, "Escape"));
+    expect(onClose).toHaveBeenCalledOnce();
+  } finally {
+    await act(async () => root.unmount());
+  }
+});
+
+it("shows an empty state when nothing matches", async () => {
+  const { root, input } = await mountPalette([{ id: "a", label: "前往日志", group: "导航", run: () => undefined }]);
+  try {
+    await act(async () => {
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
+      setter.call(input, "zzz");
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    expect(document.body.querySelector(".command-empty")?.textContent).toBe("没有匹配的命令");
+  } finally {
+    await act(async () => root.unmount());
+  }
+});
+
+it("builds navigation, config tabs, refresh, theme, export and endpoint commands", () => {
+  const navigate = vi.fn();
+  const navigateTab = vi.fn();
+  const onClose = vi.fn();
+  const theme = vi.fn();
+  const refreshHealth = vi.fn();
+  const refreshLogs = vi.fn();
+  const commands = buildStudioCommands({
+    onNavigate: navigate,
+    onNavigateConfigTab: navigateTab,
+    onClose,
+    health: { listen: "127.0.0.1:7865" } as never,
+    themeMode: "auto",
+    onThemeModeChange: theme,
+    onExport: () => undefined,
+    onRefreshHealth: refreshHealth,
+    onRefreshLogs: refreshLogs
+  });
+  const labels = commands.map((command) => command.label);
+  expect(labels).toEqual(expect.arrayContaining([
+    "前往总览", "前往日志", "前往配置", "前往健康",
+    "前往配置·档案", "前往配置·连接与路由", "前往配置·模型", "前往配置·日志存储", "前往配置·备份与迁移",
+    "主题：浅色", "主题：深色", "主题：自动", "导出配置", "刷新健康状态", "刷新日志",
+    "复制 OpenAI 端点", "复制 Claude 端点"
+  ]));
+  commands.find((command) => command.id === "page-logs")!.run();
+  expect(navigate).toHaveBeenCalledWith("logs");
+  expect(onClose).toHaveBeenCalled();
+  commands.find((command) => command.id === "config-tab-model")!.run();
+  expect(navigateTab).toHaveBeenCalledWith("model");
+  commands.find((command) => command.id === "theme-dark")!.run();
+  expect(theme).toHaveBeenCalledWith("dark");
+  commands.find((command) => command.id === "refresh-health")!.run();
+  commands.find((command) => command.id === "refresh-logs")!.run();
+  expect(refreshHealth).toHaveBeenCalledOnce();
+  expect(refreshLogs).toHaveBeenCalledOnce();
+  expect(commands.find((command) => command.id === "theme-auto")?.hint).toBe("当前");
+});
+
+it("recognises the command palette shortcut on macOS and elsewhere", () => {
+  expect(isCommandPaletteShortcut({ key: "k", metaKey: true, ctrlKey: false, altKey: false })).toBe(true);
+  expect(isCommandPaletteShortcut({ key: "K", metaKey: false, ctrlKey: true, altKey: false })).toBe(true);
+  expect(isCommandPaletteShortcut({ key: "k", metaKey: true, ctrlKey: false, altKey: true })).toBe(false);
+  expect(isCommandPaletteShortcut({ key: "j", metaKey: true, ctrlKey: false, altKey: false })).toBe(false);
+});
+
+it("labels the shortcut with the platform modifier", () => {
+  expect(commandPaletteShortcutLabel({ platform: "MacIntel", userAgent: "Mozilla/5.0" })).toBe("⌘K");
+  expect(commandPaletteShortcutLabel({ platform: "Win32", userAgent: "Mozilla/5.0 (Windows NT 10.0)" })).toBe("Ctrl K");
+  expect(commandPaletteShortcutLabel({ platform: "Linux x86_64", userAgent: "Mozilla/5.0 (X11; Linux)" })).toBe("Ctrl K");
+});

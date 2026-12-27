@@ -3,6 +3,7 @@ import type { HealthResponse } from "../../shared/types.js";
 import type { StudioPage, ThemeMode } from "../app-types.js";
 import { upstreamHealthBadge } from "../health/health-status.js";
 import { StudioSidebarFooter } from "./StudioSidebarFooter.js";
+import { commandPaletteShortcutLabel } from "../shared/studio-commands.js";
 
 const ICON_PROPS = {
   width: 16,
@@ -95,12 +96,14 @@ function IconHealth() {
 export function StudioSidebar({
   currentPage,
   onNavigate,
+  onOpenCommandPalette,
   health,
   themeMode,
   onThemeModeChange
 }: {
   currentPage: StudioPage;
   onNavigate: (page: StudioPage) => void;
+  onOpenCommandPalette?: () => void;
   health: HealthResponse | null;
   themeMode: ThemeMode;
   onThemeModeChange: (mode: ThemeMode) => void;
@@ -140,9 +143,23 @@ export function StudioSidebar({
   return (
     <aside className="sidebar">
       <div className="sidebar-brand">
-        <div className="sidebar-mark">CG</div>
-        <h1>CompactGate</h1>
+        <div className="sidebar-mark" aria-hidden="true">CG</div>
+        <div className="sidebar-brand-text">
+          <h1>CompactGate</h1>
+          <span>Operator Console</span>
+        </div>
       </div>
+
+      {onOpenCommandPalette && (
+        <button type="button" className="sidebar-command-trigger" onClick={onOpenCommandPalette} aria-label="打开命令面板">
+          <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true">
+            <circle cx="7" cy="7" r="4.5" />
+            <path d="m10.5 10.5 3 3" strokeLinecap="round" />
+          </svg>
+          <span>搜索或跳转</span>
+          <kbd className="command-kbd">{commandPaletteShortcutLabel()}</kbd>
+        </button>
+      )}
 
       <nav className="sidebar-nav" aria-label="主导航" ref={navRef}>
         {navItems.map((item) => (

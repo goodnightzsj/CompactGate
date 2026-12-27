@@ -10,6 +10,7 @@ import type {
   OpenAiCompactionMode,
   OpenAiRequestDetectionSource,
   ProviderStatePortabilityLog,
+  RequestDecisionTrace,
   RequestLogEntry,
   ResponseModelSource,
   RequestTransport,
@@ -98,6 +99,7 @@ export function addLog(
     errorSummary: string | null;
     providerStatePortability?: ProviderStatePortabilityLog | null;
     webSearchRecovery?: WebSearchRecoveryLog | null;
+    decisionTrace?: RequestDecisionTrace | null;
     compactResponseNormalized: boolean;
     compactResponseNormalizeReason: CompactResponseNormalizeReason | null;
     compactResponseSyntheticSource: CompactResponseSyntheticSource | null;
@@ -175,6 +177,7 @@ export function addLog(
     error_summary: input.errorSummary,
     provider_state_portability: input.providerStatePortability ?? null,
     web_search_recovery: input.webSearchRecovery ?? null,
+    decision_trace: input.decisionTrace ?? null,
     capture_path: input.capturePath,
     capture_status: input.captureStatus
   };
