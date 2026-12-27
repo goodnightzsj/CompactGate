@@ -267,8 +267,17 @@ function readStatsSnapshot(db: DatabaseSync, options: LogStatsOptions): LogAnaly
       overview: null
     };
   }
+  const modelPercentiles = readModelPercentiles(db, options);
   return {
     ...common,
+    by_model: common.by_model.map((row) => {
+      const percentiles = modelPercentiles.get(row.model);
+      return {
+        ...row,
+        duration_p50_ms: percentiles?.p50 ?? null,
+        duration_p95_ms: percentiles?.p95 ?? null
+      };
+    }),
     range: options,
     summary: readSummary(db, options, summaryMetric),
     ...(options.compare === "previous" ? { previous: readPreviousPeriod(db, options) } : {}),
@@ -522,6 +531,40 @@ function readPercentiles(
     p50: readNullableNumber(row.p50),
     p95: readNullableNumber(row.p95)
   };
+}
+
+// Per-model total-duration percentiles use the same rank formula as
+// readPercentiles, partitioned by the effective response model that keys
+// by_model, so a model's P50/P95 matches the range percentiles when it is the
+// only model. Rows without a valid duration sample are excluded.
+function readModelPercentiles(
+  db: DatabaseSync,
+  options: LogStatsOptions
+): Map<string | null, { p50: number | null; p95: number | null }> {
+  const rows = db.prepare(`
+    WITH ranked AS (
+      SELECT
+        (${LOG_EFFECTIVE_MODEL_SQL}) AS model,
+        duration_ms AS value,
+        ROW_NUMBER() OVER (PARTITION BY (${LOG_EFFECTIVE_MODEL_SQL}) ORDER BY duration_ms) AS row_number,
+        COUNT(*) OVER (PARTITION BY (${LOG_EFFECTIVE_MODEL_SQL})) AS row_count
+      FROM request_logs
+      WHERE time >= ? AND time < ?
+        AND typeof(duration_ms) IN ('integer', 'real')
+        AND duration_ms >= 0
+    )
+    SELECT
+      model,
+      MAX(CASE WHEN row_number = CAST(row_count * 0.50 + 0.999999 AS INTEGER) THEN value END) AS p50,
+      MAX(CASE WHEN row_number = CAST(row_count * 0.95 + 0.999999 AS INTEGER) THEN value END) AS p95
+    FROM ranked
+    GROUP BY model
+  `).all(options.from, options.to) as Array<Record<string, unknown>>;
+
+  return new Map(rows.map((row) => [readString(row.model), {
+    p50: readNullableNumber(row.p50),
+    p95: readNullableNumber(row.p95)
+  }]));
 }
 
 function readNumber(value: unknown): number {

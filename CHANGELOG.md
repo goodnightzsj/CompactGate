@@ -1,5 +1,13 @@
 # 变更与验证记录
 
+## 2026-12-28 · 设计深化第二十轮：模型耗时画像（每模型总耗时 P50 / P95）
+
+在 209923d 基础上继续按用户“设计可以比现在优秀 100 倍，大刀阔斧调整，不限前后端”的授权深化，保持既有行为、配置格式与管理 API 兼容。详见本地报告 `docs/2026-12-28-studio-2-round20.md`。
+
+- 后端每模型分位数：`logger-analytics.ts` 新增 `readModelPercentiles`，用 `ROW_NUMBER()/COUNT() OVER (PARTITION BY (LOG_EFFECTIVE_MODEL_SQL) ORDER BY duration_ms)` 计算每个有效响应模型的总耗时 P50 / P95（排名公式与 `readPercentiles` 相同，只统计非负有效耗时样本），只在完整统计视图按模型键并入 `by_model` 行的 `duration_p50_ms` / `duration_p95_ms`（`LogStatsSnapshot.by_model` 行新增可选字段；usage 视图的 `by_model` 不含这两个字段）。
+- 仪表盘“模型耗时”面板：`AnalyticsDashboardPage` 在“模型路径”之后新增全宽表格面板（meta “请求量 Top 12 · 总耗时 P50 / P95 · 点击查看该模型日志”），列 响应模型 / 请求 / 错误 / 平均 / P50 / P95，耗时用 `formatDurationMs(roundMetric(...))`（空值 `-`），错误数大于 0 用 `is-error`，模型按钮点击 `onOpenLogs({ ...range, model })` 复用精确响应模型下钻。
+- 验证：隔离副本完整 `npm run check` 通过：516 个测试文件、7,236 项通过、1 项既有私有抓包 fixture 跳过，`check:diff`、`lint:style`、`typecheck:strict` 与构建通过（`built in 767ms`）。隔离预览 `http://127.0.0.1:54947`（合成数据，PID 77058）验证：`/api/logs/stats?overview=1` 的 `by_model` 为 `gpt-a`（5/1/300ms/300ms/500ms）、`claude-x`（2/0/60ms/50ms/70ms）、`null`（1/0/80ms/80ms/80ms），`view=usage` 的 `by_model` 不含分位数字段；`#analytics` “模型耗时”面板位于“模型路径”之后，表头与三行文本正确、仅 `gpt-a` 错误格带 `is-error`，点击 `gpt-a` 跳转 `#logs?from=…&to=…&tz=…&model=gpt-a`（5 行、chip“gpt-a ×”“限定时间与模型 ×”、摘要“筛选响应模型：gpt-a · 已限定时间”）；控制台 0 错误。本会话未写入根 `dist/`、未向 7865 发信号；核对时根服务 PID 94042（`/api/health` 200，`dist/server/main.js` 修改时间 01:11:51，与上一轮开始时一致）；未部署、未切换现有服务；已按用户要求更新文档并提交推送。真实上游、生产负载与屏幕阅读器未实测。
+
 ## 2026-12-28 · 设计深化第十九轮：错误摘要分布与精确筛选
 
 在 c05b677 基础上继续按用户“设计可以比现在优秀 100 倍，大刀阔斧调整，不限前后端”的授权深化，保持既有行为、配置格式与管理 API 兼容。详见本地报告 `docs/2026-12-28-studio-2-round19.md`。

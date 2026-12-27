@@ -313,4 +313,58 @@ describe("dashboard secondary breakdowns", () => {
       await act(async () => root.unmount());
     }
   });
+
+  it("renders the model latency table with P50 / P95 and opens logs by exact response model", async () => {
+    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+    vi.stubGlobal("ResizeObserver", Observer);
+    const data = snapshot();
+    data.by_model = [
+      {
+        model: "gpt-a", requests: 3, error_requests: 1, usage_observed_requests: 3,
+        input_tokens: 100, cache_read_tokens: 40, total_tokens: 120,
+        average_duration_ms: 400.4, duration_p50_ms: 300, duration_p95_ms: 900
+      },
+      {
+        model: null, requests: 1, error_requests: 0, usage_observed_requests: 0,
+        input_tokens: 0, cache_read_tokens: 0, total_tokens: 0,
+        average_duration_ms: null, duration_p50_ms: null, duration_p95_ms: null
+      }
+    ];
+    vi.spyOn(analyticsData, "useLogStats").mockReturnValue({ data, preset: null, loading: false, error: null, refresh: vi.fn() });
+    const onOpenLogs = vi.fn();
+    const container = document.createElement("div");
+    document.body.append(container);
+    const root = createRoot(container);
+    try {
+      await act(async () => root.render(
+        <AnalyticsDashboardPage
+          preferences={null}
+          onPreferencesChange={() => undefined}
+          onNavigate={() => undefined}
+          onOpenLogs={onOpenLogs}
+        />
+      ));
+      const panel = [...container.querySelectorAll(".analytics-panel")]
+        .find((element) => element.querySelector("h3")?.textContent === "模型耗时")!;
+      expect(panel).not.toBeUndefined();
+      expect(panel.querySelector(".analytics-panel-meta")?.textContent).toBe("请求量 Top 12 · 总耗时 P50 / P95 · 点击查看该模型日志");
+      expect([...panel.querySelectorAll("thead th")].map((cell) => cell.textContent))
+        .toEqual(["响应模型", "请求", "错误", "平均", "P50", "P95"]);
+      const rows = [...panel.querySelectorAll("tbody tr")];
+      expect(rows.map((row) => [...row.querySelectorAll("td")].slice(1).map((cell) => cell.textContent)))
+        .toEqual([["3", "1", "400ms", "300ms", "900ms"], ["1", "0", "-", "-", "-"]]);
+      expect(rows[0].querySelector("td.is-error")).not.toBeNull();
+      expect(rows[1].querySelector("td.is-error")).toBeNull();
+      const buttons = rows.map((row) => row.querySelector<HTMLButtonElement>(".analytics-drilldown")!);
+      expect(buttons[0].textContent).toBe("gpt-a ↗");
+      expect(buttons[1].textContent).toBe("未识别模型 ↗");
+      expect(buttons[0].getAttribute("aria-label")).toBe("查看 gpt-a 的请求日志");
+      await act(async () => { buttons[0].click(); });
+      expect(onOpenLogs).toHaveBeenLastCalledWith({ ...data.range, model: "gpt-a" });
+      await act(async () => { buttons[1].click(); });
+      expect(onOpenLogs).toHaveBeenLastCalledWith({ ...data.range, model: null });
+    } finally {
+      await act(async () => root.unmount());
+    }
+  });
 });

@@ -371,6 +371,45 @@ export function AnalyticsDashboardPage({ preferences, onPreferencesChange, onNav
                 </div>
               )}
             </AnalyticsPanel>
+
+            <AnalyticsPanel title="模型耗时" meta="请求量 Top 12 · 总耗时 P50 / P95 · 点击查看该模型日志">
+              {stats.data.by_model.length === 0 ? (
+                <div className="analytics-inline-empty">暂无模型耗时数据</div>
+              ) : (
+                <div className="analytics-table-scroll">
+                  <table className="analytics-table">
+                    <thead>
+                      <tr>
+                        <th scope="col">响应模型</th>
+                        <th scope="col">请求</th>
+                        <th scope="col">错误</th>
+                        <th scope="col">平均</th>
+                        <th scope="col">P50</th>
+                        <th scope="col">P95</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {stats.data.by_model.map((row, index) => (
+                        <tr key={`${row.model ?? "unknown"}-${index}`}>
+                          <td><button type="button" className="analytics-drilldown"
+                            aria-label={`查看 ${row.model ?? "未识别模型"} 的请求日志`}
+                            onClick={() => onOpenLogs({ ...stats.data!.range, model: row.model })}>
+                            <code title={row.model ?? "未识别模型"}>{row.model ?? "未识别模型"} ↗</code>
+                          </button></td>
+                          <td>{formatMetricNumber(row.requests)}</td>
+                          <td className={row.error_requests > 0 ? "is-error" : undefined}>
+                            {formatMetricNumber(row.error_requests)}
+                          </td>
+                          <td>{formatDurationMs(roundMetric(row.average_duration_ms))}</td>
+                          <td>{formatDurationMs(roundMetric(row.duration_p50_ms ?? null))}</td>
+                          <td>{formatDurationMs(roundMetric(row.duration_p95_ms ?? null))}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </AnalyticsPanel>
             </div>}
 
             {stats.data.summary.requests > 0 && (

@@ -206,6 +206,13 @@ describe("RequestLogger stats", () => {
           total_tokens: 65
         })
       ]));
+      // Single-sample models have P50 = P95 = their only duration; the null
+      // model group carries the 500 row's duration.
+      expect(stats.by_model.map((row) => [row.model, row.duration_p50_ms, row.duration_p95_ms])).toEqual([
+        [null, 200, 200],
+        ["claude-target", 300, 300],
+        ["upstream-model", 101, 101]
+      ]);
       expect(stats.by_endpoint).toEqual(expect.arrayContaining([
         expect.objectContaining({ endpoint: "/v1/responses", requests: 1 }),
         expect.objectContaining({ endpoint: "/responses", requests: 1 }),
@@ -405,7 +412,15 @@ describe("RequestLogger stats", () => {
       expect(usage.view).toBe("usage");
       expect(full.summary).toMatchObject(usage.summary);
       expect(usage.trend).toEqual(full.trend);
-      expect(usage.by_model).toEqual(full.by_model);
+      expect(usage.by_model).toEqual(full.by_model.map(({
+        model, requests, error_requests, usage_observed_requests, input_tokens, cache_read_tokens, total_tokens, average_duration_ms
+      }) => ({
+        model, requests, error_requests, usage_observed_requests, input_tokens, cache_read_tokens, total_tokens, average_duration_ms
+      })));
+      for (const row of usage.by_model) {
+        expect(row).not.toHaveProperty("duration_p50_ms");
+        expect(row).not.toHaveProperty("duration_p95_ms");
+      }
       expect(usage.by_endpoint).toEqual(full.by_endpoint);
       for (const field of ["by_host", "by_route", "by_status", "by_credential", "by_outcome", "by_error", "duration_histogram", "slowest_requests", "model_mappings"]) expect(usage).not.toHaveProperty(field);
       for (const field of ["duration_p50_ms", "duration_p95_ms", "first_token_p50_ms", "first_token_p95_ms"]) {
