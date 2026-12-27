@@ -47,6 +47,10 @@ export function sanitizeLogFilters(value: unknown): LogFilterState {
   if (record.responseModel === null || typeof record.responseModel === "string") state.responseModel = record.responseModel;
   if (record.keyName === null || typeof record.keyName === "string") state.keyName = record.keyName;
   if (record.outcome === null || isStreamOutcome(record.outcome)) state.outcome = record.outcome;
+  if (typeof record.endpoint === "string" && record.endpoint) state.endpoint = record.endpoint;
+  if (typeof record.statusCode === "number" && Number.isSafeInteger(record.statusCode) && record.statusCode >= 100 && record.statusCode <= 599) {
+    state.statusCode = record.statusCode;
+  }
   if (typeof record.minDurationMs === "number" && Number.isSafeInteger(record.minDurationMs) && record.minDurationMs >= 1) {
     state.minDurationMs = record.minDurationMs;
   }
@@ -126,6 +130,8 @@ export function logViewSummary(filters: LogFilterState): string {
     filters.responseModel !== undefined ? `响应模型：${filters.responseModel ?? "未识别模型"}` : null,
     filters.keyName !== undefined ? `凭据：${filters.keyName ?? "未标注凭据"}` : null,
     filters.outcome !== undefined ? `结果：${streamOutcomeLabel(filters.outcome)}` : null,
+    filters.endpoint !== undefined ? `端点：${filters.endpoint}` : null,
+    filters.statusCode !== undefined ? `状态码：${filters.statusCode}` : null,
     filters.minDurationMs !== undefined ? `耗时 ≥ ${formatDurationMs(filters.minDurationMs)}` : null,
     filters.maxDurationMs !== undefined ? `耗时 < ${formatDurationMs(filters.maxDurationMs)}` : null,
     filters.drilldown ? "限定时间与模型" : null

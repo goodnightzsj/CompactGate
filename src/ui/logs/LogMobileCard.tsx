@@ -22,6 +22,8 @@ export const LogMobileCard = memo(function LogMobileCard({
   onFilterModel,
   onFilterKeyName,
   onFilterOutcome,
+  onFilterEndpoint,
+  onFilterStatus,
   onPreviewRoute,
   reduceMotion
 }: {
@@ -34,6 +36,8 @@ export const LogMobileCard = memo(function LogMobileCard({
   onFilterModel?: (model: string | null) => void;
   onFilterKeyName?: (keyName: string | null) => void;
   onFilterOutcome?: (outcome: StreamOutcome | null) => void;
+  onFilterEndpoint?: (endpoint: string) => void;
+  onFilterStatus?: (status: number) => void;
   onPreviewRoute?: (entry: RequestLogEntry) => void;
   reduceMotion: boolean;
 }) {
@@ -82,6 +86,8 @@ export const LogMobileCard = memo(function LogMobileCard({
             <LogDetailPanel entry={entry} onFilterHost={onFilterHost} onFilterModel={onFilterModel}
               onFilterKeyName={onFilterKeyName}
               onFilterOutcome={onFilterOutcome}
+              onFilterEndpoint={onFilterEndpoint}
+              onFilterStatus={onFilterStatus}
               onPreviewRoute={onPreviewRoute ? () => onPreviewRoute(entry) : undefined}
               onCollapse={() => {
               onToggle(logKey);

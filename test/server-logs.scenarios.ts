@@ -473,6 +473,51 @@ describe("CompactGate logs and capture", () => {
     await bad.arrayBuffer();
   });
 
+  it("filters log pages by exact endpoint and status code", async () => {
+    const app = await startApp();
+    const db = new DatabaseSync(path.join(app.dir, "compactgate-logs.sqlite"));
+    try {
+      const insert = db.prepare(`
+        INSERT INTO request_logs (
+          time, route, method, path, endpoint, status, duration_ms, upstream_host, request_id
+        ) VALUES (?, ?, 'POST', ?, ?, ?, ?, ?, ?)
+      `);
+      const now = new Date().toISOString();
+      insert.run(now, "primary", "/v1/responses", "/responses", 200, 120, "a.example", "es-1");
+      insert.run(now, "primary", "/v1/responses?trace=1", "/responses", 502, 800, "a.example", "es-2");
+      insert.run(now, "claude", "/v1/messages", "/messages", 502, 900, "c.example", "es-3");
+      insert.run(now, "primary", "", "responses", 200, 100, "a.example", "es-4");
+      insert.run(now, "compact", "/v1/responses/compact", "/responses/compact", 200, 300, "a.example", "es-5");
+    } finally {
+      db.close();
+    }
+
+    const responses = await fetchLogPage(app.url, "?endpoint=%2Fv1%2Fresponses");
+    expect(responses.logs.map((entry) => entry.request_id)).toEqual(["es-2", "es-1"]);
+    expect(responses.total).toBe(2);
+    expect(responses.counts).toEqual({ all: 2, primary: 2, compact: 0, claude: 0 });
+    expect(responses.status_counts).toEqual({ all: 2, normal: 1, error: 1 });
+
+    const legacy = await fetchLogPage(app.url, "?endpoint=responses");
+    expect(legacy.logs.map((entry) => entry.request_id)).toEqual(["es-4"]);
+
+    const failed = await fetchLogPage(app.url, "?status_code=502");
+    expect(failed.logs.map((entry) => entry.request_id)).toEqual(["es-3", "es-2"]);
+    expect(failed.total).toBe(2);
+
+    const combined = await fetchLogPage(app.url, "?endpoint=%2Fv1%2Fresponses&status_code=502");
+    expect(combined.logs.map((entry) => entry.request_id)).toEqual(["es-2"]);
+
+    for (const bad of ["", "abc", "99", "600", "5.5", "-1"]) {
+      const response = await fetch(`${app.url}/api/logs/recent?status_code=${bad}`);
+      expect(response.status).toBe(400);
+      await response.arrayBuffer();
+    }
+    const emptyEndpoint = await fetch(`${app.url}/api/logs/recent?endpoint=`);
+    expect(emptyEndpoint.status).toBe(400);
+    await emptyEndpoint.arrayBuffer();
+  });
+
   it("filters log pages by a search keyword across models and request ids", async () => {
     const primary = await startJsonUpstream({ ok: true });
     const compact = await startJsonUpstream({

@@ -14,6 +14,10 @@ export interface LogFilterState {
   keyName?: string | null;
   /** Exact stream outcome; null selects rows without a recorded outcome. */
   outcome?: StreamOutcome | null;
+  /** Exact display endpoint (path without its query string). */
+  endpoint?: string;
+  /** Exact HTTP status code (100–599). */
+  statusCode?: number;
   /** Minimum request duration in milliseconds (positive integer). */
   minDurationMs?: number;
   /** Exclusive maximum request duration in milliseconds (positive integer). */
@@ -67,6 +71,13 @@ export function readLogFiltersFromHash(hash: string): LogFilterState {
     if (outcome === "") state.outcome = null;
     else if (isStreamOutcome(outcome)) state.outcome = outcome;
   }
+  const endpoint = params.get("endpoint");
+  if (endpoint) state.endpoint = endpoint;
+  const statusCode = params.get("status_code");
+  if (statusCode && /^\d+$/.test(statusCode)) {
+    const parsed = Number(statusCode);
+    if (Number.isSafeInteger(parsed) && parsed >= 100 && parsed <= 599) state.statusCode = parsed;
+  }
   const minDuration = params.get("min_duration_ms");
   if (minDuration && /^\d+$/.test(minDuration)) {
     const parsed = Number(minDuration);
@@ -104,6 +115,8 @@ export function logFiltersToQuery(filters: LogFilterState): string {
   if (filters.responseModel !== undefined) params.set("response_model", filters.responseModel ?? "");
   if (filters.keyName !== undefined) params.set("key_name", filters.keyName ?? "");
   if (filters.outcome !== undefined) params.set("outcome", filters.outcome ?? "");
+  if (filters.endpoint !== undefined) params.set("endpoint", filters.endpoint);
+  if (filters.statusCode !== undefined) params.set("status_code", String(filters.statusCode));
   if (filters.minDurationMs !== undefined) params.set("min_duration_ms", String(filters.minDurationMs));
   if (filters.maxDurationMs !== undefined) params.set("max_duration_ms", String(filters.maxDurationMs));
   if (filters.drilldown) {

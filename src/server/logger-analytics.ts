@@ -13,6 +13,7 @@ import type {
 import {
   LOG_STANDALONE_ERROR_SQL,
   LOG_EFFECTIVE_MODEL_SQL,
+  LOG_DISPLAY_ENDPOINT_SQL,
   normalizeRoute,
   readNullableNumber
 } from "./logger-helpers.js";
@@ -66,10 +67,6 @@ const TOTAL_TOKEN_FLOOR = `(
 const EFFECTIVE_TOTAL = `CASE WHEN ${USAGE_OBSERVED}
   THEN MAX(COALESCE(${TOTAL}, 0), ${TOTAL_TOKEN_FLOOR})
 END`;
-const DISPLAY_ENDPOINT = `COALESCE(
-  NULLIF(CASE WHEN instr(path, '?') > 0 THEN substr(path, 1, instr(path, '?') - 1) ELSE path END, ''),
-  NULLIF(endpoint, '')
-)`;
 
 const ANALYTICS_ROWS_SQL = `
     SELECT
@@ -80,7 +77,7 @@ const ANALYTICS_ROWS_SQL = `
       upstream_host,
       key_name,
       stream_outcome,
-      ${DISPLAY_ENDPOINT} AS endpoint,
+      ${LOG_DISPLAY_ENDPOINT_SQL} AS endpoint,
       source_model,
       target_model,
       ${LOG_EFFECTIVE_MODEL_SQL} AS response_model,

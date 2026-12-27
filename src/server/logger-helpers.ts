@@ -58,6 +58,10 @@ export interface LogPageOptions {
   maxDurationMs?: number;
   /** Exact stream outcome; null selects rows without a recorded outcome. */
   outcome?: StreamOutcome | null;
+  /** Exact display endpoint (path without its query string, falling back to endpoint). */
+  endpoint?: string;
+  /** Exact HTTP status code. */
+  statusCode?: number;
   drilldown?: LogDrilldownFilter;
   limit: number;
   offset: number;
@@ -106,6 +110,14 @@ export function providerCountsFromRouteCounts(
 }
 
 export const LOG_EFFECTIVE_MODEL_SQL = "CASE WHEN response_model_source = 'target_fallback' THEN target_model ELSE response_model END";
+
+// The client-facing endpoint shared by the stats dimension and the exact log
+// filter: the request path without its query string, falling back to the
+// stripped endpoint column for legacy rows without a path.
+export const LOG_DISPLAY_ENDPOINT_SQL = `COALESCE(
+  NULLIF(CASE WHEN instr(path, '?') > 0 THEN substr(path, 1, instr(path, '?') - 1) ELSE path END, ''),
+  NULLIF(endpoint, '')
+)`;
 
 export function buildWhereClause(options: Omit<LogPageOptions, "limit" | "offset">): {
   sql: string;
@@ -176,6 +188,16 @@ export function buildWhereClause(options: Omit<LogPageOptions, "limit" | "offset
       conditions.push("stream_outcome = ?");
       params.push(options.outcome);
     }
+  }
+
+  if (options.endpoint !== undefined) {
+    conditions.push(`(${LOG_DISPLAY_ENDPOINT_SQL}) = ?`);
+    params.push(options.endpoint);
+  }
+
+  if (options.statusCode !== undefined) {
+    conditions.push("status = ?");
+    params.push(options.statusCode);
   }
 
   const keyword = options.search?.trim();

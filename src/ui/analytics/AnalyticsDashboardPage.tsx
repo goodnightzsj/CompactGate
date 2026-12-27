@@ -62,7 +62,7 @@ export function AnalyticsDashboardPage({ preferences, onPreferencesChange, onNav
   preferences: AnalyticsPreferences | null;
   onPreferencesChange: (preferences: AnalyticsPreferences) => void;
   onNavigate: (page: StudioPage) => void;
-  onOpenLogs: (filter: LogDrilldownFilter & { host?: string; search?: string; keyName?: string | null; outcome?: StreamOutcome | null; minDurationMs?: number; maxDurationMs?: number }) => void;
+  onOpenLogs: (filter: LogDrilldownFilter & { host?: string; search?: string; keyName?: string | null; outcome?: StreamOutcome | null; endpoint?: string; statusCode?: number; minDurationMs?: number; maxDurationMs?: number }) => void;
   onOpenLog?: (requestId: string) => void;
   snapshot?: RefObject<AnalyticsSnapshotCache | null>;
 }) {
@@ -383,7 +383,7 @@ export function AnalyticsDashboardPage({ preferences, onPreferencesChange, onNav
                       `${formatCompactMetricNumber(row.error_requests)} 错误 · ${formatCompactMetricNumber(row.total_tokens)} Token`,
                       averageDurationMeta(row.average_duration_ms)
                     ].filter(Boolean).join(" · "),
-                    onOpenLogs: () => onOpenLogs({ ...stats.data!.range, search: row.endpoint })
+                    onOpenLogs: () => onOpenLogs({ ...stats.data!.range, endpoint: row.endpoint })
                   }))} />
                 </AnalyticsPanel>
                 <AnalyticsPanel title="状态码分布" meta="请求量 Top 12 · 点击查看该状态码日志">
@@ -395,7 +395,7 @@ export function AnalyticsDashboardPage({ preferences, onPreferencesChange, onNav
                       averageDurationMeta(row.average_duration_ms)
                     ].filter(Boolean).join(" · "),
                     tone: row.status >= 400 || row.error_requests > 0 ? "is-error" : undefined,
-                    onOpenLogs: () => onOpenLogs({ ...stats.data!.range, search: String(row.status) })
+                    onOpenLogs: () => onOpenLogs({ ...stats.data!.range, statusCode: row.status })
                   }))} />
                 </AnalyticsPanel>
                 <AnalyticsPanel title="凭据分布" meta="请求量 Top 12 · 点击查看该凭据日志">

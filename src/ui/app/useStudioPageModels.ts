@@ -142,7 +142,7 @@ export function useStudioPageModels({
       healthMode,
       pageError: displayedPageError,
       onRetry: pageError || !configActions.exportError ? retryBootstrap : () => { void configActions.retryExport(); },
-      onLogDrilldown: ({ host, search, keyName, outcome, minDurationMs, maxDurationMs, ...filter }) => {
+      onLogDrilldown: ({ host, search, keyName, outcome, endpoint, statusCode, minDurationMs, maxDurationMs, ...filter }) => {
         logFeed.setRouteFilter("all");
         logFeed.setStatusFilter("all");
         logFeed.setHostFilter(host ?? ALL_HOSTS_FILTER);
@@ -150,6 +150,8 @@ export function useStudioPageModels({
         logFeed.setResponseModelFilter(undefined);
         logFeed.setKeyNameFilter(keyName);
         logFeed.setOutcomeFilter(outcome);
+        logFeed.setEndpointFilter(endpoint);
+        logFeed.setStatusCodeFilter(statusCode);
         logFeed.setMinDurationMs(minDurationMs);
         logFeed.setMaxDurationMs(maxDurationMs);
         logFeed.setDrilldown(filter);
@@ -162,6 +164,8 @@ export function useStudioPageModels({
         logFeed.setResponseModelFilter(undefined);
         logFeed.setKeyNameFilter(undefined);
         logFeed.setOutcomeFilter(undefined);
+        logFeed.setEndpointFilter(undefined);
+        logFeed.setStatusCodeFilter(undefined);
         logFeed.setMinDurationMs(undefined);
         logFeed.setMaxDurationMs(undefined);
         logFeed.setDrilldown(undefined);
@@ -174,6 +178,8 @@ export function useStudioPageModels({
         logFeed.setResponseModelFilter(undefined);
         logFeed.setKeyNameFilter(undefined);
         logFeed.setOutcomeFilter(undefined);
+        logFeed.setEndpointFilter(undefined);
+        logFeed.setStatusCodeFilter(undefined);
         logFeed.setMinDurationMs(undefined);
         logFeed.setMaxDurationMs(undefined);
         logFeed.setDrilldown(undefined);
@@ -186,6 +192,8 @@ export function useStudioPageModels({
         logFeed.setResponseModelFilter(undefined);
         logFeed.setKeyNameFilter(undefined);
         logFeed.setOutcomeFilter(undefined);
+        logFeed.setEndpointFilter(undefined);
+        logFeed.setStatusCodeFilter(undefined);
         logFeed.setMinDurationMs(undefined);
         logFeed.setMaxDurationMs(undefined);
         logFeed.setDrilldown(undefined);
@@ -207,6 +215,8 @@ export function useStudioPageModels({
         logFeed.setResponseModelFilter(undefined);
         logFeed.setKeyNameFilter(undefined);
         logFeed.setOutcomeFilter(undefined);
+        logFeed.setEndpointFilter(undefined);
+        logFeed.setStatusCodeFilter(undefined);
         logFeed.setMinDurationMs(undefined);
         logFeed.setMaxDurationMs(undefined);
         logFeed.setDrilldown(undefined);
@@ -297,6 +307,8 @@ export function useStudioPageModels({
         responseModelFilter: logFeed.responseModelFilter,
         keyNameFilter: logFeed.keyNameFilter,
         outcomeFilter: logFeed.outcomeFilter,
+        endpointFilter: logFeed.endpointFilter,
+        statusCodeFilter: logFeed.statusCodeFilter,
         minDurationMs: logFeed.minDurationMs,
         maxDurationMs: logFeed.maxDurationMs,
         drilldown: logFeed.drilldown,
@@ -308,6 +320,8 @@ export function useStudioPageModels({
         onResponseModelFilterChange: logFeed.setResponseModelFilter,
         onKeyNameFilterChange: logFeed.setKeyNameFilter,
         onOutcomeFilterChange: logFeed.setOutcomeFilter,
+        onEndpointFilterChange: logFeed.setEndpointFilter,
+        onStatusCodeFilterChange: logFeed.setStatusCodeFilter,
         onMinDurationMsChange: logFeed.setMinDurationMs,
         onMaxDurationMsChange: logFeed.setMaxDurationMs,
         onLoadMore: logFeed.loadMoreLogs,

@@ -53,6 +53,10 @@ const detailTransition = {
   ease: [0.16, 1, 0.3, 1] as const
 };
 
+// Preset HTTP status codes offered in the logs filter; a URL value outside the
+// list stays selectable through the extra option built at render time.
+const STATUS_CODE_FILTER_OPTIONS = [200, 400, 401, 403, 404, 429, 500, 502, 503, 504];
+
 // Module-level so the prop identity is stable across renders — a fresh object
 // every tick would defeat memoization of the row components below.
 const REDUCED_MOTION_TRANSITION = { duration: 0.01 };
@@ -96,8 +100,8 @@ export function LogsPage({
   logs, pendingLogCount = 0,
   logCounts, providerCounts, statusCounts, totalLogCount, allLogCount,
   hostOptions, hasMoreLogs, isLoadingLogs, isLoadingMoreLogs, hasStaleLogs,
-  routeFilter, statusFilter, hostFilter, searchFilter, responseModelFilter, keyNameFilter, outcomeFilter, minDurationMs, maxDurationMs, drilldown, onDrilldownChange,
-  onRouteFilterChange, onStatusFilterChange, onHostFilterChange, onSearchFilterChange, onResponseModelFilterChange, onKeyNameFilterChange, onOutcomeFilterChange, onMinDurationMsChange, onMaxDurationMsChange,
+  routeFilter, statusFilter, hostFilter, searchFilter, responseModelFilter, keyNameFilter, outcomeFilter, endpointFilter, statusCodeFilter, minDurationMs, maxDurationMs, drilldown, onDrilldownChange,
+  onRouteFilterChange, onStatusFilterChange, onHostFilterChange, onSearchFilterChange, onResponseModelFilterChange, onKeyNameFilterChange, onOutcomeFilterChange, onEndpointFilterChange, onStatusCodeFilterChange, onMinDurationMsChange, onMaxDurationMsChange,
   onLoadMore, onRetryLogs, onOpenSamples, onPreviewRoute, error
 }: {
   logs: RequestLogEntry[];
@@ -114,6 +118,10 @@ export function LogsPage({
   keyNameFilter?: string | null;
   /** Exact stream outcome filter; null means rows without a recorded outcome. */
   outcomeFilter?: StreamOutcome | null;
+  /** Exact display endpoint filter (path without its query string). */
+  endpointFilter?: string;
+  /** Exact HTTP status code filter (100–599). */
+  statusCodeFilter?: number;
   /** Minimum request duration filter in milliseconds (positive integer). */
   minDurationMs?: number;
   /** Exclusive maximum request duration filter in milliseconds (positive integer). */
@@ -127,6 +135,8 @@ export function LogsPage({
   onResponseModelFilterChange?: (model: string | null | undefined) => void;
   onKeyNameFilterChange?: (keyName: string | null | undefined) => void;
   onOutcomeFilterChange?: (outcome: StreamOutcome | null | undefined) => void;
+  onEndpointFilterChange?: (endpoint: string | undefined) => void;
+  onStatusCodeFilterChange?: (statusCode: number | undefined) => void;
   onMinDurationMsChange?: (minDurationMs: number | undefined) => void;
   onMaxDurationMsChange?: (maxDurationMs: number | undefined) => void;
   onOpenSamples: () => void;
@@ -176,8 +186,16 @@ export function LogsPage({
     narrowViewport,
     onLoadMore
   });
-  const hasActiveFilters = Boolean(drilldown) || responseModelFilter !== undefined || keyNameFilter !== undefined || outcomeFilter !== undefined || minDurationMs !== undefined || maxDurationMs !== undefined || routeFilter !== "all" || statusFilter !== "all" || hostFilter !== ALL_HOSTS_FILTER || searchFilter.trim().length > 0;
+  const hasActiveFilters = Boolean(drilldown) || responseModelFilter !== undefined || keyNameFilter !== undefined || outcomeFilter !== undefined || endpointFilter !== undefined || statusCodeFilter !== undefined || minDurationMs !== undefined || maxDurationMs !== undefined || routeFilter !== "all" || statusFilter !== "all" || hostFilter !== ALL_HOSTS_FILTER || searchFilter.trim().length > 0;
   const activePreset = activeLogTimePreset(drilldown);
+  // The loaded window supplies endpoint choices; the active filter stays listed
+  // even when the current page has no matching rows left.
+  const endpointOptions = useMemo(() => {
+    const endpoints = new Set<string>();
+    for (const entry of logs) endpoints.add(entry.endpoint);
+    if (endpointFilter !== undefined) endpoints.add(endpointFilter);
+    return [...endpoints].sort((left, right) => left.localeCompare(right));
+  }, [logs, endpointFilter]);
 
   // useCallback not for this function's own sake: LogMobileCard is memoized, so
   // a fresh onToggle identity on every render would defeat the memo and rerender
@@ -351,6 +369,8 @@ export function LogsPage({
               onFilterModel={onResponseModelFilterChange}
               onFilterKeyName={onKeyNameFilterChange}
               onFilterOutcome={onOutcomeFilterChange}
+              onFilterEndpoint={onEndpointFilterChange}
+              onFilterStatus={onStatusCodeFilterChange}
               onPreviewRoute={onPreviewRoute}
             />
           </LogMotionCard>
@@ -418,6 +438,8 @@ export function LogsPage({
                     onFilterModel={onResponseModelFilterChange}
                     onFilterKeyName={onKeyNameFilterChange}
                     onFilterOutcome={onOutcomeFilterChange}
+                    onFilterEndpoint={onEndpointFilterChange}
+                    onFilterStatus={onStatusCodeFilterChange}
                     onPreviewRoute={onPreviewRoute ? () => onPreviewRoute(entry) : undefined}
                     onCollapse={() => {
                     toggleLog(logKey);
@@ -431,7 +453,7 @@ export function LogsPage({
 
         return rows;
       })
-  ), [narrowViewport, expandedLogKey, reduceMotion, effectiveRowTransition, effectiveDetailTransition, toggleLog, handleRowKeyDown, keyboardHintId, showAllColumns, onHostFilterChange, onResponseModelFilterChange, onKeyNameFilterChange, onPreviewRoute]);
+  ), [narrowViewport, expandedLogKey, reduceMotion, effectiveRowTransition, effectiveDetailTransition, toggleLog, handleRowKeyDown, keyboardHintId, showAllColumns, onHostFilterChange, onResponseModelFilterChange, onKeyNameFilterChange, onOutcomeFilterChange, onEndpointFilterChange, onStatusCodeFilterChange, onPreviewRoute]);
 
   const renderedLogs = useMemo(() => {
     // An exact tail trim cannot move surviving groups. All other changes retain
@@ -451,6 +473,8 @@ export function LogsPage({
       ...(responseModelFilter !== undefined ? { responseModel: responseModelFilter } : {}),
       ...(keyNameFilter !== undefined ? { keyName: keyNameFilter } : {}),
       ...(outcomeFilter !== undefined ? { outcome: outcomeFilter } : {}),
+      ...(endpointFilter !== undefined ? { endpoint: endpointFilter } : {}),
+      ...(statusCodeFilter !== undefined ? { statusCode: statusCodeFilter } : {}),
       ...(minDurationMs !== undefined ? { minDurationMs } : {}),
       ...(maxDurationMs !== undefined ? { maxDurationMs } : {}),
       ...(drilldown ? { drilldown } : {})
@@ -467,6 +491,8 @@ export function LogsPage({
       ...(responseModelFilter !== undefined ? { responseModel: responseModelFilter } : {}),
       ...(keyNameFilter !== undefined ? { keyName: keyNameFilter } : {}),
       ...(outcomeFilter !== undefined ? { outcome: outcomeFilter } : {}),
+      ...(endpointFilter !== undefined ? { endpoint: endpointFilter } : {}),
+      ...(statusCodeFilter !== undefined ? { statusCode: statusCodeFilter } : {}),
       ...(minDurationMs !== undefined ? { minDurationMs } : {}),
       ...(maxDurationMs !== undefined ? { maxDurationMs } : {}),
       ...(drilldown ? { drilldown } : {})
@@ -482,6 +508,8 @@ export function LogsPage({
     onResponseModelFilterChange?.(saved.responseModel);
     onKeyNameFilterChange?.(saved.keyName);
     onOutcomeFilterChange?.(saved.outcome);
+    onEndpointFilterChange?.(saved.endpoint);
+    onStatusCodeFilterChange?.(saved.statusCode);
     onMinDurationMsChange?.(saved.minDurationMs);
     onMaxDurationMsChange?.(saved.maxDurationMs);
     onDrilldownChange(saved.drilldown);
@@ -500,6 +528,8 @@ export function LogsPage({
     onResponseModelFilterChange?.(undefined);
     onKeyNameFilterChange?.(undefined);
     onOutcomeFilterChange?.(undefined);
+    onEndpointFilterChange?.(undefined);
+    onStatusCodeFilterChange?.(undefined);
     onMinDurationMsChange?.(undefined);
     onMaxDurationMsChange?.(undefined);
     clearDrilldown();
@@ -631,6 +661,8 @@ export function LogsPage({
               responseModelFilter !== undefined ? `响应模型：${responseModelFilter ?? "未识别模型"}` : null,
               keyNameFilter !== undefined ? `凭据：${keyNameFilter ?? "未标注凭据"}` : null,
               outcomeFilter !== undefined ? `结果：${streamOutcomeLabel(outcomeFilter)}` : null,
+              endpointFilter !== undefined ? `端点：${endpointFilter}` : null,
+              statusCodeFilter !== undefined ? `状态码：${statusCodeFilter}` : null,
               minDurationMs !== undefined ? `耗时 ≥ ${formatDurationMs(minDurationMs)}` : null,
               maxDurationMs !== undefined ? `耗时 < ${formatDurationMs(maxDurationMs)}` : null,
               drilldown?.model !== undefined ? `响应模型：${drilldown.model ?? "未识别模型"}` : null,
@@ -684,6 +716,28 @@ export function LogsPage({
               ]}
               onChange={onHostFilterChange}
               wide
+            />
+            <CustomSelect
+              label="端点"
+              value={endpointFilter ?? "all"}
+              options={[
+                { value: "all", label: "全部端点" },
+                ...endpointOptions.map((endpoint) => ({ value: endpoint, label: endpoint }))
+              ]}
+              onChange={(value) => onEndpointFilterChange?.(value === "all" ? undefined : value)}
+              wide
+            />
+            <CustomSelect
+              label="状态码"
+              value={statusCodeFilter === undefined ? "all" : String(statusCodeFilter)}
+              options={[
+                { value: "all", label: "全部状态码" },
+                ...STATUS_CODE_FILTER_OPTIONS.map((code) => ({ value: String(code), label: String(code) })),
+                ...(statusCodeFilter !== undefined && !STATUS_CODE_FILTER_OPTIONS.includes(statusCodeFilter)
+                  ? [{ value: String(statusCodeFilter), label: String(statusCodeFilter) }]
+                  : [])
+              ]}
+              onChange={(value) => onStatusCodeFilterChange?.(value === "all" ? undefined : Number(value))}
             />
             <CustomSelect
               label="最小耗时"
@@ -787,6 +841,8 @@ export function LogsPage({
         {responseModelFilter !== undefined && <button type="button" onClick={() => removeFilter(() => onResponseModelFilterChange?.(undefined))} aria-label="移除响应模型筛选">响应模型：{responseModelFilter ?? "未识别模型"} ×</button>}
         {keyNameFilter !== undefined && <button type="button" title={keyNameFilter ?? undefined} onClick={() => removeFilter(() => onKeyNameFilterChange?.(undefined))} aria-label="移除上游凭据筛选">凭据：{keyNameFilter ?? "未标注凭据"} ×</button>}
         {outcomeFilter !== undefined && <button type="button" onClick={() => removeFilter(() => onOutcomeFilterChange?.(undefined))} aria-label="移除结果筛选">结果：{streamOutcomeLabel(outcomeFilter)} ×</button>}
+        {endpointFilter !== undefined && <button type="button" title={endpointFilter} onClick={() => removeFilter(() => onEndpointFilterChange?.(undefined))} aria-label="移除端点筛选">端点：{endpointFilter} ×</button>}
+        {statusCodeFilter !== undefined && <button type="button" onClick={() => removeFilter(() => onStatusCodeFilterChange?.(undefined))} aria-label="移除状态码筛选">状态码：{statusCodeFilter} ×</button>}
         {minDurationMs !== undefined && <button type="button" onClick={() => removeFilter(() => onMinDurationMsChange?.(undefined))} aria-label="移除最小耗时筛选">耗时 ≥ {formatDurationMs(minDurationMs)} ×</button>}
         {maxDurationMs !== undefined && <button type="button" onClick={() => removeFilter(() => onMaxDurationMsChange?.(undefined))} aria-label="移除最大耗时筛选">耗时 &lt; {formatDurationMs(maxDurationMs)} ×</button>}
         {drilldown?.model !== undefined && <button type="button" onClick={() => removeFilter(() => onDrilldownChange({ ...drilldown, model: undefined }))} aria-label="移除响应模型筛选">{drilldown.model ?? "未识别模型"} ×</button>}
@@ -816,6 +872,8 @@ export function LogsPage({
             onFilterHost={onHostFilterChange}
             onFilterKeyName={onKeyNameFilterChange}
             onFilterOutcome={onOutcomeFilterChange}
+            onFilterEndpoint={onEndpointFilterChange}
+            onFilterStatus={onStatusCodeFilterChange}
             onPreviewRoute={onPreviewRoute ? () => onPreviewRoute(pinnedLinkedEntry) : undefined}
             onCollapse={dismissLinkedRequest}
           />

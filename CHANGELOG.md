@@ -1,5 +1,14 @@
 # 变更与验证记录
 
+## 2026-12-28 · 设计深化第十八轮：端点与状态码精确筛选、精确下钻
+
+在 5eeca4c 基础上继续按用户“设计可以比现在优秀 100 倍，大刀阔斧调整，不限前后端”的授权深化，保持既有行为、配置格式与管理 API 兼容。详见本地报告 `docs/2026-12-28-studio-2-round18.md`。
+
+- 后端 `endpoint` / `status_code`：`LOG_DISPLAY_ENDPOINT_SQL` 从 `logger-analytics.ts` 移到 `logger-helpers.ts`，统计“端点分布”与日志筛选共用（path 去查询串，空 path 回退 `endpoint` 列）；`LogPageOptions.endpoint`（`(LOG_DISPLAY_ENDPOINT_SQL) = ?`）与 `statusCode`（`status = ?`）纳入 `buildWhereClause`、`readFilteredFacets` 与 `pageAsync` worker 分流；`GET /api/logs/recent?endpoint=&status_code=` 对空/超长（>8192）endpoint 与 100–599 之外的 status_code 返回 400。
+- 日志页：`LogFilterState`/`LogPageQuery`/URL `endpoint`、`status_code`（未知/非法忽略）、`fetchLogPage`、实时合并/重放/匹配末尾 `endpointFilter`/`statusCodeFilter`、`useLogFeed` 状态与 hash、`LogsPage`“端点”下拉（已加载行去重 + 当前值）与“状态码”下拉（200/400/401/403/404/429/500/502/503/504 + 当前值）、摘要、chip“端点：X × / 状态码：X ×”、清除、导出、保存视图清洗与摘要、样本页范围；`LogDetailPanel`/`LogMobileCard` 新增“筛同端点”“筛同状态码”（`.log-detail-filter-endpoint` / `.log-detail-filter-status`）。
+- 仪表盘精确下钻：端点分布点击改为 `onOpenLogs({ ...range, endpoint })`，状态码分布改为 `onOpenLogs({ ...range, statusCode })`（替换原来的 `search` 子串匹配）；`StudioPageOutlet` 的 `onLogDrilldown`/`openLogs` 共用类型提为 `LogDrilldownTarget` 并加入两个字段；`useStudioPageModels.onLogDrilldown` 接受并写入，其余跳转入口重置。
+- 验证：隔离副本完整 `npm run check` 通过：515 个测试文件、7,227 项通过、1 项既有私有抓包 fixture 跳过，`check:diff`、`lint:style`、`typecheck:strict` 与构建通过（`built in 773ms`）。隔离预览 `http://127.0.0.1:64703`（合成数据，PID 38216）验证：`?endpoint=%2Fv1%2Fresponses` 返回 ep-2、ep-1（不含 `/v1/responses/compact`）、`?endpoint=%2Fv1%2Fmessages&status_code=502` 返回 ep-3、`?status_code=200` 返回 ep-5、ep-4、ep-1、`?endpoint=`/`?status_code=99`/`?status_code=abc` 返回 400；`#analytics` 端点分布点击 `/v1/responses` 跳转 `#logs?endpoint=%2Fv1%2Fresponses&from=…`（2 行、chip“端点：/v1/responses ×”），状态码分布点击 502 跳转 `#logs?status_code=502&from=…`（2 行、chip“状态码：502 ×”）；`#logs` “端点”下拉 4 项与“状态码”下拉 11 项、组合筛选（1 行 ep-3）、移除 chip 恢复、展开 ep-3 点击“筛同端点”“筛同状态码”得到 `#logs?endpoint=%2Fv1%2Fmessages&status_code=502&open=ep-3`；控制台 0 错误。本会话未写入根 `dist/`、未向 7865 发信号；核对时根服务 PID 94042（`/api/health` 200，`dist/server/main.js` 修改时间 01:11:51，来自上一轮记录的外部脚本重建，与本轮开始时一致）；未部署、未切换现有服务；已按用户要求更新文档并提交推送。真实上游、生产负载与屏幕阅读器未实测。
+
 ## 2026-12-28 · 设计深化第十七轮：结果分类词汇、`by_outcome`、结果筛选/筛同结果与结果分布
 
 在 c4f4733 基础上继续按用户“设计可以比现在优秀 100 倍，大刀阔斧调整，不限前后端”的授权深化，保持既有行为、配置格式与管理 API 兼容。详见本地报告 `docs/2026-12-28-studio-2-round17.md`。

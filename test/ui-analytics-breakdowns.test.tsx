@@ -84,13 +84,13 @@ describe("dashboard secondary breakdowns", () => {
       const endpointButton = panels[0].querySelector<HTMLButtonElement>(".analytics-drilldown")!;
       expect(endpointButton.getAttribute("aria-label")).toBe("查看 /responses 的请求日志");
       await act(async () => { endpointButton.click(); });
-      expect(onOpenLogs).toHaveBeenLastCalledWith({ ...data.range, search: "/responses" });
+      expect(onOpenLogs).toHaveBeenLastCalledWith({ ...data.range, endpoint: "/responses" });
 
       const statusButtons = [...panels[1].querySelectorAll<HTMLButtonElement>(".analytics-drilldown")];
       expect(statusButtons.map((button) => button.textContent)).toEqual(["502 ↗", "200 ↗"]);
       expect(panels[1].querySelector(".analytics-distribution-track .is-error")).not.toBeNull();
       await act(async () => { statusButtons[0].click(); });
-      expect(onOpenLogs).toHaveBeenLastCalledWith({ ...data.range, search: "502" });
+      expect(onOpenLogs).toHaveBeenLastCalledWith({ ...data.range, statusCode: 502 });
 
       const credentialButtons = [...panels[2].querySelectorAll<HTMLButtonElement>(".analytics-drilldown")];
       expect(credentialButtons.map((button) => button.textContent)).toEqual(["primary-a ↗", "未标注凭据 ↗"]);

@@ -127,7 +127,7 @@ function DetailField({ label, children }: { label: string; children: ReactNode }
   return <div className="log-detail-field"><dt>{label}</dt><dd>{children}</dd></div>;
 }
 
-export function LogDetailPanel({ entry, onCollapse, onFilterHost, onFilterModel, onFilterKeyName, onFilterOutcome, onPreviewRoute }: {
+export function LogDetailPanel({ entry, onCollapse, onFilterHost, onFilterModel, onFilterKeyName, onFilterOutcome, onFilterEndpoint, onFilterStatus, onPreviewRoute }: {
   entry: RequestLogEntry;
   onCollapse?: () => void;
   onFilterHost?: (host: string) => void;
@@ -137,6 +137,10 @@ export function LogDetailPanel({ entry, onCollapse, onFilterHost, onFilterModel,
   onFilterKeyName?: (keyName: string | null) => void;
   /** Filters the log list to this request's stream outcome (null = unrecorded). */
   onFilterOutcome?: (outcome: StreamOutcome | null) => void;
+  /** Filters the log list to this request's display endpoint. */
+  onFilterEndpoint?: (endpoint: string) => void;
+  /** Filters the log list to this request's HTTP status code. */
+  onFilterStatus?: (status: number) => void;
   /** Prefills the route test form with this request and opens the routes page. */
   onPreviewRoute?: () => void;
 }) {
@@ -206,6 +210,26 @@ export function LogDetailPanel({ entry, onCollapse, onFilterHost, onFilterModel,
               aria-label={`筛选同结果 ${streamOutcomeLabel(entry.stream_outcome ?? null)}`}
             >
               筛同结果
+            </button>
+          )}
+          {onFilterEndpoint && (
+            <button
+              type="button"
+              className="btn btn-sm log-detail-filter-endpoint"
+              onClick={() => onFilterEndpoint(entry.endpoint)}
+              aria-label={`筛选同端点 ${entry.endpoint}`}
+            >
+              筛同端点
+            </button>
+          )}
+          {onFilterStatus && (
+            <button
+              type="button"
+              className="btn btn-sm log-detail-filter-status"
+              onClick={() => onFilterStatus(entry.status)}
+              aria-label={`筛选同状态码 ${entry.status}`}
+            >
+              筛同状态码
             </button>
           )}
           <CurlCopyButton entry={entry} />

@@ -294,6 +294,22 @@ function readLogPageQuery(url: URL, configStore: ConfigStore) {
     else if (isStreamOutcome(outcomeParam)) outcome = outcomeParam;
     else throw new ConfigError("Log outcome must be a known stream outcome or empty.");
   }
+  const endpointParam = url.searchParams.get("endpoint");
+  let endpoint: string | undefined;
+  if (endpointParam !== null) {
+    if (endpointParam.length === 0 || endpointParam.length > 8192) {
+      throw new ConfigError("Log endpoint filter must be a non-empty string up to 8192 characters.");
+    }
+    endpoint = endpointParam;
+  }
+  const statusCodeParam = url.searchParams.get("status_code");
+  let statusCode: number | undefined;
+  if (statusCodeParam !== null) {
+    statusCode = /^\d+$/.test(statusCodeParam) ? Number(statusCodeParam) : Number.NaN;
+    if (!Number.isSafeInteger(statusCode) || statusCode < 100 || statusCode > 599) {
+      throw new ConfigError("Log status_code must be an HTTP status code between 100 and 599.");
+    }
+  }
   let drilldown: LogDrilldownFilter | undefined;
   if (["from", "to", "model", "calendar_tz"].some((key) => url.searchParams.has(key))) {
     if (!url.searchParams.get("from") || !url.searchParams.get("to")) {
@@ -323,6 +339,8 @@ function readLogPageQuery(url: URL, configStore: ConfigStore) {
     ...(minDurationMs !== undefined ? { minDurationMs } : {}),
     ...(maxDurationMs !== undefined ? { maxDurationMs } : {}),
     ...(outcome !== undefined ? { outcome } : {}),
+    ...(endpoint !== undefined ? { endpoint } : {}),
+    ...(statusCode !== undefined ? { statusCode } : {}),
     limit, offset, beforeSequence
   };
 }

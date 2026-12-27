@@ -133,6 +133,37 @@ describe("log page reader", () => {
     expect(combined.logs.every((entry) => entry.stream_outcome === "success" && entry.status === 200)).toBe(true);
   });
 
+  it("serves endpoint and status code filters through the read worker", async () => {
+    const { logger, writer } = await fixture();
+    writer.exec(`
+      UPDATE request_logs SET path = '/v1/messages' WHERE id <= 10;
+      UPDATE request_logs SET path = '/v1/responses?trace=1' WHERE id > 10 AND id <= 20;
+      UPDATE request_logs SET path = '', endpoint = 'responses' WHERE id > 20 AND id <= 30;
+    `);
+    const messages = { endpoint: "/v1/messages", limit: 5, offset: 0 };
+    const page = await logger.pageAsync(messages);
+    expect(page).toEqual(logger.page(messages));
+    expect(page.total).toBe(10);
+    expect(page.status_counts).toEqual({ all: 10, normal: 5, error: 5 });
+    expect(page.logs.every((entry) => entry.endpoint === "/v1/messages")).toBe(true);
+    // The query string is not part of the display endpoint shared with stats.
+    const queried = await logger.pageAsync({ endpoint: "/v1/responses", limit: 5, offset: 0 });
+    expect(queried.total).toBe(80);
+    expect(queried.logs.every((entry) => entry.endpoint === "/v1/responses")).toBe(true);
+    // Legacy rows without a path fall back to the stored endpoint column.
+    const legacy = await logger.pageAsync({ endpoint: "responses", limit: 5, offset: 0 });
+    expect(legacy.total).toBe(10);
+    expect(legacy.logs.every((entry) => entry.endpoint === "responses")).toBe(true);
+    const failed = { statusCode: 500, limit: 5, offset: 0 };
+    const statusPage = await logger.pageAsync(failed);
+    expect(statusPage).toEqual(logger.page(failed));
+    expect(statusPage.total).toBe(50);
+    expect(statusPage.logs.every((entry) => entry.status === 500)).toBe(true);
+    const combined = await logger.pageAsync({ endpoint: "/v1/responses", statusCode: 500, limit: 5, offset: 0 });
+    expect(combined.total).toBe(40);
+    expect(combined.logs.every((entry) => entry.endpoint === "/v1/responses" && entry.status === 500)).toBe(true);
+  });
+
   it("retains paging, facet exclusions and committed updates", async () => {
     const { logger, writer } = await fixture();
     const page = await logger.pageAsync({ limit: 10, offset: 0, search: "fixture", route: "compact" });

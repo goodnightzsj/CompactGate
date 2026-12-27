@@ -139,6 +139,20 @@ it("round-trips an outcome filter and ignores unknown values", () => {
   expect(readLogFiltersFromHash("#logs?outcome=exploded")).not.toHaveProperty("outcome");
 });
 
+it("round-trips endpoint and status code filters and ignores invalid values", () => {
+  const base = { route: "all" as const, status: "all" as const, host: ALL_HOSTS_FILTER, search: "" };
+  const exact = { ...base, endpoint: "/v1/responses", statusCode: 502 };
+  const hash = logFilterHash(exact, "#logs")!;
+  expect(hash).toBe("#logs?endpoint=%2Fv1%2Fresponses&status_code=502");
+  expect(readLogFiltersFromHash(hash)).toEqual(exact);
+  expect(readLogFiltersFromHash("#logs")).not.toHaveProperty("endpoint");
+  expect(readLogFiltersFromHash("#logs")).not.toHaveProperty("statusCode");
+  expect(readLogFiltersFromHash("#logs?endpoint=&status_code=99")).toEqual(base);
+  expect(readLogFiltersFromHash("#logs?status_code=abc")).toEqual(base);
+  expect(readLogFiltersFromHash("#logs?status_code=600")).toEqual(base);
+  expect(readLogFiltersFromHash("#logs?status_code=5.5")).toEqual(base);
+});
+
 it("only encodes filters on the log-backed pages", () => {
   const filters = { route: "primary" as const, status: "all" as const, host: ALL_HOSTS_FILTER, search: "" };
   expect(logFilterHash(filters, "#logs")).toBe("#logs?route=primary");

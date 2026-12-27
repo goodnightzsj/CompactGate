@@ -12,6 +12,10 @@ export interface LogPageQuery {
   keyName?: string | null;
   /** Exact stream outcome; null selects rows without a recorded outcome. */
   outcome?: StreamOutcome | null;
+  /** Exact display endpoint (path without its query string). */
+  endpoint?: string;
+  /** Exact HTTP status code (100–599). */
+  statusCode?: number;
   /** Minimum request duration in milliseconds (positive integer). */
   minDurationMs?: number;
   /** Exclusive maximum request duration in milliseconds (positive integer). */
@@ -29,6 +33,7 @@ export function isUnfilteredQuery(query: LogPageQuery): boolean {
   return query.route === "all" && query.status === "all" &&
     query.host === ALL_HOSTS_FILTER && query.search === "" &&
     query.responseModel === undefined && query.keyName === undefined && query.outcome === undefined &&
+    query.endpoint === undefined && query.statusCode === undefined &&
     query.minDurationMs === undefined && query.maxDurationMs === undefined && !query.drilldown;
 }
 
@@ -37,6 +42,8 @@ export function logPageQueryKey(query: LogPageQuery): string {
     query.responseModel === undefined ? [] : [query.responseModel],
     query.keyName === undefined ? [] : [query.keyName],
     query.outcome === undefined ? [] : [query.outcome],
+    query.endpoint === undefined ? [] : [query.endpoint],
+    query.statusCode === undefined ? [] : [query.statusCode],
     query.minDurationMs === undefined ? [] : [query.minDurationMs],
     query.maxDurationMs === undefined ? [] : [query.maxDurationMs],
     query.drilldown?.from, query.drilldown?.to, query.drilldown?.calendar_tz,

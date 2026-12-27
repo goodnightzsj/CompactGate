@@ -60,6 +60,10 @@ describe("log request generations", () => {
     expect(logPageQueryKey(base)).not.toBe(logPageQueryKey({ ...base, route: "compact" }));
     expect(logPageQueryKey(base)).not.toBe(logPageQueryKey({ ...base, host: "other.example" }));
     expect(logPageQueryKey(base)).not.toBe(logPageQueryKey({ ...base, search: "gpt-5" }));
+    expect(logPageQueryKey(base)).not.toBe(logPageQueryKey({ ...base, endpoint: "/v1/responses" }));
+    expect(logPageQueryKey(base)).not.toBe(logPageQueryKey({ ...base, statusCode: 502 }));
+    expect(isUnfilteredQuery({ ...base, endpoint: "/v1/responses" })).toBe(false);
+    expect(isUnfilteredQuery({ ...base, statusCode: 502 })).toBe(false);
   });
 
   it("rejects responses whose query no longer matches the applied page", () => {

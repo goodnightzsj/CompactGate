@@ -21,6 +21,18 @@ const LogSamplesPage = lazy(() => import("../logs/LogSamplesPage.js").then((page
 const RoutesPage = lazy(() => import("../routes/RoutesPage.js").then((page) => ({ default: page.RoutesPage })));
 const ConfigPage = lazy(() => import("../config/ConfigPage.js").then((page) => ({ default: page.ConfigPage })));
 
+/** Drilldown target shared by analytics clicks: a time range plus optional exact filters. */
+type LogDrilldownTarget = LogDrilldownFilter & {
+  host?: string;
+  search?: string;
+  keyName?: string | null;
+  outcome?: StreamOutcome | null;
+  endpoint?: string;
+  statusCode?: number;
+  minDurationMs?: number;
+  maxDurationMs?: number;
+};
+
 export type StudioPageOutletProps = {
   configPage: Omit<ComponentProps<typeof ConfigPage>, "displayScope" | "onDisplayScopeChange">;
   currentPage: StudioPage;
@@ -33,7 +45,7 @@ export type StudioPageOutletProps = {
   /** True when the failed refresh left previously loaded data on screen. */
   hasStaleData: boolean;
   onRetry: () => void;
-  onLogDrilldown: (filter: LogDrilldownFilter & { host?: string; search?: string; keyName?: string | null; outcome?: StreamOutcome | null; minDurationMs?: number; maxDurationMs?: number }) => void;
+  onLogDrilldown: (filter: LogDrilldownTarget) => void;
   /** Clears log filters and selects the error status for the logs page. */
   onLogErrorFilter: () => void;
   /** Clears other log filters and applies a free-text search (command palette). */
@@ -78,7 +90,7 @@ export function StudioPageOutlet({
   useAnalyticsPreferencesUrl(currentPage, analyticsPreferences, usagePreferences);
   const analyticsSnapshot = useRef<AnalyticsSnapshotCache | null>(null);
   const usageSnapshot = useRef<AnalyticsSnapshotCache<"usage"> | null>(null);
-  const openLogs = (filter: LogDrilldownFilter & { host?: string; search?: string; keyName?: string | null; outcome?: StreamOutcome | null; minDurationMs?: number; maxDurationMs?: number }) => {
+  const openLogs = (filter: LogDrilldownTarget) => {
     onLogDrilldown(filter);
     onNavigate("logs");
   };
