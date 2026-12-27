@@ -189,6 +189,7 @@ export async function fetchLogPage({
   responseModel,
   keyName,
   minDurationMs,
+  maxDurationMs,
   drilldown,
   limit,
   offset,
@@ -201,6 +202,7 @@ export async function fetchLogPage({
   responseModel?: string | null;
   keyName?: string | null;
   minDurationMs?: number;
+  maxDurationMs?: number;
   drilldown?: LogDrilldownFilter;
   limit: number;
   offset: number;
@@ -232,6 +234,10 @@ export async function fetchLogPage({
 
   if (minDurationMs !== undefined) {
     params.set("min_duration_ms", String(minDurationMs));
+  }
+
+  if (maxDurationMs !== undefined) {
+    params.set("max_duration_ms", String(maxDurationMs));
   }
 
   const keyword = search.trim();
@@ -292,7 +298,8 @@ export function mergeLiveLogPage(
   drilldown?: LogDrilldownFilter,
   responseModelFilter?: string | null,
   keyNameFilter?: string | null,
-  minDurationMs?: number
+  minDurationMs?: number,
+  maxDurationMs?: number
 ): RequestLogPage {
   if (operation === "update") {
     const existingIndex = previous.logs.findIndex(
@@ -313,10 +320,10 @@ export function mergeLiveLogPage(
   const duplicate = (nextEntry.sequence !== undefined && previous.latest_sequence !== undefined &&
     nextEntry.sequence <= previous.latest_sequence) ||
     previous.logs.some((entry) => entry.request_id === nextEntry.request_id);
-  const matchesFilter = logEntryMatchesFilter(nextEntry, routeFilter, statusFilter, hostFilter, searchFilter, drilldown, responseModelFilter, keyNameFilter, minDurationMs);
-  const matchesRouteCountScope = logEntryMatchesFilter(nextEntry, "all", statusFilter, hostFilter, searchFilter, drilldown, responseModelFilter, keyNameFilter, minDurationMs);
-  const matchesStatusCountScope = logEntryMatchesFilter(nextEntry, routeFilter, "all", hostFilter, searchFilter, drilldown, responseModelFilter, keyNameFilter, minDurationMs);
-  const matchesHostCountScope = logEntryMatchesFilter(nextEntry, routeFilter, statusFilter, ALL_HOSTS_FILTER, searchFilter, drilldown, responseModelFilter, keyNameFilter, minDurationMs);
+  const matchesFilter = logEntryMatchesFilter(nextEntry, routeFilter, statusFilter, hostFilter, searchFilter, drilldown, responseModelFilter, keyNameFilter, minDurationMs, maxDurationMs);
+  const matchesRouteCountScope = logEntryMatchesFilter(nextEntry, "all", statusFilter, hostFilter, searchFilter, drilldown, responseModelFilter, keyNameFilter, minDurationMs, maxDurationMs);
+  const matchesStatusCountScope = logEntryMatchesFilter(nextEntry, routeFilter, "all", hostFilter, searchFilter, drilldown, responseModelFilter, keyNameFilter, minDurationMs, maxDurationMs);
+  const matchesHostCountScope = logEntryMatchesFilter(nextEntry, routeFilter, statusFilter, ALL_HOSTS_FILTER, searchFilter, drilldown, responseModelFilter, keyNameFilter, minDurationMs, maxDurationMs);
   const loadedWindowSize = Math.max(previous.limit, previous.logs.length);
   const matchingLogs = matchesFilter
     ? mergeUniqueLogs([nextEntry, ...previous.logs.filter((entry) => entry.request_id !== nextEntry.request_id)])
@@ -365,7 +372,8 @@ export function replayLiveLogEvents(
   drilldown?: LogDrilldownFilter,
   responseModelFilter?: string | null,
   keyNameFilter?: string | null,
-  minDurationMs?: number
+  minDurationMs?: number,
+  maxDurationMs?: number
 ): RequestLogPage {
   return events.reduce(
     (current, event) => mergeLiveLogPage(
@@ -379,7 +387,8 @@ export function replayLiveLogEvents(
       drilldown,
       responseModelFilter,
       keyNameFilter,
-      minDurationMs
+      minDurationMs,
+      maxDurationMs
     ),
     page
   );
@@ -411,7 +420,8 @@ function logEntryMatchesFilter(
   drilldown?: LogDrilldownFilter,
   responseModelFilter?: string | null,
   keyNameFilter?: string | null,
-  minDurationMs?: number
+  minDurationMs?: number,
+  maxDurationMs?: number
 ): boolean {
   const routeMatches = routeFilter === "all" || entry.route === routeFilter;
   const statusMatches = statusFilter === "all" || logStatusKind(entry) === statusFilter;
@@ -420,7 +430,8 @@ function logEntryMatchesFilter(
   const model = entry.response_model_source === "target_fallback" ? entry.target_model : entry.response_model;
   const responseModelMatches = responseModelFilter === undefined || model === responseModelFilter;
   const keyNameMatches = keyNameFilter === undefined || entry.key_name === keyNameFilter;
-  const durationMatches = minDurationMs === undefined || entry.duration_ms >= minDurationMs;
+  const durationMatches = (minDurationMs === undefined || entry.duration_ms >= minDurationMs) &&
+    (maxDurationMs === undefined || entry.duration_ms < maxDurationMs);
   const drilldownMatches = !drilldown || (
     entry.time >= drilldown.from && entry.time < drilldown.to &&
     (drilldown.model === undefined || model === drilldown.model)

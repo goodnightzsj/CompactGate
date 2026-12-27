@@ -61,7 +61,7 @@ export function AnalyticsDashboardPage({ preferences, onPreferencesChange, onNav
   preferences: AnalyticsPreferences | null;
   onPreferencesChange: (preferences: AnalyticsPreferences) => void;
   onNavigate: (page: StudioPage) => void;
-  onOpenLogs: (filter: LogDrilldownFilter & { host?: string; search?: string; keyName?: string | null }) => void;
+  onOpenLogs: (filter: LogDrilldownFilter & { host?: string; search?: string; keyName?: string | null; minDurationMs?: number; maxDurationMs?: number }) => void;
   onOpenLog?: (requestId: string) => void;
   snapshot?: RefObject<AnalyticsSnapshotCache | null>;
 }) {
@@ -416,8 +416,16 @@ export function AnalyticsDashboardPage({ preferences, onPreferencesChange, onNav
                 <AnalyticsPanel title="响应耗时趋势" meta={granularity === "hour" ? "按小时 · 平均总耗时" : "按天 · 平均总耗时"}>
                   <AnalyticsTrendChart points={trend} metric="average_duration_ms" />
                 </AnalyticsPanel>
-                <AnalyticsPanel title="耗时分布" meta="按总耗时 · 请求与错误">
-                  <AnalyticsDurationHistogram buckets={stats.data.duration_histogram} summary={stats.data.summary} />
+                <AnalyticsPanel title="耗时分布" meta="按总耗时 · 点击柱体查看该区间日志">
+                  <AnalyticsDurationHistogram
+                    buckets={stats.data.duration_histogram}
+                    summary={stats.data.summary}
+                    onOpenBucket={(bucket) => onOpenLogs({
+                      ...stats.data!.range,
+                      ...(bucket.min_ms > 0 ? { minDurationMs: bucket.min_ms } : {}),
+                      ...(bucket.max_ms !== null ? { maxDurationMs: bucket.max_ms } : {})
+                    })}
+                  />
                 </AnalyticsPanel>
               </div>
             )}

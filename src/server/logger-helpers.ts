@@ -53,6 +53,8 @@ export interface LogPageOptions {
   keyName?: string | null;
   /** Minimum request duration in milliseconds; slower or equal rows only. */
   minDurationMs?: number;
+  /** Exclusive maximum request duration in milliseconds; strictly faster rows only. */
+  maxDurationMs?: number;
   drilldown?: LogDrilldownFilter;
   limit: number;
   offset: number;
@@ -157,6 +159,11 @@ export function buildWhereClause(options: Omit<LogPageOptions, "limit" | "offset
   if (options.minDurationMs !== undefined) {
     conditions.push("duration_ms >= ?");
     params.push(options.minDurationMs);
+  }
+
+  if (options.maxDurationMs !== undefined) {
+    conditions.push("duration_ms < ?");
+    params.push(options.maxDurationMs);
   }
 
   const keyword = options.search?.trim();

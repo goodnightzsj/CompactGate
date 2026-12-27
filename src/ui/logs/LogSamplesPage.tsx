@@ -8,12 +8,12 @@ import { ALL_HOSTS_FILTER } from "./log-utils.js";
 type LogSamplesPageProps = Pick<ComponentProps<typeof LogsPage>,
   "logs" | "totalLogCount" | "hasMoreLogs" | "isLoadingLogs" | "isLoadingMoreLogs" |
   "hasStaleLogs" | "error" | "onRetryLogs" | "onLoadMore" | "drilldown" |
-  "routeFilter" | "statusFilter" | "hostFilter" | "searchFilter" | "keyNameFilter" | "minDurationMs"
+  "routeFilter" | "statusFilter" | "hostFilter" | "searchFilter" | "keyNameFilter" | "minDurationMs" | "maxDurationMs"
 > & { onBack: () => void; onOpenGroupInLogs?: (target: LogSampleGroupTarget) => void };
 
 export function LogSamplesPage({
   logs, totalLogCount, hasMoreLogs, isLoadingLogs, isLoadingMoreLogs, hasStaleLogs,
-  error, onRetryLogs, onLoadMore, drilldown, routeFilter, statusFilter, hostFilter, searchFilter, keyNameFilter, minDurationMs, onBack,
+  error, onRetryLogs, onLoadMore, drilldown, routeFilter, statusFilter, hostFilter, searchFilter, keyNameFilter, minDurationMs, maxDurationMs, onBack,
   onOpenGroupInLogs
 }: LogSamplesPageProps) {
   const scope = [
@@ -24,6 +24,7 @@ export function LogSamplesPage({
     hostFilter !== ALL_HOSTS_FILTER ? `上游：${hostFilter}` : null,
     keyNameFilter !== undefined ? `凭据：${keyNameFilter ?? "未标注凭据"}` : null,
     minDurationMs !== undefined ? `耗时 ≥ ${formatDurationMs(minDurationMs)}` : null,
+    maxDurationMs !== undefined ? `耗时 < ${formatDurationMs(maxDurationMs)}` : null,
     searchFilter ? `搜索：${searchFilter}` : null
   ].filter(Boolean).join(" · ");
 

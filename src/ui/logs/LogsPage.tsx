@@ -94,8 +94,8 @@ export function LogsPage({
   logs, pendingLogCount = 0,
   logCounts, providerCounts, statusCounts, totalLogCount, allLogCount,
   hostOptions, hasMoreLogs, isLoadingLogs, isLoadingMoreLogs, hasStaleLogs,
-  routeFilter, statusFilter, hostFilter, searchFilter, responseModelFilter, keyNameFilter, minDurationMs, drilldown, onDrilldownChange,
-  onRouteFilterChange, onStatusFilterChange, onHostFilterChange, onSearchFilterChange, onResponseModelFilterChange, onKeyNameFilterChange, onMinDurationMsChange,
+  routeFilter, statusFilter, hostFilter, searchFilter, responseModelFilter, keyNameFilter, minDurationMs, maxDurationMs, drilldown, onDrilldownChange,
+  onRouteFilterChange, onStatusFilterChange, onHostFilterChange, onSearchFilterChange, onResponseModelFilterChange, onKeyNameFilterChange, onMinDurationMsChange, onMaxDurationMsChange,
   onLoadMore, onRetryLogs, onOpenSamples, onPreviewRoute, error
 }: {
   logs: RequestLogEntry[];
@@ -112,6 +112,8 @@ export function LogsPage({
   keyNameFilter?: string | null;
   /** Minimum request duration filter in milliseconds (positive integer). */
   minDurationMs?: number;
+  /** Exclusive maximum request duration filter in milliseconds (positive integer). */
+  maxDurationMs?: number;
   drilldown?: LogDrilldownFilter;
   onDrilldownChange: (filter: LogDrilldownFilter | undefined) => void;
   onRouteFilterChange: (route: "all" | RouteKind) => void;
@@ -121,6 +123,7 @@ export function LogsPage({
   onResponseModelFilterChange?: (model: string | null | undefined) => void;
   onKeyNameFilterChange?: (keyName: string | null | undefined) => void;
   onMinDurationMsChange?: (minDurationMs: number | undefined) => void;
+  onMaxDurationMsChange?: (maxDurationMs: number | undefined) => void;
   onOpenSamples: () => void;
   /** Prefills the route test form with this request and opens the routes page. */
   onPreviewRoute?: (entry: RequestLogEntry) => void;
@@ -168,7 +171,7 @@ export function LogsPage({
     narrowViewport,
     onLoadMore
   });
-  const hasActiveFilters = Boolean(drilldown) || responseModelFilter !== undefined || keyNameFilter !== undefined || minDurationMs !== undefined || routeFilter !== "all" || statusFilter !== "all" || hostFilter !== ALL_HOSTS_FILTER || searchFilter.trim().length > 0;
+  const hasActiveFilters = Boolean(drilldown) || responseModelFilter !== undefined || keyNameFilter !== undefined || minDurationMs !== undefined || maxDurationMs !== undefined || routeFilter !== "all" || statusFilter !== "all" || hostFilter !== ALL_HOSTS_FILTER || searchFilter.trim().length > 0;
   const activePreset = activeLogTimePreset(drilldown);
 
   // useCallback not for this function's own sake: LogMobileCard is memoized, so
@@ -441,6 +444,7 @@ export function LogsPage({
       ...(responseModelFilter !== undefined ? { responseModel: responseModelFilter } : {}),
       ...(keyNameFilter !== undefined ? { keyName: keyNameFilter } : {}),
       ...(minDurationMs !== undefined ? { minDurationMs } : {}),
+      ...(maxDurationMs !== undefined ? { maxDurationMs } : {}),
       ...(drilldown ? { drilldown } : {})
     };
   }
@@ -455,6 +459,7 @@ export function LogsPage({
       ...(responseModelFilter !== undefined ? { responseModel: responseModelFilter } : {}),
       ...(keyNameFilter !== undefined ? { keyName: keyNameFilter } : {}),
       ...(minDurationMs !== undefined ? { minDurationMs } : {}),
+      ...(maxDurationMs !== undefined ? { maxDurationMs } : {}),
       ...(drilldown ? { drilldown } : {})
     };
   }
@@ -468,6 +473,7 @@ export function LogsPage({
     onResponseModelFilterChange?.(saved.responseModel);
     onKeyNameFilterChange?.(saved.keyName);
     onMinDurationMsChange?.(saved.minDurationMs);
+    onMaxDurationMsChange?.(saved.maxDurationMs);
     onDrilldownChange(saved.drilldown);
   }
 
@@ -484,6 +490,7 @@ export function LogsPage({
     onResponseModelFilterChange?.(undefined);
     onKeyNameFilterChange?.(undefined);
     onMinDurationMsChange?.(undefined);
+    onMaxDurationMsChange?.(undefined);
     clearDrilldown();
   }
 
@@ -613,6 +620,7 @@ export function LogsPage({
               responseModelFilter !== undefined ? `响应模型：${responseModelFilter ?? "未识别模型"}` : null,
               keyNameFilter !== undefined ? `凭据：${keyNameFilter ?? "未标注凭据"}` : null,
               minDurationMs !== undefined ? `耗时 ≥ ${formatDurationMs(minDurationMs)}` : null,
+              maxDurationMs !== undefined ? `耗时 < ${formatDurationMs(maxDurationMs)}` : null,
               drilldown?.model !== undefined ? `响应模型：${drilldown.model ?? "未识别模型"}` : null,
               drilldown ? "已限定时间" : null,
               routeFilter !== "all" ? routeLabel(routeFilter) : null,
@@ -668,6 +676,20 @@ export function LogsPage({
                   : [])
               ]}
               onChange={(value) => onMinDurationMsChange?.(value === "all" ? undefined : Number(value))}
+            />
+            <CustomSelect
+              label="最大耗时"
+              value={maxDurationMs === undefined ? "all" : String(maxDurationMs)}
+              options={[
+                { value: "all", label: "全部耗时" },
+                { value: "100", label: "< 100ms" },
+                { value: "1000", label: "< 1 秒" },
+                { value: "5000", label: "< 5 秒" },
+                ...(maxDurationMs !== undefined && ![100, 1000, 5000].includes(maxDurationMs)
+                  ? [{ value: String(maxDurationMs), label: `< ${formatDurationMs(maxDurationMs)}` }]
+                  : [])
+              ]}
+              onChange={(value) => onMaxDurationMsChange?.(value === "all" ? undefined : Number(value))}
             />
           </div>
         </details>
@@ -743,6 +765,7 @@ export function LogsPage({
         {responseModelFilter !== undefined && <button type="button" onClick={() => removeFilter(() => onResponseModelFilterChange?.(undefined))} aria-label="移除响应模型筛选">响应模型：{responseModelFilter ?? "未识别模型"} ×</button>}
         {keyNameFilter !== undefined && <button type="button" title={keyNameFilter ?? undefined} onClick={() => removeFilter(() => onKeyNameFilterChange?.(undefined))} aria-label="移除上游凭据筛选">凭据：{keyNameFilter ?? "未标注凭据"} ×</button>}
         {minDurationMs !== undefined && <button type="button" onClick={() => removeFilter(() => onMinDurationMsChange?.(undefined))} aria-label="移除最小耗时筛选">耗时 ≥ {formatDurationMs(minDurationMs)} ×</button>}
+        {maxDurationMs !== undefined && <button type="button" onClick={() => removeFilter(() => onMaxDurationMsChange?.(undefined))} aria-label="移除最大耗时筛选">耗时 &lt; {formatDurationMs(maxDurationMs)} ×</button>}
         {drilldown?.model !== undefined && <button type="button" onClick={() => removeFilter(() => onDrilldownChange({ ...drilldown, model: undefined }))} aria-label="移除响应模型筛选">{drilldown.model ?? "未识别模型"} ×</button>}
         {drilldown && <button type="button" onClick={clearDrilldown} aria-label="移除时间与模型范围">限定时间与模型 ×</button>}
       </div>}

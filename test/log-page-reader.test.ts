@@ -96,6 +96,23 @@ describe("log page reader", () => {
     expect(all.total).toBe(100);
   });
 
+  it("serves max_duration_ms filters and duration ranges through the read worker", async () => {
+    const { logger, writer } = await fixture();
+    writer.exec("UPDATE request_logs SET duration_ms = CASE WHEN id <= 20 THEN 5000 WHEN id <= 40 THEN 1000 ELSE 500 END");
+    const options = { maxDurationMs: 1000, limit: 5, offset: 0 };
+    const page = await logger.pageAsync(options);
+    expect(page).toEqual(logger.page(options));
+    expect(page.total).toBe(60);
+    expect(page.logs.every((entry) => entry.duration_ms < 1000)).toBe(true);
+    expect(page.counts).toEqual({ all: 60, primary: 54, compact: 6, claude: 0 });
+    const bounded = { minDurationMs: 1000, maxDurationMs: 5000, limit: 5, offset: 0 };
+    const rangePage = await logger.pageAsync(bounded);
+    expect(rangePage).toEqual(logger.page(bounded));
+    expect(rangePage.total).toBe(20);
+    expect(rangePage.logs.every((entry) => entry.duration_ms >= 1000 && entry.duration_ms < 5000)).toBe(true);
+    expect((await logger.pageAsync({ maxDurationMs: 501, limit: 5, offset: 0 })).total).toBe(60);
+  });
+
   it("retains paging, facet exclusions and committed updates", async () => {
     const { logger, writer } = await fixture();
     const page = await logger.pageAsync({ limit: 10, offset: 0, search: "fixture", route: "compact" });

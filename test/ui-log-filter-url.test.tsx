@@ -109,6 +109,22 @@ it("round-trips a minimum duration filter and ignores invalid thresholds", () =>
   }
 });
 
+it("round-trips a maximum duration filter and a bounded duration range", () => {
+  const base = { route: "all" as const, status: "all" as const, host: ALL_HOSTS_FILTER, search: "" };
+  const fast = { ...base, maxDurationMs: 300 };
+  const hash = logFilterHash(fast, "#logs")!;
+  expect(hash).toBe("#logs?max_duration_ms=300");
+  expect(readLogFiltersFromHash(hash)).toEqual(fast);
+  expect(readLogFiltersFromHash("#logs")).not.toHaveProperty("maxDurationMs");
+  for (const invalid of ["0", "abc", "-5", "1.5"]) {
+    expect(readLogFiltersFromHash(`#logs?max_duration_ms=${invalid}`)).not.toHaveProperty("maxDurationMs");
+  }
+  const range = { ...base, minDurationMs: 100, maxDurationMs: 300 };
+  const rangeHash = logFilterHash(range, "#logs")!;
+  expect(rangeHash).toBe("#logs?min_duration_ms=100&max_duration_ms=300");
+  expect(readLogFiltersFromHash(rangeHash)).toEqual(range);
+});
+
 it("only encodes filters on the log-backed pages", () => {
   const filters = { route: "primary" as const, status: "all" as const, host: ALL_HOSTS_FILTER, search: "" };
   expect(logFilterHash(filters, "#logs")).toBe("#logs?route=primary");

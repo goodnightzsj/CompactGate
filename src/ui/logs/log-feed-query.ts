@@ -12,6 +12,8 @@ export interface LogPageQuery {
   keyName?: string | null;
   /** Minimum request duration in milliseconds (positive integer). */
   minDurationMs?: number;
+  /** Exclusive maximum request duration in milliseconds (positive integer). */
+  maxDurationMs?: number;
   drilldown?: LogDrilldownFilter;
   limit: number;
 }
@@ -25,7 +27,7 @@ export function isUnfilteredQuery(query: LogPageQuery): boolean {
   return query.route === "all" && query.status === "all" &&
     query.host === ALL_HOSTS_FILTER && query.search === "" &&
     query.responseModel === undefined && query.keyName === undefined &&
-    query.minDurationMs === undefined && !query.drilldown;
+    query.minDurationMs === undefined && query.maxDurationMs === undefined && !query.drilldown;
 }
 
 export function logPageQueryKey(query: LogPageQuery): string {
@@ -33,6 +35,7 @@ export function logPageQueryKey(query: LogPageQuery): string {
     query.responseModel === undefined ? [] : [query.responseModel],
     query.keyName === undefined ? [] : [query.keyName],
     query.minDurationMs === undefined ? [] : [query.minDurationMs],
+    query.maxDurationMs === undefined ? [] : [query.maxDurationMs],
     query.drilldown?.from, query.drilldown?.to, query.drilldown?.calendar_tz,
     query.drilldown?.model === undefined ? [] : [query.drilldown.model]]);
 }

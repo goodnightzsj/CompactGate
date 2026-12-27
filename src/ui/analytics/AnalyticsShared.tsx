@@ -283,10 +283,13 @@ export function AnalyticsHourProfile({ buckets }: { buckets: HourlyProfileBucket
 
 export function AnalyticsDurationHistogram({
   buckets,
-  summary
+  summary,
+  onOpenBucket
 }: {
   buckets: LogDurationBucket[];
   summary: Pick<LogStatsSummary, "duration_p50_ms" | "duration_p95_ms" | "average_duration_ms">;
+  /** When provided, bars with requests open the logs filtered to that bucket's range. */
+  onOpenBucket?: (bucket: LogDurationBucket) => void;
 }) {
   if (buckets.length === 0) {
     return <div className="analytics-inline-empty">暂无耗时分布数据</div>;
@@ -304,25 +307,41 @@ export function AnalyticsDurationHistogram({
     : `响应耗时分布：P50 ${p50}，P95 ${p95}，峰值 ${durationBucketLabel(peak)} ${peak.requests} 请求，共 ${samples} 请求，${errors} 错误`;
   return (
     <div className="analytics-hour-profile analytics-duration-histogram">
-      <div className="analytics-hour-bars" role="img" aria-label={summaryLabel}>
+      <div className="analytics-hour-bars" role="group" aria-label={summaryLabel}>
         {buckets.map((bucket) => {
           const label = durationBucketLabel(bucket);
           const height = bucket.requests === 0 ? 0 : Math.max(4, Math.round((bucket.requests / max) * 100));
           const errorShare = bucket.requests === 0
             ? 0
             : Math.min(100, Math.round((bucket.error_requests / bucket.requests) * 100));
-          return (
-            <span
-              key={label}
-              className={`analytics-hour-column ${bucket.requests > 0 ? "has-requests" : ""}`}
-              title={`${label}：${bucket.requests} 请求，${bucket.error_requests} 错误`}
-            >
+          const title = `${label}：${bucket.requests} 请求，${bucket.error_requests} 错误`;
+          const body = (
+            <>
               <span className="analytics-hour-track">
                 <span className="analytics-hour-fill" style={{ height: `${height}%` }}>
                   {errorShare > 0 && <span className="analytics-hour-error" style={{ height: `${errorShare}%` }} />}
                 </span>
               </span>
               <small>{label}</small>
+            </>
+          );
+          if (onOpenBucket && bucket.requests > 0) {
+            return (
+              <button
+                key={label}
+                type="button"
+                className="analytics-hour-column has-requests"
+                title={`${title} · 点击在日志中查看`}
+                aria-label={`在日志中查看 ${label} 的请求`}
+                onClick={() => onOpenBucket(bucket)}
+              >
+                {body}
+              </button>
+            );
+          }
+          return (
+            <span key={label} className={`analytics-hour-column ${bucket.requests > 0 ? "has-requests" : ""}`} title={title}>
+              {body}
             </span>
           );
         })}

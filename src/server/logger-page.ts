@@ -30,7 +30,7 @@ function readPageSnapshot(db: DatabaseSync, options: LogPageOptions): RequestLog
   // The facet table has no response model, credential or duration column, so an
   // exact or threshold filter must read the matching rows instead of the fast path.
   const filtered = options.search?.trim() || options.drilldown || options.responseModel !== undefined ||
-    options.keyName !== undefined || options.minDurationMs !== undefined
+    options.keyName !== undefined || options.minDurationMs !== undefined || options.maxDurationMs !== undefined
     ? readFilteredFacets(db, options)
     : null;
   const total = filtered ? filtered.total : readFacetTotal(db, options);
@@ -60,7 +60,8 @@ function readFilteredFacets(db: DatabaseSync, options: LogPageOptions): Pick<Req
     drilldown: options.drilldown,
     responseModel: options.responseModel,
     keyName: options.keyName,
-    minDurationMs: options.minDurationMs
+    minDurationMs: options.minDurationMs,
+    maxDurationMs: options.maxDurationMs
   });
   const total = buildFacetWhereClause(options);
   const routes = buildFacetWhereClause({ status: options.status, host: options.host });

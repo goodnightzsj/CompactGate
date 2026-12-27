@@ -1,5 +1,14 @@
 # 变更与验证记录
 
+## 2026-12-28 · 设计深化第十六轮：最大耗时筛选、耗时区间与直方图下钻
+
+在 7032100 基础上继续按用户“设计可以比现在优秀 100 倍，大刀阔斧调整，不限前后端”的授权深化，保持既有行为、配置格式与管理 API 兼容。详见本地报告 `docs/2026-12-28-studio-2-round16.md`。
+
+- 后端 `max_duration_ms`：`LogPageOptions.maxDurationMs`（`duration_ms < ?`，严格小于的毫秒正整数）；`GET /api/logs/recent?max_duration_ms=` 对 0、负数、小数与非数字返回 400；`buildWhereClause`、`readFilteredFacets` 与 `pageAsync` worker 分流纳入，可与 `min_duration_ms` 组合为 `[min, max)`。
+- 日志页最大耗时筛选：`LogFilterState`/`LogPageQuery`/URL `max_duration_ms`、`fetchLogPage`、实时合并/重放/匹配、`useLogFeed` 状态与 hash、`LogsPage`“最大耗时”下拉（全部耗时 / < 100ms / < 1 秒 / < 5 秒 / 自定义值）、摘要、chip“耗时 < X ×”、清除、导出 `filters.maxDurationMs`、保存视图清洗与摘要、样本页范围。
+- 耗时分布直方图下钻：`AnalyticsDurationHistogram` 在有 `onOpenBucket` 时把有请求的柱体渲染为按钮（容器 `role="group"`、`aria-label="在日志中查看 <桶> 的请求"`），`AnalyticsDashboardPage` 点击调用 `onOpenLogs({ ...range, minDurationMs?, maxDurationMs? })`（首档仅 max、末档仅 min）；`useStudioPageModels.onLogDrilldown` 接受并写入 `minDurationMs`/`maxDurationMs`。
+- 验证：隔离副本完整 `npm run check` 通过：513 个测试文件、7,215 项通过、1 项既有私有抓包 fixture 跳过，`check:diff`、`lint:style`、`typecheck:strict` 与构建通过（`built in 763ms`）。隔离预览 `http://127.0.0.1:53126`（合成数据，PID 87995）验证：`/api/logs/recent?max_duration_ms=100` 返回 5 条（1/1/2/5/6ms）、`?min_duration_ms=3000&max_duration_ms=10000` 返回 2 条（3852ms、9609ms）、非法 `max_duration_ms` 返回 400；`#analytics` 耗时分布 7 档中 3 个有请求的档为按钮（其余 4 档为不可点 span），点击 `3–10s` 跳转 `#logs?min_duration_ms=3000&max_duration_ms=10000&from=…&to=…&tz=…` 显示 2 行（3.85s、9.61s）与 chip“耗时 ≥ 3.00s × / 耗时 < 10.00s ×”，点击 `< 100ms` 跳转 `#logs?max_duration_ms=100&from=…`（无 min）显示 5 行；`#logs?max_duration_ms=100` 显示 5 行与 chip“耗时 < 100ms ×”，日志页“最大耗时”下拉选项与选择写入 `max_duration_ms=100`，复制筛选链接包含 `max_duration_ms=100`；控制台 0 错误；本会话未写入根 `dist/` 或向 7865 发信号，根服务保持 PID 15001、根 `dist/` 指纹 `a0eb9776…`、`/api/health` 200；未部署、未切换现有服务；已按用户要求更新文档并提交推送。真实上游、生产负载与屏幕阅读器未实测。
+
 ## 2026-12-28 · 设计深化第十五轮：耗时分布直方图、范围 P50 / P95 与最慢请求
 
 在 12071c4 基础上继续按用户“设计可以比现在优秀 100 倍，大刀阔斧调整，不限前后端”的授权深化，保持既有行为、配置格式与管理 API 兼容。详见本地报告 `docs/2026-12-28-studio-2-round15.md`。

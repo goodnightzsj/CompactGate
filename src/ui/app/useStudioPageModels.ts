@@ -142,14 +142,15 @@ export function useStudioPageModels({
       healthMode,
       pageError: displayedPageError,
       onRetry: pageError || !configActions.exportError ? retryBootstrap : () => { void configActions.retryExport(); },
-      onLogDrilldown: ({ host, search, keyName, ...filter }) => {
+      onLogDrilldown: ({ host, search, keyName, minDurationMs, maxDurationMs, ...filter }) => {
         logFeed.setRouteFilter("all");
         logFeed.setStatusFilter("all");
         logFeed.setHostFilter(host ?? ALL_HOSTS_FILTER);
         logFeed.setSearchFilter(search ?? "");
         logFeed.setResponseModelFilter(undefined);
         logFeed.setKeyNameFilter(keyName);
-        logFeed.setMinDurationMs(undefined);
+        logFeed.setMinDurationMs(minDurationMs);
+        logFeed.setMaxDurationMs(maxDurationMs);
         logFeed.setDrilldown(filter);
       },
       onLogErrorFilter: () => {
@@ -160,6 +161,7 @@ export function useStudioPageModels({
         logFeed.setResponseModelFilter(undefined);
         logFeed.setKeyNameFilter(undefined);
         logFeed.setMinDurationMs(undefined);
+        logFeed.setMaxDurationMs(undefined);
         logFeed.setDrilldown(undefined);
       },
       onLogSearch: (search: string) => {
@@ -170,6 +172,7 @@ export function useStudioPageModels({
         logFeed.setResponseModelFilter(undefined);
         logFeed.setKeyNameFilter(undefined);
         logFeed.setMinDurationMs(undefined);
+        logFeed.setMaxDurationMs(undefined);
         logFeed.setDrilldown(undefined);
       },
       onLogOpen: (requestId: string) => {
@@ -180,6 +183,7 @@ export function useStudioPageModels({
         logFeed.setResponseModelFilter(undefined);
         logFeed.setKeyNameFilter(undefined);
         logFeed.setMinDurationMs(undefined);
+        logFeed.setMaxDurationMs(undefined);
         logFeed.setDrilldown(undefined);
         writeOpenLogIdToHash(requestId);
       },
@@ -199,6 +203,7 @@ export function useStudioPageModels({
         logFeed.setResponseModelFilter(undefined);
         logFeed.setKeyNameFilter(undefined);
         logFeed.setMinDurationMs(undefined);
+        logFeed.setMaxDurationMs(undefined);
         logFeed.setDrilldown(undefined);
       },
       // An export error does not change whether the loaded data is stale.
@@ -287,6 +292,7 @@ export function useStudioPageModels({
         responseModelFilter: logFeed.responseModelFilter,
         keyNameFilter: logFeed.keyNameFilter,
         minDurationMs: logFeed.minDurationMs,
+        maxDurationMs: logFeed.maxDurationMs,
         drilldown: logFeed.drilldown,
         onDrilldownChange: logFeed.setDrilldown,
         onRouteFilterChange: logFeed.setRouteFilter,
@@ -296,6 +302,7 @@ export function useStudioPageModels({
         onResponseModelFilterChange: logFeed.setResponseModelFilter,
         onKeyNameFilterChange: logFeed.setKeyNameFilter,
         onMinDurationMsChange: logFeed.setMinDurationMs,
+        onMaxDurationMsChange: logFeed.setMaxDurationMs,
         onLoadMore: logFeed.loadMoreLogs,
         onRetryLogs: logFeed.retryLogs,
         error: logFeed.logError

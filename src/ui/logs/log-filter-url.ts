@@ -13,6 +13,8 @@ export interface LogFilterState {
   keyName?: string | null;
   /** Minimum request duration in milliseconds (positive integer). */
   minDurationMs?: number;
+  /** Exclusive maximum request duration in milliseconds (positive integer). */
+  maxDurationMs?: number;
   drilldown?: LogDrilldownFilter;
 }
 
@@ -62,6 +64,11 @@ export function readLogFiltersFromHash(hash: string): LogFilterState {
     const parsed = Number(minDuration);
     if (Number.isSafeInteger(parsed) && parsed >= 1) state.minDurationMs = parsed;
   }
+  const maxDuration = params.get("max_duration_ms");
+  if (maxDuration && /^\d+$/.test(maxDuration)) {
+    const parsed = Number(maxDuration);
+    if (Number.isSafeInteger(parsed) && parsed >= 1) state.maxDurationMs = parsed;
+  }
   const from = params.get("from");
   const to = params.get("to");
   if (from && to) {
@@ -89,6 +96,7 @@ export function logFiltersToQuery(filters: LogFilterState): string {
   if (filters.responseModel !== undefined) params.set("response_model", filters.responseModel ?? "");
   if (filters.keyName !== undefined) params.set("key_name", filters.keyName ?? "");
   if (filters.minDurationMs !== undefined) params.set("min_duration_ms", String(filters.minDurationMs));
+  if (filters.maxDurationMs !== undefined) params.set("max_duration_ms", String(filters.maxDurationMs));
   if (filters.drilldown) {
     params.set("from", filters.drilldown.from);
     params.set("to", filters.drilldown.to);

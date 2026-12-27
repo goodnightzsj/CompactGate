@@ -117,3 +117,72 @@ describe("minimum duration filter", () => {
     }
   });
 });
+
+describe("maximum duration filter", () => {
+  it("matches faster requests in live merges, excluding the upper bound itself", () => {
+    const filtered = (entry: RequestLogEntry, maxDurationMs: number) =>
+      mergeLiveLogPage(emptyLogPage(10), entry, "all", "all", ALL_HOSTS_FILTER, "", "insert", undefined, undefined, undefined, undefined, maxDurationMs);
+    expect(filtered(log("fast", { duration_ms: 999 }), 1000).logs.map((entry) => entry.request_id)).toEqual(["fast"]);
+    expect(filtered(log("boundary", { duration_ms: 1000 }), 1000).logs).toEqual([]);
+    expect(filtered(log("slow", { duration_ms: 1500 }), 1000).logs).toEqual([]);
+    const ranged = (entry: RequestLogEntry) =>
+      mergeLiveLogPage(emptyLogPage(10), entry, "all", "all", ALL_HOSTS_FILTER, "", "insert", undefined, undefined, undefined, 1000, 3000);
+    expect(ranged(log("in-range", { duration_ms: 1000 })).logs.map((entry) => entry.request_id)).toEqual(["in-range"]);
+    expect(ranged(log("at-max", { duration_ms: 3000 })).logs).toEqual([]);
+    expect(ranged(log("below-min", { duration_ms: 999 })).logs).toEqual([]);
+  });
+
+  it("offers upper-bound choices, shows the chip and clears from the chip", async () => {
+    stubEnv();
+    const onMaxDurationMsChange = vi.fn();
+    const container = document.createElement("div");
+    document.body.append(container);
+    const root = createRoot(container);
+    try {
+      await act(async () => { root.render(<LogsPage {...logsProps([log("row-1", { duration_ms: 50 })], { onMaxDurationMsChange })} />); });
+      const trigger = container.querySelector<HTMLButtonElement>('button[aria-label="最大耗时：全部耗时"]')!;
+      expect(trigger).not.toBeNull();
+      await act(async () => { trigger.click(); });
+      const options = [...document.body.querySelectorAll<HTMLButtonElement>(".custom-select-option")];
+      expect(options.map((option) => option.querySelector("strong")?.textContent)).toEqual(["全部耗时", "< 100ms", "< 1 秒", "< 5 秒"]);
+      await act(async () => { options[1].click(); });
+      expect(onMaxDurationMsChange).toHaveBeenCalledWith(100);
+    } finally {
+      await act(async () => root.unmount());
+    }
+
+    const second = document.createElement("div");
+    document.body.append(second);
+    const filteredRoot = createRoot(second);
+    try {
+      await act(async () => { filteredRoot.render(<LogsPage {...logsProps([log("row-2", { duration_ms: 50 })], {
+        maxDurationMs: 1000,
+        onMaxDurationMsChange
+      })} />); });
+      expect(second.querySelector(".logs-filter-options summary")?.textContent).toContain("耗时 < 1.00s");
+      const chip = second.querySelector<HTMLButtonElement>('.logs-filter-chips button[aria-label="移除最大耗时筛选"]')!;
+      expect(chip.textContent).toBe("耗时 < 1.00s ×");
+      await act(async () => { chip.click(); });
+      expect(onMaxDurationMsChange).toHaveBeenLastCalledWith(undefined);
+    } finally {
+      await act(async () => filteredRoot.unmount());
+    }
+
+    const third = document.createElement("div");
+    document.body.append(third);
+    const customRoot = createRoot(third);
+    try {
+      await act(async () => { customRoot.render(<LogsPage {...logsProps([log("row-3")], {
+        maxDurationMs: 300,
+        onMaxDurationMsChange
+      })} />); });
+      const customTrigger = third.querySelector<HTMLButtonElement>('button[aria-label="最大耗时：< 300ms"]')!;
+      expect(customTrigger).not.toBeNull();
+      await act(async () => { customTrigger.click(); });
+      const options = [...document.body.querySelectorAll<HTMLButtonElement>(".custom-select-option")];
+      expect(options.map((option) => option.querySelector("strong")?.textContent)).toEqual(["全部耗时", "< 100ms", "< 1 秒", "< 5 秒", "< 300ms"]);
+    } finally {
+      await act(async () => customRoot.unmount());
+    }
+  });
+});

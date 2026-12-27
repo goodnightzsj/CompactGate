@@ -72,14 +72,14 @@ describe("saved log views", () => {
         name: "  错误 + 慢请求  ",
         filters: {
           route: "claude", status: "error", host: "api.example", search: "timeout",
-          responseModel: null, keyName: "primary-a", minDurationMs: 5000,
+          responseModel: null, keyName: "primary-a", minDurationMs: 5000, maxDurationMs: 300,
           drilldown: { from: "2026-12-01T00:00:00.000Z", to: "2026-12-02T00:00:00.000Z", calendar_tz: "Asia/Shanghai", model: "gpt-a" }
         }
       },
-      { id: "v2", name: "坏数据", filters: { route: "bogus", status: "weird", host: 42, search: 7, minDurationMs: 0, drilldown: { from: "x" } } },
+      { id: "v2", name: "坏数据", filters: { route: "bogus", status: "weird", host: 42, search: 7, minDurationMs: 0, maxDurationMs: 0, drilldown: { from: "x" } } },
       { id: "", name: "无 ID", filters: {} },
       "not-an-object",
-      { id: "v3", name: "x".repeat(60), filters: { minDurationMs: 1.5 } }
+      { id: "v3", name: "x".repeat(60), filters: { minDurationMs: 1.5, maxDurationMs: 1.5 } }
     ]));
     expect(views).toHaveLength(3);
     expect(views[0]).toEqual({
@@ -87,13 +87,14 @@ describe("saved log views", () => {
       name: "错误 + 慢请求",
       filters: {
         route: "claude", status: "error", host: "api.example", search: "timeout",
-        responseModel: null, keyName: "primary-a", minDurationMs: 5000,
+        responseModel: null, keyName: "primary-a", minDurationMs: 5000, maxDurationMs: 300,
         drilldown: { from: "2026-12-01T00:00:00.000Z", to: "2026-12-02T00:00:00.000Z", calendar_tz: "Asia/Shanghai", model: "gpt-a" }
       }
     });
     expect(views[1].filters).toEqual({ route: "all", status: "all", host: ALL_HOSTS_FILTER, search: "" });
     expect(views[2].name).toHaveLength(LOG_VIEW_NAME_MAX);
     expect(views[2].filters.minDurationMs).toBeUndefined();
+    expect(views[2].filters.maxDurationMs).toBeUndefined();
     expect(parseLogViews("not json")).toEqual([]);
     expect(parseLogViews(JSON.stringify({ views: [] }))).toEqual([]);
   });
@@ -128,6 +129,7 @@ describe("saved log views", () => {
       onResponseModelFilterChange: vi.fn(),
       onKeyNameFilterChange: vi.fn(),
       onMinDurationMsChange: vi.fn(),
+      onMaxDurationMsChange: vi.fn(),
       onDrilldownChange: vi.fn()
     };
     const container = document.createElement("div");
@@ -135,7 +137,7 @@ describe("saved log views", () => {
     const root = createRoot(container);
     try {
       await act(async () => { root.render(<LogsPage {...logsProps([log("row-1")], {
-        routeFilter: "claude", statusFilter: "error", searchFilter: "timeout", minDurationMs: 5000,
+        routeFilter: "claude", statusFilter: "error", searchFilter: "timeout", minDurationMs: 5000, maxDurationMs: 300,
         ...setters
       })} />); });
       const save = container.querySelector<HTMLButtonElement>(".logs-saved-view-save")!;
@@ -154,7 +156,7 @@ describe("saved log views", () => {
       });
       const apply = container.querySelector<HTMLButtonElement>(".logs-saved-view-apply")!;
       expect(apply.textContent).toBe("Claude 错误慢请求");
-      expect(apply.getAttribute("title")).toBe("Claude · 错误 · 搜索：timeout · 耗时 ≥ 5.00s");
+      expect(apply.getAttribute("title")).toBe("Claude · 错误 · 搜索：timeout · 耗时 ≥ 5.00s · 耗时 < 300ms");
       expect(JSON.parse(window.localStorage.getItem(LOG_VIEWS_STORAGE_KEY) ?? "[]")).toHaveLength(1);
 
       await act(async () => { apply.click(); });
@@ -165,6 +167,7 @@ describe("saved log views", () => {
       expect(setters.onResponseModelFilterChange).toHaveBeenLastCalledWith(undefined);
       expect(setters.onKeyNameFilterChange).toHaveBeenLastCalledWith(undefined);
       expect(setters.onMinDurationMsChange).toHaveBeenLastCalledWith(5000);
+      expect(setters.onMaxDurationMsChange).toHaveBeenLastCalledWith(300);
       expect(setters.onDrilldownChange).toHaveBeenLastCalledWith(undefined);
 
       const remove = container.querySelector<HTMLButtonElement>(".logs-saved-view-remove")!;
@@ -214,7 +217,7 @@ describe("copy filter link", () => {
     try {
       await act(async () => { root.render(<LogsPage {...logsProps([log("row-1")], {
         routeFilter: "claude", statusFilter: "error", hostFilter: "api.example", searchFilter: "timeout",
-        responseModelFilter: "gpt-a", keyNameFilter: null, minDurationMs: 5000
+        responseModelFilter: "gpt-a", keyNameFilter: null, minDurationMs: 5000, maxDurationMs: 300
       })} />); });
       const button = container.querySelector<HTMLButtonElement>("button.logs-copy-filter-link")!;
       expect(button.getAttribute("aria-label")).toBe("复制当前筛选链接");
@@ -223,7 +226,7 @@ describe("copy filter link", () => {
         await Promise.resolve();
       });
       expect(writeText).toHaveBeenCalledWith(
-        `${window.location.origin}/?x=1#logs?route=claude&status=error&host=api.example&q=timeout&response_model=gpt-a&key_name=&min_duration_ms=5000`
+        `${window.location.origin}/?x=1#logs?route=claude&status=error&host=api.example&q=timeout&response_model=gpt-a&key_name=&min_duration_ms=5000&max_duration_ms=300`
       );
       expect(button.textContent).toContain("已复制");
     } finally {

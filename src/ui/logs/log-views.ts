@@ -48,6 +48,9 @@ export function sanitizeLogFilters(value: unknown): LogFilterState {
   if (typeof record.minDurationMs === "number" && Number.isSafeInteger(record.minDurationMs) && record.minDurationMs >= 1) {
     state.minDurationMs = record.minDurationMs;
   }
+  if (typeof record.maxDurationMs === "number" && Number.isSafeInteger(record.maxDurationMs) && record.maxDurationMs >= 1) {
+    state.maxDurationMs = record.maxDurationMs;
+  }
   const drilldown = sanitizeDrilldown(record.drilldown);
   if (drilldown) state.drilldown = drilldown;
   return state;
@@ -121,6 +124,7 @@ export function logViewSummary(filters: LogFilterState): string {
     filters.responseModel !== undefined ? `响应模型：${filters.responseModel ?? "未识别模型"}` : null,
     filters.keyName !== undefined ? `凭据：${filters.keyName ?? "未标注凭据"}` : null,
     filters.minDurationMs !== undefined ? `耗时 ≥ ${formatDurationMs(filters.minDurationMs)}` : null,
+    filters.maxDurationMs !== undefined ? `耗时 < ${formatDurationMs(filters.maxDurationMs)}` : null,
     filters.drilldown ? "限定时间与模型" : null
   ].filter(Boolean);
   return parts.length > 0 ? parts.join(" · ") : "无筛选条件";

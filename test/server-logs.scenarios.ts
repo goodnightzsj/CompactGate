@@ -391,7 +391,7 @@ describe("CompactGate logs and capture", () => {
     expect(tooLong.status).toBe(400);
   });
 
-  it("filters log pages by a minimum request duration", async () => {
+  it("filters log pages by minimum and maximum request durations", async () => {
     const app = await startApp();
     const db = new DatabaseSync(path.join(app.dir, "compactgate-logs.sqlite"));
     try {
@@ -418,10 +418,22 @@ describe("CompactGate logs and capture", () => {
     const slowErrors = await fetchLogPage(app.url, "?min_duration_ms=1000&status=error");
     expect(slowErrors.logs.map((entry) => entry.request_id)).toEqual(["md-3"]);
 
+    const fast = await fetchLogPage(app.url, "?max_duration_ms=1000");
+    expect(fast.logs.map((entry) => entry.request_id)).toEqual(["md-1"]);
+    expect(fast.total).toBe(1);
+    expect(fast.status_counts).toEqual({ all: 1, normal: 1, error: 0 });
+
+    const bounded = await fetchLogPage(app.url, "?min_duration_ms=1000&max_duration_ms=8000");
+    expect(bounded.logs.map((entry) => entry.request_id)).toEqual(["md-2"]);
+    expect(bounded.total).toBe(1);
+    expect(bounded.counts).toEqual({ all: 1, primary: 1, compact: 0, claude: 0 });
+
     for (const bad of ["0", "abc", "-5", "1.5"]) {
-      const response = await fetch(`${app.url}/api/logs/recent?min_duration_ms=${bad}`);
-      expect(response.status).toBe(400);
-      await response.arrayBuffer();
+      for (const name of ["min_duration_ms", "max_duration_ms"]) {
+        const response = await fetch(`${app.url}/api/logs/recent?${name}=${bad}`);
+        expect(response.status).toBe(400);
+        await response.arrayBuffer();
+      }
     }
   });
 

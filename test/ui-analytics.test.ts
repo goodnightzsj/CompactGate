@@ -309,6 +309,16 @@ describe("analytics data helpers", () => {
     }));
     expect(empty).toContain('aria-label="响应耗时分布：所选范围暂无带耗时样本的请求"');
     expect(empty).toContain("所选范围暂无带耗时样本的请求。");
+    const clickable = renderToStaticMarkup(createElement(AnalyticsDurationHistogram, {
+      buckets,
+      summary: { duration_p50_ms: 240, duration_p95_ms: 1_250, average_duration_ms: 310 },
+      onOpenBucket: () => undefined
+    }));
+    expect(clickable).toContain('role="group"');
+    expect(clickable).toContain('aria-label="在日志中查看 100–300ms 的请求"');
+    expect(clickable).toContain('title="100–300ms：6 请求，3 错误 · 点击在日志中查看"');
+    expect(clickable.match(/<button/g) ?? []).toHaveLength(2);
+    expect(clickable.match(/class="analytics-hour-column/g) ?? []).toHaveLength(7);
   });
 
   it("renders average total duration trends with duration formatting", () => {

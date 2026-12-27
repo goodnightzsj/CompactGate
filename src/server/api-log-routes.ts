@@ -278,6 +278,14 @@ function readLogPageQuery(url: URL, configStore: ConfigStore) {
       throw new ConfigError("Log min_duration_ms must be a positive safe integer.");
     }
   }
+  const maxDurationParam = url.searchParams.get("max_duration_ms");
+  let maxDurationMs: number | undefined;
+  if (maxDurationParam !== null) {
+    maxDurationMs = /^\d+$/.test(maxDurationParam) ? Number(maxDurationParam) : Number.NaN;
+    if (!Number.isSafeInteger(maxDurationMs) || maxDurationMs < 1) {
+      throw new ConfigError("Log max_duration_ms must be a positive safe integer.");
+    }
+  }
   let drilldown: LogDrilldownFilter | undefined;
   if (["from", "to", "model", "calendar_tz"].some((key) => url.searchParams.has(key))) {
     if (!url.searchParams.get("from") || !url.searchParams.get("to")) {
@@ -305,6 +313,7 @@ function readLogPageQuery(url: URL, configStore: ConfigStore) {
     ...(responseModel !== undefined ? { responseModel } : {}),
     ...(keyName !== undefined ? { keyName } : {}),
     ...(minDurationMs !== undefined ? { minDurationMs } : {}),
+    ...(maxDurationMs !== undefined ? { maxDurationMs } : {}),
     limit, offset, beforeSequence
   };
 }

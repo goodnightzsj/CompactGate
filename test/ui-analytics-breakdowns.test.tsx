@@ -170,4 +170,52 @@ describe("dashboard secondary breakdowns", () => {
       await act(async () => root.unmount());
     }
   });
+
+  it("opens logs filtered to a histogram bucket's duration range", async () => {
+    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+    vi.stubGlobal("ResizeObserver", Observer);
+    const data = snapshot();
+    data.duration_histogram = [
+      { min_ms: 0, max_ms: 100, requests: 1, error_requests: 0 },
+      { min_ms: 100, max_ms: 300, requests: 1, error_requests: 0 },
+      { min_ms: 300, max_ms: 1_000, requests: 0, error_requests: 0 },
+      { min_ms: 1_000, max_ms: 3_000, requests: 1, error_requests: 1 },
+      { min_ms: 3_000, max_ms: 10_000, requests: 0, error_requests: 0 },
+      { min_ms: 10_000, max_ms: 30_000, requests: 0, error_requests: 0 },
+      { min_ms: 30_000, max_ms: null, requests: 1, error_requests: 0 }
+    ];
+    vi.spyOn(analyticsData, "useLogStats").mockReturnValue({ data, preset: null, loading: false, error: null, refresh: vi.fn() });
+    const onOpenLogs = vi.fn();
+    const container = document.createElement("div");
+    document.body.append(container);
+    const root = createRoot(container);
+    try {
+      await act(async () => root.render(
+        <AnalyticsDashboardPage
+          preferences={null}
+          onPreferencesChange={() => undefined}
+          onNavigate={() => undefined}
+          onOpenLogs={onOpenLogs}
+        />
+      ));
+      const histogram = [...container.querySelectorAll(".analytics-panel")]
+        .find((panel) => panel.querySelector("h3")?.textContent === "耗时分布")!;
+      const buttons = [...histogram.querySelectorAll<HTMLButtonElement>("button.analytics-hour-column")];
+      expect(buttons.map((button) => button.getAttribute("aria-label"))).toEqual([
+        "在日志中查看 < 100ms 的请求",
+        "在日志中查看 100–300ms 的请求",
+        "在日志中查看 1–3s 的请求",
+        "在日志中查看 ≥ 30s 的请求"
+      ]);
+      expect(histogram.querySelectorAll(".analytics-hour-column")).toHaveLength(7);
+      await act(async () => { buttons[1].click(); });
+      expect(onOpenLogs).toHaveBeenLastCalledWith({ ...data.range, minDurationMs: 100, maxDurationMs: 300 });
+      await act(async () => { buttons[0].click(); });
+      expect(onOpenLogs).toHaveBeenLastCalledWith({ ...data.range, maxDurationMs: 100 });
+      await act(async () => { buttons[3].click(); });
+      expect(onOpenLogs).toHaveBeenLastCalledWith({ ...data.range, minDurationMs: 30_000 });
+    } finally {
+      await act(async () => root.unmount());
+    }
+  });
 });
