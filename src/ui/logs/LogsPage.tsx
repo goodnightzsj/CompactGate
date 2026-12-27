@@ -3,13 +3,15 @@ import type { KeyboardEvent, ReactNode } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import type { HTMLMotionProps } from "framer-motion";
 import { PROVIDER_LABELS, routeLabel } from "../../shared/route-meta.js";
+import { STREAM_OUTCOMES, streamOutcomeLabel } from "../../shared/stream-outcome.js";
 import type {
   LogStatusKind,
   LogDrilldownFilter,
   ProviderLogCounts,
   RequestLogEntry,
   RouteKind,
-  StatusLogCounts
+  StatusLogCounts,
+  StreamOutcome
 } from "../../shared/types.js";
 import { CustomSelect } from "../shared/CustomSelect.js";
 import { LogDetailPanel } from "./LogDetailRow.js";
@@ -94,8 +96,8 @@ export function LogsPage({
   logs, pendingLogCount = 0,
   logCounts, providerCounts, statusCounts, totalLogCount, allLogCount,
   hostOptions, hasMoreLogs, isLoadingLogs, isLoadingMoreLogs, hasStaleLogs,
-  routeFilter, statusFilter, hostFilter, searchFilter, responseModelFilter, keyNameFilter, minDurationMs, maxDurationMs, drilldown, onDrilldownChange,
-  onRouteFilterChange, onStatusFilterChange, onHostFilterChange, onSearchFilterChange, onResponseModelFilterChange, onKeyNameFilterChange, onMinDurationMsChange, onMaxDurationMsChange,
+  routeFilter, statusFilter, hostFilter, searchFilter, responseModelFilter, keyNameFilter, outcomeFilter, minDurationMs, maxDurationMs, drilldown, onDrilldownChange,
+  onRouteFilterChange, onStatusFilterChange, onHostFilterChange, onSearchFilterChange, onResponseModelFilterChange, onKeyNameFilterChange, onOutcomeFilterChange, onMinDurationMsChange, onMaxDurationMsChange,
   onLoadMore, onRetryLogs, onOpenSamples, onPreviewRoute, error
 }: {
   logs: RequestLogEntry[];
@@ -110,6 +112,8 @@ export function LogsPage({
   responseModelFilter?: string | null;
   /** Exact upstream credential label filter; null means the unlabeled group. */
   keyNameFilter?: string | null;
+  /** Exact stream outcome filter; null means rows without a recorded outcome. */
+  outcomeFilter?: StreamOutcome | null;
   /** Minimum request duration filter in milliseconds (positive integer). */
   minDurationMs?: number;
   /** Exclusive maximum request duration filter in milliseconds (positive integer). */
@@ -122,6 +126,7 @@ export function LogsPage({
   onSearchFilterChange: (search: string) => void;
   onResponseModelFilterChange?: (model: string | null | undefined) => void;
   onKeyNameFilterChange?: (keyName: string | null | undefined) => void;
+  onOutcomeFilterChange?: (outcome: StreamOutcome | null | undefined) => void;
   onMinDurationMsChange?: (minDurationMs: number | undefined) => void;
   onMaxDurationMsChange?: (maxDurationMs: number | undefined) => void;
   onOpenSamples: () => void;
@@ -171,7 +176,7 @@ export function LogsPage({
     narrowViewport,
     onLoadMore
   });
-  const hasActiveFilters = Boolean(drilldown) || responseModelFilter !== undefined || keyNameFilter !== undefined || minDurationMs !== undefined || maxDurationMs !== undefined || routeFilter !== "all" || statusFilter !== "all" || hostFilter !== ALL_HOSTS_FILTER || searchFilter.trim().length > 0;
+  const hasActiveFilters = Boolean(drilldown) || responseModelFilter !== undefined || keyNameFilter !== undefined || outcomeFilter !== undefined || minDurationMs !== undefined || maxDurationMs !== undefined || routeFilter !== "all" || statusFilter !== "all" || hostFilter !== ALL_HOSTS_FILTER || searchFilter.trim().length > 0;
   const activePreset = activeLogTimePreset(drilldown);
 
   // useCallback not for this function's own sake: LogMobileCard is memoized, so
@@ -345,6 +350,7 @@ export function LogsPage({
               onFilterHost={onHostFilterChange}
               onFilterModel={onResponseModelFilterChange}
               onFilterKeyName={onKeyNameFilterChange}
+              onFilterOutcome={onOutcomeFilterChange}
               onPreviewRoute={onPreviewRoute}
             />
           </LogMotionCard>
@@ -411,6 +417,7 @@ export function LogsPage({
                   <LogDetailPanel entry={entry} onFilterHost={onHostFilterChange}
                     onFilterModel={onResponseModelFilterChange}
                     onFilterKeyName={onKeyNameFilterChange}
+                    onFilterOutcome={onOutcomeFilterChange}
                     onPreviewRoute={onPreviewRoute ? () => onPreviewRoute(entry) : undefined}
                     onCollapse={() => {
                     toggleLog(logKey);
@@ -443,6 +450,7 @@ export function LogsPage({
       search: searchFilter,
       ...(responseModelFilter !== undefined ? { responseModel: responseModelFilter } : {}),
       ...(keyNameFilter !== undefined ? { keyName: keyNameFilter } : {}),
+      ...(outcomeFilter !== undefined ? { outcome: outcomeFilter } : {}),
       ...(minDurationMs !== undefined ? { minDurationMs } : {}),
       ...(maxDurationMs !== undefined ? { maxDurationMs } : {}),
       ...(drilldown ? { drilldown } : {})
@@ -458,6 +466,7 @@ export function LogsPage({
       search: searchFilter,
       ...(responseModelFilter !== undefined ? { responseModel: responseModelFilter } : {}),
       ...(keyNameFilter !== undefined ? { keyName: keyNameFilter } : {}),
+      ...(outcomeFilter !== undefined ? { outcome: outcomeFilter } : {}),
       ...(minDurationMs !== undefined ? { minDurationMs } : {}),
       ...(maxDurationMs !== undefined ? { maxDurationMs } : {}),
       ...(drilldown ? { drilldown } : {})
@@ -472,6 +481,7 @@ export function LogsPage({
     onSearchFilterChange(saved.search);
     onResponseModelFilterChange?.(saved.responseModel);
     onKeyNameFilterChange?.(saved.keyName);
+    onOutcomeFilterChange?.(saved.outcome);
     onMinDurationMsChange?.(saved.minDurationMs);
     onMaxDurationMsChange?.(saved.maxDurationMs);
     onDrilldownChange(saved.drilldown);
@@ -489,6 +499,7 @@ export function LogsPage({
     onSearchFilterChange("");
     onResponseModelFilterChange?.(undefined);
     onKeyNameFilterChange?.(undefined);
+    onOutcomeFilterChange?.(undefined);
     onMinDurationMsChange?.(undefined);
     onMaxDurationMsChange?.(undefined);
     clearDrilldown();
@@ -619,6 +630,7 @@ export function LogsPage({
             <span>{[
               responseModelFilter !== undefined ? `响应模型：${responseModelFilter ?? "未识别模型"}` : null,
               keyNameFilter !== undefined ? `凭据：${keyNameFilter ?? "未标注凭据"}` : null,
+              outcomeFilter !== undefined ? `结果：${streamOutcomeLabel(outcomeFilter)}` : null,
               minDurationMs !== undefined ? `耗时 ≥ ${formatDurationMs(minDurationMs)}` : null,
               maxDurationMs !== undefined ? `耗时 < ${formatDurationMs(maxDurationMs)}` : null,
               drilldown?.model !== undefined ? `响应模型：${drilldown.model ?? "未识别模型"}` : null,
@@ -649,6 +661,16 @@ export function LogsPage({
                 { value: "error", label: "错误", count: statusCounts.error, tone: "err" }
               ]}
               onChange={(value) => onStatusFilterChange(value as "all" | LogStatusKind)}
+            />
+            <CustomSelect
+              label="结果"
+              value={outcomeFilter === undefined ? "all" : outcomeFilter ?? ""}
+              options={[
+                { value: "all", label: "全部结果" },
+                ...STREAM_OUTCOMES.map((outcome) => ({ value: outcome, label: streamOutcomeLabel(outcome) })),
+                { value: "", label: "未记录结果" }
+              ]}
+              onChange={(value) => onOutcomeFilterChange?.(value === "all" ? undefined : value === "" ? null : value as StreamOutcome)}
             />
             <CustomSelect
               label="上游 Host"
@@ -764,6 +786,7 @@ export function LogsPage({
         {searchFilter.trim() && <button type="button" title={searchFilter} onClick={() => removeFilter(() => onSearchFilterChange(""))} aria-label="移除搜索条件">搜索：{searchFilter} ×</button>}
         {responseModelFilter !== undefined && <button type="button" onClick={() => removeFilter(() => onResponseModelFilterChange?.(undefined))} aria-label="移除响应模型筛选">响应模型：{responseModelFilter ?? "未识别模型"} ×</button>}
         {keyNameFilter !== undefined && <button type="button" title={keyNameFilter ?? undefined} onClick={() => removeFilter(() => onKeyNameFilterChange?.(undefined))} aria-label="移除上游凭据筛选">凭据：{keyNameFilter ?? "未标注凭据"} ×</button>}
+        {outcomeFilter !== undefined && <button type="button" onClick={() => removeFilter(() => onOutcomeFilterChange?.(undefined))} aria-label="移除结果筛选">结果：{streamOutcomeLabel(outcomeFilter)} ×</button>}
         {minDurationMs !== undefined && <button type="button" onClick={() => removeFilter(() => onMinDurationMsChange?.(undefined))} aria-label="移除最小耗时筛选">耗时 ≥ {formatDurationMs(minDurationMs)} ×</button>}
         {maxDurationMs !== undefined && <button type="button" onClick={() => removeFilter(() => onMaxDurationMsChange?.(undefined))} aria-label="移除最大耗时筛选">耗时 &lt; {formatDurationMs(maxDurationMs)} ×</button>}
         {drilldown?.model !== undefined && <button type="button" onClick={() => removeFilter(() => onDrilldownChange({ ...drilldown, model: undefined }))} aria-label="移除响应模型筛选">{drilldown.model ?? "未识别模型"} ×</button>}
@@ -792,6 +815,7 @@ export function LogsPage({
             entry={pinnedLinkedEntry}
             onFilterHost={onHostFilterChange}
             onFilterKeyName={onKeyNameFilterChange}
+            onFilterOutcome={onOutcomeFilterChange}
             onPreviewRoute={onPreviewRoute ? () => onPreviewRoute(pinnedLinkedEntry) : undefined}
             onCollapse={dismissLinkedRequest}
           />

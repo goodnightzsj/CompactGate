@@ -1,7 +1,8 @@
 import type { ReactNode } from "react";
 import { useEffect, useRef, useState } from "react";
 import { routeLabel } from "../../shared/route-meta.js";
-import type { RequestLogEntry } from "../../shared/types.js";
+import { streamOutcomeLabel } from "../../shared/stream-outcome.js";
+import type { RequestLogEntry, StreamOutcome } from "../../shared/types.js";
 import { formatDateTime, formatDurationMs, formatMetricNumber } from "../shared/format.js";
 import { errorSummary } from "../shared/api.js";
 import {
@@ -126,7 +127,7 @@ function DetailField({ label, children }: { label: string; children: ReactNode }
   return <div className="log-detail-field"><dt>{label}</dt><dd>{children}</dd></div>;
 }
 
-export function LogDetailPanel({ entry, onCollapse, onFilterHost, onFilterModel, onFilterKeyName, onPreviewRoute }: {
+export function LogDetailPanel({ entry, onCollapse, onFilterHost, onFilterModel, onFilterKeyName, onFilterOutcome, onPreviewRoute }: {
   entry: RequestLogEntry;
   onCollapse?: () => void;
   onFilterHost?: (host: string) => void;
@@ -134,6 +135,8 @@ export function LogDetailPanel({ entry, onCollapse, onFilterHost, onFilterModel,
   onFilterModel?: (model: string | null) => void;
   /** Filters the log list to this request's upstream credential label (null = unlabeled). */
   onFilterKeyName?: (keyName: string | null) => void;
+  /** Filters the log list to this request's stream outcome (null = unrecorded). */
+  onFilterOutcome?: (outcome: StreamOutcome | null) => void;
   /** Prefills the route test form with this request and opens the routes page. */
   onPreviewRoute?: () => void;
 }) {
@@ -193,6 +196,16 @@ export function LogDetailPanel({ entry, onCollapse, onFilterHost, onFilterModel,
               aria-label={`筛选同上游凭据 ${entry.key_name ?? "未标注凭据"}`}
             >
               筛同凭据
+            </button>
+          )}
+          {onFilterOutcome && (
+            <button
+              type="button"
+              className="btn btn-sm log-detail-filter-outcome"
+              onClick={() => onFilterOutcome(entry.stream_outcome ?? null)}
+              aria-label={`筛选同结果 ${streamOutcomeLabel(entry.stream_outcome ?? null)}`}
+            >
+              筛同结果
             </button>
           )}
           <CurlCopyButton entry={entry} />

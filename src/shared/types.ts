@@ -793,6 +793,16 @@ export interface LogCredentialBucket {
   average_duration_ms: number | null;
 }
 
+/** One stream outcome bucket from the stats snapshot (full view only). */
+export interface LogOutcomeBucket {
+  /** null = no recorded outcome (legacy or unrecorded rows). */
+  outcome: StreamOutcome | null;
+  requests: number;
+  error_requests: number;
+  total_tokens: number;
+  average_duration_ms: number | null;
+}
+
 /** One total-duration histogram bucket from the stats snapshot (full view only). */
 export interface LogDurationBucket {
   min_ms: number;
@@ -853,6 +863,8 @@ export interface LogStatsSnapshot {
   by_status: LogStatusBucket[];
   /** Top upstream credential labels by request count (full view only). */
   by_credential: LogCredentialBucket[];
+  /** Stream outcome buckets by request count (full view only). */
+  by_outcome: LogOutcomeBucket[];
   /** Total-duration histogram in ascending bucket order (full view only). */
   duration_histogram: LogDurationBucket[];
   /** Slowest requests with a duration sample, descending (full view only). */
@@ -880,7 +892,7 @@ export interface LogStatsSnapshot {
 }
 
 export type LogUsageStatsSnapshot = Omit<LogStatsSnapshot,
-  "summary" | "by_route" | "by_host" | "by_status" | "by_credential" | "duration_histogram" | "slowest_requests" | "model_mappings" | "overview" | "previous"
+  "summary" | "by_route" | "by_host" | "by_status" | "by_credential" | "by_outcome" | "duration_histogram" | "slowest_requests" | "model_mappings" | "overview" | "previous"
 > & {
   view: "usage";
   summary: LogUsageSummary;

@@ -113,6 +113,26 @@ describe("log page reader", () => {
     expect((await logger.pageAsync({ maxDurationMs: 501, limit: 5, offset: 0 })).total).toBe(60);
   });
 
+  it("serves outcome filters through the read worker, including unrecorded rows", async () => {
+    const { logger, writer } = await fixture();
+    writer.exec(`
+      UPDATE request_logs SET stream_outcome = 'timeout' WHERE id <= 10;
+      UPDATE request_logs SET stream_outcome = 'success' WHERE id > 10 AND id <= 40;
+      UPDATE request_logs SET stream_outcome = NULL WHERE id > 40;
+    `);
+    const timedOut = { outcome: "timeout" as const, limit: 5, offset: 0 };
+    const page = await logger.pageAsync(timedOut);
+    expect(page).toEqual(logger.page(timedOut));
+    expect(page.total).toBe(10);
+    expect(page.logs.every((entry) => entry.stream_outcome === "timeout")).toBe(true);
+    const unrecorded = await logger.pageAsync({ outcome: null, limit: 5, offset: 0 });
+    expect(unrecorded.total).toBe(60);
+    expect(unrecorded.logs.every((entry) => entry.stream_outcome === null)).toBe(true);
+    const combined = await logger.pageAsync({ outcome: "success", status: "normal", limit: 5, offset: 0 });
+    expect(combined.total).toBe(15);
+    expect(combined.logs.every((entry) => entry.stream_outcome === "success" && entry.status === 200)).toBe(true);
+  });
+
   it("retains paging, facet exclusions and committed updates", async () => {
     const { logger, writer } = await fixture();
     const page = await logger.pageAsync({ limit: 10, offset: 0, search: "fixture", route: "compact" });

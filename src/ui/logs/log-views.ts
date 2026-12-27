@@ -1,4 +1,5 @@
 import { routeLabel } from "../../shared/route-meta.js";
+import { isStreamOutcome, streamOutcomeLabel } from "../../shared/stream-outcome.js";
 import { formatDurationMs } from "../shared/format.js";
 import type { LogDrilldownFilter } from "../../shared/types.js";
 import type { LogFilterState } from "./log-filter-url.js";
@@ -45,6 +46,7 @@ export function sanitizeLogFilters(value: unknown): LogFilterState {
   const state: LogFilterState = { route, status, host, search };
   if (record.responseModel === null || typeof record.responseModel === "string") state.responseModel = record.responseModel;
   if (record.keyName === null || typeof record.keyName === "string") state.keyName = record.keyName;
+  if (record.outcome === null || isStreamOutcome(record.outcome)) state.outcome = record.outcome;
   if (typeof record.minDurationMs === "number" && Number.isSafeInteger(record.minDurationMs) && record.minDurationMs >= 1) {
     state.minDurationMs = record.minDurationMs;
   }
@@ -123,6 +125,7 @@ export function logViewSummary(filters: LogFilterState): string {
     filters.search ? `搜索：${filters.search}` : null,
     filters.responseModel !== undefined ? `响应模型：${filters.responseModel ?? "未识别模型"}` : null,
     filters.keyName !== undefined ? `凭据：${filters.keyName ?? "未标注凭据"}` : null,
+    filters.outcome !== undefined ? `结果：${streamOutcomeLabel(filters.outcome)}` : null,
     filters.minDurationMs !== undefined ? `耗时 ≥ ${formatDurationMs(filters.minDurationMs)}` : null,
     filters.maxDurationMs !== undefined ? `耗时 < ${formatDurationMs(filters.maxDurationMs)}` : null,
     filters.drilldown ? "限定时间与模型" : null

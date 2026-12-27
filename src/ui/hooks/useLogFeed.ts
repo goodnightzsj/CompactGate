@@ -6,6 +6,7 @@ import type {
   PublicConfig,
   RequestLogPage,
   RouteKind,
+  StreamOutcome,
   StudioKeyActivityEvent,
   StudioLogEvent,
   StudioSnapshotEvent
@@ -76,7 +77,8 @@ export async function fetchPendingLogPage(
     query.responseModel,
     query.keyName,
     query.minDurationMs,
-    query.maxDurationMs
+    query.maxDurationMs,
+    query.outcome
   );
 }
 
@@ -93,7 +95,7 @@ export async function fetchMoreLogPage(
   // pending. Start from its original window and grow it before replaying.
   const merged = replayLiveLogEvents({
     ...appendLogPage(baseline, next), limit: baseline.logs.length + query.limit
-  }, pending.liveEvents, query.route, query.status, query.host, query.search, query.drilldown, query.responseModel, query.keyName, query.minDurationMs, query.maxDurationMs);
+  }, pending.liveEvents, query.route, query.status, query.host, query.search, query.drilldown, query.responseModel, query.keyName, query.minDurationMs, query.maxDurationMs, query.outcome);
   return { ...merged, limit: query.limit };
 }
 
@@ -139,6 +141,7 @@ export function useLogFeed({
   const [searchFilter, setSearchFilter] = useState(initialFilters.search);
   const [responseModelFilter, setResponseModelFilter] = useState<string | null | undefined>(initialFilters.responseModel);
   const [keyNameFilter, setKeyNameFilter] = useState<string | null | undefined>(initialFilters.keyName);
+  const [outcomeFilter, setOutcomeFilter] = useState<StreamOutcome | null | undefined>(initialFilters.outcome);
   const [minDurationMs, setMinDurationMs] = useState<number | undefined>(initialFilters.minDurationMs);
   const [maxDurationMs, setMaxDurationMs] = useState<number | undefined>(initialFilters.maxDurationMs);
   const [drilldown, setDrilldown] = useState<LogDrilldownFilter | undefined>(initialFilters.drilldown);
@@ -164,6 +167,7 @@ export function useLogFeed({
     search: initialFilters.search,
     responseModel: initialFilters.responseModel,
     keyName: initialFilters.keyName,
+    outcome: initialFilters.outcome,
     minDurationMs: initialFilters.minDurationMs,
     maxDurationMs: initialFilters.maxDurationMs,
     drilldown: initialFilters.drilldown,
@@ -174,10 +178,10 @@ export function useLogFeed({
   // hash there so a refresh or shared link restores the same investigation.
   useEffect(() => {
     if (!filterLogs) return;
-    writeLogFiltersToHash({ route: routeFilter, status: statusFilter, host: hostFilter, search: searchFilter, responseModel: responseModelFilter, keyName: keyNameFilter, minDurationMs, maxDurationMs, drilldown });
-  }, [filterLogs, routeFilter, statusFilter, hostFilter, searchFilter, responseModelFilter, keyNameFilter, minDurationMs, maxDurationMs, drilldown]);
+    writeLogFiltersToHash({ route: routeFilter, status: statusFilter, host: hostFilter, search: searchFilter, responseModel: responseModelFilter, keyName: keyNameFilter, outcome: outcomeFilter, minDurationMs, maxDurationMs, drilldown });
+  }, [filterLogs, routeFilter, statusFilter, hostFilter, searchFilter, responseModelFilter, keyNameFilter, outcomeFilter, minDurationMs, maxDurationMs, drilldown]);
   const requestedQuery = logQueryForView({
-    route: routeFilter, status: statusFilter, host: hostFilter, search: searchFilter, responseModel: responseModelFilter, keyName: keyNameFilter, minDurationMs, maxDurationMs, drilldown, limit: logPageLimit
+    route: routeFilter, status: statusFilter, host: hostFilter, search: searchFilter, responseModel: responseModelFilter, keyName: keyNameFilter, outcome: outcomeFilter, minDurationMs, maxDurationMs, drilldown, limit: logPageLimit
   }, filterLogs);
   const hasStaleLogs = (requestError !== null && requestError.operation !== "more") || pageQueryKey !== logPageQueryKey(requestedQuery);
 
@@ -217,6 +221,7 @@ export function useLogFeed({
       search: requestedQuery.search,
       responseModel: requestedQuery.responseModel,
       keyName: requestedQuery.keyName,
+      outcome: requestedQuery.outcome,
       minDurationMs: requestedQuery.minDurationMs,
       maxDurationMs: requestedQuery.maxDurationMs,
       drilldown: requestedQuery.drilldown,
@@ -281,7 +286,7 @@ export function useLogFeed({
       pendingRefreshRef.current?.controller.abort();
       pendingRefreshRef.current = null;
     };
-  }, [requestedQuery.route, requestedQuery.status, requestedQuery.host, requestedQuery.search, requestedQuery.responseModel, requestedQuery.keyName, requestedQuery.minDurationMs, requestedQuery.maxDurationMs, requestedQuery.drilldown, enabled, hasConfig, logPageLimit, reloadToken]);
+  }, [requestedQuery.route, requestedQuery.status, requestedQuery.host, requestedQuery.search, requestedQuery.responseModel, requestedQuery.keyName, requestedQuery.outcome, requestedQuery.minDurationMs, requestedQuery.maxDurationMs, requestedQuery.drilldown, enabled, hasConfig, logPageLimit, reloadToken]);
 
   useEffect(() => {
     setKeyActivity([]);
@@ -465,7 +470,8 @@ export function useLogFeed({
             appliedQuery.responseModel,
             appliedQuery.keyName,
             appliedQuery.minDurationMs,
-            appliedQuery.maxDurationMs
+            appliedQuery.maxDurationMs,
+            appliedQuery.outcome
           );
           const existing = previous.page.logs.some(
             (entry) => entry.request_id === payload.entry.request_id
@@ -608,6 +614,8 @@ export function useLogFeed({
     setResponseModelFilter,
     keyNameFilter,
     setKeyNameFilter,
+    outcomeFilter,
+    setOutcomeFilter,
     minDurationMs,
     setMinDurationMs,
     maxDurationMs,

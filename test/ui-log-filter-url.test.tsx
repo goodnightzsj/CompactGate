@@ -125,6 +125,20 @@ it("round-trips a maximum duration filter and a bounded duration range", () => {
   expect(readLogFiltersFromHash(rangeHash)).toEqual(range);
 });
 
+it("round-trips an outcome filter and ignores unknown values", () => {
+  const base = { route: "all" as const, status: "all" as const, host: ALL_HOSTS_FILTER, search: "" };
+  const timedOut = { ...base, outcome: "timeout" as const };
+  const hash = logFilterHash(timedOut, "#logs")!;
+  expect(hash).toBe("#logs?outcome=timeout");
+  expect(readLogFiltersFromHash(hash)).toEqual(timedOut);
+  expect(readLogFiltersFromHash("#logs")).not.toHaveProperty("outcome");
+  const unrecorded = { ...base, outcome: null };
+  const unrecordedHash = logFilterHash(unrecorded, "#logs")!;
+  expect(unrecordedHash).toBe("#logs?outcome=");
+  expect(readLogFiltersFromHash(unrecordedHash)).toEqual(unrecorded);
+  expect(readLogFiltersFromHash("#logs?outcome=exploded")).not.toHaveProperty("outcome");
+});
+
 it("only encodes filters on the log-backed pages", () => {
   const filters = { route: "primary" as const, status: "all" as const, host: ALL_HOSTS_FILTER, search: "" };
   expect(logFilterHash(filters, "#logs")).toBe("#logs?route=primary");

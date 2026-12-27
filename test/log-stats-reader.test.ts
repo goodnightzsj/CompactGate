@@ -169,6 +169,25 @@ describe("log statistics reader", () => {
     expect(usage).not.toHaveProperty("slowest_requests");
   });
 
+  it("groups the full stats snapshot by stream outcome and omits it from the usage view", async () => {
+    const { writer } = await fixture();
+    writer.exec(`
+      INSERT INTO request_logs(time, route, method, path, status, duration_ms, upstream_host, request_id, stream_outcome, total_tokens)
+      VALUES ('2026-08-07T00:00:00.000Z', 'primary', 'POST', '/v1/responses', 200, 5, 'fixture.invalid', 'o-1', 'success', 10),
+             ('2026-08-07T00:01:00.000Z', 'primary', 'POST', '/v1/responses', 504, 5, 'fixture.invalid', 'o-2', 'timeout', 0),
+             ('2026-08-07T00:02:00.000Z', 'primary', 'POST', '/v1/responses', 502, 5, 'fixture.invalid', 'o-3', 'timeout', 0),
+             ('2026-08-07T00:03:00.000Z', 'primary', 'POST', '/v1/responses', 200, 5, 'fixture.invalid', 'o-4', NULL, 3),
+             ('2026-08-07T00:04:00.000Z', 'primary', 'POST', '/v1/responses', 200, 5, 'fixture.invalid', 'o-5', 'legacy_unknown', 0)
+    `);
+    const full = readLogStats(writer, range);
+    expect(full.by_outcome).toEqual([
+      { outcome: null, requests: 3, error_requests: 1, total_tokens: 13, average_duration_ms: 11 / 3 },
+      { outcome: "timeout", requests: 2, error_requests: 2, total_tokens: 0, average_duration_ms: 5 },
+      { outcome: "success", requests: 1, error_requests: 0, total_tokens: 10, average_duration_ms: 5 }
+    ]);
+    expect(readLogStats(writer, { ...range, view: "usage" })).not.toHaveProperty("by_outcome");
+  });
+
   it("bounds pending work, removes queued cancellations and ignores a cancelled active result", async () => {
     const { logger } = await fixture();
     const activeController = new AbortController();

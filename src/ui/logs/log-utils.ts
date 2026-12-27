@@ -7,6 +7,7 @@ import type {
   RequestLogPage,
   OpenAiCompactionMode,
   RouteKind,
+  StreamOutcome,
   StudioLogEvent
 } from "../../shared/types.js";
 import { api } from "../shared/api.js";
@@ -188,6 +189,7 @@ export async function fetchLogPage({
   search,
   responseModel,
   keyName,
+  outcome,
   minDurationMs,
   maxDurationMs,
   drilldown,
@@ -201,6 +203,7 @@ export async function fetchLogPage({
   search: string;
   responseModel?: string | null;
   keyName?: string | null;
+  outcome?: StreamOutcome | null;
   minDurationMs?: number;
   maxDurationMs?: number;
   drilldown?: LogDrilldownFilter;
@@ -230,6 +233,10 @@ export async function fetchLogPage({
 
   if (keyName !== undefined) {
     params.set("key_name", keyName ?? "");
+  }
+
+  if (outcome !== undefined) {
+    params.set("outcome", outcome ?? "");
   }
 
   if (minDurationMs !== undefined) {
@@ -299,7 +306,8 @@ export function mergeLiveLogPage(
   responseModelFilter?: string | null,
   keyNameFilter?: string | null,
   minDurationMs?: number,
-  maxDurationMs?: number
+  maxDurationMs?: number,
+  outcomeFilter?: StreamOutcome | null
 ): RequestLogPage {
   if (operation === "update") {
     const existingIndex = previous.logs.findIndex(
@@ -320,10 +328,10 @@ export function mergeLiveLogPage(
   const duplicate = (nextEntry.sequence !== undefined && previous.latest_sequence !== undefined &&
     nextEntry.sequence <= previous.latest_sequence) ||
     previous.logs.some((entry) => entry.request_id === nextEntry.request_id);
-  const matchesFilter = logEntryMatchesFilter(nextEntry, routeFilter, statusFilter, hostFilter, searchFilter, drilldown, responseModelFilter, keyNameFilter, minDurationMs, maxDurationMs);
-  const matchesRouteCountScope = logEntryMatchesFilter(nextEntry, "all", statusFilter, hostFilter, searchFilter, drilldown, responseModelFilter, keyNameFilter, minDurationMs, maxDurationMs);
-  const matchesStatusCountScope = logEntryMatchesFilter(nextEntry, routeFilter, "all", hostFilter, searchFilter, drilldown, responseModelFilter, keyNameFilter, minDurationMs, maxDurationMs);
-  const matchesHostCountScope = logEntryMatchesFilter(nextEntry, routeFilter, statusFilter, ALL_HOSTS_FILTER, searchFilter, drilldown, responseModelFilter, keyNameFilter, minDurationMs, maxDurationMs);
+  const matchesFilter = logEntryMatchesFilter(nextEntry, routeFilter, statusFilter, hostFilter, searchFilter, drilldown, responseModelFilter, keyNameFilter, minDurationMs, maxDurationMs, outcomeFilter);
+  const matchesRouteCountScope = logEntryMatchesFilter(nextEntry, "all", statusFilter, hostFilter, searchFilter, drilldown, responseModelFilter, keyNameFilter, minDurationMs, maxDurationMs, outcomeFilter);
+  const matchesStatusCountScope = logEntryMatchesFilter(nextEntry, routeFilter, "all", hostFilter, searchFilter, drilldown, responseModelFilter, keyNameFilter, minDurationMs, maxDurationMs, outcomeFilter);
+  const matchesHostCountScope = logEntryMatchesFilter(nextEntry, routeFilter, statusFilter, ALL_HOSTS_FILTER, searchFilter, drilldown, responseModelFilter, keyNameFilter, minDurationMs, maxDurationMs, outcomeFilter);
   const loadedWindowSize = Math.max(previous.limit, previous.logs.length);
   const matchingLogs = matchesFilter
     ? mergeUniqueLogs([nextEntry, ...previous.logs.filter((entry) => entry.request_id !== nextEntry.request_id)])
@@ -373,7 +381,8 @@ export function replayLiveLogEvents(
   responseModelFilter?: string | null,
   keyNameFilter?: string | null,
   minDurationMs?: number,
-  maxDurationMs?: number
+  maxDurationMs?: number,
+  outcomeFilter?: StreamOutcome | null
 ): RequestLogPage {
   return events.reduce(
     (current, event) => mergeLiveLogPage(
@@ -388,7 +397,8 @@ export function replayLiveLogEvents(
       responseModelFilter,
       keyNameFilter,
       minDurationMs,
-      maxDurationMs
+      maxDurationMs,
+      outcomeFilter
     ),
     page
   );
@@ -421,7 +431,8 @@ function logEntryMatchesFilter(
   responseModelFilter?: string | null,
   keyNameFilter?: string | null,
   minDurationMs?: number,
-  maxDurationMs?: number
+  maxDurationMs?: number,
+  outcomeFilter?: StreamOutcome | null
 ): boolean {
   const routeMatches = routeFilter === "all" || entry.route === routeFilter;
   const statusMatches = statusFilter === "all" || logStatusKind(entry) === statusFilter;
@@ -432,11 +443,12 @@ function logEntryMatchesFilter(
   const keyNameMatches = keyNameFilter === undefined || entry.key_name === keyNameFilter;
   const durationMatches = (minDurationMs === undefined || entry.duration_ms >= minDurationMs) &&
     (maxDurationMs === undefined || entry.duration_ms < maxDurationMs);
+  const outcomeMatches = outcomeFilter === undefined || (entry.stream_outcome ?? null) === outcomeFilter;
   const drilldownMatches = !drilldown || (
     entry.time >= drilldown.from && entry.time < drilldown.to &&
     (drilldown.model === undefined || model === drilldown.model)
   );
-  return routeMatches && statusMatches && hostMatches && searchMatches && responseModelMatches && keyNameMatches && durationMatches && drilldownMatches;
+  return routeMatches && statusMatches && hostMatches && searchMatches && responseModelMatches && keyNameMatches && durationMatches && outcomeMatches && drilldownMatches;
 }
 
 function logEntryMatchesSearch(entry: RequestLogEntry, searchFilter: string): boolean {

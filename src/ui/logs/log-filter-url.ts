@@ -1,4 +1,5 @@
-import type { LogDrilldownFilter, LogStatusKind, RouteKind } from "../../shared/types.js";
+import type { LogDrilldownFilter, LogStatusKind, RouteKind, StreamOutcome } from "../../shared/types.js";
+import { isStreamOutcome } from "../../shared/stream-outcome.js";
 import { ALL_HOSTS_FILTER } from "./log-utils.js";
 
 /** Log page filter state as carried in the location hash (`#logs?…`). */
@@ -11,6 +12,8 @@ export interface LogFilterState {
   responseModel?: string | null;
   /** Exact upstream credential label; null selects the unlabeled group. */
   keyName?: string | null;
+  /** Exact stream outcome; null selects rows without a recorded outcome. */
+  outcome?: StreamOutcome | null;
   /** Minimum request duration in milliseconds (positive integer). */
   minDurationMs?: number;
   /** Exclusive maximum request duration in milliseconds (positive integer). */
@@ -59,6 +62,11 @@ export function readLogFiltersFromHash(hash: string): LogFilterState {
     const keyName = params.get("key_name") ?? "";
     state.keyName = keyName === "" ? null : keyName;
   }
+  if (params.has("outcome")) {
+    const outcome = params.get("outcome") ?? "";
+    if (outcome === "") state.outcome = null;
+    else if (isStreamOutcome(outcome)) state.outcome = outcome;
+  }
   const minDuration = params.get("min_duration_ms");
   if (minDuration && /^\d+$/.test(minDuration)) {
     const parsed = Number(minDuration);
@@ -95,6 +103,7 @@ export function logFiltersToQuery(filters: LogFilterState): string {
   if (filters.search) params.set("q", filters.search);
   if (filters.responseModel !== undefined) params.set("response_model", filters.responseModel ?? "");
   if (filters.keyName !== undefined) params.set("key_name", filters.keyName ?? "");
+  if (filters.outcome !== undefined) params.set("outcome", filters.outcome ?? "");
   if (filters.minDurationMs !== undefined) params.set("min_duration_ms", String(filters.minDurationMs));
   if (filters.maxDurationMs !== undefined) params.set("max_duration_ms", String(filters.maxDurationMs));
   if (filters.drilldown) {

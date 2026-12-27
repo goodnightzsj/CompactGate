@@ -437,6 +437,42 @@ describe("CompactGate logs and capture", () => {
     }
   });
 
+  it("filters log pages by stream outcome", async () => {
+    const app = await startApp();
+    const db = new DatabaseSync(path.join(app.dir, "compactgate-logs.sqlite"));
+    try {
+      const insert = db.prepare(`
+        INSERT INTO request_logs (
+          time, route, method, path, status, duration_ms, upstream_host, request_id, stream_outcome
+        ) VALUES (?, ?, 'POST', '/v1/responses', ?, ?, ?, ?, ?)
+      `);
+      const now = new Date().toISOString();
+      insert.run(now, "primary", 200, 120, "a.example", "oc-1", "success");
+      insert.run(now, "primary", 504, 5000, "a.example", "oc-2", "timeout");
+      insert.run(now, "claude", 502, 800, "c.example", "oc-3", "upstream_http_error");
+      insert.run(now, "primary", 200, 100, "a.example", "oc-4", null);
+    } finally {
+      db.close();
+    }
+
+    const timeouts = await fetchLogPage(app.url, "?outcome=timeout");
+    expect(timeouts.logs.map((entry) => entry.request_id)).toEqual(["oc-2"]);
+    expect(timeouts.total).toBe(1);
+    expect(timeouts.counts).toEqual({ all: 1, primary: 1, compact: 0, claude: 0 });
+    expect(timeouts.status_counts).toEqual({ all: 1, normal: 0, error: 1 });
+
+    const unrecorded = await fetchLogPage(app.url, "?outcome=");
+    expect(unrecorded.logs.map((entry) => entry.request_id)).toEqual(["oc-4"]);
+    expect(unrecorded.total).toBe(1);
+
+    const combined = await fetchLogPage(app.url, "?outcome=upstream_http_error&status=error");
+    expect(combined.logs.map((entry) => entry.request_id)).toEqual(["oc-3"]);
+
+    const bad = await fetch(`${app.url}/api/logs/recent?outcome=exploded`);
+    expect(bad.status).toBe(400);
+    await bad.arrayBuffer();
+  });
+
   it("filters log pages by a search keyword across models and request ids", async () => {
     const primary = await startJsonUpstream({ ok: true });
     const compact = await startJsonUpstream({

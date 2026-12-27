@@ -18,8 +18,9 @@ import { LogStatsBusyError } from "./log-stats-reader.js";
 import type { CaptureReadResult, DebugCaptureWriter } from "./debug-capture.js";
 import type { StudioEventBroadcaster } from "./studio-events.js";
 import type { ServerRuntime } from "./server-runtime.js";
-import type { LogDrilldownFilter } from "../shared/types.js";
+import type { LogDrilldownFilter, StreamOutcome } from "../shared/types.js";
 import { DAY_MS, MAX_LOG_RANGE_DAYS } from "../shared/log-range.js";
+import { isStreamOutcome } from "../shared/stream-outcome.js";
 
 export async function handleLogApi(
   req: IncomingMessage,
@@ -286,6 +287,13 @@ function readLogPageQuery(url: URL, configStore: ConfigStore) {
       throw new ConfigError("Log max_duration_ms must be a positive safe integer.");
     }
   }
+  const outcomeParam = url.searchParams.get("outcome");
+  let outcome: StreamOutcome | null | undefined;
+  if (outcomeParam !== null) {
+    if (outcomeParam === "") outcome = null;
+    else if (isStreamOutcome(outcomeParam)) outcome = outcomeParam;
+    else throw new ConfigError("Log outcome must be a known stream outcome or empty.");
+  }
   let drilldown: LogDrilldownFilter | undefined;
   if (["from", "to", "model", "calendar_tz"].some((key) => url.searchParams.has(key))) {
     if (!url.searchParams.get("from") || !url.searchParams.get("to")) {
@@ -314,6 +322,7 @@ function readLogPageQuery(url: URL, configStore: ConfigStore) {
     ...(keyName !== undefined ? { keyName } : {}),
     ...(minDurationMs !== undefined ? { minDurationMs } : {}),
     ...(maxDurationMs !== undefined ? { maxDurationMs } : {}),
+    ...(outcome !== undefined ? { outcome } : {}),
     limit, offset, beforeSequence
   };
 }

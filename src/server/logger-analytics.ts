@@ -1,12 +1,14 @@
 import type { DatabaseSync } from "node:sqlite";
 import { DAY_MS } from "../shared/log-range.js";
+import { isStreamOutcome, STREAM_OUTCOMES } from "../shared/stream-outcome.js";
 import type {
   LogDurationBucket,
   LogStatsMetric,
   LogStatsSnapshot,
   LogStatsSummary,
   LogUsageStatsSnapshot,
-  LogAnalyticsSnapshot
+  LogAnalyticsSnapshot,
+  StreamOutcome
 } from "../shared/types.js";
 import {
   LOG_STANDALONE_ERROR_SQL,
@@ -77,6 +79,7 @@ const ANALYTICS_ROWS_SQL = `
       route,
       upstream_host,
       key_name,
+      stream_outcome,
       ${DISPLAY_ENDPOINT} AS endpoint,
       source_model,
       target_model,
@@ -126,6 +129,8 @@ const DURATION_BUCKET_KEY_SQL = `CASE ${DURATION_BUCKETS.map((bucket, index) =>
   bucket.max_ms === null ? `ELSE '${index}'` : `WHEN duration_ms < ${bucket.max_ms} THEN '${index}'`
 ).join(" ")} END`;
 const SLOWEST_REQUEST_LIMIT = 5;
+// Unknown legacy values fold into the unrecorded (null) outcome bucket.
+const STREAM_OUTCOME_SQL = STREAM_OUTCOMES.map((outcome) => `'${outcome}'`).join(", ");
 
 export function readLogStats(db: DatabaseSync, options: LogStatsOptions & { view: "usage" }): LogUsageStatsSnapshot;
 export function readLogStats(db: DatabaseSync, options: LogStatsOptions & { view?: undefined }): LogStatsSnapshot;
@@ -180,6 +185,11 @@ function readStatsSnapshot(db: DatabaseSync, options: LogStatsOptions): LogAnaly
       SELECT key_name AS key1, NULL, NULL, NULL, ${METRIC_SQL}
       FROM analytics_rows GROUP BY key_name ORDER BY requests DESC, key1 LIMIT 12
     )
+    UNION ALL SELECT 'outcome', * FROM (
+      SELECT CASE WHEN stream_outcome IN (${STREAM_OUTCOME_SQL}) THEN stream_outcome ELSE NULL END AS key1,
+        NULL, NULL, NULL, ${METRIC_SQL}
+      FROM analytics_rows GROUP BY key1 ORDER BY requests DESC, key1 LIMIT 12
+    )
     UNION ALL SELECT 'duration', * FROM (
       SELECT ${DURATION_BUCKET_KEY_SQL} AS key1, NULL, NULL, NULL, ${METRIC_SQL}
       FROM analytics_rows WHERE duration_ms IS NOT NULL GROUP BY key1
@@ -207,6 +217,7 @@ function readStatsSnapshot(db: DatabaseSync, options: LogStatsOptions): LogAnaly
   const endpoints = rows.filter(row => row.dimension === "endpoint");
   const statuses = rows.filter(row => row.dimension === "status");
   const credentials = rows.filter(row => row.dimension === "credential");
+  const outcomes = rows.filter(row => row.dimension === "outcome");
   const durations = rows.filter(row => row.dimension === "duration");
   const mappings = rows.filter(row => row.dimension === "mapping");
   const summaryMetric = readMetric(rows.find(row => row.dimension === "summary")!);
@@ -273,6 +284,13 @@ function readStatsSnapshot(db: DatabaseSync, options: LogStatsOptions): LogAnaly
     })),
     by_credential: credentials.map((row) => ({
       credential: readString(row.key1),
+      requests: readNumber(row.requests),
+      error_requests: readNumber(row.error_requests),
+      total_tokens: readNumber(row.total_tokens),
+      average_duration_ms: readFiniteNumber(row.average_duration_ms)
+    })),
+    by_outcome: outcomes.map((row) => ({
+      outcome: readOutcome(row.key1),
       requests: readNumber(row.requests),
       error_requests: readNumber(row.error_requests),
       total_tokens: readNumber(row.total_tokens),
@@ -536,4 +554,8 @@ function readSlowestRequests(db: DatabaseSync, options: LogStatsOptions): LogSta
 
 function readString(value: unknown): string | null {
   return typeof value === "string" && value.length > 0 ? value : null;
+}
+
+function readOutcome(value: unknown): StreamOutcome | null {
+  return isStreamOutcome(value) ? value : null;
 }

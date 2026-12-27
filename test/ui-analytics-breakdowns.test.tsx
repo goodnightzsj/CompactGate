@@ -47,6 +47,7 @@ function snapshot(): LogStatsSnapshot {
       { credential: "primary-a", requests: 2, error_requests: 1, total_tokens: 10, average_duration_ms: 1_500 },
       { credential: null, requests: 1, error_requests: 1, total_tokens: 0, average_duration_ms: null }
     ],
+    by_outcome: [],
     duration_histogram: [],
     slowest_requests: [],
     model_mappings: [],
@@ -214,6 +215,56 @@ describe("dashboard secondary breakdowns", () => {
       expect(onOpenLogs).toHaveBeenLastCalledWith({ ...data.range, maxDurationMs: 100 });
       await act(async () => { buttons[3].click(); });
       expect(onOpenLogs).toHaveBeenLastCalledWith({ ...data.range, minDurationMs: 30_000 });
+    } finally {
+      await act(async () => root.unmount());
+    }
+  });
+
+  it("renders outcome distribution buckets with error tones and opens logs by outcome", async () => {
+    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+    vi.stubGlobal("ResizeObserver", Observer);
+    const data = snapshot();
+    data.by_outcome = [
+      { outcome: "success", requests: 1, error_requests: 0, total_tokens: 20, average_duration_ms: 400 },
+      { outcome: "timeout", requests: 1, error_requests: 1, total_tokens: 0, average_duration_ms: 900 },
+      { outcome: null, requests: 1, error_requests: 1, total_tokens: 0, average_duration_ms: null }
+    ];
+    vi.spyOn(analyticsData, "useLogStats").mockReturnValue({ data, preset: null, loading: false, error: null, refresh: vi.fn() });
+    const onOpenLogs = vi.fn();
+    const container = document.createElement("div");
+    document.body.append(container);
+    const root = createRoot(container);
+    try {
+      await act(async () => root.render(
+        <AnalyticsDashboardPage
+          preferences={null}
+          onPreferencesChange={() => undefined}
+          onNavigate={() => undefined}
+          onOpenLogs={onOpenLogs}
+        />
+      ));
+      const grid = [...container.querySelectorAll(".analytics-chart-grid")]
+        .find((element) => [...element.querySelectorAll("h3")].map((heading) => heading.textContent).join(",") === "结果分布,最慢请求");
+      expect(grid).not.toBeUndefined();
+      const panel = [...container.querySelectorAll(".analytics-panel")]
+        .find((element) => element.querySelector("h3")?.textContent === "结果分布")!;
+      expect(panel.querySelector(".analytics-panel-meta")?.textContent).toBe("按结果分类 · 点击查看该结果日志");
+      const rows = [...panel.querySelectorAll(".analytics-distribution-row")];
+      expect(rows.map((row) => row.querySelector(".analytics-distribution-label button")?.textContent))
+        .toEqual(["成功 ↗", "超时 ↗", "未记录结果 ↗"]);
+      expect(rows.map((row) => row.querySelector(":scope > small")?.textContent))
+        .toEqual(["0 错误 · 20 Token · 平均 400ms", "1 错误 · 0 Token · 平均 900ms", "1 错误 · 0 Token"]);
+      expect(rows[0].querySelector(".analytics-distribution-track .is-error")).toBeNull();
+      expect(rows[1].querySelector(".analytics-distribution-track .is-error")).not.toBeNull();
+      expect(rows[2].querySelector(".analytics-distribution-track .is-error")).not.toBeNull();
+      const buttons = rows.map((row) => row.querySelector<HTMLButtonElement>(".analytics-drilldown")!);
+      expect(buttons[1].getAttribute("aria-label")).toBe("查看 超时 的请求日志");
+      await act(async () => { buttons[1].click(); });
+      expect(onOpenLogs).toHaveBeenLastCalledWith({ ...data.range, outcome: "timeout" });
+      await act(async () => { buttons[2].click(); });
+      expect(onOpenLogs).toHaveBeenLastCalledWith({ ...data.range, outcome: null });
+      await act(async () => { buttons[0].click(); });
+      expect(onOpenLogs).toHaveBeenLastCalledWith({ ...data.range, outcome: "success" });
     } finally {
       await act(async () => root.unmount());
     }

@@ -1,6 +1,7 @@
 import { useMemo, type RefObject } from "react";
 import type { StudioPage } from "../app-types.js";
-import type { LogDrilldownFilter } from "../../shared/types.js";
+import type { LogDrilldownFilter, StreamOutcome } from "../../shared/types.js";
+import { streamOutcomeLabel } from "../../shared/stream-outcome.js";
 import {
   formatCompactMetricNumber,
   formatDurationMs,
@@ -61,7 +62,7 @@ export function AnalyticsDashboardPage({ preferences, onPreferencesChange, onNav
   preferences: AnalyticsPreferences | null;
   onPreferencesChange: (preferences: AnalyticsPreferences) => void;
   onNavigate: (page: StudioPage) => void;
-  onOpenLogs: (filter: LogDrilldownFilter & { host?: string; search?: string; keyName?: string | null; minDurationMs?: number; maxDurationMs?: number }) => void;
+  onOpenLogs: (filter: LogDrilldownFilter & { host?: string; search?: string; keyName?: string | null; outcome?: StreamOutcome | null; minDurationMs?: number; maxDurationMs?: number }) => void;
   onOpenLog?: (requestId: string) => void;
   snapshot?: RefObject<AnalyticsSnapshotCache | null>;
 }) {
@@ -432,13 +433,28 @@ export function AnalyticsDashboardPage({ preferences, onPreferencesChange, onNav
 
             {stats.data.summary.requests > 0 && (
               <div className="analytics-chart-grid">
-                <AnalyticsPanel title="时段分布" meta="按本地小时 · 请求与错误">
-                  <AnalyticsHourProfile buckets={hourProfile} />
+                <AnalyticsPanel title="结果分布" meta="按结果分类 · 点击查看该结果日志">
+                  <AnalyticsDistribution total={stats.data.summary.requests} rows={stats.data.by_outcome.map((row) => ({
+                    label: streamOutcomeLabel(row.outcome),
+                    value: row.requests,
+                    meta: [
+                      `${formatCompactMetricNumber(row.error_requests)} 错误 · ${formatCompactMetricNumber(row.total_tokens)} Token`,
+                      averageDurationMeta(row.average_duration_ms)
+                    ].filter(Boolean).join(" · "),
+                    tone: (row.outcome !== null && row.outcome !== "success") || row.error_requests > 0 ? "is-error" : undefined,
+                    onOpenLogs: () => onOpenLogs({ ...stats.data!.range, outcome: row.outcome })
+                  }))} />
                 </AnalyticsPanel>
                 <AnalyticsPanel title="最慢请求" meta="总耗时 Top 5 · 点击在日志中打开">
                   <AnalyticsSlowestRequests rows={stats.data.slowest_requests} onOpenLog={onOpenLog} />
                 </AnalyticsPanel>
               </div>
+            )}
+
+            {stats.data.summary.requests > 0 && (
+              <AnalyticsPanel title="时段分布" meta="按本地小时 · 请求与错误">
+                <AnalyticsHourProfile buckets={hourProfile} />
+              </AnalyticsPanel>
             )}
 
             <RetainedRange stats={stats.data} />

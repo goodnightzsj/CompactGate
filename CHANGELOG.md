@@ -1,5 +1,15 @@
 # 变更与验证记录
 
+## 2026-12-28 · 设计深化第十七轮：结果分类词汇、`by_outcome`、结果筛选/筛同结果与结果分布
+
+在 c4f4733 基础上继续按用户“设计可以比现在优秀 100 倍，大刀阔斧调整，不限前后端”的授权深化，保持既有行为、配置格式与管理 API 兼容。详见本地报告 `docs/2026-12-28-studio-2-round17.md`。
+
+- 共享结果词汇：新增 `src/shared/stream-outcome.ts`（`STREAM_OUTCOME_LABELS` 8 个分类、`STREAM_OUTCOMES`、`isStreamOutcome`、`streamOutcomeLabel`，`null`/未知 → “未记录结果”）；`logger-helpers.ts` 的 `readStreamOutcome` 与 `api-log-routes.ts` 的参数校验复用 `isStreamOutcome`。
+- 统计 `by_outcome`：`LogStatsSnapshot.by_outcome`（`LogOutcomeBucket { outcome, requests, error_requests, total_tokens, average_duration_ms }`），完整视图 UNION 新增 `outcome` 维度（`CASE WHEN stream_outcome IN (…)` 把未知历史值并入 `null` 桶，按请求数降序 Top 12），usage 视图 `Omit` 排除。
+- 日志 `outcome` 筛选：`GET /api/logs/recent?outcome=` 空值 → `stream_outcome IS NULL`、已知枚举精确匹配、非法值 400；`LogPageOptions.outcome`、`buildWhereClause`、`readFilteredFacets` 与 `pageAsync` worker 分流纳入；日志页“结果”下拉（全部结果 / 8 分类 / 未记录结果）、URL `outcome`、chip“结果：X ×”、摘要、导出、保存视图清洗/摘要/应用、样本页范围、`useLogFeed` 状态与实时合并；日志详情“筛同结果”按钮（`.log-detail-filter-outcome`）把该请求的 `stream_outcome ?? null` 写入筛选。
+- 仪表盘“结果分布”面板：`AnalyticsDashboardPage` 新增面板（meta “按结果分类 · 点击查看该结果日志”），行显示请求数、错误/Token/平均耗时，错误分类或含错误行用 `is-error` 砖红条，点击调用 `onOpenLogs({ ...range, outcome })`；与“最慢请求”同处 `.analytics-chart-grid`；`useStudioPageModels.onLogDrilldown` 接受并写入 `outcome`，其余跳转入口重置。
+- 验证：隔离副本完整 `npm run check` 通过：514 个测试文件、7,222 项通过、1 项既有私有抓包 fixture 跳过，`check:diff`、`lint:style`、`typecheck:strict` 与构建通过（`built in 706ms`）。隔离预览 `http://127.0.0.1:58013`（合成数据，PID 10355）验证：`/api/logs/stats?overview=1` 的 `by_outcome` 六桶、`view=usage` 不含该字段、`outcome=timeout`/`outcome=`/`outcome=client_cancel`/`outcome=exploded`（400）筛选；`#analytics` 结果分布 6 行，点击“超时”下钻 `#logs?outcome=timeout&from=…&to=…&tz=…`（1 行、chip“结果：超时 ×”）；`#logs` “结果”下拉 10 项、选择“客户端取消”写入 `outcome=client_cancel`、移除 chip 恢复 7 行、展开 `oc-cancel-1` 点击“筛同结果”得到 `#logs?outcome=client_cancel&open=oc-cancel-1`；控制台 0 错误。核对时根服务为 PID 94042（01:11:56 起，`/api/health` 200），根 `dist/server/main.js` 修改时间 01:11:51，来自 `scripts/restart-service.sh` 01:11:44 的构建重启日志，早于本会话 01:13:57 的首个源码改动，非本会话触发；本会话未写入根 `dist/`、未向 7865 发信号、未部署或切换现有服务；已按用户要求更新文档并提交推送。真实上游、生产负载与屏幕阅读器未实测。
+
 ## 2026-12-28 · 设计深化第十六轮：最大耗时筛选、耗时区间与直方图下钻
 
 在 7032100 基础上继续按用户“设计可以比现在优秀 100 倍，大刀阔斧调整，不限前后端”的授权深化，保持既有行为、配置格式与管理 API 兼容。详见本地报告 `docs/2026-12-28-studio-2-round16.md`。

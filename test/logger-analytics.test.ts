@@ -211,6 +211,10 @@ describe("RequestLogger stats", () => {
         expect.objectContaining({ endpoint: "/responses", requests: 1 }),
         expect.objectContaining({ endpoint: "/v1/messages", requests: 1 })
       ]));
+      expect(stats.by_outcome).toEqual([
+        { outcome: "success", requests: 2, error_requests: 0, total_tokens: 185, average_duration_ms: 200.5 },
+        { outcome: "upstream_http_error", requests: 1, error_requests: 1, total_tokens: 0, average_duration_ms: 200 }
+      ]);
       expect(stats.duration_histogram).toEqual([
         { min_ms: 0, max_ms: 100, requests: 0, error_requests: 0 },
         { min_ms: 100, max_ms: 300, requests: 2, error_requests: 1 },
@@ -400,7 +404,7 @@ describe("RequestLogger stats", () => {
       expect(usage.trend).toEqual(full.trend);
       expect(usage.by_model).toEqual(full.by_model);
       expect(usage.by_endpoint).toEqual(full.by_endpoint);
-      for (const field of ["by_host", "by_route", "by_status", "by_credential", "duration_histogram", "slowest_requests", "model_mappings"]) expect(usage).not.toHaveProperty(field);
+      for (const field of ["by_host", "by_route", "by_status", "by_credential", "by_outcome", "duration_histogram", "slowest_requests", "model_mappings"]) expect(usage).not.toHaveProperty(field);
       for (const field of ["duration_p50_ms", "duration_p95_ms", "first_token_p50_ms", "first_token_p95_ms"]) {
         expect(usage.summary).not.toHaveProperty(field);
       }

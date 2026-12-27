@@ -1,4 +1,5 @@
 import { routeProvider } from "../shared/route-meta.js";
+import { isStreamOutcome } from "../shared/stream-outcome.js";
 import type {
   CompactResponseNormalizeReason,
   CompactResponseSyntheticSource,
@@ -55,6 +56,8 @@ export interface LogPageOptions {
   minDurationMs?: number;
   /** Exclusive maximum request duration in milliseconds; strictly faster rows only. */
   maxDurationMs?: number;
+  /** Exact stream outcome; null selects rows without a recorded outcome. */
+  outcome?: StreamOutcome | null;
   drilldown?: LogDrilldownFilter;
   limit: number;
   offset: number;
@@ -164,6 +167,15 @@ export function buildWhereClause(options: Omit<LogPageOptions, "limit" | "offset
   if (options.maxDurationMs !== undefined) {
     conditions.push("duration_ms < ?");
     params.push(options.maxDurationMs);
+  }
+
+  if (options.outcome !== undefined) {
+    if (options.outcome === null) {
+      conditions.push("stream_outcome IS NULL");
+    } else {
+      conditions.push("stream_outcome = ?");
+      params.push(options.outcome);
+    }
   }
 
   const keyword = options.search?.trim();
@@ -305,16 +317,7 @@ function readClientDisconnectPhase(value: unknown): ClientDisconnectPhase {
 }
 
 function readStreamOutcome(value: unknown): StreamOutcome | null {
-  return value === "success" ||
-    value === "upstream_http_error" ||
-    value === "upstream_stream_error" ||
-    value === "upstream_stream_incomplete" ||
-    value === "client_cancel" ||
-    value === "client_cancel_after_terminal" ||
-    value === "timeout" ||
-    value === "upstream_request_error"
-    ? value
-    : null;
+  return isStreamOutcome(value) ? value : null;
 }
 
 function readResponseModelSource(value: unknown): ResponseModelSource {

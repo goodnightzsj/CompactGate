@@ -1,7 +1,7 @@
 import { memo } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import { routeLabel } from "../../shared/route-meta.js";
-import type { RequestLogEntry } from "../../shared/types.js";
+import type { RequestLogEntry, StreamOutcome } from "../../shared/types.js";
 import { formatDateTime } from "../shared/format.js";
 import { LogModelSummary, LogTokenSummary, LogTimingSummary, LogThroughputSummary } from "./LogSummary.js";
 import { LogDetailPanel } from "./LogDetailRow.js";
@@ -21,6 +21,7 @@ export const LogMobileCard = memo(function LogMobileCard({
   onFilterHost,
   onFilterModel,
   onFilterKeyName,
+  onFilterOutcome,
   onPreviewRoute,
   reduceMotion
 }: {
@@ -32,6 +33,7 @@ export const LogMobileCard = memo(function LogMobileCard({
   onFilterHost?: (host: string) => void;
   onFilterModel?: (model: string | null) => void;
   onFilterKeyName?: (keyName: string | null) => void;
+  onFilterOutcome?: (outcome: StreamOutcome | null) => void;
   onPreviewRoute?: (entry: RequestLogEntry) => void;
   reduceMotion: boolean;
 }) {
@@ -79,6 +81,7 @@ export const LogMobileCard = memo(function LogMobileCard({
           >
             <LogDetailPanel entry={entry} onFilterHost={onFilterHost} onFilterModel={onFilterModel}
               onFilterKeyName={onFilterKeyName}
+              onFilterOutcome={onFilterOutcome}
               onPreviewRoute={onPreviewRoute ? () => onPreviewRoute(entry) : undefined}
               onCollapse={() => {
               onToggle(logKey);

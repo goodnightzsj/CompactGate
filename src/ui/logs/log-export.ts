@@ -1,4 +1,4 @@
-import type { LogDrilldownFilter, LogStatusKind, RequestLogEntry, RouteKind } from "../../shared/types.js";
+import type { LogDrilldownFilter, LogStatusKind, RequestLogEntry, RouteKind, StreamOutcome } from "../../shared/types.js";
 import { buildLogDiagnosticsBundle, type LogDiagnosticsBundle } from "./log-diagnostics.js";
 
 /** Filters active on the logs page when the export was requested. */
@@ -9,6 +9,7 @@ export interface LogExportFilters {
   search: string;
   responseModel?: string | null;
   keyName?: string | null;
+  outcome?: StreamOutcome | null;
   minDurationMs?: number;
   maxDurationMs?: number;
   drilldown?: LogDrilldownFilter;
