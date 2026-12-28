@@ -327,6 +327,51 @@ describe("log statistics reader", () => {
     )).toBe(true);
   });
 
+  it("adds hourly and calendar-day latency percentiles to trend rows in both views", async () => {
+    const { writer } = await fixture();
+    writer.exec("DELETE FROM request_logs");
+    writer.exec(`
+      INSERT INTO request_logs(time, route, method, path, status, duration_ms, first_token_ms, upstream_host, request_id)
+      VALUES
+        ('2026-08-07T00:10:00.000Z', 'primary', 'POST', '/v1/responses', 200, 100, 40, 'fixture.invalid', 't-1'),
+        ('2026-08-07T00:20:00.000Z', 'primary', 'POST', '/v1/responses', 200, 500, 60, 'fixture.invalid', 't-2'),
+        ('2026-08-07T00:30:00.000Z', 'primary', 'POST', '/v1/responses', 200, 300, 80, 'fixture.invalid', 't-3'),
+        ('2026-08-07T00:40:00.000Z', 'primary', 'POST', '/v1/responses', 200, 200, 100, 'fixture.invalid', 't-4'),
+        ('2026-08-07T00:50:00.000Z', 'primary', 'POST', '/v1/responses', 200, 400, 120, 'fixture.invalid', 't-5'),
+        ('2026-08-07T01:10:00.000Z', 'primary', 'POST', '/v1/responses', 200, 20, 15, 'fixture.invalid', 't-6'),
+        ('2026-08-07T01:20:00.000Z', 'primary', 'POST', '/v1/responses', 200, 10, 25, 'fixture.invalid', 't-7'),
+        ('2026-08-07T01:30:00.000Z', 'primary', 'POST', '/v1/responses', 200, -5, -3, 'fixture.invalid', 't-8'),
+        ('2026-08-07T01:40:00.000Z', 'primary', 'POST', '/v1/responses', 200, 70, 70, 'fixture.invalid', 't-9'),
+        ('2026-08-07T16:30:00.000Z', 'primary', 'POST', '/v1/responses', 200, 900, 200, 'fixture.invalid', 't-10')
+    `);
+    const full = readLogStats(writer, range);
+    expect(full.trend.map((row) => [
+      row.bucket_start, row.duration_p50_ms, row.duration_p95_ms,
+      row.first_token_p50_ms, row.first_token_p95_ms,
+      row.post_first_token_p50_ms, row.post_first_token_p95_ms
+    ])).toEqual([
+      ["2026-08-07T00:00:00.000Z", 300, 500, 80, 120, 220, 440],
+      ["2026-08-07T01:00:00.000Z", 20, 70, 25, 70, 0, 5],
+      ["2026-08-07T16:00:00.000Z", 900, 900, 200, 200, 700, 700]
+    ]);
+    expect(readLogStats(writer, { ...range, view: "usage" }).trend).toEqual(full.trend);
+
+    const calendar = { ...range, calendar_tz: "Asia/Shanghai" };
+    const calendarFull = readLogStats(writer, calendar);
+    expect(calendarFull.trend).toEqual(full.trend);
+    expect(calendarFull.daily_trend?.map((row) => [
+      row.date, row.duration_p50_ms, row.duration_p95_ms,
+      row.first_token_p50_ms, row.first_token_p95_ms,
+      row.post_first_token_p50_ms, row.post_first_token_p95_ms
+    ])).toEqual([
+      ["2026-08-07", 100, 500, 60, 120, 100, 440],
+      ["2026-08-08", 900, 900, 200, 200, 700, 700]
+    ]);
+    const calendarUsage = readLogStats(writer, { ...calendar, view: "usage" });
+    expect(calendarUsage.trend).toEqual(calendarFull.trend);
+    expect(calendarUsage.daily_trend).toEqual(calendarFull.daily_trend);
+  });
+
   it("bounds pending work, removes queued cancellations and ignores a cancelled active result", async () => {
     const { logger } = await fixture();
     const activeController = new AbortController();

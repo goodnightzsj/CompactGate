@@ -96,6 +96,7 @@ export function AnalyticsSegmented<T extends string>({
 }
 
 type TrendMetric = "requests" | "total_tokens" | "average_duration_ms";
+export type TrendDurationStat = "average" | "p50" | "p95";
 
 function trendMetricValue(point: AnalyticsTrendPoint, metric: TrendMetric): number {
   return metric === "average_duration_ms" ? point.average_duration_ms ?? 0 : point[metric];
@@ -108,47 +109,71 @@ function trendMetricLabel(point: AnalyticsTrendPoint, metric: TrendMetric): stri
   return formatMetricNumber(point[metric]);
 }
 
+type DurationSeries = "duration" | "first_token" | "post_first_token";
+
+function durationStatValue(point: AnalyticsTrendPoint, stat: TrendDurationStat, series: DurationSeries): number | null {
+  if (stat === "average") {
+    return series === "duration" ? point.average_duration_ms
+      : series === "first_token" ? point.average_first_token_ms : point.average_post_first_token_ms;
+  }
+  if (stat === "p50") {
+    return series === "duration" ? point.duration_p50_ms
+      : series === "first_token" ? point.first_token_p50_ms : point.post_first_token_p50_ms;
+  }
+  return series === "duration" ? point.duration_p95_ms
+    : series === "first_token" ? point.first_token_p95_ms : point.post_first_token_p95_ms;
+}
+
 export function AnalyticsTrendChart({
   points,
-  metric
+  metric,
+  stat = "average"
 }: {
   points: AnalyticsTrendPoint[];
   metric: TrendMetric;
+  /** Which latency statistic the duration trend plots; ignored for other metrics. */
+  stat?: TrendDurationStat;
 }) {
   const cursor = useChartCursor(points);
   const { width } = cursor;
   const height = 236;
   const inset = { top: 18, right: 18, bottom: 30, left: 52 };
   const isDuration = metric === "average_duration_ms";
-  const hasFirstToken = isDuration && points.some((point) => point.average_first_token_ms !== null);
-  const hasPostFirstToken = isDuration && points.some((point) => point.average_post_first_token_ms !== null);
-  const values = points.map((point) => trendMetricValue(point, metric));
+  const durationStat: TrendDurationStat = isDuration ? stat : "average";
+  const statLabel = durationStat === "average" ? "平均" : durationStat === "p50" ? "P50" : "P95";
+  const durationValue = (point: AnalyticsTrendPoint, series: DurationSeries) =>
+    durationStatValue(point, durationStat, series) ?? 0;
+  const hasFirstToken = isDuration && points.some((point) => durationStatValue(point, durationStat, "first_token") !== null);
+  const hasPostFirstToken = isDuration && points.some((point) => durationStatValue(point, durationStat, "post_first_token") !== null);
+  const primaryValue = (point: AnalyticsTrendPoint) => isDuration ? durationValue(point, "duration") : trendMetricValue(point, metric);
+  const values = points.map(primaryValue);
   const errors = metric === "requests" ? points.map((point) => point.error_requests) : [];
-  const firstTokenValues = hasFirstToken ? points.map((point) => point.average_first_token_ms ?? 0) : [];
-  const postFirstTokenValues = hasPostFirstToken ? points.map((point) => point.average_post_first_token_ms ?? 0) : [];
+  const firstTokenValues = hasFirstToken ? points.map((point) => durationValue(point, "first_token")) : [];
+  const postFirstTokenValues = hasPostFirstToken ? points.map((point) => durationValue(point, "post_first_token")) : [];
   const max = Math.max(1, ...values, ...errors, ...firstTokenValues, ...postFirstTokenValues);
   const x = (index: number) => inset.left +
     (points.length <= 1 ? 0 : index / (points.length - 1)) * (width - inset.left - inset.right);
   const y = (value: number) => inset.top +
     (1 - value / max) * (height - inset.top - inset.bottom);
-  const requestLine = points.map((point, index) => `${x(index)},${y(trendMetricValue(point, metric))}`).join(" ");
+  const primaryLine = points.map((point, index) => `${x(index)},${y(primaryValue(point))}`).join(" ");
   const errorLine = errors.map((value, index) => `${x(index)},${y(value)}`).join(" ");
   const firstTokenLine = hasFirstToken
-    ? points.map((point, index) => `${x(index)},${y(point.average_first_token_ms ?? 0)}`).join(" ")
+    ? points.map((point, index) => `${x(index)},${y(durationValue(point, "first_token"))}`).join(" ")
     : "";
   const postFirstTokenLine = hasPostFirstToken
-    ? points.map((point, index) => `${x(index)},${y(point.average_post_first_token_ms ?? 0)}`).join(" ")
+    ? points.map((point, index) => `${x(index)},${y(durationValue(point, "post_first_token"))}`).join(" ")
     : "";
   const describePoint = (point: AnalyticsTrendPoint): string => {
     if (metric === "requests") return `${point.label}：${trendMetricLabel(point, metric)} 请求，错误 ${point.error_requests}`;
     if (isDuration) {
-      const first = point.average_first_token_ms === null
-        ? ""
-        : `，首响应 ${formatDurationMs(Math.round(point.average_first_token_ms))}`;
-      const post = point.average_post_first_token_ms === null
-        ? ""
-        : `，首响应后 ${formatDurationMs(Math.round(point.average_post_first_token_ms))}`;
-      return `${point.label}：${trendMetricLabel(point, metric)}${first}${post}`;
+      const primary = durationStatValue(point, durationStat, "duration");
+      const firstValue = durationStatValue(point, durationStat, "first_token");
+      const postValue = durationStatValue(point, durationStat, "post_first_token");
+      const prefix = durationStat === "average" ? "" : `${statLabel} `;
+      const primaryLabel = primary === null ? "-" : `${prefix}${formatDurationMs(Math.round(primary))}`;
+      const first = firstValue === null ? "" : `，首响应 ${prefix}${formatDurationMs(Math.round(firstValue))}`;
+      const post = postValue === null ? "" : `，首响应后 ${prefix}${formatDurationMs(Math.round(postValue))}`;
+      return `${point.label}：${primaryLabel}${first}${post}`;
     }
     return `${point.label}：${trendMetricLabel(point, metric)} Token`;
   };
@@ -157,7 +182,7 @@ export function AnalyticsTrendChart({
     .filter((index) => index >= 0);
 
   if (points.length === 0 || (isDuration
-    ? points.every((point) => point.average_duration_ms === null)
+    ? points.every((point) => durationStatValue(point, durationStat, "duration") === null)
     : values.every((value) => value === 0))) {
     return (
       <div className="analytics-chart-empty">
@@ -167,13 +192,20 @@ export function AnalyticsTrendChart({
     );
   }
 
+  const durationLegend = durationStat === "average"
+    ? { total: "平均总耗时", first: "平均首响应", post: "平均首响应后" }
+    : { total: `总耗时 ${statLabel}`, first: `首响应 ${statLabel}`, post: `首响应后 ${statLabel}` };
+  const durationAria = durationStat === "average"
+    ? (hasPostFirstToken ? "平均总耗时、首响应与首响应后趋势" : hasFirstToken ? "平均总耗时与首响应趋势" : "平均总耗时趋势")
+    : (hasPostFirstToken ? `总耗时、首响应与首响应后 ${statLabel} 趋势` : hasFirstToken ? `总耗时与首响应 ${statLabel} 趋势` : `总耗时 ${statLabel} 趋势`);
+
   return (
     <div className="analytics-chart-wrap" ref={cursor.setContainer}>
       <div className="analytics-chart-legend" aria-hidden="true">
-        <span className="is-primary">{metric === "requests" ? "请求" : isDuration ? "平均总耗时" : "Token"}</span>
+        <span className="is-primary">{metric === "requests" ? "请求" : isDuration ? durationLegend.total : "Token"}</span>
         {metric === "requests" && <span className="is-error">错误</span>}
-        {hasFirstToken && <span className="is-secondary">平均首响应</span>}
-        {hasPostFirstToken && <span className="is-tertiary">平均首响应后</span>}
+        {hasFirstToken && <span className="is-secondary">{durationLegend.first}</span>}
+        {hasPostFirstToken && <span className="is-tertiary">{durationLegend.post}</span>}
       </div>
       <svg
         className="analytics-chart"
@@ -182,7 +214,7 @@ export function AnalyticsTrendChart({
         aria-label={metric === "requests"
           ? "请求与错误趋势"
           : isDuration
-            ? (hasPostFirstToken ? "平均总耗时、首响应与首响应后趋势" : hasFirstToken ? "平均总耗时与首响应趋势" : "平均总耗时趋势")
+            ? durationAria
             : "Token 使用趋势"}
         onPointerMove={(event) => cursor.pickAt(event, inset)}
         onPointerDown={(event) => cursor.pickAt(event, inset)}
@@ -199,7 +231,7 @@ export function AnalyticsTrendChart({
             </g>
           );
         })}
-        <polyline className="analytics-chart-line is-primary" points={requestLine} />
+        <polyline className="analytics-chart-line is-primary" points={primaryLine} />
         {metric === "requests" && (
           <polyline className="analytics-chart-line is-error" points={errorLine} />
         )}
@@ -214,7 +246,7 @@ export function AnalyticsTrendChart({
           <circle
             className="analytics-chart-point"
             cx={x(index)}
-            cy={y(trendMetricValue(point, metric))}
+            cy={y(primaryValue(point))}
             r="3"
             key={point.key}
           />
@@ -226,7 +258,7 @@ export function AnalyticsTrendChart({
           <circle
             className="analytics-chart-hit-target"
             cx={x(index)}
-            cy={y(trendMetricValue(point, metric))}
+            cy={y(primaryValue(point))}
             r="7"
             key={`${point.key}-hit`}
           >

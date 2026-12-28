@@ -1,5 +1,13 @@
 # 变更与验证记录
 
+## 2026-12-28 · 设计深化第二十八轮：响应耗时趋势分位化（每小时/每日 P50 / P95）
+
+在 2642ed3 基础上继续按用户“设计可以比现在优秀 100 倍，大刀阔斧调整，不限前后端”的授权深化，保持既有行为、配置格式与管理 API 兼容。详见本地报告 `docs/2026-12-28-studio-2-round28.md`。
+
+- 后端趋势分位：`LogStatsSnapshot` 的 `trend` 与 `daily_trend` 行（`LogTrendPercentiles`）新增 `duration_p50_ms` / `duration_p95_ms` / `first_token_p50_ms` / `first_token_p95_ms` / `post_first_token_p50_ms` / `post_first_token_p95_ms`；`logger-analytics.ts` 新增 `readTrendPercentiles`（复用 `PERCENTILE_SOURCE_SQL` 闭集列与既有排名公式，`base AS MATERIALIZED` 单次扫描按 UTC 小时与 `calendar_tz` 日历日分区，一次返回 `hourly` / `daily` 两个 Map），完整与 usage 视图一致携带，无样本桶为 `null`。
+- 前端图表与仪表盘：`AnalyticsTrendPoint` / `emptyTrendPoint` 携带六个分位字段，`groupTrend` 在小时与 `daily_trend` 映射时复制分位（无 `daily_trend` 折叠小时为天保持 `null`）；`AnalyticsTrendChart` 新增 `stat: "average" | "p50" | "p95"`，按所选统计绘制总耗时 / 首响应 / 首响应后三条序列并同步图例（“总耗时 P50 / 首响应 P50 / 首响应后 P50”）、aria-label（“总耗时、首响应与首响应后 P50 趋势”）、读数（“P50 1.20s，首响应 P50 300ms，首响应后 P50 800ms”）与空态；`AnalyticsPreferences.latencyTrend` 默认 `average` 并写入 `#analytics?trend=p50|p95`，仪表盘“响应耗时趋势”面板新增“平均 / P50 / P95”分段（`aria-label="耗时趋势统计"`），meta 改为“按小时/按天 · 总耗时 / 首响应 / 首响应后”。
+- 验证：针对性 7 文件 / 91 项、全 UI 113 文件 / 911 项、场景 44 文件 / 546 项通过；隔离副本完整 `npm run check` 通过：520 个测试文件、7,272 项通过、1 项既有私有抓包 fixture 跳过，`check:diff`、`lint:style`、`typecheck:strict` 与构建通过（`built in 703ms`；此前两次隔离运行各有一个既有计时敏感测试偶发失败，主仓库单独运行通过，未修改测试）。隔离预览 `http://127.0.0.1:52324`（合成数据，PID 1954）验证：API 两日范围 `daily_trend` 12-27（5 请求）200/5000、100/500、100/4500 与 12-28（6 请求）1000/9000、200/400、800/8600，`trend` 12-27T02:00Z 1000/5000、200/500、800/4500 等四桶，usage 与完整视图 `trend`/`daily_trend` 一致；`#analytics?from=2026-12-27&to=2026-12-28&trend=p95` 图例/aria/读点（12/27 10时 P95 5.00s、首响应 P95 500ms、首响应后 P95 4.50s；12/28 09时 9.00s / 400ms / 8.60s）、P50 与平均切换及 hash（`trend=p50` / 省略 `trend`）、7 日按天分位、12/25 空态与 `trend=median` 非法回落平均；控制台 0 错误。本会话未写入根 `dist/`、未向 7865 发信号；核对时根服务 PID 94042（`/api/health` 200，`dist/server/main.js` 修改时间 01:11:51，与上一轮开始时一致）；未部署、未切换现有服务；已按用户要求更新文档并提交推送。真实上游、生产负载与屏幕阅读器未实测。
+
 ## 2026-12-28 · 设计深化第二十七轮：仪表盘自定义日期范围与延迟上期对比
 
 在 e3f06ac 基础上继续按用户“设计可以比现在优秀 100 倍，大刀阔斧调整，不限前后端”的授权深化，保持既有行为、配置格式与管理 API 兼容。详见本地报告 `docs/2026-12-28-studio-2-round27.md`。

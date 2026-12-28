@@ -47,7 +47,8 @@ function snapshot(): LogStatsSnapshot {
 }
 
 const BASE: AnalyticsPreferences = {
-  preset: "24h", sourceDimension: "platform", sourceMeasure: "requests", modelMeasure: "requests", customRange: null
+  preset: "24h", sourceDimension: "platform", sourceMeasure: "requests", modelMeasure: "requests", customRange: null,
+  latencyTrend: "average"
 };
 
 describe("dashboard custom range controls", () => {

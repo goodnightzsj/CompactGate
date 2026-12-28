@@ -14,12 +14,14 @@ const DEFAULT_ANALYTICS_PREFERENCES: AnalyticsPreferences = {
   sourceDimension: "platform",
   sourceMeasure: "requests",
   modelMeasure: "requests",
-  customRange: null
+  customRange: null,
+  latencyTrend: "average"
 };
 
 const PRESETS: readonly AnalyticsPreset[] = ["24h", "7d", "30d"];
 const DIMENSIONS = ["platform", "host"] as const;
 const MEASURES = ["requests", "total_tokens"] as const;
+const LATENCY_TRENDS = ["average", "p50", "p95"] as const;
 const GRANULARITIES: readonly AnalyticsGranularity[] = ["hour", "day"];
 
 function hashPage(hash: string): string {
@@ -69,6 +71,8 @@ export function readAnalyticsPreferencesFromHash(hash: string): AnalyticsPrefere
   if (sourceMeasure) { preferences.sourceMeasure = sourceMeasure; found = true; }
   const modelMeasure = pick(params.get("model_measure"), MEASURES);
   if (modelMeasure) { preferences.modelMeasure = modelMeasure; found = true; }
+  const latencyTrend = pick(params.get("trend"), LATENCY_TRENDS);
+  if (latencyTrend) { preferences.latencyTrend = latencyTrend; found = true; }
   return found ? preferences : null;
 }
 
@@ -89,6 +93,9 @@ export function analyticsPreferencesQuery(preferences: AnalyticsPreferences): st
   }
   if (preferences.modelMeasure !== DEFAULT_ANALYTICS_PREFERENCES.modelMeasure) {
     params.set("model_measure", preferences.modelMeasure);
+  }
+  if (preferences.latencyTrend !== DEFAULT_ANALYTICS_PREFERENCES.latencyTrend) {
+    params.set("trend", preferences.latencyTrend);
   }
   return params.toString();
 }

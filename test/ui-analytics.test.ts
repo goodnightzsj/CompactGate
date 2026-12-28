@@ -232,7 +232,9 @@ describe("analytics data helpers", () => {
     const markup = renderToStaticMarkup(createElement(AnalyticsTokenBreakdownChart, {
       points: [0, 500, 1_000].map((cached, index) => ({
         ...metric({ input_tokens: 1_000, output_tokens: 500, cache_read_tokens: cached }),
-        key: String(index), label: String(index)
+        key: String(index), label: String(index),
+        duration_p50_ms: null, duration_p95_ms: null, first_token_p50_ms: null, first_token_p95_ms: null,
+        post_first_token_p50_ms: null, post_first_token_p95_ms: null
       }))
     }));
     const coordinates = (tone: string) => {
@@ -402,6 +404,83 @@ describe("analytics data helpers", () => {
     expect(daily[0].average_post_first_token_ms).toBeCloseTo(500);
   });
 
+  it("carries hourly and daily trend percentiles into grouped points", () => {
+    const percentiles = {
+      duration_p50_ms: 1_200, duration_p95_ms: 2_000,
+      first_token_p50_ms: 300, first_token_p95_ms: 600,
+      post_first_token_p50_ms: 800, post_first_token_p95_ms: 1_400
+    };
+    const stats = snapshot([
+      { bucket_start: "2026-08-07T00:00:00.000Z", ...metric({ requests: 2, average_duration_ms: 1_500 }), ...percentiles },
+      { bucket_start: "2026-08-07T01:00:00.000Z", ...metric({ requests: 1, average_duration_ms: 300 }) }
+    ]);
+    const hourly = groupTrend(stats, "hour");
+    expect(hourly.map((point) => [
+      point.key, point.duration_p50_ms, point.duration_p95_ms, point.first_token_p50_ms,
+      point.first_token_p95_ms, point.post_first_token_p50_ms, point.post_first_token_p95_ms
+    ])).toEqual([
+      ["2026-08-07T00:00:00.000Z", 1_200, 2_000, 300, 600, 800, 1_400],
+      ["2026-08-07T01:00:00.000Z", null, null, null, null, null, null],
+      ["2026-08-07T02:00:00.000Z", null, null, null, null, null, null]
+    ]);
+    const withCalendar = {
+      ...stats,
+      daily_trend: [
+        { date: "2026-08-07", ...metric({ requests: 3, average_duration_ms: 1_100 }), ...percentiles },
+        { date: "2026-08-08", ...metric({ requests: 0 }) }
+      ]
+    };
+    const daily = groupTrend(withCalendar, "day");
+    expect(daily.map((point) => [point.key, point.duration_p50_ms, point.duration_p95_ms])).toEqual([
+      ["2026-08-07", 1_200, 2_000],
+      ["2026-08-08", null, null]
+    ]);
+    // Folding hourly buckets into days without daily_trend cannot derive exact percentiles.
+    const folded = groupTrend({ range: stats.range, trend: stats.trend }, "day");
+    expect(folded.map((point) => [point.key, point.duration_p50_ms, point.duration_p95_ms])).toEqual([
+      ["2026-08-07", null, null]
+    ]);
+  });
+
+  it("plots P50 and P95 duration trends with matching legends, labels and readout", () => {
+    const stats = snapshot([
+      {
+        bucket_start: "2026-08-07T00:00:00.000Z",
+        ...metric({
+          requests: 2,
+          average_duration_ms: 1_500, average_first_token_ms: 400, average_post_first_token_ms: 900
+        }),
+        duration_p50_ms: 1_200, duration_p95_ms: 2_000,
+        first_token_p50_ms: 300, first_token_p95_ms: 600,
+        post_first_token_p50_ms: 800, post_first_token_p95_ms: 1_400
+      }
+    ]);
+    const points = groupTrend(stats, "hour");
+    const p50 = renderToStaticMarkup(createElement(AnalyticsTrendChart, { points, metric: "average_duration_ms", stat: "p50" }));
+    expect(p50).toContain('aria-label="总耗时、首响应与首响应后 P50 趋势"');
+    expect(p50).toContain("总耗时 P50");
+    expect(p50).toContain("首响应 P50");
+    expect(p50).toContain("首响应后 P50");
+    expect(p50).toContain("P50 1.20s");
+    expect(p50).toContain("首响应 P50 300ms");
+    expect(p50).toContain("首响应后 P50 800ms");
+    expect(p50).not.toContain("平均总耗时");
+    expect(p50).not.toContain("1.50s");
+    const p95 = renderToStaticMarkup(createElement(AnalyticsTrendChart, { points, metric: "average_duration_ms", stat: "p95" }));
+    expect(p95).toContain('aria-label="总耗时、首响应与首响应后 P95 趋势"');
+    expect(p95).toContain("总耗时 P95");
+    expect(p95).toContain("P95 2.00s");
+    expect(p95).toContain("首响应 P95 600ms");
+    expect(p95).toContain("首响应后 P95 1.40s");
+    // A percentile without samples renders the empty state instead of average lines.
+    const averagesOnly = groupTrend(snapshot([
+      { bucket_start: "2026-08-07T00:00:00.000Z", ...metric({ requests: 1, average_duration_ms: 800 }) }
+    ]), "hour");
+    const empty = renderToStaticMarkup(createElement(AnalyticsTrendChart, { points: averagesOnly, metric: "average_duration_ms", stat: "p95" }));
+    expect(empty).toContain("当前区间暂无数据");
+    expect(empty).not.toContain("analytics-chart-line");
+  });
+
   it("keeps existing statistics visible and announces a refresh", () => {
     const stats = vi.spyOn(analyticsData, "useLogStats").mockReturnValue({ data: snapshot([]), preset: null, loading: true, error: null, refresh: vi.fn() });
     const markup = renderToStaticMarkup(createElement(AnalyticsDashboardPage, pageProps));
@@ -553,7 +632,8 @@ describe("analytics data helpers", () => {
       preset: "24h" as const,
       sourceDimension: "platform" as const,
       sourceMeasure: "requests" as const,
-      modelMeasure: "requests" as const
+      modelMeasure: "requests" as const,
+      latencyTrend: "average" as const
     };
     const options = { includeOverview: true, transitionUpdates: true, snapshot: undefined, compare: "previous" };
 
@@ -570,7 +650,7 @@ describe("analytics data helpers", () => {
     expect(week).toContain("历史范围 · 12/01–12/07");
     expect(week).toContain("12/01–12/07请求");
     expect(week).toContain("12/01–12/07首响应后 P50 / P95");
-    expect(week).toContain("按天 · 平均总耗时 / 首响应 / 首响应后");
+    expect(week).toContain("按天 · 总耗时 / 首响应 / 首响应后");
     expect(week).toContain("2026/12/01 - 12/07");
     expect(week).toContain('class="usage-date-trigger is-active"');
     const presetGroup = week.match(/aria-label="历史统计范围"[^>]*>(.*?)<\/div>/)?.[1] ?? "";
@@ -583,7 +663,30 @@ describe("analytics data helpers", () => {
     }));
     expect(spy).toHaveBeenLastCalledWith(dateInputsToRange("2026-12-07", "2026-12-07"), options);
     expect(singleDay).toContain("历史范围 · 12/07");
-    expect(singleDay).toContain("按小时 · 平均总耗时 / 首响应 / 首响应后");
+    expect(singleDay).toContain("按小时 · 总耗时 / 首响应 / 首响应后");
+  });
+
+  it("offers average, P50 and P95 on the duration trend panel", () => {
+    const stats = snapshot([]);
+    stats.summary.requests = 3;
+    vi.spyOn(analyticsData, "useLogStats").mockReturnValue({ data: stats, preset: null, loading: false, error: null, refresh: vi.fn() });
+    const base = {
+      preset: "24h" as const,
+      sourceDimension: "platform" as const,
+      sourceMeasure: "requests" as const,
+      modelMeasure: "requests" as const,
+      customRange: null
+    };
+    const markup = renderToStaticMarkup(createElement(AnalyticsDashboardPage, {
+      ...pageProps,
+      preferences: { ...base, latencyTrend: "p95" }
+    }));
+    expect(markup).toContain('aria-label="耗时趋势统计"');
+    expect(markup).toContain("按小时 · 总耗时 / 首响应 / 首响应后");
+    const group = markup.match(/aria-label="耗时趋势统计"[^>]*>(.*?)<\/div>/)?.[1] ?? "";
+    expect(group).toContain('class="is-active" aria-pressed="true">P95</button>');
+    expect(group).toContain('aria-pressed="false">平均</button>');
+    expect(group).toContain('aria-pressed="false">P50</button>');
   });
 
   it("compares range latency percentiles with the previous period", () => {

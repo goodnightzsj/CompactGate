@@ -55,9 +55,15 @@ const MEASURE_OPTIONS = [
   { value: "requests", label: "请求" },
   { value: "total_tokens", label: "Token" }
 ] as const;
+const LATENCY_TREND_OPTIONS = [
+  { value: "average", label: "平均" },
+  { value: "p50", label: "P50" },
+  { value: "p95", label: "P95" }
+] as const;
 
 type SourceDimension = typeof SOURCE_OPTIONS[number]["value"];
 type DistributionMeasure = typeof MEASURE_OPTIONS[number]["value"];
+export type LatencyTrendStat = typeof LATENCY_TREND_OPTIONS[number]["value"];
 
 export interface AnalyticsPreferences {
   preset: AnalyticsPreset;
@@ -66,10 +72,17 @@ export interface AnalyticsPreferences {
   modelMeasure: DistributionMeasure;
   /** Local calendar days (YYYY-MM-DD) that take over the window while set. */
   customRange: { from: string; to: string } | null;
+  /** Statistic plotted by the duration trend chart: mean, P50 or P95. */
+  latencyTrend: LatencyTrendStat;
 }
 
 const DEFAULT_PREFERENCES: AnalyticsPreferences = {
-  preset: "24h", sourceDimension: "platform", sourceMeasure: "requests", modelMeasure: "requests", customRange: null
+  preset: "24h",
+  sourceDimension: "platform",
+  sourceMeasure: "requests",
+  modelMeasure: "requests",
+  customRange: null,
+  latencyTrend: "average"
 };
 
 export function AnalyticsDashboardPage({ preferences, onPreferencesChange, onNavigate, onOpenLogs, onOpenLog, snapshot }: {
@@ -81,7 +94,7 @@ export function AnalyticsDashboardPage({ preferences, onPreferencesChange, onNav
   snapshot?: RefObject<AnalyticsSnapshotCache | null>;
 }) {
   const current: AnalyticsPreferences = preferences ?? DEFAULT_PREFERENCES;
-  const { preset, sourceDimension, sourceMeasure, modelMeasure } = current;
+  const { preset, sourceDimension, sourceMeasure, modelMeasure, latencyTrend } = current;
   const defaultDates = useMemo(() => defaultUsageDates(), []);
   const [rangeError, setRangeError] = useState<string | null>(null);
   const customFrom = current.customRange?.from ?? null;
@@ -559,8 +572,19 @@ export function AnalyticsDashboardPage({ preferences, onPreferencesChange, onNav
 
             {stats.data.summary.requests > 0 && (
               <div className="analytics-chart-grid">
-                <AnalyticsPanel title="响应耗时趋势" meta={granularity === "hour" ? "按小时 · 平均总耗时 / 首响应 / 首响应后" : "按天 · 平均总耗时 / 首响应 / 首响应后"}>
-                  <AnalyticsTrendChart points={trend} metric="average_duration_ms" />
+                <AnalyticsPanel
+                  title="响应耗时趋势"
+                  meta={granularity === "hour" ? "按小时 · 总耗时 / 首响应 / 首响应后" : "按天 · 总耗时 / 首响应 / 首响应后"}
+                  actions={(
+                    <AnalyticsSegmented
+                      label="耗时趋势统计"
+                      value={latencyTrend}
+                      options={LATENCY_TREND_OPTIONS}
+                      onChange={(latencyTrend) => onPreferencesChange({ ...current, latencyTrend })}
+                    />
+                  )}
+                >
+                  <AnalyticsTrendChart points={trend} metric="average_duration_ms" stat={latencyTrend} />
                 </AnalyticsPanel>
                 <AnalyticsPanel title="耗时分布" meta="按总耗时 · 点击柱体查看该区间日志">
                   <AnalyticsDurationHistogram

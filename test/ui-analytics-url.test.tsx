@@ -30,7 +30,8 @@ const DEFAULT_ANALYTICS = {
   sourceDimension: "platform" as const,
   sourceMeasure: "requests" as const,
   modelMeasure: "requests" as const,
-  customRange: null
+  customRange: null,
+  latencyTrend: "average" as const
 };
 
 it("reads dashboard preferences only from the analytics hash", () => {
@@ -43,6 +44,10 @@ it("reads dashboard preferences only from the analytics hash", () => {
   expect(readAnalyticsPreferencesFromHash("#analytics?source_measure=total_tokens&model_measure=total_tokens")).toEqual({
     ...DEFAULT_ANALYTICS, sourceMeasure: "total_tokens", modelMeasure: "total_tokens"
   });
+  expect(readAnalyticsPreferencesFromHash("#analytics?trend=p95")).toEqual({
+    ...DEFAULT_ANALYTICS, latencyTrend: "p95"
+  });
+  expect(readAnalyticsPreferencesFromHash("#analytics?trend=median")).toBeNull();
 });
 
 it("reads a custom calendar range and lets it own the window over the preset", () => {
@@ -80,6 +85,21 @@ it("serializes a custom range in place of the preset and round-trips it", () => 
   expect(readAnalyticsPreferencesFromHash(analyticsPreferencesHash(ranged, "#analytics")!)).toEqual({
     ...DEFAULT_ANALYTICS, sourceDimension: "host", customRange: { from: "2026-12-01", to: "2026-12-07" }
   });
+});
+
+it("serializes the duration trend statistic and round-trips it with a custom range", () => {
+  const withTrend = { ...DEFAULT_ANALYTICS, latencyTrend: "p95" as const, sourceDimension: "host" as const };
+  expect(analyticsPreferencesQuery(withTrend)).toBe("source=host&trend=p95");
+  expect(analyticsPreferencesHash(withTrend, "#analytics")).toBe("#analytics?source=host&trend=p95");
+  expect(readAnalyticsPreferencesFromHash(analyticsPreferencesHash(withTrend, "#analytics")!)).toEqual(withTrend);
+  const ranged = {
+    ...DEFAULT_ANALYTICS,
+    customRange: { from: "2026-12-01", to: "2026-12-07" },
+    latencyTrend: "p50" as const
+  };
+  expect(analyticsPreferencesQuery(ranged)).toBe("from=2026-12-01&to=2026-12-07&trend=p50");
+  expect(readAnalyticsPreferencesFromHash(analyticsPreferencesHash(ranged, "#analytics")!)).toEqual(ranged);
+  expect(analyticsPreferencesQuery({ ...DEFAULT_ANALYTICS, latencyTrend: "average" })).toBe("");
 });
 
 it("reads and serializes usage preferences against the default range", () => {

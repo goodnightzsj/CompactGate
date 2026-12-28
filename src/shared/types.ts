@@ -769,6 +769,20 @@ export interface LogStatsSummary extends LogStatsMetric {
   average_tpm: number;
 }
 
+/**
+ * Per-bucket latency percentiles over the same valid samples and rank formula
+ * as the summary percentiles. Present on every trend and daily_trend row in
+ * both views; null when the bucket has no samples for that column.
+ */
+export interface LogTrendPercentiles {
+  duration_p50_ms?: number | null;
+  duration_p95_ms?: number | null;
+  first_token_p50_ms?: number | null;
+  first_token_p95_ms?: number | null;
+  post_first_token_p50_ms?: number | null;
+  post_first_token_p95_ms?: number | null;
+}
+
 /** Usage view summary: the full summary without the latency percentiles. */
 export type LogUsageSummary = Omit<LogStatsSummary,
   "duration_p50_ms" | "duration_p95_ms" | "first_token_p50_ms" | "first_token_p95_ms" |
@@ -853,9 +867,9 @@ export interface LogStatsSnapshot {
   summary: LogStatsSummary;
   /** Present only when the request asked for `compare=previous`. */
   previous?: LogStatsPreviousPeriod | null;
-  trend: Array<LogStatsMetric & { bucket_start: string }>;
+  trend: Array<LogStatsMetric & LogTrendPercentiles & { bucket_start: string }>;
   /** Dates covered by [from, to) in calendar_tz, including dates with no requests. */
-  daily_trend?: Array<LogStatsMetric & { date: string }>;
+  daily_trend?: Array<LogStatsMetric & LogTrendPercentiles & { date: string }>;
   by_route: Array<LogStatsMetric & { route: RouteKind }>;
   by_host: Array<LogStatsMetric & { host: string }>;
   by_model: Array<{

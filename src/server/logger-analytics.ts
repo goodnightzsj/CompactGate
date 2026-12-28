@@ -6,6 +6,7 @@ import type {
   LogStatsMetric,
   LogStatsSnapshot,
   LogStatsSummary,
+  LogTrendPercentiles,
   LogUsageStatsSnapshot,
   LogAnalyticsSnapshot,
   StreamOutcome
@@ -160,7 +161,7 @@ export function readLogStats(db: DatabaseSync, options: LogStatsOptions): LogAna
 
 function readStatsSnapshot(db: DatabaseSync, options: LogStatsOptions): LogAnalyticsSnapshot {
   const params = [options.from, options.to];
-  const calendar = options.calendar_tz && calendarGroups(options.from, options.to, options.calendar_tz);
+  const calendar = options.calendar_tz ? calendarGroups(options.from, options.to, options.calendar_tz) : null;
   const generatedAt = new Date().toISOString();
   const retained = db.prepare(
     `SELECT (SELECT MIN(time) FROM request_logs) AS oldest_at,
@@ -249,6 +250,17 @@ function readStatsSnapshot(db: DatabaseSync, options: LogStatsOptions): LogAnaly
   const mappings = rows.filter(row => row.dimension === "mapping");
   const summaryMetric = readMetric(rows.find(row => row.dimension === "summary")!);
   const dailyRows = new Map(rows.filter(row => row.dimension === "day").map(row => [row.key1, row]));
+  const trendDuration = readTrendPercentiles(db, options, "duration_ms", calendar);
+  const trendFirstToken = readTrendPercentiles(db, options, "first_token_ms", calendar);
+  const trendPostFirstToken = readTrendPercentiles(db, options, "post_first_token_ms", calendar);
+  const trendPercentiles = (key: string, bucket: "hourly" | "daily"): LogTrendPercentiles => ({
+    duration_p50_ms: trendDuration[bucket].get(key)?.p50 ?? null,
+    duration_p95_ms: trendDuration[bucket].get(key)?.p95 ?? null,
+    first_token_p50_ms: trendFirstToken[bucket].get(key)?.p50 ?? null,
+    first_token_p95_ms: trendFirstToken[bucket].get(key)?.p95 ?? null,
+    post_first_token_p50_ms: trendPostFirstToken[bucket].get(key)?.p50 ?? null,
+    post_first_token_p95_ms: trendPostFirstToken[bucket].get(key)?.p95 ?? null
+  });
 
   const common = {
     generated_at: generatedAt,
@@ -259,9 +271,16 @@ function readStatsSnapshot(db: DatabaseSync, options: LogStatsOptions): LogAnaly
     },
     trend: trend.map((row) => ({
       bucket_start: String(row.key1),
-      ...readMetric(row)
+      ...readMetric(row),
+      ...trendPercentiles(String(row.key1), "hourly")
     })),
-    ...(calendar ? { daily_trend: calendar.dates.map(date => ({ date, ...readMetric(dailyRows.get(date) ?? {}) })) } : {}),
+    ...(calendar ? {
+      daily_trend: calendar.dates.map(date => ({
+        date,
+        ...readMetric(dailyRows.get(date) ?? {}),
+        ...trendPercentiles(date, "daily")
+      }))
+    } : {}),
     by_model: models.map((row) => ({
       model: readString(row.key1),
       requests: readNumber(row.requests),
@@ -616,6 +635,65 @@ function readModelPercentiles(
     p50: readNullableNumber(row.p50),
     p95: readNullableNumber(row.p95)
   }]));
+}
+
+// Per-bucket latency percentiles use the same closed-set columns and rank
+// formula as readPercentiles, partitioned by UTC hour and (when calendar_tz is
+// set) by the viewer's calendar day. One pass over the range produces both
+// partitions so hourly and daily trend rows carry exact percentiles rather
+// than an average of bucket averages. Rows without a valid sample for the
+// closed-set column are excluded from that bucket's count.
+function readTrendPercentiles(
+  db: DatabaseSync,
+  options: LogStatsOptions,
+  column: PercentileColumn,
+  calendar: ReturnType<typeof calendarGroups> | null
+): {
+  hourly: Map<string, { p50: number | null; p95: number | null }>;
+  daily: Map<string, { p50: number | null; p95: number | null }>;
+} {
+  const source = PERCENTILE_SOURCE_SQL[column];
+  // calendar.offsetSql placeholders appear in the SELECT list before the
+  // WHERE placeholders, so its params are bound first.
+  const rows = db.prepare(`
+    WITH base AS MATERIALIZED (
+      SELECT
+        substr(time, 1, 13) AS hour,
+        ${calendar ? `date(time, ${calendar.offsetSql})` : "NULL"} AS day,
+        ${source.value} AS value
+      FROM request_logs
+      WHERE time >= ? AND time < ?
+        AND ${source.valid}
+    ),
+    hour_ranked AS (
+      SELECT 'hour' AS kind, hour AS key, value,
+        ROW_NUMBER() OVER (PARTITION BY hour ORDER BY value) AS row_number,
+        COUNT(*) OVER (PARTITION BY hour) AS row_count
+      FROM base
+    )${calendar ? `,
+    day_ranked AS (
+      SELECT 'day' AS kind, day AS key, value,
+        ROW_NUMBER() OVER (PARTITION BY day ORDER BY value) AS row_number,
+        COUNT(*) OVER (PARTITION BY day) AS row_count
+      FROM base
+    )` : ""}
+    SELECT kind, key,
+      MAX(CASE WHEN row_number = CAST(row_count * 0.50 + 0.999999 AS INTEGER) THEN value END) AS p50,
+      MAX(CASE WHEN row_number = CAST(row_count * 0.95 + 0.999999 AS INTEGER) THEN value END) AS p95
+    FROM (${calendar
+      ? "SELECT * FROM hour_ranked UNION ALL SELECT * FROM day_ranked"
+      : "SELECT * FROM hour_ranked"})
+    GROUP BY kind, key
+  `).all(...(calendar ? calendar.params : []), options.from, options.to) as Array<Record<string, unknown>>;
+
+  const hourly = new Map<string, { p50: number | null; p95: number | null }>();
+  const daily = new Map<string, { p50: number | null; p95: number | null }>();
+  for (const row of rows) {
+    const entry = { p50: readNullableNumber(row.p50), p95: readNullableNumber(row.p95) };
+    if (row.kind === "hour") hourly.set(`${String(row.key)}:00:00.000Z`, entry);
+    else if (row.kind === "day") daily.set(String(row.key), entry);
+  }
+  return { hourly, daily };
 }
 
 function readNumber(value: unknown): number {

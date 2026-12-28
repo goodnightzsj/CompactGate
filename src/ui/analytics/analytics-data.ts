@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, useSyncExternalStore, type RefObject } from "react";
 import { flushSync } from "react-dom";
-import type { LogDurationBucket, LogStatsMetric, LogStatsSnapshot, LogUsageStatsSnapshot } from "../../shared/types.js";
+import type { LogDurationBucket, LogStatsMetric, LogStatsSnapshot, LogTrendPercentiles, LogUsageStatsSnapshot } from "../../shared/types.js";
 import { DAY_MS, MAX_LOG_RANGE_DAYS } from "../../shared/log-range.js";
 import { api, errorSummary } from "../shared/api.js";
 import { formatDurationMs } from "../shared/format.js";
@@ -53,6 +53,12 @@ export interface AnalyticsTrendPoint {
   average_duration_ms: number | null;
   average_first_token_ms: number | null;
   average_post_first_token_ms: number | null;
+  duration_p50_ms: number | null;
+  duration_p95_ms: number | null;
+  first_token_p50_ms: number | null;
+  first_token_p95_ms: number | null;
+  post_first_token_p50_ms: number | null;
+  post_first_token_p95_ms: number | null;
 }
 
 export interface HourlyProfileBucket {
@@ -366,6 +372,7 @@ export function groupTrend(
     return snapshot.daily_trend.map(point => {
       const day = emptyTrendPoint(point.date, formatter.format(new Date(point.date + "T00:00:00Z")));
       addMetric(day, point);
+      copyTrendPercentiles(day, point);
       return day;
     });
   }
@@ -375,6 +382,9 @@ export function groupTrend(
     const key = granularity === "hour" ? point.bucket_start : inputDate(date);
     const current = grouped.get(key) ?? emptyTrendPoint(key, formatter.format(date));
     addMetric(current, point);
+    // Hourly rows map one-to-one; folding hours into days without daily_trend
+    // cannot derive exact percentiles, so those stay null.
+    if (granularity === "hour") copyTrendPercentiles(current, point);
     grouped.set(key, current);
   }
 
@@ -471,8 +481,26 @@ function emptyTrendPoint(key: string, label: string): AnalyticsTrendPoint {
     total_tokens: 0,
     average_duration_ms: null,
     average_first_token_ms: null,
-    average_post_first_token_ms: null
+    average_post_first_token_ms: null,
+    duration_p50_ms: null,
+    duration_p95_ms: null,
+    first_token_p50_ms: null,
+    first_token_p95_ms: null,
+    post_first_token_p50_ms: null,
+    post_first_token_p95_ms: null
   };
+}
+
+function copyTrendPercentiles(
+  target: AnalyticsTrendPoint,
+  source: Partial<LogTrendPercentiles>
+): void {
+  target.duration_p50_ms = source.duration_p50_ms ?? null;
+  target.duration_p95_ms = source.duration_p95_ms ?? null;
+  target.first_token_p50_ms = source.first_token_p50_ms ?? null;
+  target.first_token_p95_ms = source.first_token_p95_ms ?? null;
+  target.post_first_token_p50_ms = source.post_first_token_p50_ms ?? null;
+  target.post_first_token_p95_ms = source.post_first_token_p95_ms ?? null;
 }
 
 function addMetric(target: AnalyticsTrendPoint, metric: LogStatsMetric): void {
