@@ -113,6 +113,31 @@ describe("log page reader", () => {
     expect((await logger.pageAsync({ maxDurationMs: 501, limit: 5, offset: 0 })).total).toBe(60);
   });
 
+  it("serves first-token latency filters through the read worker, excluding rows without a sample", async () => {
+    const { logger, writer } = await fixture();
+    writer.exec("UPDATE request_logs SET first_token_ms = CASE WHEN id <= 20 THEN 5000 WHEN id <= 40 THEN 1000 WHEN id <= 60 THEN 200 ELSE NULL END");
+    const slowStart = { minFirstTokenMs: 1000, limit: 5, offset: 0 };
+    const slow = await logger.pageAsync(slowStart);
+    expect(slow).toEqual(logger.page(slowStart));
+    expect(slow.total).toBe(40);
+    expect(slow.logs.every((entry) => entry.first_token_ms !== null && entry.first_token_ms >= 1000)).toBe(true);
+    expect(slow.counts).toEqual({ all: 40, primary: 36, compact: 4, claude: 0 });
+    const fastStart = { maxFirstTokenMs: 1000, limit: 5, offset: 0 };
+    const fast = await logger.pageAsync(fastStart);
+    expect(fast).toEqual(logger.page(fastStart));
+    expect(fast.total).toBe(20);
+    expect(fast.logs.every((entry) => entry.first_token_ms !== null && entry.first_token_ms < 1000)).toBe(true);
+    const bounded = { minFirstTokenMs: 1000, maxFirstTokenMs: 5000, limit: 5, offset: 0 };
+    const rangePage = await logger.pageAsync(bounded);
+    expect(rangePage).toEqual(logger.page(bounded));
+    expect(rangePage.total).toBe(20);
+    expect(rangePage.logs.every((entry) => entry.first_token_ms !== null && entry.first_token_ms >= 1000 && entry.first_token_ms < 5000)).toBe(true);
+    const combined = { minDurationMs: 1, maxFirstTokenMs: 500, limit: 5, offset: 0 };
+    const combinedPage = await logger.pageAsync(combined);
+    expect(combinedPage).toEqual(logger.page(combined));
+    expect(combinedPage.total).toBe(20);
+  });
+
   it("serves outcome filters through the read worker, including unrecorded rows", async () => {
     const { logger, writer } = await fixture();
     writer.exec(`

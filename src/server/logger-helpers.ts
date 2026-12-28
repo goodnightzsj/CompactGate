@@ -56,6 +56,10 @@ export interface LogPageOptions {
   minDurationMs?: number;
   /** Exclusive maximum request duration in milliseconds; strictly faster rows only. */
   maxDurationMs?: number;
+  /** Minimum first-token latency in milliseconds; slower or equal rows only. */
+  minFirstTokenMs?: number;
+  /** Exclusive maximum first-token latency in milliseconds; strictly faster rows only. */
+  maxFirstTokenMs?: number;
   /** Exact stream outcome; null selects rows without a recorded outcome. */
   outcome?: StreamOutcome | null;
   /** Exact display endpoint (path without its query string, falling back to endpoint). */
@@ -185,6 +189,16 @@ export function buildWhereClause(options: Omit<LogPageOptions, "limit" | "offset
   if (options.maxDurationMs !== undefined) {
     conditions.push("duration_ms < ?");
     params.push(options.maxDurationMs);
+  }
+
+  if (options.minFirstTokenMs !== undefined) {
+    conditions.push("first_token_ms >= ?");
+    params.push(options.minFirstTokenMs);
+  }
+
+  if (options.maxFirstTokenMs !== undefined) {
+    conditions.push("first_token_ms < ?");
+    params.push(options.maxFirstTokenMs);
   }
 
   if (options.outcome !== undefined) {

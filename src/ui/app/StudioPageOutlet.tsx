@@ -32,6 +32,8 @@ type LogDrilldownTarget = LogDrilldownFilter & {
   errorSummary?: string;
   minDurationMs?: number;
   maxDurationMs?: number;
+  minFirstTokenMs?: number;
+  maxFirstTokenMs?: number;
 };
 
 export type StudioPageOutletProps = {

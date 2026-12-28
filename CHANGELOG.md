@@ -1,5 +1,13 @@
 # 变更与验证记录
 
+## 2026-12-28 · 设计深化第二十三轮：首响应耗时筛选（最小 / 最大首响应）
+
+在 811eb68 基础上继续按用户“设计可以比现在优秀 100 倍，大刀阔斧调整，不限前后端”的授权深化，保持既有行为、配置格式与管理 API 兼容。详见本地报告 `docs/2026-12-28-studio-2-round23.md`。
+
+- 后端首响应耗时筛选：`LogPageOptions` 新增 `minFirstTokenMs` / `maxFirstTokenMs`，`buildWhereClause` 追加 `first_token_ms >= ?` / `first_token_ms < ?`（无首响应样本的 `NULL` 行不命中任一阈值）；`readPageSnapshot` 过滤分流、`readFilteredFacets` 匹配 CTE 与 `logger.ts` `pageAsync` 快路径纳入；`GET /api/logs/recent` 解析 `min_first_token_ms` / `max_first_token_ms`（正安全整数，0 / 负数 / 小数 / 非数字返回 400）。
+- 日志页与筛选贯通：URL hash（`min_first_token_ms` / `max_first_token_ms`，非法值忽略）、`LogFilterState` / `LogPageQuery` / `logPageQueryKey` / `isUnfilteredQuery`、`fetchLogPage`、实时合并/重放/匹配末尾可选参数、`useLogFeed` 状态与 hash、`log-views.ts` 清洗与摘要、导出 `filters`、`useStudioPageModels`（`onLogDrilldown` 写入、四个重置入口清空）、`LogsPage`“最小首响应”（全部首响应 / ≥ 500ms / ≥ 1 秒 / ≥ 3 秒 / ≥ 10 秒 / 自定义值）与“最大首响应”（全部首响应 / < 100ms / < 500ms / < 1 秒 / < 3 秒 / 自定义值）下拉、摘要、chip 与清除、`LogSamplesPage` 范围文案全部贯通；与最小/最大耗时组合可区分首响应慢与生成慢。
+- 验证：针对性 6 文件 / 94 项、全 UI 110 文件 / 893 项、场景 44 文件 / 545 项通过；隔离副本完整 `npm run check` 通过：517 个测试文件、7,249 项通过、1 项既有私有抓包 fixture 跳过，`check:diff`、`lint:style`、`typecheck:strict` 与构建通过（`built in 756ms`）。隔离预览 `http://127.0.0.1:51633`（合成数据，PID 26648）验证：API `min_first_token_ms=1000` → `ft-3`、`ft-2`（`ft-4` 无样本排除），`max_first_token_ms=1000` → `ft-5`、`ft-1`，`min_duration_ms=1000&max_first_token_ms=1000` → `ft-5`，`min_first_token_ms=1000&max_duration_ms=5000` → `ft-2`，非法值均 400；`#logs?min_first_token_ms=1000` 行 `ft-3`、`ft-2`、摘要“筛选首响应 ≥ 1.00s”、chip“首响应 ≥ 1.00s ×”；下拉改选“≥ 3 秒”后 hash `min_first_token_ms=3000`、行仅 `ft-3`；再选“< 500ms”后无行、摘要与两枚 chip 正确；移除最小首响应 chip 后 hash `max_first_token_ms=500`、行仅 `ft-1`；组合深链 `#logs?min_duration_ms=1000&max_first_token_ms=1000` 行仅 `ft-5`，`#samples?min_first_token_ms=1000&max_duration_ms=5000` 范围“耗时 < 5.00s · 首响应 ≥ 1.00s”；控制台 0 错误。本会话未写入根 `dist/`、未向 7865 发信号；核对时根服务 PID 94042（`/api/health` 200，`dist/server/main.js` 修改时间 01:11:51，与上一轮开始时一致）；未部署、未切换现有服务；已按用户要求更新文档并提交推送。真实上游、生产负载与屏幕阅读器未实测。
+
 ## 2026-12-28 · 设计深化第二十二轮：每模型首响应耗时 P50 / P95
 
 在 c7f3212 基础上继续按用户“设计可以比现在优秀 100 倍，大刀阔斧调整，不限前后端”的授权深化，保持既有行为、配置格式与管理 API 兼容。详见本地报告 `docs/2026-12-28-studio-2-round22.md`。

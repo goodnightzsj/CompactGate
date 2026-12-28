@@ -24,6 +24,10 @@ export interface LogFilterState {
   minDurationMs?: number;
   /** Exclusive maximum request duration in milliseconds (positive integer). */
   maxDurationMs?: number;
+  /** Minimum first-token latency in milliseconds (positive integer). */
+  minFirstTokenMs?: number;
+  /** Exclusive maximum first-token latency in milliseconds (positive integer). */
+  maxFirstTokenMs?: number;
   drilldown?: LogDrilldownFilter;
 }
 
@@ -92,6 +96,16 @@ export function readLogFiltersFromHash(hash: string): LogFilterState {
     const parsed = Number(maxDuration);
     if (Number.isSafeInteger(parsed) && parsed >= 1) state.maxDurationMs = parsed;
   }
+  const minFirstToken = params.get("min_first_token_ms");
+  if (minFirstToken && /^\d+$/.test(minFirstToken)) {
+    const parsed = Number(minFirstToken);
+    if (Number.isSafeInteger(parsed) && parsed >= 1) state.minFirstTokenMs = parsed;
+  }
+  const maxFirstToken = params.get("max_first_token_ms");
+  if (maxFirstToken && /^\d+$/.test(maxFirstToken)) {
+    const parsed = Number(maxFirstToken);
+    if (Number.isSafeInteger(parsed) && parsed >= 1) state.maxFirstTokenMs = parsed;
+  }
   const from = params.get("from");
   const to = params.get("to");
   if (from && to) {
@@ -124,6 +138,8 @@ export function logFiltersToQuery(filters: LogFilterState): string {
   if (filters.errorSummary !== undefined) params.set("error_summary", filters.errorSummary);
   if (filters.minDurationMs !== undefined) params.set("min_duration_ms", String(filters.minDurationMs));
   if (filters.maxDurationMs !== undefined) params.set("max_duration_ms", String(filters.maxDurationMs));
+  if (filters.minFirstTokenMs !== undefined) params.set("min_first_token_ms", String(filters.minFirstTokenMs));
+  if (filters.maxFirstTokenMs !== undefined) params.set("max_first_token_ms", String(filters.maxFirstTokenMs));
   if (filters.drilldown) {
     params.set("from", filters.drilldown.from);
     params.set("to", filters.drilldown.to);

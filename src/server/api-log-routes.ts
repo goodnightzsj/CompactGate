@@ -287,6 +287,22 @@ function readLogPageQuery(url: URL, configStore: ConfigStore) {
       throw new ConfigError("Log max_duration_ms must be a positive safe integer.");
     }
   }
+  const minFirstTokenParam = url.searchParams.get("min_first_token_ms");
+  let minFirstTokenMs: number | undefined;
+  if (minFirstTokenParam !== null) {
+    minFirstTokenMs = /^\d+$/.test(minFirstTokenParam) ? Number(minFirstTokenParam) : Number.NaN;
+    if (!Number.isSafeInteger(minFirstTokenMs) || minFirstTokenMs < 1) {
+      throw new ConfigError("Log min_first_token_ms must be a positive safe integer.");
+    }
+  }
+  const maxFirstTokenParam = url.searchParams.get("max_first_token_ms");
+  let maxFirstTokenMs: number | undefined;
+  if (maxFirstTokenParam !== null) {
+    maxFirstTokenMs = /^\d+$/.test(maxFirstTokenParam) ? Number(maxFirstTokenParam) : Number.NaN;
+    if (!Number.isSafeInteger(maxFirstTokenMs) || maxFirstTokenMs < 1) {
+      throw new ConfigError("Log max_first_token_ms must be a positive safe integer.");
+    }
+  }
   const outcomeParam = url.searchParams.get("outcome");
   let outcome: StreamOutcome | null | undefined;
   if (outcomeParam !== null) {
@@ -347,6 +363,8 @@ function readLogPageQuery(url: URL, configStore: ConfigStore) {
     ...(keyName !== undefined ? { keyName } : {}),
     ...(minDurationMs !== undefined ? { minDurationMs } : {}),
     ...(maxDurationMs !== undefined ? { maxDurationMs } : {}),
+    ...(minFirstTokenMs !== undefined ? { minFirstTokenMs } : {}),
+    ...(maxFirstTokenMs !== undefined ? { maxFirstTokenMs } : {}),
     ...(outcome !== undefined ? { outcome } : {}),
     ...(endpoint !== undefined ? { endpoint } : {}),
     ...(statusCode !== undefined ? { statusCode } : {}),

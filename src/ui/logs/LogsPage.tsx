@@ -108,8 +108,8 @@ export function LogsPage({
   logs, pendingLogCount = 0,
   logCounts, providerCounts, statusCounts, totalLogCount, allLogCount,
   hostOptions, hasMoreLogs, isLoadingLogs, isLoadingMoreLogs, hasStaleLogs,
-  routeFilter, statusFilter, hostFilter, searchFilter, responseModelFilter, keyNameFilter, outcomeFilter, endpointFilter, statusCodeFilter, errorSummaryFilter, minDurationMs, maxDurationMs, drilldown, onDrilldownChange,
-  onRouteFilterChange, onStatusFilterChange, onHostFilterChange, onSearchFilterChange, onResponseModelFilterChange, onKeyNameFilterChange, onOutcomeFilterChange, onEndpointFilterChange, onStatusCodeFilterChange, onErrorSummaryFilterChange, onMinDurationMsChange, onMaxDurationMsChange,
+  routeFilter, statusFilter, hostFilter, searchFilter, responseModelFilter, keyNameFilter, outcomeFilter, endpointFilter, statusCodeFilter, errorSummaryFilter, minDurationMs, maxDurationMs, minFirstTokenMs, maxFirstTokenMs, drilldown, onDrilldownChange,
+  onRouteFilterChange, onStatusFilterChange, onHostFilterChange, onSearchFilterChange, onResponseModelFilterChange, onKeyNameFilterChange, onOutcomeFilterChange, onEndpointFilterChange, onStatusCodeFilterChange, onErrorSummaryFilterChange, onMinDurationMsChange, onMaxDurationMsChange, onMinFirstTokenMsChange, onMaxFirstTokenMsChange,
   onLoadMore, onRetryLogs, onOpenSamples, onPreviewRoute, error
 }: {
   logs: RequestLogEntry[];
@@ -136,6 +136,10 @@ export function LogsPage({
   minDurationMs?: number;
   /** Exclusive maximum request duration filter in milliseconds (positive integer). */
   maxDurationMs?: number;
+  /** Minimum first-token latency filter in milliseconds (positive integer). */
+  minFirstTokenMs?: number;
+  /** Exclusive maximum first-token latency filter in milliseconds (positive integer). */
+  maxFirstTokenMs?: number;
   drilldown?: LogDrilldownFilter;
   onDrilldownChange: (filter: LogDrilldownFilter | undefined) => void;
   onRouteFilterChange: (route: "all" | RouteKind) => void;
@@ -150,6 +154,8 @@ export function LogsPage({
   onErrorSummaryFilterChange?: (errorSummary: string | undefined) => void;
   onMinDurationMsChange?: (minDurationMs: number | undefined) => void;
   onMaxDurationMsChange?: (maxDurationMs: number | undefined) => void;
+  onMinFirstTokenMsChange?: (minFirstTokenMs: number | undefined) => void;
+  onMaxFirstTokenMsChange?: (maxFirstTokenMs: number | undefined) => void;
   onOpenSamples: () => void;
   /** Prefills the route test form with this request and opens the routes page. */
   onPreviewRoute?: (entry: RequestLogEntry) => void;
@@ -197,7 +203,7 @@ export function LogsPage({
     narrowViewport,
     onLoadMore
   });
-  const hasActiveFilters = Boolean(drilldown) || responseModelFilter !== undefined || keyNameFilter !== undefined || outcomeFilter !== undefined || endpointFilter !== undefined || statusCodeFilter !== undefined || errorSummaryFilter !== undefined || minDurationMs !== undefined || maxDurationMs !== undefined || routeFilter !== "all" || statusFilter !== "all" || hostFilter !== ALL_HOSTS_FILTER || searchFilter.trim().length > 0;
+  const hasActiveFilters = Boolean(drilldown) || responseModelFilter !== undefined || keyNameFilter !== undefined || outcomeFilter !== undefined || endpointFilter !== undefined || statusCodeFilter !== undefined || errorSummaryFilter !== undefined || minDurationMs !== undefined || maxDurationMs !== undefined || minFirstTokenMs !== undefined || maxFirstTokenMs !== undefined || routeFilter !== "all" || statusFilter !== "all" || hostFilter !== ALL_HOSTS_FILTER || searchFilter.trim().length > 0;
   const activePreset = activeLogTimePreset(drilldown);
   const pickerDates = useMemo(() => logDrilldownDateInputs(drilldown), [drilldown]);
   // The loaded window supplies endpoint choices; the active filter stays listed
@@ -492,6 +498,8 @@ export function LogsPage({
       ...(errorSummaryFilter !== undefined ? { errorSummary: errorSummaryFilter } : {}),
       ...(minDurationMs !== undefined ? { minDurationMs } : {}),
       ...(maxDurationMs !== undefined ? { maxDurationMs } : {}),
+      ...(minFirstTokenMs !== undefined ? { minFirstTokenMs } : {}),
+      ...(maxFirstTokenMs !== undefined ? { maxFirstTokenMs } : {}),
       ...(drilldown ? { drilldown } : {})
     };
   }
@@ -511,6 +519,8 @@ export function LogsPage({
       ...(errorSummaryFilter !== undefined ? { errorSummary: errorSummaryFilter } : {}),
       ...(minDurationMs !== undefined ? { minDurationMs } : {}),
       ...(maxDurationMs !== undefined ? { maxDurationMs } : {}),
+      ...(minFirstTokenMs !== undefined ? { minFirstTokenMs } : {}),
+      ...(maxFirstTokenMs !== undefined ? { maxFirstTokenMs } : {}),
       ...(drilldown ? { drilldown } : {})
     };
   }
@@ -529,6 +539,8 @@ export function LogsPage({
     onErrorSummaryFilterChange?.(saved.errorSummary);
     onMinDurationMsChange?.(saved.minDurationMs);
     onMaxDurationMsChange?.(saved.maxDurationMs);
+    onMinFirstTokenMsChange?.(saved.minFirstTokenMs);
+    onMaxFirstTokenMsChange?.(saved.maxFirstTokenMs);
     onDrilldownChange(saved.drilldown);
   }
 
@@ -550,6 +562,8 @@ export function LogsPage({
     onErrorSummaryFilterChange?.(undefined);
     onMinDurationMsChange?.(undefined);
     onMaxDurationMsChange?.(undefined);
+    onMinFirstTokenMsChange?.(undefined);
+    onMaxFirstTokenMsChange?.(undefined);
     clearDrilldown();
   }
 
@@ -683,6 +697,8 @@ export function LogsPage({
               errorSummaryFilter !== undefined ? `错误：${errorSummaryFilter}` : null,
               minDurationMs !== undefined ? `耗时 ≥ ${formatDurationMs(minDurationMs)}` : null,
               maxDurationMs !== undefined ? `耗时 < ${formatDurationMs(maxDurationMs)}` : null,
+              minFirstTokenMs !== undefined ? `首响应 ≥ ${formatDurationMs(minFirstTokenMs)}` : null,
+              maxFirstTokenMs !== undefined ? `首响应 < ${formatDurationMs(maxFirstTokenMs)}` : null,
               drilldown?.model !== undefined ? `响应模型：${drilldown.model ?? "未识别模型"}` : null,
               drilldown ? "已限定时间" : null,
               routeFilter !== "all" ? routeLabel(routeFilter) : null,
@@ -785,6 +801,36 @@ export function LogsPage({
               ]}
               onChange={(value) => onMaxDurationMsChange?.(value === "all" ? undefined : Number(value))}
             />
+            <CustomSelect
+              label="最小首响应"
+              value={minFirstTokenMs === undefined ? "all" : String(minFirstTokenMs)}
+              options={[
+                { value: "all", label: "全部首响应" },
+                { value: "500", label: "≥ 500ms" },
+                { value: "1000", label: "≥ 1 秒" },
+                { value: "3000", label: "≥ 3 秒" },
+                { value: "10000", label: "≥ 10 秒" },
+                ...(minFirstTokenMs !== undefined && ![500, 1000, 3000, 10000].includes(minFirstTokenMs)
+                  ? [{ value: String(minFirstTokenMs), label: `≥ ${formatDurationMs(minFirstTokenMs)}` }]
+                  : [])
+              ]}
+              onChange={(value) => onMinFirstTokenMsChange?.(value === "all" ? undefined : Number(value))}
+            />
+            <CustomSelect
+              label="最大首响应"
+              value={maxFirstTokenMs === undefined ? "all" : String(maxFirstTokenMs)}
+              options={[
+                { value: "all", label: "全部首响应" },
+                { value: "100", label: "< 100ms" },
+                { value: "500", label: "< 500ms" },
+                { value: "1000", label: "< 1 秒" },
+                { value: "3000", label: "< 3 秒" },
+                ...(maxFirstTokenMs !== undefined && ![100, 500, 1000, 3000].includes(maxFirstTokenMs)
+                  ? [{ value: String(maxFirstTokenMs), label: `< ${formatDurationMs(maxFirstTokenMs)}` }]
+                  : [])
+              ]}
+              onChange={(value) => onMaxFirstTokenMsChange?.(value === "all" ? undefined : Number(value))}
+            />
           </div>
         </details>
         <div className="logs-time-presets" role="group" aria-label="快捷时间范围">
@@ -871,6 +917,8 @@ export function LogsPage({
         {errorSummaryFilter !== undefined && <button type="button" title={errorSummaryFilter} onClick={() => removeFilter(() => onErrorSummaryFilterChange?.(undefined))} aria-label="移除错误摘要筛选">错误：{errorSummaryFilter} ×</button>}
         {minDurationMs !== undefined && <button type="button" onClick={() => removeFilter(() => onMinDurationMsChange?.(undefined))} aria-label="移除最小耗时筛选">耗时 ≥ {formatDurationMs(minDurationMs)} ×</button>}
         {maxDurationMs !== undefined && <button type="button" onClick={() => removeFilter(() => onMaxDurationMsChange?.(undefined))} aria-label="移除最大耗时筛选">耗时 &lt; {formatDurationMs(maxDurationMs)} ×</button>}
+        {minFirstTokenMs !== undefined && <button type="button" onClick={() => removeFilter(() => onMinFirstTokenMsChange?.(undefined))} aria-label="移除最小首响应筛选">首响应 ≥ {formatDurationMs(minFirstTokenMs)} ×</button>}
+        {maxFirstTokenMs !== undefined && <button type="button" onClick={() => removeFilter(() => onMaxFirstTokenMsChange?.(undefined))} aria-label="移除最大首响应筛选">首响应 &lt; {formatDurationMs(maxFirstTokenMs)} ×</button>}
         {drilldown?.model !== undefined && <button type="button" onClick={() => removeFilter(() => onDrilldownChange({ ...drilldown, model: undefined }))} aria-label="移除响应模型筛选">{drilldown.model ?? "未识别模型"} ×</button>}
         {drilldown && <button type="button" onClick={clearDrilldown} aria-label="移除时间与模型范围">限定时间与模型 ×</button>}
       </div>}
