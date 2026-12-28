@@ -486,6 +486,56 @@ describe("CompactGate logs and capture", () => {
     }
   });
 
+  it("filters log pages by minimum and maximum post-first-token latency", async () => {
+    const app = await startApp();
+    const db = new DatabaseSync(path.join(app.dir, "compactgate-logs.sqlite"));
+    try {
+      const insert = db.prepare(`
+        INSERT INTO request_logs (
+          time, route, method, path, status, duration_ms, first_token_ms, upstream_host, request_id
+        ) VALUES (?, ?, 'POST', '/v1/responses', ?, ?, ?, ?, ?)
+      `);
+      const now = new Date().toISOString();
+      insert.run(now, "primary", 200, 600, 200, "a.example", "pt-1");
+      insert.run(now, "primary", 200, 2000, 500, "a.example", "pt-2");
+      insert.run(now, "claude", 502, 9000, 1000, "c.example", "pt-3");
+      insert.run(now, "primary", 200, 500, null, "a.example", "pt-4");
+      insert.run(now, "primary", 200, 100, 300, "a.example", "pt-5");
+    } finally {
+      db.close();
+    }
+
+    const slowTail = await fetchLogPage(app.url, "?min_post_first_token_ms=1500");
+    expect(slowTail.logs.map((entry) => entry.request_id).sort()).toEqual(["pt-2", "pt-3"]);
+    expect(slowTail.total).toBe(2);
+    expect(slowTail.counts).toEqual({ all: 2, primary: 1, compact: 0, claude: 1 });
+    expect(slowTail.status_counts).toEqual({ all: 2, normal: 1, error: 1 });
+    expect(slowTail.host_counts.map((entry) => entry.host).sort()).toEqual(["a.example", "c.example"]);
+
+    const slowErrors = await fetchLogPage(app.url, "?min_post_first_token_ms=1500&status=error");
+    expect(slowErrors.logs.map((entry) => entry.request_id)).toEqual(["pt-3"]);
+
+    const fastTail = await fetchLogPage(app.url, "?max_post_first_token_ms=1500");
+    expect(fastTail.logs.map((entry) => entry.request_id)).toEqual(["pt-1"]);
+    expect(fastTail.total).toBe(1);
+
+    const bounded = await fetchLogPage(app.url, "?min_post_first_token_ms=1500&max_post_first_token_ms=8000");
+    expect(bounded.logs.map((entry) => entry.request_id)).toEqual(["pt-2"]);
+    expect(bounded.total).toBe(1);
+    expect(bounded.counts).toEqual({ all: 1, primary: 1, compact: 0, claude: 0 });
+
+    const combined = await fetchLogPage(app.url, "?min_duration_ms=1000&max_first_token_ms=1001");
+    expect(combined.logs.map((entry) => entry.request_id).sort()).toEqual(["pt-2", "pt-3"]);
+
+    for (const bad of ["0", "abc", "-5", "1.5"]) {
+      for (const name of ["min_post_first_token_ms", "max_post_first_token_ms"]) {
+        const response = await fetch(`${app.url}/api/logs/recent?${name}=${bad}`);
+        expect(response.status).toBe(400);
+        await response.arrayBuffer();
+      }
+    }
+  });
+
   it("filters log pages by stream outcome", async () => {
     const app = await startApp();
     const db = new DatabaseSync(path.join(app.dir, "compactgate-logs.sqlite"));

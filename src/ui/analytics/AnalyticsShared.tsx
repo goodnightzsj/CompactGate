@@ -289,26 +289,39 @@ export function AnalyticsDurationHistogram({
 }: {
   buckets: LogDurationBucket[];
   summary: Pick<LogStatsSummary, "duration_p50_ms" | "duration_p95_ms" | "average_duration_ms"> &
-    Partial<Pick<LogStatsSummary, "first_token_p50_ms" | "first_token_p95_ms" | "average_first_token_ms">>;
+    Partial<Pick<LogStatsSummary,
+      "first_token_p50_ms" | "first_token_p95_ms" | "average_first_token_ms" |
+      "post_first_token_p50_ms" | "post_first_token_p95_ms" | "average_post_first_token_ms"
+    >>;
   /** When provided, bars with requests open the logs filtered to that bucket's range. */
   onOpenBucket?: (bucket: LogDurationBucket) => void;
-  /** `first_token` reads the first-token summary fields and labels. */
-  metric?: "duration" | "first_token";
+  /** `first_token` and `post_first_token` read their summary fields and labels. */
+  metric?: "duration" | "first_token" | "post_first_token";
 }) {
   const firstToken = metric === "first_token";
+  const postFirstToken = metric === "post_first_token";
   if (buckets.length === 0) {
-    return <div className="analytics-inline-empty">{firstToken ? "暂无首响应分布数据" : "暂无耗时分布数据"}</div>;
+    return <div className="analytics-inline-empty">{firstToken ? "暂无首响应分布数据" : postFirstToken ? "暂无首响应后耗时分布数据" : "暂无耗时分布数据"}</div>;
   }
   const samples = buckets.reduce((sum, bucket) => sum + bucket.requests, 0);
   const errors = buckets.reduce((sum, bucket) => sum + bucket.error_requests, 0);
   const peak = buckets.reduce((best, bucket) => bucket.requests > best.requests ? bucket : best, buckets[0]);
   const max = Math.max(1, ...buckets.map((bucket) => bucket.requests));
   const roundDuration = (value: number | null) => value === null ? null : Math.round(value);
-  const p50 = formatDurationMs(roundDuration(firstToken ? summary.first_token_p50_ms ?? null : summary.duration_p50_ms));
-  const p95 = formatDurationMs(roundDuration(firstToken ? summary.first_token_p95_ms ?? null : summary.duration_p95_ms));
-  const average = formatDurationMs(roundDuration(firstToken ? summary.average_first_token_ms ?? null : summary.average_duration_ms));
-  const subject = firstToken ? "首响应分布" : "响应耗时分布";
-  const sampleNoun = firstToken ? "首响应样本" : "耗时样本";
+  const p50Value = firstToken
+    ? summary.first_token_p50_ms ?? null
+    : postFirstToken ? summary.post_first_token_p50_ms ?? null : summary.duration_p50_ms;
+  const p95Value = firstToken
+    ? summary.first_token_p95_ms ?? null
+    : postFirstToken ? summary.post_first_token_p95_ms ?? null : summary.duration_p95_ms;
+  const averageValue = firstToken
+    ? summary.average_first_token_ms ?? null
+    : postFirstToken ? summary.average_post_first_token_ms ?? null : summary.average_duration_ms;
+  const p50 = formatDurationMs(roundDuration(p50Value));
+  const p95 = formatDurationMs(roundDuration(p95Value));
+  const average = formatDurationMs(roundDuration(averageValue));
+  const subject = firstToken ? "首响应分布" : postFirstToken ? "首响应后耗时分布" : "响应耗时分布";
+  const sampleNoun = firstToken ? "首响应样本" : postFirstToken ? "首响应后耗时样本" : "耗时样本";
   const summaryLabel = samples === 0
     ? `${subject}：所选范围暂无带${sampleNoun}的请求`
     : `${subject}：P50 ${p50}，P95 ${p95}，峰值 ${durationBucketLabel(peak)} ${peak.requests} 请求，共 ${samples} 请求，${errors} 错误`;
@@ -321,7 +334,7 @@ export function AnalyticsDurationHistogram({
           const errorShare = bucket.requests === 0
             ? 0
             : Math.min(100, Math.round((bucket.error_requests / bucket.requests) * 100));
-          const title = `${firstToken ? "首响应 " : ""}${label}：${bucket.requests} 请求，${bucket.error_requests} 错误`;
+          const title = `${firstToken ? "首响应 " : postFirstToken ? "首响应后耗时 " : ""}${label}：${bucket.requests} 请求，${bucket.error_requests} 错误`;
           const body = (
             <>
               <span className="analytics-hour-track">
@@ -339,7 +352,11 @@ export function AnalyticsDurationHistogram({
                 type="button"
                 className="analytics-hour-column has-requests"
                 title={`${title} · 点击在日志中查看`}
-                aria-label={firstToken ? `在日志中查看首响应 ${label} 的请求` : `在日志中查看 ${label} 的请求`}
+                aria-label={firstToken
+                  ? `在日志中查看首响应 ${label} 的请求`
+                  : postFirstToken
+                    ? `在日志中查看首响应后耗时 ${label} 的请求`
+                    : `在日志中查看 ${label} 的请求`}
                 onClick={() => onOpenBucket(bucket)}
               >
                 {body}
@@ -369,12 +386,13 @@ export function AnalyticsSlowestRequests({
 }: {
   rows: LogSlowestRequest[];
   onOpenLog?: (requestId: string) => void;
-  /** `first_token` ranks and displays first-token latency as the primary value. */
-  metric?: "duration" | "first_token";
+  /** `first_token` and `post_first_token` rank and display that latency as the primary value. */
+  metric?: "duration" | "first_token" | "post_first_token";
 }) {
   const firstToken = metric === "first_token";
+  const postFirstToken = metric === "post_first_token";
   if (rows.length === 0) {
-    return <div className="analytics-inline-empty">{firstToken ? "所选范围暂无带首响应样本的请求" : "所选范围暂无带耗时样本的请求"}</div>;
+    return <div className="analytics-inline-empty">{firstToken ? "所选范围暂无带首响应样本的请求" : postFirstToken ? "所选范围暂无带首响应后耗时样本的请求" : "所选范围暂无带耗时样本的请求"}</div>;
   }
   return (
     <ol className="analytics-slowest-list">
@@ -388,16 +406,20 @@ export function AnalyticsSlowestRequests({
             onClick={() => onOpenLog?.(row.request_id)}
           >
             <span className="analytics-slowest-rank">{index + 1}</span>
-            <strong className="analytics-slowest-duration">{formatDurationMs(Math.round(firstToken ? row.first_token_ms ?? 0 : row.duration_ms))}</strong>
+            <strong className="analytics-slowest-duration">{formatDurationMs(Math.round(
+              firstToken ? row.first_token_ms ?? 0 : postFirstToken ? row.duration_ms - (row.first_token_ms ?? 0) : row.duration_ms
+            ))}</strong>
             <span className={`log-status ${row.is_error ? "is-err" : "is-ok"}`}>{row.status}</span>
             <span className={`route-chip ${row.route}`}>{routeLabel(row.route)}</span>
             <code className="analytics-slowest-endpoint" title={row.endpoint}>{row.endpoint}</code>
             <span className="analytics-slowest-meta">
               {[
                 row.response_model ?? "未识别模型",
-                firstToken
-                  ? `总耗时 ${formatDurationMs(Math.round(row.duration_ms))}`
-                  : row.first_token_ms === null ? null : `首响应 ${formatDurationMs(Math.round(row.first_token_ms))}`,
+                postFirstToken
+                  ? `总耗时 ${formatDurationMs(Math.round(row.duration_ms))} · 首响应 ${formatDurationMs(Math.round(row.first_token_ms ?? 0))}`
+                  : firstToken
+                    ? `总耗时 ${formatDurationMs(Math.round(row.duration_ms))}`
+                    : row.first_token_ms === null ? null : `首响应 ${formatDurationMs(Math.round(row.first_token_ms))}`,
                 formatDateTime(row.time)
               ].filter(Boolean).join(" · ")}
             </span>

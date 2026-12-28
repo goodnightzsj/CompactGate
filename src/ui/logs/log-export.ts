@@ -17,6 +17,8 @@ export interface LogExportFilters {
   maxDurationMs?: number;
   minFirstTokenMs?: number;
   maxFirstTokenMs?: number;
+  minPostFirstTokenMs?: number;
+  maxPostFirstTokenMs?: number;
   drilldown?: LogDrilldownFilter;
 }
 

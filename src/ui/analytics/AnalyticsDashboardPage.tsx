@@ -62,7 +62,7 @@ export function AnalyticsDashboardPage({ preferences, onPreferencesChange, onNav
   preferences: AnalyticsPreferences | null;
   onPreferencesChange: (preferences: AnalyticsPreferences) => void;
   onNavigate: (page: StudioPage) => void;
-  onOpenLogs: (filter: LogDrilldownFilter & { host?: string; search?: string; keyName?: string | null; outcome?: StreamOutcome | null; endpoint?: string; statusCode?: number; errorSummary?: string; minDurationMs?: number; maxDurationMs?: number; minFirstTokenMs?: number; maxFirstTokenMs?: number }) => void;
+  onOpenLogs: (filter: LogDrilldownFilter & { host?: string; search?: string; keyName?: string | null; outcome?: StreamOutcome | null; endpoint?: string; statusCode?: number; errorSummary?: string; minDurationMs?: number; maxDurationMs?: number; minFirstTokenMs?: number; maxFirstTokenMs?: number; minPostFirstTokenMs?: number; maxPostFirstTokenMs?: number }) => void;
   onOpenLog?: (requestId: string) => void;
   snapshot?: RefObject<AnalyticsSnapshotCache | null>;
 }) {
@@ -232,6 +232,14 @@ export function AnalyticsDashboardPage({ preferences, onPreferencesChange, onNav
                   meta: `平均 ${formatDurationMs(roundMetric(fiveMinutes?.average_duration_ms ?? null))}`
                 },
                 {
+                  label: "近 5 分钟首响应后 P50 / P95",
+                  value: durationPair(
+                    fiveMinutes?.post_first_token_p50_ms ?? null,
+                    fiveMinutes?.post_first_token_p95_ms ?? null
+                  ),
+                  meta: `平均 ${formatDurationMs(roundMetric(fiveMinutes?.average_post_first_token_ms ?? null))} · 总耗时 − 首响应`
+                },
+                {
                   label: `${rangeLabel}首响应 P50 / P95`,
                   value: durationPair(
                     stats.data.summary.first_token_p50_ms,
@@ -246,6 +254,14 @@ export function AnalyticsDashboardPage({ preferences, onPreferencesChange, onNav
                     stats.data.summary.duration_p95_ms
                   ),
                   meta: `平均 ${formatDurationMs(roundMetric(stats.data.summary.average_duration_ms))}`
+                },
+                {
+                  label: `${rangeLabel}首响应后 P50 / P95`,
+                  value: durationPair(
+                    stats.data.summary.post_first_token_p50_ms,
+                    stats.data.summary.post_first_token_p95_ms
+                  ),
+                  meta: `平均 ${formatDurationMs(roundMetric(stats.data.summary.average_post_first_token_ms))} · 总耗时 − 首响应`
                 }
               ]} />
             </section>
@@ -490,6 +506,26 @@ export function AnalyticsDashboardPage({ preferences, onPreferencesChange, onNav
                 </AnalyticsPanel>
                 <AnalyticsPanel title="最慢首响应" meta="首响应耗时 Top 5 · 点击在日志中打开">
                   <AnalyticsSlowestRequests rows={stats.data.slowest_first_token_requests} onOpenLog={onOpenLog} metric="first_token" />
+                </AnalyticsPanel>
+              </div>
+            )}
+
+            {stats.data.summary.requests > 0 && (
+              <div className="analytics-chart-grid">
+                <AnalyticsPanel title="首响应后耗时分布" meta="总耗时 − 首响应 · 点击柱体查看该区间日志">
+                  <AnalyticsDurationHistogram
+                    buckets={stats.data.post_first_token_histogram}
+                    summary={stats.data.summary}
+                    metric="post_first_token"
+                    onOpenBucket={(bucket) => onOpenLogs({
+                      ...stats.data!.range,
+                      ...(bucket.min_ms > 0 ? { minPostFirstTokenMs: bucket.min_ms } : {}),
+                      ...(bucket.max_ms !== null ? { maxPostFirstTokenMs: bucket.max_ms } : {})
+                    })}
+                  />
+                </AnalyticsPanel>
+                <AnalyticsPanel title="最慢首响应后耗时" meta="首响应后耗时 Top 5 · 点击在日志中打开">
+                  <AnalyticsSlowestRequests rows={stats.data.slowest_post_first_token_requests} onOpenLog={onOpenLog} metric="post_first_token" />
                 </AnalyticsPanel>
               </div>
             )}

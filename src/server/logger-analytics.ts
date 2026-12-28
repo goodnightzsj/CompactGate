@@ -15,6 +15,7 @@ import {
   LOG_EFFECTIVE_MODEL_SQL,
   LOG_DISPLAY_ENDPOINT_SQL,
   LOG_ERROR_SUMMARY_SQL,
+  LOG_POST_FIRST_TOKEN_MS_SQL,
   normalizeRoute,
   readNullableNumber
 } from "./logger-helpers.js";
@@ -86,6 +87,7 @@ const ANALYTICS_ROWS_SQL = `
       CASE WHEN ${LOG_STANDALONE_ERROR_SQL} THEN 1 ELSE 0 END AS is_error,
       CASE WHEN typeof(duration_ms) IN ('integer', 'real') AND duration_ms >= 0 THEN duration_ms END AS duration_ms,
       CASE WHEN typeof(first_token_ms) IN ('integer', 'real') AND first_token_ms >= 0 THEN first_token_ms END AS first_token_ms,
+      ${LOG_POST_FIRST_TOKEN_MS_SQL} AS post_first_token_ms,
       CASE WHEN ${USAGE_OBSERVED} THEN 1 ELSE 0 END AS usage_observed,
       ${TOTAL_INPUT} AS input_tokens,
       ${OUTPUT} AS output_tokens,
@@ -131,6 +133,10 @@ const DURATION_BUCKET_KEY_SQL = `CASE ${DURATION_BUCKETS.map((bucket, index) =>
 // share one axis and bucket labels.
 const FIRST_TOKEN_BUCKET_KEY_SQL = `CASE ${DURATION_BUCKETS.map((bucket, index) =>
   bucket.max_ms === null ? `ELSE '${index}'` : `WHEN first_token_ms < ${bucket.max_ms} THEN '${index}'`
+).join(" ")} END`;
+// Post-first-token latency (duration minus first token) shares the same axis too.
+const POST_FIRST_TOKEN_BUCKET_KEY_SQL = `CASE ${DURATION_BUCKETS.map((bucket, index) =>
+  bucket.max_ms === null ? `ELSE '${index}'` : `WHEN post_first_token_ms < ${bucket.max_ms} THEN '${index}'`
 ).join(" ")} END`;
 const SLOWEST_REQUEST_LIMIT = 5;
 // Unknown legacy values fold into the unrecorded (null) outcome bucket.
@@ -207,6 +213,10 @@ function readStatsSnapshot(db: DatabaseSync, options: LogStatsOptions): LogAnaly
       SELECT ${FIRST_TOKEN_BUCKET_KEY_SQL} AS key1, NULL, NULL, NULL, ${METRIC_SQL}
       FROM analytics_rows WHERE first_token_ms IS NOT NULL GROUP BY key1
     )
+    UNION ALL SELECT 'post_first_token', * FROM (
+      SELECT ${POST_FIRST_TOKEN_BUCKET_KEY_SQL} AS key1, NULL, NULL, NULL, ${METRIC_SQL}
+      FROM analytics_rows WHERE post_first_token_ms IS NOT NULL GROUP BY key1
+    )
     UNION ALL SELECT 'route', * FROM (
       SELECT route AS key1, NULL, NULL, NULL, ${METRIC_SQL}
       FROM analytics_rows GROUP BY route ORDER BY requests DESC, key1
@@ -234,6 +244,7 @@ function readStatsSnapshot(db: DatabaseSync, options: LogStatsOptions): LogAnaly
   const errors = rows.filter(row => row.dimension === "error");
   const durations = rows.filter(row => row.dimension === "duration");
   const firstTokens = rows.filter(row => row.dimension === "first_token");
+  const postFirstTokens = rows.filter(row => row.dimension === "post_first_token");
   const mappings = rows.filter(row => row.dimension === "mapping");
   const summaryMetric = readMetric(rows.find(row => row.dimension === "summary")!);
   const dailyRows = new Map(rows.filter(row => row.dimension === "day").map(row => [row.key1, row]));
@@ -333,8 +344,10 @@ function readStatsSnapshot(db: DatabaseSync, options: LogStatsOptions): LogAnaly
     })),
     duration_histogram: readHistogram(durations),
     first_token_histogram: readHistogram(firstTokens),
+    post_first_token_histogram: readHistogram(postFirstTokens),
     slowest_requests: readSlowestRequests(db, options),
     slowest_first_token_requests: readSlowestFirstTokenRequests(db, options),
+    slowest_post_first_token_requests: readSlowestPostFirstTokenRequests(db, options),
     model_mappings: mappings.map((row) => ({
       host: readString(row.key1) ?? "未知 Host",
       source_model: readString(row.key2),
@@ -467,12 +480,16 @@ function readPreviousUsagePeriod(
 function readSummary(db: DatabaseSync, options: LogStatsOptions, metric?: LogStatsMetric): LogStatsSummary {
   const duration = readPercentiles(db, "duration_ms", options);
   const firstToken = readPercentiles(db, "first_token_ms", options);
+  const postFirstToken = readPercentiles(db, "post_first_token_ms", options);
   return {
     ...readUsageSummary(db, options, metric),
     duration_p50_ms: duration.p50,
     duration_p95_ms: duration.p95,
     first_token_p50_ms: firstToken.p50,
-    first_token_p95_ms: firstToken.p95
+    first_token_p95_ms: firstToken.p95,
+    post_first_token_p50_ms: postFirstToken.p50,
+    post_first_token_p95_ms: postFirstToken.p95,
+    average_post_first_token_ms: postFirstToken.average
   };
 }
 
@@ -513,31 +530,54 @@ function readMetric(row: Record<string, unknown>): LogStatsMetric {
   };
 }
 
+type PercentileColumn = "duration_ms" | "first_token_ms" | "post_first_token_ms";
+
+// Each latency percentile reads one closed set of columns: the two stored
+// samples plus the derived post-first-token tail, which reuses the shared
+// filter expression so its valid rows match the log filter exactly.
+const PERCENTILE_SOURCE_SQL: Record<PercentileColumn, { value: string; valid: string }> = {
+  duration_ms: {
+    value: "duration_ms",
+    valid: "typeof(duration_ms) IN ('integer', 'real') AND duration_ms >= 0"
+  },
+  first_token_ms: {
+    value: "first_token_ms",
+    valid: "typeof(first_token_ms) IN ('integer', 'real') AND first_token_ms >= 0"
+  },
+  post_first_token_ms: {
+    value: LOG_POST_FIRST_TOKEN_MS_SQL,
+    valid: `${LOG_POST_FIRST_TOKEN_MS_SQL} IS NOT NULL`
+  }
+};
+
 function readPercentiles(
   db: DatabaseSync,
-  column: "duration_ms" | "first_token_ms",
+  column: PercentileColumn,
   options: LogStatsOptions
-): { p50: number | null; p95: number | null } {
+): { p50: number | null; p95: number | null; average: number | null } {
+  const source = PERCENTILE_SOURCE_SQL[column];
   const row = db.prepare(`
     WITH ranked AS (
       SELECT
-        ${column} AS value,
-        ROW_NUMBER() OVER (ORDER BY ${column}) AS row_number,
-        COUNT(*) OVER () AS row_count
+        ${source.value} AS value,
+        ROW_NUMBER() OVER (ORDER BY ${source.value}) AS row_number,
+        COUNT(*) OVER () AS row_count,
+        AVG(${source.value}) OVER () AS average
       FROM request_logs
       WHERE time >= ? AND time < ?
-        AND typeof(${column}) IN ('integer', 'real')
-        AND ${column} >= 0
+        AND ${source.valid}
     )
     SELECT
       MAX(CASE WHEN row_number = CAST(row_count * 0.50 + 0.999999 AS INTEGER) THEN value END) AS p50,
-      MAX(CASE WHEN row_number = CAST(row_count * 0.95 + 0.999999 AS INTEGER) THEN value END) AS p95
+      MAX(CASE WHEN row_number = CAST(row_count * 0.95 + 0.999999 AS INTEGER) THEN value END) AS p95,
+      MAX(average) AS average
     FROM ranked
   `).get(options.from, options.to) as Record<string, unknown>;
 
   return {
     p50: readNullableNumber(row.p50),
-    p95: readNullableNumber(row.p95)
+    p95: readNullableNumber(row.p95),
+    average: readFiniteNumber(row.average)
   };
 }
 
@@ -628,6 +668,22 @@ function readSlowestFirstTokenRequests(
     FROM analytics_rows
     WHERE first_token_ms IS NOT NULL AND duration_ms IS NOT NULL
     ORDER BY first_token_ms DESC, time DESC, request_id
+    LIMIT ${SLOWEST_REQUEST_LIMIT}
+  `);
+  const rows = statement.all(options.from, options.to) as Array<Record<string, unknown>>;
+  return rows.map(readSlowestRow);
+}
+
+function readSlowestPostFirstTokenRequests(
+  db: DatabaseSync,
+  options: LogStatsOptions
+): LogStatsSnapshot["slowest_post_first_token_requests"] {
+  const statement = db.prepare(`
+    WITH analytics_rows AS MATERIALIZED (${ANALYTICS_ROWS_SQL})
+    SELECT request_id, time, status, route, endpoint, response_model, is_error, duration_ms, first_token_ms
+    FROM analytics_rows
+    WHERE post_first_token_ms IS NOT NULL
+    ORDER BY post_first_token_ms DESC, time DESC, request_id
     LIMIT ${SLOWEST_REQUEST_LIMIT}
   `);
   const rows = statement.all(options.from, options.to) as Array<Record<string, unknown>>;

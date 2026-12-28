@@ -329,6 +329,16 @@ describe("analytics data helpers", () => {
     expect(firstToken).toContain('aria-label="在日志中查看首响应 100–300ms 的请求"');
     expect(firstToken).toContain('title="首响应 100–300ms：6 请求，3 错误 · 点击在日志中查看"');
     expect(firstToken).toContain("8 条含首响应样本");
+    const postFirstToken = renderToStaticMarkup(createElement(AnalyticsDurationHistogram, {
+      buckets,
+      summary: { duration_p50_ms: null, duration_p95_ms: null, average_duration_ms: null, post_first_token_p50_ms: 420, post_first_token_p95_ms: 2_100, average_post_first_token_ms: 610 },
+      metric: "post_first_token",
+      onOpenBucket: () => undefined
+    }));
+    expect(postFirstToken).toContain('aria-label="首响应后耗时分布：P50 420ms，P95 2.10s，峰值 100–300ms 6 请求，共 8 请求，3 错误"');
+    expect(postFirstToken).toContain('aria-label="在日志中查看首响应后耗时 100–300ms 的请求"');
+    expect(postFirstToken).toContain('title="首响应后耗时 100–300ms：6 请求，3 错误 · 点击在日志中查看"');
+    expect(postFirstToken).toContain("8 条含首响应后耗时样本");
   });
 
   it("renders average total duration trends with duration formatting", () => {
@@ -436,6 +446,9 @@ describe("analytics data helpers", () => {
     stats.summary.duration_p95_ms = 900;
     stats.summary.first_token_p50_ms = 40;
     stats.summary.first_token_p95_ms = 200;
+    stats.summary.post_first_token_p50_ms = 90;
+    stats.summary.post_first_token_p95_ms = 300;
+    stats.summary.average_post_first_token_ms = 140;
     stats.overview = {
       recent: {
         one_minute: metric({ requests: 3, total_tokens: 21_200 }),
@@ -451,6 +464,9 @@ describe("analytics data helpers", () => {
           duration_p95_ms: 500,
           first_token_p50_ms: 30,
           first_token_p95_ms: 80,
+          post_first_token_p50_ms: 50,
+          post_first_token_p95_ms: 90,
+          average_post_first_token_ms: 70,
           average_rpm: 2.4,
           average_tpm: 18_400
         }
@@ -485,17 +501,24 @@ describe("analytics data helpers", () => {
     expect(markup).toContain("近 5 分钟总耗时 P50 / P95");
     expect(markup).not.toContain("99.00 RPM");
     const latency = markup.match(/<section class="analytics-metric-section analytics-latency-metrics"[^>]*>(.*?)<\/section>/)?.[1] ?? "";
-    expect(latency.match(/<article /g)).toHaveLength(4);
+    expect(latency.match(/<article /g)).toHaveLength(6);
     expect(latency).toContain("近 5 分钟与所选范围 · P50 / P95 与平均值");
     expect(latency).toContain("30ms / 80ms");
     expect(latency).toContain("200ms / 500ms");
+    expect(latency).toContain("50ms / 90ms");
     expect(latency).toContain("平均 40ms");
+    expect(latency).toContain("平均 70ms");
+    expect(latency).toContain("近 5 分钟首响应后 P50 / P95");
     expect(latency).toContain("24 小时首响应 P50 / P95");
     expect(latency).toContain("24 小时总耗时 P50 / P95");
+    expect(latency).toContain("24 小时首响应后 P50 / P95");
     expect(latency).toContain("40ms / 200ms");
     expect(latency).toContain("120ms / 900ms");
+    expect(latency).toContain("90ms / 300ms");
     expect(latency).toContain("平均 60ms");
     expect(latency).toContain("平均 180ms");
+    expect(latency).toContain("平均 140ms");
+    expect(latency).toContain("总耗时 − 首响应");
     expect(latency).toContain('<h3 id="analytics-latency-heading">响应耗时</h3>');
     expect(markup.slice(0, markup.indexOf('<section class="analytics-metric-section analytics-latency-metrics"')).match(/<article /g)).toHaveLength(5);
     expect(markup).toContain("24 小时错误");
@@ -614,6 +637,9 @@ function snapshot(trend: LogStatsSnapshot["trend"]): LogStatsSnapshot {
     duration_p95_ms: null,
     first_token_p50_ms: null,
     first_token_p95_ms: null,
+    post_first_token_p50_ms: null,
+    post_first_token_p95_ms: null,
+    average_post_first_token_ms: null,
     average_rpm: 0,
     average_tpm: 0
   };
@@ -636,8 +662,10 @@ function snapshot(trend: LogStatsSnapshot["trend"]): LogStatsSnapshot {
     by_error: [],
     duration_histogram: [],
     first_token_histogram: [],
+    post_first_token_histogram: [],
     slowest_requests: [],
     slowest_first_token_requests: [],
+    slowest_post_first_token_requests: [],
     model_mappings: [],
     overview: null
   };

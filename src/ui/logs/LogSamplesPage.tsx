@@ -10,12 +10,12 @@ import { ALL_HOSTS_FILTER } from "./log-utils.js";
 type LogSamplesPageProps = Pick<ComponentProps<typeof LogsPage>,
   "logs" | "totalLogCount" | "hasMoreLogs" | "isLoadingLogs" | "isLoadingMoreLogs" |
   "hasStaleLogs" | "error" | "onRetryLogs" | "onLoadMore" | "drilldown" |
-  "routeFilter" | "statusFilter" | "hostFilter" | "searchFilter" | "keyNameFilter" | "outcomeFilter" | "endpointFilter" | "statusCodeFilter" | "errorSummaryFilter" | "minDurationMs" | "maxDurationMs" | "minFirstTokenMs" | "maxFirstTokenMs"
+  "routeFilter" | "statusFilter" | "hostFilter" | "searchFilter" | "keyNameFilter" | "outcomeFilter" | "endpointFilter" | "statusCodeFilter" | "errorSummaryFilter" | "minDurationMs" | "maxDurationMs" | "minFirstTokenMs" | "maxFirstTokenMs" | "minPostFirstTokenMs" | "maxPostFirstTokenMs"
 > & { onBack: () => void; onOpenGroupInLogs?: (target: LogSampleGroupTarget) => void };
 
 export function LogSamplesPage({
   logs, totalLogCount, hasMoreLogs, isLoadingLogs, isLoadingMoreLogs, hasStaleLogs,
-  error, onRetryLogs, onLoadMore, drilldown, routeFilter, statusFilter, hostFilter, searchFilter, keyNameFilter, outcomeFilter, endpointFilter, statusCodeFilter, errorSummaryFilter, minDurationMs, maxDurationMs, minFirstTokenMs, maxFirstTokenMs, onBack,
+  error, onRetryLogs, onLoadMore, drilldown, routeFilter, statusFilter, hostFilter, searchFilter, keyNameFilter, outcomeFilter, endpointFilter, statusCodeFilter, errorSummaryFilter, minDurationMs, maxDurationMs, minFirstTokenMs, maxFirstTokenMs, minPostFirstTokenMs, maxPostFirstTokenMs, onBack,
   onOpenGroupInLogs
 }: LogSamplesPageProps) {
   const drilldownRange = drilldown ? logDrilldownRange(drilldown) : null;
@@ -34,6 +34,8 @@ export function LogSamplesPage({
     maxDurationMs !== undefined ? `耗时 < ${formatDurationMs(maxDurationMs)}` : null,
     minFirstTokenMs !== undefined ? `首响应 ≥ ${formatDurationMs(minFirstTokenMs)}` : null,
     maxFirstTokenMs !== undefined ? `首响应 < ${formatDurationMs(maxFirstTokenMs)}` : null,
+    minPostFirstTokenMs !== undefined ? `首响应后耗时 ≥ ${formatDurationMs(minPostFirstTokenMs)}` : null,
+    maxPostFirstTokenMs !== undefined ? `首响应后耗时 < ${formatDurationMs(maxPostFirstTokenMs)}` : null,
     searchFilter ? `搜索：${searchFilter}` : null
   ].filter(Boolean).join(" · ");
 

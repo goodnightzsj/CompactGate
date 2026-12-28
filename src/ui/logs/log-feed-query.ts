@@ -26,6 +26,10 @@ export interface LogPageQuery {
   minFirstTokenMs?: number;
   /** Exclusive maximum first-token latency in milliseconds (positive integer). */
   maxFirstTokenMs?: number;
+  /** Minimum post-first-token latency (duration minus first token) in milliseconds. */
+  minPostFirstTokenMs?: number;
+  /** Exclusive maximum post-first-token latency in milliseconds. */
+  maxPostFirstTokenMs?: number;
   drilldown?: LogDrilldownFilter;
   limit: number;
 }
@@ -41,7 +45,8 @@ export function isUnfilteredQuery(query: LogPageQuery): boolean {
     query.responseModel === undefined && query.keyName === undefined && query.outcome === undefined &&
     query.endpoint === undefined && query.statusCode === undefined && query.errorSummary === undefined &&
     query.minDurationMs === undefined && query.maxDurationMs === undefined &&
-    query.minFirstTokenMs === undefined && query.maxFirstTokenMs === undefined && !query.drilldown;
+    query.minFirstTokenMs === undefined && query.maxFirstTokenMs === undefined &&
+    query.minPostFirstTokenMs === undefined && query.maxPostFirstTokenMs === undefined && !query.drilldown;
 }
 
 export function logPageQueryKey(query: LogPageQuery): string {
@@ -56,6 +61,8 @@ export function logPageQueryKey(query: LogPageQuery): string {
     query.maxDurationMs === undefined ? [] : [query.maxDurationMs],
     query.minFirstTokenMs === undefined ? [] : [query.minFirstTokenMs],
     query.maxFirstTokenMs === undefined ? [] : [query.maxFirstTokenMs],
+    query.minPostFirstTokenMs === undefined ? [] : [query.minPostFirstTokenMs],
+    query.maxPostFirstTokenMs === undefined ? [] : [query.maxPostFirstTokenMs],
     query.drilldown?.from, query.drilldown?.to, query.drilldown?.calendar_tz,
     query.drilldown?.model === undefined ? [] : [query.drilldown.model]]);
 }

@@ -27,6 +27,7 @@ function snapshot(): LogStatsSnapshot {
   const summary: LogStatsSummary = {
     ...metric({ requests: 3, normal_requests: 1, error_requests: 2 }),
     duration_p50_ms: null, duration_p95_ms: null, first_token_p50_ms: null, first_token_p95_ms: null,
+    post_first_token_p50_ms: null, post_first_token_p95_ms: null, average_post_first_token_ms: null,
     average_rpm: 0, average_tpm: 0
   };
   return {
@@ -51,8 +52,10 @@ function snapshot(): LogStatsSnapshot {
     by_error: [],
     duration_histogram: [],
     first_token_histogram: [],
+    post_first_token_histogram: [],
     slowest_requests: [],
     slowest_first_token_requests: [],
+    slowest_post_first_token_requests: [],
     model_mappings: [],
     overview: null
   };
@@ -448,6 +451,88 @@ describe("dashboard secondary breakdowns", () => {
       expect(buttons[1].textContent).toContain("未识别模型");
       await act(async () => { buttons[0].click(); });
       expect(onOpenLog).toHaveBeenCalledWith("req-ttft-1");
+    } finally {
+      await act(async () => root.unmount());
+    }
+  });
+
+  it("renders the post-first-token histogram and slowest post-first-token requests with drilldowns", async () => {
+    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+    vi.stubGlobal("ResizeObserver", Observer);
+    const data = snapshot();
+    data.summary.post_first_token_p50_ms = 240;
+    data.summary.post_first_token_p95_ms = 3_100;
+    data.summary.average_post_first_token_ms = 610;
+    data.post_first_token_histogram = [
+      { min_ms: 0, max_ms: 100, requests: 0, error_requests: 0 },
+      { min_ms: 100, max_ms: 300, requests: 1, error_requests: 0 },
+      { min_ms: 300, max_ms: 1_000, requests: 2, error_requests: 1 },
+      { min_ms: 1_000, max_ms: 3_000, requests: 1, error_requests: 0 },
+      { min_ms: 3_000, max_ms: 10_000, requests: 0, error_requests: 0 },
+      { min_ms: 10_000, max_ms: 30_000, requests: 0, error_requests: 0 },
+      { min_ms: 30_000, max_ms: null, requests: 0, error_requests: 0 }
+    ];
+    data.slowest_post_first_token_requests = [
+      {
+        request_id: "req-post-1", time: "2026-08-07T02:40:00.000Z", status: 200, route: "primary",
+        endpoint: "/v1/responses", response_model: "gpt-5.2", duration_ms: 4_000, first_token_ms: 500, is_error: false
+      },
+      {
+        request_id: "req-post-2", time: "2026-08-07T02:20:00.000Z", status: 502, route: "claude",
+        endpoint: "/v1/messages", response_model: null, duration_ms: 1_300, first_token_ms: 300, is_error: true
+      }
+    ];
+    vi.spyOn(analyticsData, "useLogStats").mockReturnValue({ data, preset: null, loading: false, error: null, refresh: vi.fn() });
+    const onOpenLogs = vi.fn();
+    const onOpenLog = vi.fn();
+    const container = document.createElement("div");
+    document.body.append(container);
+    const root = createRoot(container);
+    try {
+      await act(async () => root.render(
+        <AnalyticsDashboardPage
+          preferences={null}
+          onPreferencesChange={() => undefined}
+          onNavigate={() => undefined}
+          onOpenLogs={onOpenLogs}
+          onOpenLog={onOpenLog}
+        />
+      ));
+      const panels = [...container.querySelectorAll(".analytics-panel")];
+      const titles = panels.map((panel) => panel.querySelector("h3")?.textContent);
+      expect(titles.indexOf("首响应后耗时分布")).toBeGreaterThan(titles.indexOf("最慢首响应"));
+      expect(titles.indexOf("最慢首响应后耗时")).toBe(titles.indexOf("首响应后耗时分布") + 1);
+      const histogram = panels.find((panel) => panel.querySelector("h3")?.textContent === "首响应后耗时分布")!;
+      expect(histogram.querySelector(".analytics-panel-meta")?.textContent).toBe("总耗时 − 首响应 · 点击柱体查看该区间日志");
+      expect(histogram.querySelector(".analytics-hour-bars")?.getAttribute("aria-label"))
+        .toBe("首响应后耗时分布：P50 240ms，P95 3.10s，峰值 300ms–1s 2 请求，共 4 请求，1 错误");
+      expect(histogram.textContent).toContain("P50 240ms · P95 3.10s · 平均 610ms");
+      expect(histogram.textContent).toContain("4 条含首响应后耗时样本");
+      expect(histogram.querySelectorAll(".analytics-hour-error")).toHaveLength(1);
+      const bucketButtons = [...histogram.querySelectorAll<HTMLButtonElement>("button.analytics-hour-column")];
+      expect(bucketButtons.map((button) => button.getAttribute("aria-label"))).toEqual([
+        "在日志中查看首响应后耗时 100–300ms 的请求",
+        "在日志中查看首响应后耗时 300ms–1s 的请求",
+        "在日志中查看首响应后耗时 1–3s 的请求"
+      ]);
+      await act(async () => { bucketButtons[1].click(); });
+      expect(onOpenLogs).toHaveBeenLastCalledWith({ ...data.range, minPostFirstTokenMs: 300, maxPostFirstTokenMs: 1_000 });
+
+      const slowest = panels.find((panel) => panel.querySelector("h3")?.textContent === "最慢首响应后耗时")!;
+      expect(slowest.querySelector(".analytics-panel-meta")?.textContent).toBe("首响应后耗时 Top 5 · 点击在日志中打开");
+      const buttons = [...slowest.querySelectorAll<HTMLButtonElement>(".analytics-slowest-item")];
+      expect(buttons.map((button) => button.getAttribute("aria-label"))).toEqual([
+        "在日志中打开请求 req-post-1",
+        "在日志中打开请求 req-post-2"
+      ]);
+      expect(buttons[0].textContent).toContain("3.50s");
+      expect(buttons[0].textContent).toContain("总耗时 4.00s · 首响应 500ms");
+      expect(buttons[0].textContent).toContain("gpt-5.2");
+      expect(buttons[1].textContent).toContain("1.00s");
+      expect(buttons[1].textContent).toContain("总耗时 1.30s · 首响应 300ms");
+      expect(buttons[1].textContent).toContain("未识别模型");
+      await act(async () => { buttons[0].click(); });
+      expect(onOpenLog).toHaveBeenCalledWith("req-post-1");
     } finally {
       await act(async () => root.unmount());
     }

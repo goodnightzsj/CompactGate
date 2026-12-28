@@ -759,13 +759,20 @@ export interface LogStatsSummary extends LogStatsMetric {
   duration_p95_ms: number | null;
   first_token_p50_ms: number | null;
   first_token_p95_ms: number | null;
+  /** Post-first-token latency (duration minus first token) P50 over rows with both samples. */
+  post_first_token_p50_ms: number | null;
+  /** Post-first-token latency (duration minus first token) P95 over rows with both samples. */
+  post_first_token_p95_ms: number | null;
+  /** Average post-first-token latency over rows with both samples. */
+  average_post_first_token_ms: number | null;
   average_rpm: number;
   average_tpm: number;
 }
 
 /** Usage view summary: the full summary without the latency percentiles. */
 export type LogUsageSummary = Omit<LogStatsSummary,
-  "duration_p50_ms" | "duration_p95_ms" | "first_token_p50_ms" | "first_token_p95_ms"
+  "duration_p50_ms" | "duration_p95_ms" | "first_token_p50_ms" | "first_token_p95_ms" |
+  "post_first_token_p50_ms" | "post_first_token_p95_ms" | "average_post_first_token_ms"
 >;
 
 /** The equally long window immediately before the requested range (`compare=previous`). */
@@ -888,10 +895,14 @@ export interface LogStatsSnapshot {
   duration_histogram: LogDurationBucket[];
   /** First-token latency histogram in ascending bucket order (full view only). */
   first_token_histogram: LogDurationBucket[];
+  /** Post-first-token latency (duration minus first token) histogram in ascending bucket order (full view only). */
+  post_first_token_histogram: LogDurationBucket[];
   /** Slowest requests with a duration sample, descending (full view only). */
   slowest_requests: LogSlowestRequest[];
   /** Slowest requests with a first-token sample, descending (full view only). */
   slowest_first_token_requests: LogSlowestRequest[];
+  /** Slowest requests with both duration and first-token samples, descending (full view only). */
+  slowest_post_first_token_requests: LogSlowestRequest[];
   model_mappings: Array<{
     host: string;
     source_model: string | null;
@@ -915,7 +926,7 @@ export interface LogStatsSnapshot {
 }
 
 export type LogUsageStatsSnapshot = Omit<LogStatsSnapshot,
-  "summary" | "by_route" | "by_host" | "by_status" | "by_credential" | "by_outcome" | "by_error" | "duration_histogram" | "first_token_histogram" | "slowest_requests" | "slowest_first_token_requests" | "model_mappings" | "overview" | "previous"
+  "summary" | "by_route" | "by_host" | "by_status" | "by_credential" | "by_outcome" | "by_error" | "duration_histogram" | "first_token_histogram" | "post_first_token_histogram" | "slowest_requests" | "slowest_first_token_requests" | "slowest_post_first_token_requests" | "model_mappings" | "overview" | "previous"
 > & {
   view: "usage";
   summary: LogUsageSummary;

@@ -60,6 +60,10 @@ export interface LogPageOptions {
   minFirstTokenMs?: number;
   /** Exclusive maximum first-token latency in milliseconds; strictly faster rows only. */
   maxFirstTokenMs?: number;
+  /** Minimum post-first-token latency (duration minus first token) in milliseconds; slower or equal rows only. */
+  minPostFirstTokenMs?: number;
+  /** Exclusive maximum post-first-token latency in milliseconds; strictly faster rows only. */
+  maxPostFirstTokenMs?: number;
   /** Exact stream outcome; null selects rows without a recorded outcome. */
   outcome?: StreamOutcome | null;
   /** Exact display endpoint (path without its query string, falling back to endpoint). */
@@ -128,6 +132,17 @@ export const LOG_DISPLAY_ENDPOINT_SQL = `COALESCE(
 // Shared by the "错误摘要" stats dimension and the exact log filter so blank
 // summaries never form a bucket and whitespace around a message does not split it.
 export const LOG_ERROR_SUMMARY_SQL = "NULLIF(TRIM(error_summary), '')";
+
+// Total duration minus first-token latency: the post-first-token tail. NULL unless
+// both samples are valid non-negative numbers and the first token arrived no later
+// than the request finished, so the stats dimensions and exact log filters share
+// one definition.
+export const LOG_POST_FIRST_TOKEN_MS_SQL = `(CASE
+  WHEN typeof(duration_ms) IN ('integer', 'real') AND duration_ms >= 0
+    AND typeof(first_token_ms) IN ('integer', 'real') AND first_token_ms >= 0
+    AND duration_ms >= first_token_ms
+  THEN duration_ms - first_token_ms
+END)`;
 
 export function buildWhereClause(options: Omit<LogPageOptions, "limit" | "offset">): {
   sql: string;
@@ -199,6 +214,16 @@ export function buildWhereClause(options: Omit<LogPageOptions, "limit" | "offset
   if (options.maxFirstTokenMs !== undefined) {
     conditions.push("first_token_ms < ?");
     params.push(options.maxFirstTokenMs);
+  }
+
+  if (options.minPostFirstTokenMs !== undefined) {
+    conditions.push(`${LOG_POST_FIRST_TOKEN_MS_SQL} >= ?`);
+    params.push(options.minPostFirstTokenMs);
+  }
+
+  if (options.maxPostFirstTokenMs !== undefined) {
+    conditions.push(`${LOG_POST_FIRST_TOKEN_MS_SQL} < ?`);
+    params.push(options.maxPostFirstTokenMs);
   }
 
   if (options.outcome !== undefined) {

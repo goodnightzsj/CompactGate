@@ -64,6 +64,12 @@ export function sanitizeLogFilters(value: unknown): LogFilterState {
   if (typeof record.maxFirstTokenMs === "number" && Number.isSafeInteger(record.maxFirstTokenMs) && record.maxFirstTokenMs >= 1) {
     state.maxFirstTokenMs = record.maxFirstTokenMs;
   }
+  if (typeof record.minPostFirstTokenMs === "number" && Number.isSafeInteger(record.minPostFirstTokenMs) && record.minPostFirstTokenMs >= 1) {
+    state.minPostFirstTokenMs = record.minPostFirstTokenMs;
+  }
+  if (typeof record.maxPostFirstTokenMs === "number" && Number.isSafeInteger(record.maxPostFirstTokenMs) && record.maxPostFirstTokenMs >= 1) {
+    state.maxPostFirstTokenMs = record.maxPostFirstTokenMs;
+  }
   const drilldown = sanitizeDrilldown(record.drilldown);
   if (drilldown) state.drilldown = drilldown;
   return state;
@@ -144,6 +150,8 @@ export function logViewSummary(filters: LogFilterState): string {
     filters.maxDurationMs !== undefined ? `耗时 < ${formatDurationMs(filters.maxDurationMs)}` : null,
     filters.minFirstTokenMs !== undefined ? `首响应 ≥ ${formatDurationMs(filters.minFirstTokenMs)}` : null,
     filters.maxFirstTokenMs !== undefined ? `首响应 < ${formatDurationMs(filters.maxFirstTokenMs)}` : null,
+    filters.minPostFirstTokenMs !== undefined ? `首响应后耗时 ≥ ${formatDurationMs(filters.minPostFirstTokenMs)}` : null,
+    filters.maxPostFirstTokenMs !== undefined ? `首响应后耗时 < ${formatDurationMs(filters.maxPostFirstTokenMs)}` : null,
     filters.drilldown ? "限定时间与模型" : null
   ].filter(Boolean);
   return parts.length > 0 ? parts.join(" · ") : "无筛选条件";

@@ -170,7 +170,10 @@ describe("RequestLogger stats", () => {
         duration_p50_ms: 200,
         duration_p95_ms: 300,
         first_token_p50_ms: 51,
-        first_token_p95_ms: 100
+        first_token_p95_ms: 100,
+        post_first_token_p50_ms: 50,
+        post_first_token_p95_ms: 200,
+        average_post_first_token_ms: 125
       });
       expect(stats.trend.map((point) => [
         point.bucket_start,
@@ -264,6 +267,21 @@ describe("RequestLogger stats", () => {
         ["claude", 100, 300, 200, "claude", "/v1/messages", "claude-target", false],
         ["primary", 51, 101, 200, "primary", "/v1/responses", "upstream-model", false]
       ]);
+      expect(stats.post_first_token_histogram).toEqual([
+        { min_ms: 0, max_ms: 100, requests: 1, error_requests: 0 },
+        { min_ms: 100, max_ms: 300, requests: 1, error_requests: 0 },
+        { min_ms: 300, max_ms: 1_000, requests: 0, error_requests: 0 },
+        { min_ms: 1_000, max_ms: 3_000, requests: 0, error_requests: 0 },
+        { min_ms: 3_000, max_ms: 10_000, requests: 0, error_requests: 0 },
+        { min_ms: 10_000, max_ms: 30_000, requests: 0, error_requests: 0 },
+        { min_ms: 30_000, max_ms: null, requests: 0, error_requests: 0 }
+      ]);
+      expect(stats.slowest_post_first_token_requests.map((row) => [
+        row.request_id, row.duration_ms, row.first_token_ms, row.status, row.route, row.endpoint, row.response_model, row.is_error
+      ])).toEqual([
+        ["claude", 300, 100, 200, "claude", "/v1/messages", "claude-target", false],
+        ["primary", 101, 51, 200, "primary", "/v1/responses", "upstream-model", false]
+      ]);
       expect(stats.model_mappings).toEqual(expect.arrayContaining([
         expect.objectContaining({
           source_model: "client-model",
@@ -353,7 +371,10 @@ describe("RequestLogger stats", () => {
         duration_p50_ms: 200,
         duration_p95_ms: 500,
         first_token_p50_ms: 20,
-        first_token_p95_ms: 50
+        first_token_p95_ms: 50,
+        post_first_token_p50_ms: 180,
+        post_first_token_p95_ms: 450,
+        average_post_first_token_ms: 247.5
       });
     } finally {
       logger.close();
@@ -441,8 +462,8 @@ describe("RequestLogger stats", () => {
         expect(row).not.toHaveProperty("first_token_p95_ms");
       }
       expect(usage.by_endpoint).toEqual(full.by_endpoint);
-      for (const field of ["by_host", "by_route", "by_status", "by_credential", "by_outcome", "by_error", "duration_histogram", "first_token_histogram", "slowest_requests", "slowest_first_token_requests", "model_mappings"]) expect(usage).not.toHaveProperty(field);
-      for (const field of ["duration_p50_ms", "duration_p95_ms", "first_token_p50_ms", "first_token_p95_ms"]) {
+      for (const field of ["by_host", "by_route", "by_status", "by_credential", "by_outcome", "by_error", "duration_histogram", "first_token_histogram", "post_first_token_histogram", "slowest_requests", "slowest_first_token_requests", "slowest_post_first_token_requests", "model_mappings"]) expect(usage).not.toHaveProperty(field);
+      for (const field of ["duration_p50_ms", "duration_p95_ms", "first_token_p50_ms", "first_token_p95_ms", "post_first_token_p50_ms", "post_first_token_p95_ms", "average_post_first_token_ms"]) {
         expect(usage.summary).not.toHaveProperty(field);
       }
       expect(usage.overview).toBeNull();

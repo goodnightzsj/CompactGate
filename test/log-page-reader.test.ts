@@ -138,6 +138,42 @@ describe("log page reader", () => {
     expect(combinedPage.total).toBe(20);
   });
 
+  it("serves post-first-token latency filters through the read worker, excluding rows without a valid tail", async () => {
+    const { logger, writer } = await fixture();
+    writer.exec(`
+      UPDATE request_logs SET duration_ms = 5000, first_token_ms = 1000 WHERE id <= 20;
+      UPDATE request_logs SET duration_ms = 1200, first_token_ms = 400 WHERE id > 20 AND id <= 40;
+      UPDATE request_logs SET duration_ms = 500, first_token_ms = NULL WHERE id > 40 AND id <= 50;
+      UPDATE request_logs SET duration_ms = 100, first_token_ms = 300 WHERE id > 50;
+    `);
+    const slowTail = { minPostFirstTokenMs: 1000, limit: 5, offset: 0 };
+    const slow = await logger.pageAsync(slowTail);
+    expect(slow).toEqual(logger.page(slowTail));
+    expect(slow.total).toBe(20);
+    expect(slow.logs.every((entry) => entry.first_token_ms !== null && entry.duration_ms - entry.first_token_ms >= 1000)).toBe(true);
+    expect(slow.counts).toEqual({ all: 20, primary: 18, compact: 2, claude: 0 });
+    const fastTail = { maxPostFirstTokenMs: 1000, limit: 5, offset: 0 };
+    const fast = await logger.pageAsync(fastTail);
+    expect(fast).toEqual(logger.page(fastTail));
+    expect(fast.total).toBe(20);
+    expect(fast.logs.every((entry) => entry.first_token_ms !== null && entry.duration_ms - entry.first_token_ms < 1000)).toBe(true);
+    const bounded = { minPostFirstTokenMs: 1000, maxPostFirstTokenMs: 5000, limit: 5, offset: 0 };
+    const rangePage = await logger.pageAsync(bounded);
+    expect(rangePage).toEqual(logger.page(bounded));
+    expect(rangePage.total).toBe(20);
+    // The upper bound is exclusive: a tail equal to it does not match.
+    const strictBound = { maxPostFirstTokenMs: 800, limit: 5, offset: 0 };
+    expect((await logger.pageAsync(strictBound)).total).toBe(0);
+    const inclusiveFloor = { minPostFirstTokenMs: 800, limit: 5, offset: 0 };
+    const floorPage = await logger.pageAsync(inclusiveFloor);
+    expect(floorPage).toEqual(logger.page(inclusiveFloor));
+    expect(floorPage.total).toBe(40);
+    const combined = { minDurationMs: 2000, maxPostFirstTokenMs: 5000, limit: 5, offset: 0 };
+    const combinedPage = await logger.pageAsync(combined);
+    expect(combinedPage).toEqual(logger.page(combined));
+    expect(combinedPage.total).toBe(20);
+  });
+
   it("serves outcome filters through the read worker, including unrecorded rows", async () => {
     const { logger, writer } = await fixture();
     writer.exec(`

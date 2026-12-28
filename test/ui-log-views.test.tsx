@@ -74,13 +74,14 @@ describe("saved log views", () => {
           route: "claude", status: "error", host: "api.example", search: "timeout",
           responseModel: null, keyName: "primary-a", outcome: "timeout", endpoint: "/v1/responses", statusCode: 502, errorSummary: "upstream failed",
           minDurationMs: 5000, maxDurationMs: 300, minFirstTokenMs: 3000, maxFirstTokenMs: 500,
+          minPostFirstTokenMs: 3000, maxPostFirstTokenMs: 500,
           drilldown: { from: "2026-12-01T00:00:00.000Z", to: "2026-12-02T00:00:00.000Z", calendar_tz: "Asia/Shanghai", model: "gpt-a" }
         }
       },
-      { id: "v2", name: "坏数据", filters: { route: "bogus", status: "weird", host: 42, search: 7, minDurationMs: 0, maxDurationMs: 0, minFirstTokenMs: 0, maxFirstTokenMs: -1, outcome: "exploded", endpoint: 42, statusCode: 99, errorSummary: 42, drilldown: { from: "x" } } },
+      { id: "v2", name: "坏数据", filters: { route: "bogus", status: "weird", host: 42, search: 7, minDurationMs: 0, maxDurationMs: 0, minFirstTokenMs: 0, maxFirstTokenMs: -1, minPostFirstTokenMs: 0, maxPostFirstTokenMs: -1, outcome: "exploded", endpoint: 42, statusCode: 99, errorSummary: 42, drilldown: { from: "x" } } },
       { id: "", name: "无 ID", filters: {} },
       "not-an-object",
-      { id: "v3", name: "x".repeat(60), filters: { minDurationMs: 1.5, maxDurationMs: 1.5, minFirstTokenMs: 1.5, maxFirstTokenMs: 1.5, outcome: 7, endpoint: "", statusCode: 600, errorSummary: "   " } }
+      { id: "v3", name: "x".repeat(60), filters: { minDurationMs: 1.5, maxDurationMs: 1.5, minFirstTokenMs: 1.5, maxFirstTokenMs: 1.5, minPostFirstTokenMs: 1.5, maxPostFirstTokenMs: 1.5, outcome: 7, endpoint: "", statusCode: 600, errorSummary: "   " } }
     ]));
     expect(views).toHaveLength(3);
     expect(views[0]).toEqual({
@@ -90,6 +91,7 @@ describe("saved log views", () => {
         route: "claude", status: "error", host: "api.example", search: "timeout",
         responseModel: null, keyName: "primary-a", outcome: "timeout", endpoint: "/v1/responses", statusCode: 502, errorSummary: "upstream failed",
         minDurationMs: 5000, maxDurationMs: 300, minFirstTokenMs: 3000, maxFirstTokenMs: 500,
+        minPostFirstTokenMs: 3000, maxPostFirstTokenMs: 500,
         drilldown: { from: "2026-12-01T00:00:00.000Z", to: "2026-12-02T00:00:00.000Z", calendar_tz: "Asia/Shanghai", model: "gpt-a" }
       }
     });
@@ -99,6 +101,8 @@ describe("saved log views", () => {
     expect(views[2].filters.maxDurationMs).toBeUndefined();
     expect(views[2].filters.minFirstTokenMs).toBeUndefined();
     expect(views[2].filters.maxFirstTokenMs).toBeUndefined();
+    expect(views[2].filters.minPostFirstTokenMs).toBeUndefined();
+    expect(views[2].filters.maxPostFirstTokenMs).toBeUndefined();
     expect(views[2].filters.outcome).toBeUndefined();
     expect(views[2].filters.endpoint).toBeUndefined();
     expect(views[2].filters.statusCode).toBeUndefined();
@@ -233,7 +237,7 @@ describe("copy filter link", () => {
     try {
       await act(async () => { root.render(<LogsPage {...logsProps([log("row-1")], {
         routeFilter: "claude", statusFilter: "error", hostFilter: "api.example", searchFilter: "timeout",
-        responseModelFilter: "gpt-a", keyNameFilter: null, outcomeFilter: "timeout", endpointFilter: "/v1/responses", statusCodeFilter: 502, errorSummaryFilter: "upstream failed", minDurationMs: 5000, maxDurationMs: 300, minFirstTokenMs: 3000, maxFirstTokenMs: 500
+        responseModelFilter: "gpt-a", keyNameFilter: null, outcomeFilter: "timeout", endpointFilter: "/v1/responses", statusCodeFilter: 502, errorSummaryFilter: "upstream failed", minDurationMs: 5000, maxDurationMs: 300, minFirstTokenMs: 3000, maxFirstTokenMs: 500, minPostFirstTokenMs: 3000, maxPostFirstTokenMs: 500
       })} />); });
       const button = container.querySelector<HTMLButtonElement>("button.logs-copy-filter-link")!;
       expect(button.getAttribute("aria-label")).toBe("复制当前筛选链接");
@@ -242,7 +246,7 @@ describe("copy filter link", () => {
         await Promise.resolve();
       });
       expect(writeText).toHaveBeenCalledWith(
-        `${window.location.origin}/?x=1#logs?route=claude&status=error&host=api.example&q=timeout&response_model=gpt-a&key_name=&outcome=timeout&endpoint=%2Fv1%2Fresponses&status_code=502&error_summary=upstream+failed&min_duration_ms=5000&max_duration_ms=300&min_first_token_ms=3000&max_first_token_ms=500`
+        `${window.location.origin}/?x=1#logs?route=claude&status=error&host=api.example&q=timeout&response_model=gpt-a&key_name=&outcome=timeout&endpoint=%2Fv1%2Fresponses&status_code=502&error_summary=upstream+failed&min_duration_ms=5000&max_duration_ms=300&min_first_token_ms=3000&max_first_token_ms=500&min_post_first_token_ms=3000&max_post_first_token_ms=500`
       );
       expect(button.textContent).toContain("已复制");
     } finally {

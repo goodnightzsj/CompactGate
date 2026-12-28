@@ -146,6 +146,27 @@ it("round-trips first-token latency filters and ignores invalid thresholds", () 
   }
 });
 
+it("round-trips post-first-token latency filters and ignores invalid thresholds", () => {
+  const base = { route: "all" as const, status: "all" as const, host: ALL_HOSTS_FILTER, search: "" };
+  const slowTail = { ...base, minPostFirstTokenMs: 3000 };
+  const hash = logFilterHash(slowTail, "#logs")!;
+  expect(hash).toBe("#logs?min_post_first_token_ms=3000");
+  expect(readLogFiltersFromHash(hash)).toEqual(slowTail);
+  expect(readLogFiltersFromHash("#logs")).not.toHaveProperty("minPostFirstTokenMs");
+  const fastTail = { ...base, maxPostFirstTokenMs: 500 };
+  const fastHash = logFilterHash(fastTail, "#logs")!;
+  expect(fastHash).toBe("#logs?max_post_first_token_ms=500");
+  expect(readLogFiltersFromHash(fastHash)).toEqual(fastTail);
+  const range = { ...base, minPostFirstTokenMs: 500, maxPostFirstTokenMs: 3000 };
+  const rangeHash = logFilterHash(range, "#logs")!;
+  expect(rangeHash).toBe("#logs?min_post_first_token_ms=500&max_post_first_token_ms=3000");
+  expect(readLogFiltersFromHash(rangeHash)).toEqual(range);
+  for (const invalid of ["0", "abc", "-5", "1.5"]) {
+    expect(readLogFiltersFromHash(`#logs?min_post_first_token_ms=${invalid}`)).not.toHaveProperty("minPostFirstTokenMs");
+    expect(readLogFiltersFromHash(`#logs?max_post_first_token_ms=${invalid}`)).not.toHaveProperty("maxPostFirstTokenMs");
+  }
+});
+
 it("round-trips an outcome filter and ignores unknown values", () => {
   const base = { route: "all" as const, status: "all" as const, host: ALL_HOSTS_FILTER, search: "" };
   const timedOut = { ...base, outcome: "timeout" as const };

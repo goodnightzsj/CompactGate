@@ -1,5 +1,13 @@
 # 变更与验证记录
 
+## 2026-12-28 · 设计深化第二十五轮：首响应后耗时画像（总耗时 − 首响应）
+
+在 1d2086d 基础上继续按用户“设计可以比现在优秀 100 倍，大刀阔斧调整，不限前后端”的授权深化，保持既有行为、配置格式与管理 API 兼容。详见本地报告 `docs/2026-12-28-studio-2-round25.md`。
+
+- 后端首响应后耗时：`logger-helpers.ts` 新增唯一表达式 `LOG_POST_FIRST_TOKEN_MS_SQL`（`duration_ms - first_token_ms`，仅两者非负有效且 `duration_ms >= first_token_ms`，否则 `NULL`）；`LogPageOptions` 新增 `minPostFirstTokenMs` / `maxPostFirstTokenMs`，`buildWhereClause`、`readFilteredFacets`、`pageAsync` 快路径与 `GET /api/logs/recent`（`min_post_first_token_ms` / `max_post_first_token_ms`，正安全整数，非法 400）纳入。完整统计新增 `post_first_token_histogram`（复用 `DURATION_BUCKETS` 7 档边界）、`slowest_post_first_token_requests`（Top 5）与 summary 的 `post_first_token_p50_ms` / `post_first_token_p95_ms` / `average_post_first_token_ms`（`readPercentiles` 泛化为闭集列并返回平均值，`previous.summary` 与近 5 分钟同步）；usage 视图 `Omit` 与 `LogUsageSummary` 排除。
+- 日志页与仪表盘：`AnalyticsDurationHistogram` / `AnalyticsSlowestRequests` 的 `metric` 增加 `"post_first_token"`；仪表盘在首响应一行之后新增“首响应后耗时分布”（柱体点击用 `minPostFirstTokenMs` / `maxPostFirstTokenMs` 下钻日志）与“最慢首响应后耗时”（点击在日志中打开），并在“响应耗时”区新增近 5 分钟与所选范围两张首响应后 P50 / P95 卡。日志页新增“最小首响应后耗时”“最大首响应后耗时”下拉、摘要、chip、清除、导出、保存视图清洗与摘要、样本范围文案，URL/query/实时合并/重放/匹配与 `useLogFeed` / `useStudioPageModels` / `StudioPageOutlet` 全部贯通。
+- 验证：针对性 9 文件 / 128 项、全 UI 111 文件 / 901 项、场景 44 文件 / 546 项通过；隔离副本完整 `npm run check` 通过：518 个测试文件、7,261 项通过、1 项既有私有抓包 fixture 跳过，`check:diff`、`lint:style`、`typecheck:strict` 与构建通过（`built in 735ms`）。隔离预览 `http://127.0.0.1:49796`（合成数据，PID 69606）验证：API 首响应后 P50 1500 / P95 37000 / 平均 9560，`post_first_token_histogram` 7 桶（0/0/2含1错/1/1/0/1），`slowest_post_first_token_requests` 顺序 `pt-5`…`pt-1`，usage 不含两字段与三 summary 字段，`min_post_first_token_ms=1000` → `pt-2`/`pt-4`/`pt-5`、`max_post_first_token_ms=1000` → `pt-1`/`pt-3`、组合与非法 400；`#analytics` “首响应后耗时分布”“最慢首响应后耗时”位于首响应一行之后、6 张分位卡（24 小时首响应后 1.50s / 37.00s，平均 9.56s）、错误柱与按钮文案正确；点击 `在日志中查看首响应后耗时 1–3s 的请求` 跳转 `#logs?min_post_first_token_ms=1000&max_post_first_token_ms=3000…` 仅 `pt-2` 与两枚 chip、摘要正确；`#logs?min_post_first_token_ms=1000` 三行、下拉改选 ≥ 10 秒 → 仅 `pt-5`、移除 chip 恢复 7 行；`#samples` 范围“首响应后耗时 ≥ 1.00s · 首响应后耗时 < 10.00s”；最慢行 `pt-5` 跳转 `#logs?open=pt-5` 并展开详情（总耗时 40.00s、首响应 3.00s）；控制台 0 错误。本会话未写入根 `dist/`、未向 7865 发信号；核对时根服务 PID 94042（`/api/health` 200，`dist/server/main.js` 修改时间 01:11:51，与上一轮开始时一致）；未部署、未切换现有服务；已按用户要求更新文档并提交推送。真实上游、生产负载与屏幕阅读器未实测。
+
 ## 2026-12-28 · 设计深化第二十四轮：首响应耗时画像（首响应分布与最慢首响应）
 
 在 bceccfc 基础上继续按用户“设计可以比现在优秀 100 倍，大刀阔斧调整，不限前后端”的授权深化，保持既有行为、配置格式与管理 API 兼容。详见本地报告 `docs/2026-12-28-studio-2-round24.md`。
