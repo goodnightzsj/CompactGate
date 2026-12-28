@@ -463,6 +463,26 @@ export function groupSceneTrend(
   });
 }
 
+/**
+ * Converts one scene trend bucket key into a log drilldown window: an hourly
+ * ISO bucket becomes [start, start + 1h), a local calendar day keeps its day
+ * range and time zone.
+ */
+export function sceneTrendBucketRange(
+  bucket: Pick<SceneTrendBucket, "key">,
+  granularity: AnalyticsGranularity
+): { from: string; to: string; calendar_tz?: string } {
+  if (granularity === "hour") {
+    const start = Date.parse(bucket.key);
+    return {
+      from: new Date(start).toISOString(),
+      to: new Date(start + 60 * 60 * 1000).toISOString()
+    };
+  }
+  const range = dateInputsToRange(bucket.key, bucket.key);
+  return { from: range.from, to: range.to, calendar_tz: range.calendar_tz };
+}
+
 export function usageCsv(points: AnalyticsTrendPoint[]): string {
   const header = [
     "period",
@@ -628,6 +648,15 @@ export function modelPathCsv(rows: LogStatsSnapshot["model_mappings"]): string {
 }
 
 /** Local-hour profile rows (hour 0-23) with the same totals the chart tooltips show. */
+export function sceneTrendCsv(buckets: SceneTrendBucket[]): string {
+  const header = ["period", "total", "error_requests", ...CLAUDE_SCENES];
+  return csvDocument(header, buckets.map((bucket) => {
+    const counts = new Map(bucket.series.map((item) => [item.scene, item.requests]));
+    const errors = bucket.series.reduce((sum, item) => sum + item.error_requests, 0);
+    return [bucket.key, bucket.total, errors, ...CLAUDE_SCENES.map((scene) => counts.get(scene) ?? 0)];
+  }));
+}
+
 export function hourProfileCsv(buckets: HourlyProfileBucket[]): string {
   const header = ["hour", "requests", "error_requests", "total_tokens"];
   return csvDocument(header, buckets.map((bucket) => [
@@ -648,6 +677,10 @@ export function downloadModelPathCsv(rows: LogStatsSnapshot["model_mappings"]): 
 
 export function downloadEndpointLatencyCsv(rows: LogStatsSnapshot["by_endpoint"]): void {
   downloadCsv(`compactgate-endpoint-latency-${inputDate(new Date())}.csv`, endpointLatencyCsv(rows));
+}
+
+export function downloadSceneTrendCsv(buckets: SceneTrendBucket[]): void {
+  downloadCsv(`compactgate-scene-trend-${inputDate(new Date())}.csv`, sceneTrendCsv(buckets));
 }
 
 export function downloadHourProfileCsv(buckets: HourlyProfileBucket[]): void {

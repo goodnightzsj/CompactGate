@@ -1,5 +1,14 @@
 # 变更与验证记录
 
+## 2026-12-29 · Claude 场景趋势图下钻与导出
+
+让“Claude 场景趋势”图支持按场景/时段下钻日志并导出 CSV。详见本地报告 `docs/2026-12-29-scene-trend-interactions.md`。
+
+- 图表交互：`AnalyticsSceneTrend.tsx` 图例项改为按钮（`aria-label` 为“查看 X 趋势日志”，按场景下钻）；柱段可点击（透明命中区移到柱段之后，柱段 `<g>` 携带逐段 `title` 与点击回调，按场景 + 该时段下钻）；读数默认选中最近有数据的时段，其下新增“查看该时段日志”按钮；meta 改为“按小时/天 · 请求数堆叠 · 点击柱段下钻”。
+- 时段范围与导出：`analytics-data.ts` 新增 `sceneTrendBucketRange`（小时 → `[start, start+1h)` 无 `calendar_tz`；日历日 → `dateInputsToRange` 本地日范围）与 `sceneTrendCsv` / `downloadSceneTrendCsv`（`period,total,error_requests` + 六场景列）；仪表盘趋势面板头部新增“导出 CSV”，下钻保留统计范围的 `route`/`scene`（“查看该时段日志”无通道筛选时限定 `route=claude` 以匹配场景统计口径）。
+- 样式：`dashboard.css` 增加图例按钮焦点/悬停、可点击柱段光标与时段按钮样式。
+- 测试：`test/ui-analytics.test.ts`（时段范围与 CSV）、`test/ui-analytics-scene-trend.test.tsx`（默认读数、按钮/柱段/时段下钻属性）、`test/ui-analytics-breakdowns.test.tsx`（图例/柱段/时段下钻调用与参数）。
+
 ## 2026-12-29 · Claude 场景趋势图（`scene_trend` API 与仪表盘堆叠柱状图）
 
 为仪表盘补齐 Claude 场景随时间变化的堆叠柱状图，并复用既有统计范围筛选。详见本地报告 `docs/2026-12-29-claude-scene-trend.md`。

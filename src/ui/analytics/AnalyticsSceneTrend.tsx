@@ -25,9 +25,15 @@ function segmentPath(x: number, y: number, width: number, height: number, rounde
  * fixed CLAUDE_SCENES order so filtering never repaints the remaining series;
  * the palette and surface gap match the validated chart tokens in dashboard.css.
  */
-export function AnalyticsSceneTrendChart({ buckets, granularity }: {
+export function AnalyticsSceneTrendChart({ buckets, granularity, onOpenSceneLogs, onOpenBucketLogs, onOpenPeriodLogs }: {
   buckets: SceneTrendBucket[];
   granularity: "hour" | "day";
+  /** Opens logs filtered to one scene over the current stats range. */
+  onOpenSceneLogs?: (scene: ClaudeScene) => void;
+  /** Opens logs filtered to one scene and one clicked trend bucket. */
+  onOpenBucketLogs?: (scene: ClaudeScene, bucket: SceneTrendBucket) => void;
+  /** Opens logs filtered to the selected bucket's time range. */
+  onOpenPeriodLogs?: (bucket: SceneTrendBucket) => void;
 }) {
   const [container, setContainer] = useState<HTMLDivElement | null>(null);
   const [width, setWidth] = useState(720);
@@ -74,7 +80,16 @@ export function AnalyticsSceneTrendChart({ buckets, granularity }: {
   const centerX = (index: number) => inset.left + band * (index + 0.5);
   const y = (value: number) => inset.top + (1 - value / maxTick) * plotHeight;
   const selectedIndex = buckets.findIndex((bucket) => bucket.key === selectedKey);
-  const index = selectedIndex < 0 ? buckets.length - 1 : selectedIndex;
+  // Default the readout to the most recent bucket that actually has requests,
+  // so the first visible description never reports an empty trailing hour.
+  let fallbackIndex = buckets.length - 1;
+  for (let cursor = buckets.length - 1; cursor >= 0; cursor -= 1) {
+    if (buckets[cursor].total > 0) {
+      fallbackIndex = cursor;
+      break;
+    }
+  }
+  const index = selectedIndex < 0 ? fallbackIndex : selectedIndex;
   const tickIndexes = [...new Set(
     width < 480 ? [0, buckets.length - 1] : [0, Math.floor((buckets.length - 1) / 2), buckets.length - 1]
   )].filter((tick) => tick >= 0);
@@ -101,13 +116,32 @@ export function AnalyticsSceneTrendChart({ buckets, granularity }: {
   return (
     <div className="analytics-chart-wrap analytics-scene-trend" ref={setContainer}>
       <div className="analytics-scene-legend">
-        {scenes.map((scene) => (
-          <span key={scene} className={`analytics-scene-legend-item ${SCENE_CLASS[scene]}`}>
-            <i className="analytics-scene-swatch" aria-hidden="true" />
-            {CLAUDE_SCENE_LABELS[scene]}
-            <b>{formatCompactMetricNumber(totals.get(scene) ?? 0)}</b>
-          </span>
-        ))}
+        {scenes.map((scene) => {
+          const label = CLAUDE_SCENE_LABELS[scene];
+          const content = (
+            <>
+              <i className="analytics-scene-swatch" aria-hidden="true" />
+              {label}
+              <b>{formatCompactMetricNumber(totals.get(scene) ?? 0)}</b>
+            </>
+          );
+          return onOpenSceneLogs ? (
+            <button
+              key={scene}
+              type="button"
+              className={`analytics-scene-legend-item ${SCENE_CLASS[scene]}`}
+              aria-label={`查看 ${label} 趋势日志`}
+              title={`查看 ${label} 趋势日志`}
+              onClick={() => onOpenSceneLogs(scene)}
+            >
+              {content}
+            </button>
+          ) : (
+            <span key={scene} className={`analytics-scene-legend-item ${SCENE_CLASS[scene]}`}>
+              {content}
+            </span>
+          );
+        })}
       </div>
       <svg
         className="analytics-chart analytics-scene-chart"
@@ -123,6 +157,18 @@ export function AnalyticsSceneTrendChart({ buckets, granularity }: {
             <text x={inset.left - 8} y={y(tick) + 4} textAnchor="end">{formatCompactMetricNumber(tick)}</text>
           </g>
         ))}
+        {buckets.map((bucket, bucketIndex) => (
+          <rect
+            key={`${bucket.key}-hit`}
+            className="analytics-chart-hit-target"
+            x={inset.left + band * bucketIndex}
+            y={inset.top}
+            width={band}
+            height={plotHeight}
+          >
+            <title>{`${describeBucket(bucket)}${onOpenBucketLogs ? "。点击柱段查看该场景日志" : ""}`}</title>
+          </rect>
+        ))}
         {buckets.map((bucket, bucketIndex) => {
           const left = centerX(bucketIndex) - barWidth / 2;
           let cumulative = 0;
@@ -136,11 +182,15 @@ export function AnalyticsSceneTrendChart({ buckets, granularity }: {
             const segmentHeight = rawBottom - top;
             if (segmentHeight < 1) return null;
             return (
-              <path
-                key={item.scene}
-                className={`analytics-scene-segment ${SCENE_CLASS[item.scene]}`}
-                d={segmentPath(left, top, barWidth, segmentHeight, isTop)}
-              />
+              <g key={item.scene} onClick={onOpenBucketLogs ? () => onOpenBucketLogs(item.scene, bucket) : undefined}>
+                <title>
+                  {`${bucket.label} · ${CLAUDE_SCENE_LABELS[item.scene]}：${item.requests} 请求${item.error_requests > 0 ? `（${item.error_requests} 错误）` : ""}${onOpenBucketLogs ? "。点击柱段查看该场景日志" : ""}`}
+                </title>
+                <path
+                  className={`analytics-scene-segment ${SCENE_CLASS[item.scene]}${onOpenBucketLogs ? " is-clickable" : ""}`}
+                  d={segmentPath(left, top, barWidth, segmentHeight, isTop)}
+                />
+              </g>
             );
           });
           return <g key={bucket.key}>{segments}</g>;
@@ -150,18 +200,6 @@ export function AnalyticsSceneTrendChart({ buckets, granularity }: {
           x1={centerX(index)} x2={centerX(index)}
           y1={inset.top} y2={height - inset.bottom}
         />
-        {buckets.map((bucket, bucketIndex) => (
-          <rect
-            key={`${bucket.key}-hit`}
-            className="analytics-chart-hit-target"
-            x={inset.left + band * bucketIndex}
-            y={inset.top}
-            width={band}
-            height={plotHeight}
-          >
-            <title>{describeBucket(bucket)}</title>
-          </rect>
-        ))}
         {tickIndexes.map((tick) => (
           <text
             key={buckets[tick].key}
@@ -180,6 +218,16 @@ export function AnalyticsSceneTrendChart({ buckets, granularity }: {
         onSelect={(next) => setSelectedKey(buckets[next].key)}
         description={describeBucket(buckets[index])}
       />
+      {onOpenPeriodLogs && (
+        <button
+          type="button"
+          className="btn btn-sm analytics-scene-trend-open"
+          aria-label={`查看 ${buckets[index].label} 的 Claude 请求日志`}
+          onClick={() => onOpenPeriodLogs(buckets[index])}
+        >
+          查看该时段日志
+        </button>
+      )}
       <details className="analytics-scene-trend-table">
         <summary>查看数据表</summary>
         <div className="analytics-table-scroll">

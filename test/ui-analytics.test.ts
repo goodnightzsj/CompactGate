@@ -22,6 +22,8 @@ import {
   periodDeltaLabel,
   platformBreakdown,
   rangeForPreset,
+  sceneTrendBucketRange,
+  sceneTrendCsv,
   speedBucketLabel,
   usageCsv,
   usageModelCsv
@@ -491,6 +493,31 @@ describe("analytics data helpers", () => {
     expect(folded).toHaveLength(1);
     expect(folded[0].total).toBe(5);
     expect(folded[0].series).toEqual(daily[0].series);
+  });
+
+  it("converts scene trend buckets to log drilldown ranges and exports CSV", () => {
+    expect(sceneTrendBucketRange({ key: "2026-08-07T00:00:00.000Z" }, "hour")).toEqual({
+      from: "2026-08-07T00:00:00.000Z",
+      to: "2026-08-07T01:00:00.000Z"
+    });
+    const day = sceneTrendBucketRange({ key: "2026-08-07" }, "day");
+    expect(day.from).toBe(new Date(2026, 7, 7, 0, 0, 0).toISOString());
+    expect(day.to).toBe(new Date(2026, 7, 8, 0, 0, 0).toISOString());
+    expect(day.calendar_tz).toBe(Intl.DateTimeFormat().resolvedOptions().timeZone);
+    const lines = sceneTrendCsv([
+      {
+        key: "2026-08-07T00:00:00.000Z", label: "08/07 08时", total: 3, series: [
+          { scene: "default", requests: 2, error_requests: 1 },
+          { scene: "background", requests: 1, error_requests: 0 }
+        ]
+      },
+      { key: "2026-08-07T01:00:00.000Z", label: "08/07 09时", total: 0, series: [] }
+    ]).trim().split("\n");
+    expect(lines).toEqual([
+      "period,total,error_requests,default,long_context,background,web_search,thinking,image",
+      "2026-08-07T00:00:00.000Z,3,1,2,0,1,0,0,0",
+      "2026-08-07T01:00:00.000Z,0,0,0,0,0,0,0,0"
+    ]);
   });
 
   it("carries hourly and daily trend percentiles into grouped points", () => {

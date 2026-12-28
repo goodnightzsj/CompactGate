@@ -47,6 +47,7 @@ import {
   downloadHourProfileCsv,
   downloadModelLatencyCsv,
   downloadModelPathCsv,
+  downloadSceneTrendCsv,
   formatGenerationSpeed,
   groupSceneTrend,
   groupTrend,
@@ -57,6 +58,7 @@ import {
   periodDeltaLabel,
   platformBreakdown,
   roundMetric,
+  sceneTrendBucketRange,
   type AnalyticsGranularity,
   type AnalyticsPreset,
   type AnalyticsRange,
@@ -848,9 +850,35 @@ export function AnalyticsDashboardPage({ preferences, onPreferencesChange, onNav
                 </AnalyticsPanel>
                 <AnalyticsPanel
                   title="Claude 场景趋势"
-                  meta={granularity === "hour" ? "按小时 · 请求数堆叠 · 悬停查看错误" : "按天 · 请求数堆叠 · 悬停查看错误"}
+                  meta={granularity === "hour" ? "按小时 · 请求数堆叠 · 点击柱段下钻" : "按天 · 请求数堆叠 · 点击柱段下钻"}
+                  actions={(
+                    <button
+                      type="button"
+                      className="btn btn-sm"
+                      aria-label="导出 Claude 场景趋势 CSV"
+                      onClick={() => downloadSceneTrendCsv(sceneTrend)}
+                    >
+                      导出 CSV
+                    </button>
+                  )}
                 >
-                  <AnalyticsSceneTrendChart buckets={sceneTrend} granularity={granularity} />
+                  <AnalyticsSceneTrendChart
+                    buckets={sceneTrend}
+                    granularity={granularity}
+                    onOpenSceneLogs={(scene) => onOpenLogs({ ...stats.data!.range, scene })}
+                    onOpenBucketLogs={(scene, bucket) => onOpenLogs({
+                      ...sceneTrendBucketRange(bucket, granularity),
+                      ...(stats.data!.range.route ? { route: stats.data!.range.route } : {}),
+                      scene
+                    })}
+                    onOpenPeriodLogs={(bucket) => onOpenLogs({
+                      ...sceneTrendBucketRange(bucket, granularity),
+                      // Scene trend only counts Claude rows, so an unfiltered
+                      // period drilldown still narrows logs to the Claude route.
+                      route: stats.data!.range.route ?? "claude",
+                      ...(stats.data!.range.scene ? { scene: stats.data!.range.scene } : {})
+                    })}
+                  />
                 </AnalyticsPanel>
               </div>
             )}

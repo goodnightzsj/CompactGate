@@ -44,6 +44,26 @@ describe("Claude scene trend chart", () => {
     expect(markup).toContain("合计");
     expect(markup).toContain('aria-label="Claude 场景趋势时段"');
     expect(markup).toContain("08/07 10时：无 Claude 场景请求");
+    // The readout defaults to the latest bucket that actually has requests.
+    expect(markup).toContain("08/07 09时：合计 2 请求，0 错误；后台任务 2");
+    expect(markup).not.toContain("查看该时段日志");
+    expect(markup).not.toContain("is-clickable");
+  });
+
+  it("renders scene legend buttons, clickable segments and a period drilldown when handlers are provided", () => {
+    const markup = renderToStaticMarkup(createElement(AnalyticsSceneTrendChart, {
+      buckets: buckets(),
+      granularity: "hour",
+      onOpenSceneLogs: () => undefined,
+      onOpenBucketLogs: () => undefined,
+      onOpenPeriodLogs: () => undefined
+    }));
+    expect(markup).toContain('aria-label="查看 默认对话 趋势日志"');
+    expect(markup).toContain('aria-label="查看 后台任务 趋势日志"');
+    expect(markup).toContain("analytics-scene-segment scene-default is-clickable");
+    expect(markup).toContain("。点击柱段查看该场景日志");
+    expect(markup).toContain('aria-label="查看 08/07 09时 的 Claude 请求日志"');
+    expect(markup).toContain("查看该时段日志");
   });
 
   it("renders an empty state when no scene requests are in range", () => {

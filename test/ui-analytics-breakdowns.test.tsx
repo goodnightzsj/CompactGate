@@ -337,7 +337,7 @@ describe("dashboard secondary breakdowns", () => {
         .toEqual(["Claude 场景", "Claude 场景趋势"]);
       const trendPanel = [...sceneGrid.querySelectorAll(".analytics-panel")]
         .find((element) => element.querySelector("h3")?.textContent === "Claude 场景趋势")!;
-      expect(trendPanel.querySelector(".analytics-panel-meta")?.textContent).toBe("按小时 · 请求数堆叠 · 悬停查看错误");
+      expect(trendPanel.querySelector(".analytics-panel-meta")?.textContent).toBe("按小时 · 请求数堆叠 · 点击柱段下钻");
       expect(trendPanel.querySelector("svg")?.getAttribute("aria-label"))
         .toBe("Claude 场景趋势（按小时）：共 4 请求，1 错误；默认对话 3、后台任务 1");
       expect([...trendPanel.querySelectorAll(".analytics-scene-legend-item")].map((item) => item.textContent))
@@ -358,6 +358,31 @@ describe("dashboard secondary breakdowns", () => {
       expect(onOpenLogs).toHaveBeenLastCalledWith({ ...data.range, scene: "default" });
       await act(async () => { buttons[1].click(); });
       expect(onOpenLogs).toHaveBeenLastCalledWith({ ...data.range, scene: "background" });
+
+      expect(trendPanel.querySelector('button[aria-label="导出 Claude 场景趋势 CSV"]')).not.toBeNull();
+      const legendButtons = [...trendPanel.querySelectorAll<HTMLButtonElement>(".analytics-scene-legend-item")];
+      expect(legendButtons.map((button) => button.getAttribute("aria-label")))
+        .toEqual(["查看 默认对话 趋势日志", "查看 后台任务 趋势日志"]);
+      await act(async () => { legendButtons[0].click(); });
+      expect(onOpenLogs).toHaveBeenLastCalledWith({ ...data.range, scene: "default" });
+
+      const segment = trendPanel.querySelector<SVGElement>(".analytics-scene-segment.scene-default")!;
+      expect(segment).not.toBeNull();
+      await act(async () => { segment.dispatchEvent(new MouseEvent("click", { bubbles: true })); });
+      expect(onOpenLogs).toHaveBeenLastCalledWith({
+        from: "2026-08-07T00:00:00.000Z",
+        to: "2026-08-07T01:00:00.000Z",
+        scene: "default"
+      });
+
+      const periodButton = trendPanel.querySelector<HTMLButtonElement>(".analytics-scene-trend-open")!;
+      expect(periodButton.getAttribute("aria-label")).toMatch(/^查看 .+ 的 Claude 请求日志$/);
+      await act(async () => { periodButton.click(); });
+      expect(onOpenLogs).toHaveBeenLastCalledWith({
+        from: "2026-08-07T01:00:00.000Z",
+        to: "2026-08-07T02:00:00.000Z",
+        route: "claude"
+      });
     } finally {
       await act(async () => root.unmount());
     }
