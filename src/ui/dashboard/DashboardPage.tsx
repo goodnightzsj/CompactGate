@@ -77,6 +77,12 @@ export function DashboardPage({
 
       <DashboardPulse logs={logs} />
 
+      {logCounts && listen ? <>
+        <DashboardRecentRequests logs={logs} totalCount={logCounts.all} listen={listen} onOpenLog={onOpenLog} />
+        <DashboardRecentErrors logs={logs} onOpenLog={onOpenLog} onOpenErrorLogs={onOpenErrorLogs} />
+      </> :
+        <p role="status">{!listen ? "等待监听地址以显示最近请求。" : logError ? "尚未取得全局请求数据。" : "正在读取全局最近请求…"}</p>}
+
       {config && <section className="dashboard-routing" aria-labelledby="dashboard-routing-title">
         <div className="dashboard-routing-header">
           <div><h3 id="dashboard-routing-title">当前运行配置</h3><p>已生效的连接与主模型；配置就绪不代表上游连通。</p></div>
@@ -103,11 +109,7 @@ export function DashboardPage({
         </div>
       </section>}
 
-      {logCounts && listen ? <>
-        <DashboardRecentErrors logs={logs} onOpenLog={onOpenLog} onOpenErrorLogs={onOpenErrorLogs} />
-        <DashboardRecentRequests logs={logs} totalCount={logCounts.all} listen={listen} onOpenLog={onOpenLog} />
-      </> :
-        <p role="status">{!listen ? "等待监听地址以显示最近请求。" : logError ? "尚未取得全局请求数据。" : "正在读取全局最近请求…"}</p>}
+
     </div>
   );
 }

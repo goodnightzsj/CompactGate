@@ -49,7 +49,6 @@ export function HealthSchedulingEventsSection({ health }: { health: HealthRespon
     <section className="health-scheduling-events" aria-labelledby="health-scheduling-events-title">
       <div className="health-card-head">
         <div>
-          <p className="eyebrow">运行时</p>
           <h2 id="health-scheduling-events-title">最近调度事件</h2>
         </div>
         <span className="health-scheduling-events-count">{events.length} 条</span>

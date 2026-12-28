@@ -25,6 +25,14 @@
   margin-bottom: 0;
 }
 
+.dashboard-errors.is-empty {
+  padding-block: 14px;
+}
+
+.dashboard-errors.is-empty .card-header {
+  margin-bottom: 0;
+}
+
 .dashboard-errors .card-header {
   flex-wrap: wrap;
   gap: 8px 12px;
@@ -488,7 +496,13 @@
 }
 
 .analytics-latency-metrics .analytics-metric-grid {
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+
+@media (max-width: 1180px) {
+  .analytics-latency-metrics .analytics-metric-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
 }
 
 .analytics-metric-section .analytics-metric {
@@ -1283,6 +1297,14 @@ button.analytics-scene-legend-item:focus-visible {
   margin: 0 0 4px auto;
   color: var(--muted);
   font-size: var(--text-caption);
+}
+
+.analytics-filter-scope {
+  margin-left: auto;
+}
+
+.analytics-filter-hint + .analytics-filter-scope {
+  margin-left: 0;
 }
 
 .usage-date-picker,

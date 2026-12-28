@@ -22,7 +22,7 @@ export function DashboardRecentErrors({
   const errorLogs = logs.filter((entry) => logStatusKind(entry) === "error");
   const errors = errorLogs.slice(0, DASHBOARD_ERROR_LIMIT);
   return (
-    <section className="card dashboard-errors" aria-labelledby="dashboard-errors-title">
+    <section className={`card dashboard-errors ${errors.length === 0 ? "is-empty" : ""}`} aria-labelledby="dashboard-errors-title">
       <div className="card-header">
         <h3 id="dashboard-errors-title">最近错误</h3>
         <span className="dashboard-errors-meta">
@@ -34,12 +34,7 @@ export function DashboardRecentErrors({
           ? <button type="button" className="btn btn-sm dashboard-errors-open" onClick={onOpenErrorLogs}>查看全部错误 →</button>
           : <a className="dashboard-health-summary-link" href="/#logs?status=error">查看全部错误 →</a>}
       </div>
-      {errors.length === 0 ? (
-        <div className="empty-state dashboard-errors-empty">
-          <strong>当前保留窗口内没有错误请求</strong>
-          <span>失败请求出现后会在这里列出，点击可直接在日志中打开。</span>
-        </div>
-      ) : (
+      {errors.length > 0 && (
         <ul className="dashboard-error-list">
           {errors.map((entry) => (
             <li key={entry.request_id}>

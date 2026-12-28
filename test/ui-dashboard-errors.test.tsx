@@ -61,7 +61,7 @@ describe("dashboard recent errors", () => {
     }
   });
 
-  it("shows an empty state with a fallback logs link when there are no errors", async () => {
+  it("collapses to a compact header with a fallback logs link when there are no errors", async () => {
     vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
     const container = document.createElement("div");
     document.body.append(container);
@@ -69,7 +69,9 @@ describe("dashboard recent errors", () => {
     try {
       await act(async () => root.render(<DashboardRecentErrors logs={[log("ok-1")]} />));
       expect(container.querySelectorAll(".dashboard-error-item")).toHaveLength(0);
-      expect(container.querySelector(".dashboard-errors-empty")?.textContent).toContain("当前保留窗口内没有错误请求");
+      expect(container.querySelector(".dashboard-errors.is-empty")).not.toBeNull();
+      expect(container.querySelector(".dashboard-errors-empty")).toBeNull();
+      expect(container.querySelector(".dashboard-errors-meta")?.textContent).toBe("当前窗口无错误");
       expect(container.querySelector("a.dashboard-health-summary-link")?.getAttribute("href")).toBe("/#logs?status=error");
     } finally {
       await act(async () => root.unmount());

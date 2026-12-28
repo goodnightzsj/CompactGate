@@ -62,6 +62,27 @@ export function HealthPage({
 
       {error && <p className="error-banner" role="alert">{error} {health ? "以下为上次成功采样，当前状态尚未确认。" : "尚未取得健康数据。"}</p>}
 
+      <nav className="health-section-nav" aria-label="健康页区块导航">
+        {[
+          { id: "health-title", label: "概览" },
+          { id: "health-runtime-title", label: "存储与客户端" },
+          { id: "health-primary-failover-title", label: "Primary 调度" },
+          { id: "health-claude-scheduling-title", label: "Claude 调度" },
+          { id: "health-scheduling-events-title", label: "最近调度事件" },
+          { id: "health-search-fallback-title", label: "搜索回退" },
+          { id: "health-detail", label: "详情" }
+        ].map((item) => (
+          <button
+            key={item.id}
+            type="button"
+            className="health-section-nav-item"
+            onClick={() => document.getElementById(item.id)?.scrollIntoView({ behavior: "smooth", block: "start" })}
+          >
+            {item.label}
+          </button>
+        ))}
+      </nav>
+
       <div className="health-workspace" role="region" aria-label="健康检查详情" tabIndex={0}>
       <HealthHeroSection
         overallStatus={overallStatus}

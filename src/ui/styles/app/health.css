@@ -1425,3 +1425,38 @@
   font-size: 0.66rem;
   white-space: nowrap;
 }
+
+
+.health-section-nav {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 0 0 12px;
+}
+
+.health-section-nav-item {
+  min-height: 32px;
+  padding: 4px 10px;
+  border: 1px solid var(--hairline);
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--muted);
+  font-size: var(--text-caption);
+  font-weight: 600;
+  cursor: pointer;
+  transition: border-color 120ms var(--ease), color 120ms var(--ease), background-color 120ms var(--ease);
+}
+
+.health-section-nav-item:hover {
+  border-color: var(--hairline-strong);
+  color: var(--ink);
+}
+
+.health-section-nav-item:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.health-workspace [id] {
+  scroll-margin-top: 12px;
+}

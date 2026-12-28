@@ -1,3 +1,13 @@
+## 2026-12-29 · Studio 跨页布局收敛（用量筛选单行、仪表盘图表前置、总览排序与空错误折叠、健康区块导航）
+
+按跨页布局审计结论收敛用量、仪表盘、总览与健康页的首屏空间和阅读顺序，不改变任何接口、筛选语义或数据来源。
+
+- 用量页筛选栏：`responsive.css` 删除 761–1360px 两列规则，新增 981–1360px 单行五列与 761–980px 两列（首项整行）规则；1440/1280/1024 筛选栏高度 211px → 81px，数据网格顶部 471/523px → 341/393px。
+- 仪表盘：`AnalyticsDashboardPage.tsx` 将“响应耗时与生成速度”从图表前移至详情区第 3 行（趋势图/分布图/模型路径之后、模型与端点耗时表之前），“查看该统计范围日志”从页头操作区移入筛选栏末尾；`dashboard.css` / `responsive.css` 将延迟卡片改为全宽 4 列（≤1180px 两列），1280 页头高度 109px → 61px，首个面板顶部 758/806/810px → 369/369/421px。
+- 总览：`DashboardPage.tsx` 将最近请求与最近错误移到“当前运行配置”之前；`DashboardRecentErrors.tsx` 无错误时折叠为 62px 紧凑卡片并移除空态块（`dashboard.css` `.dashboard-errors.is-empty`）；1440 最近请求顶部 957px → 439px，最近错误 250px → 62px，页面总高 1430px → 1242px。
+- 健康页：`HealthPage.tsx` 顶部新增 7 项区块锚点导航（`health.css` `.health-section-nav`、`scroll-margin-top`），`HealthDetailGrid.tsx` 提供 `id="health-detail"`；五个区块移除重复的“运行时”眉标。
+- 测试：更新 `test/ui-dashboard-errors.test.tsx`（空错误折叠卡片断言），扩展 `test/ui-health-runtime.test.tsx`（区块导航与无重复眉标断言）。
+
 ## 2026-12-29 · 日志筛选工具栏收拢（主行 + “更多筛选”浮层分组）
 
 把日志页 17 个常驻筛选收拢为一行主工具栏和按需展开的浮层，回收表格垂直空间并降低视觉噪音。

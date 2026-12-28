@@ -128,7 +128,6 @@ export function HealthPrimaryFailoverSection({
     <section className="health-primary-failover" aria-labelledby="health-primary-failover-title">
       <div className="health-card-head">
         <div>
-          <p className="eyebrow">运行时</p>
           <h2 id="health-primary-failover-title">Primary 调度</h2>
         </div>
         {onConfigure && (

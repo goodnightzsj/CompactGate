@@ -105,7 +105,6 @@ export function HealthClaudeSchedulingSection({
     <section className="health-claude-scheduling" aria-labelledby="health-claude-scheduling-title">
       <div className="health-card-head">
         <div>
-          <p className="eyebrow">运行时</p>
           <h2 id="health-claude-scheduling-title">Claude 调度</h2>
         </div>
         {onConfigure && (

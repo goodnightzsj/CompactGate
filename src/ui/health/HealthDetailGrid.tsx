@@ -17,7 +17,7 @@ export function HealthDetailGrid({
   const [jsonOpen, setJsonOpen] = useState(false);
 
   return (
-    <section className={`health-detail-grid ${needsAttention ? "" : "is-compact"}`}>
+    <section id="health-detail" className={`health-detail-grid ${needsAttention ? "" : "is-compact"}`}>
       {needsAttention && <section className="health-notes" aria-labelledby="health-notes-title">
         <div className="health-card-head">
           <p className="eyebrow">检查清单</p>

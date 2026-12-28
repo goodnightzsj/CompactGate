@@ -2,6 +2,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { expect, it } from "vitest";
 import type { HealthResponse } from "../src/shared/types.js";
 import { HealthRuntimeSection } from "../src/ui/health/HealthRuntimeSection.js";
+import { HealthPage } from "../src/ui/health/HealthPage.js";
 
 function health(overrides: {
   logger?: Partial<HealthResponse["logger"]>;
@@ -38,6 +39,15 @@ function health(overrides: {
     }
   } as unknown as HealthResponse;
 }
+
+it("renders one compact section navigation without repeated runtime eyebrows", () => {
+  const markup = renderToStaticMarkup(<HealthPage health={null} error={null} isRefreshing={false} onRefresh={() => undefined} onConfigure={() => undefined} />);
+  expect(markup).not.toContain('class="eyebrow">运行时');
+  expect(markup).toContain('aria-label="健康页区块导航"');
+  for (const label of ["概览", "存储与客户端", "Primary 调度", "Claude 调度", "最近调度事件", "搜索回退", "详情"]) {
+    expect(markup).toContain(label);
+  }
+});
 
 it("shows a waiting state before the first health sample", () => {
   const markup = renderToStaticMarkup(<HealthRuntimeSection health={null} />);

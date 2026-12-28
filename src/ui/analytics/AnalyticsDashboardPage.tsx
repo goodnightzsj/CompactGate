@@ -306,6 +306,101 @@ export function AnalyticsDashboardPage({ preferences, onPreferencesChange, onNav
     onPreferencesChange({ ...current, endpointSort: nextSort(current.endpointSort, key) });
   }
 
+  const data = stats.data;
+  const latencyMetrics = data ? (
+    <section className="analytics-metric-section analytics-latency-metrics" aria-labelledby="analytics-latency-heading">
+      <div className="analytics-metric-section-header">
+        <h3 id="analytics-latency-heading">响应耗时与生成速度</h3>
+        <span>近 5 分钟与所选范围 · P50 / P95、平均值与上期变化</span>
+      </div>
+      <AnalyticsMetricGrid items={[
+        {
+          label: "近 5 分钟首响应 P50 / P95",
+          value: durationPair(
+            fiveMinutes?.first_token_p50_ms ?? null,
+            fiveMinutes?.first_token_p95_ms ?? null
+          ),
+          meta: `样本 ${fiveMinutes?.first_token_samples ?? 0} · 平均 ${formatDurationMs(roundMetric(fiveMinutes?.average_first_token_ms ?? null))} · 首个响应数据块，非首个生成 Token`
+        },
+        {
+          label: "近 5 分钟总耗时 P50 / P95",
+          value: durationPair(
+            fiveMinutes?.duration_p50_ms ?? null,
+            fiveMinutes?.duration_p95_ms ?? null
+          ),
+          meta: `样本 ${fiveMinutes?.duration_samples ?? 0} · 平均 ${formatDurationMs(roundMetric(fiveMinutes?.average_duration_ms ?? null))}`
+        },
+        {
+          label: "近 5 分钟首响应后 P50 / P95",
+          value: durationPair(
+            fiveMinutes?.post_first_token_p50_ms ?? null,
+            fiveMinutes?.post_first_token_p95_ms ?? null
+          ),
+          meta: `样本 ${fiveMinutes?.post_first_token_samples ?? 0} · 平均 ${formatDurationMs(roundMetric(fiveMinutes?.average_post_first_token_ms ?? null))} · 总耗时 − 首响应`
+        },
+        {
+          label: `${rangeLabel}首响应 P50 / P95`,
+          value: durationPair(
+            data.summary.first_token_p50_ms,
+            data.summary.first_token_p95_ms
+          ),
+          meta: (
+            <>
+              <span>{`样本 ${data.summary.first_token_samples} · 平均 ${formatDurationMs(roundMetric(data.summary.average_first_token_ms))} · 首个响应数据块，非首个生成 Token`}</span>
+              {firstTokenDelta !== null && <span className="analytics-metric-delta">{firstTokenDelta}</span>}
+            </>
+          )
+        },
+        {
+          label: `${rangeLabel}总耗时 P50 / P95`,
+          value: durationPair(
+            data.summary.duration_p50_ms,
+            data.summary.duration_p95_ms
+          ),
+          meta: (
+            <>
+              <span>{`样本 ${data.summary.duration_samples} · 平均 ${formatDurationMs(roundMetric(data.summary.average_duration_ms))}`}</span>
+              {durationDelta !== null && <span className="analytics-metric-delta">{durationDelta}</span>}
+            </>
+          )
+        },
+        {
+          label: `${rangeLabel}首响应后 P50 / P95`,
+          value: durationPair(
+            data.summary.post_first_token_p50_ms,
+            data.summary.post_first_token_p95_ms
+          ),
+          meta: (
+            <>
+              <span>{`样本 ${data.summary.post_first_token_samples} · 平均 ${formatDurationMs(roundMetric(data.summary.average_post_first_token_ms))} · 总耗时 − 首响应`}</span>
+              {postFirstTokenDelta !== null && <span className="analytics-metric-delta">{postFirstTokenDelta}</span>}
+            </>
+          )
+        },
+        {
+          label: "近 5 分钟生成速度 P50 / P95",
+          value: speedPair(
+            fiveMinutes?.generation_p50_tps ?? null,
+            fiveMinutes?.generation_p95_tps ?? null
+          ),
+          meta: `样本 ${fiveMinutes?.generation_samples ?? 0} · 平均 ${formatGenerationSpeed(fiveMinutes?.average_generation_tps ?? null)} · 首个输出至终态`
+        },
+        {
+          label: `${rangeLabel}生成速度 P50 / P95`,
+          value: speedPair(
+            data.summary.generation_p50_tps,
+            data.summary.generation_p95_tps
+          ),
+          meta: (
+            <>
+              <span>{`样本 ${data.summary.generation_samples} · 平均 ${formatGenerationSpeed(data.summary.average_generation_tps)} · 首个输出至终态`}</span>
+              {generationDelta !== null && <span className="analytics-metric-delta">{generationDelta}</span>}
+            </>
+          )
+        }
+      ]} />
+    </section>
+  ) : null;
   return (
     <>
       <div className="page-header analytics-page-header">
@@ -349,8 +444,6 @@ export function AnalyticsDashboardPage({ preferences, onPreferencesChange, onNav
             copiedStatus="已复制视图链接"
             getText={() => window.location.href}
           />
-          <button type="button" className="btn btn-sm" disabled={!stats.data}
-            onClick={() => stats.data && onOpenLogs(stats.data.range)}>查看该统计范围日志</button>
         </div>
       </div>
       <div className="analytics-filter-bar">
@@ -380,6 +473,8 @@ export function AnalyticsDashboardPage({ preferences, onPreferencesChange, onNav
             {scopeHint}
           </p>
         )}
+        <button type="button" className="btn btn-sm analytics-filter-scope" disabled={!stats.data}
+          onClick={() => stats.data && onOpenLogs(stats.data.range)}>查看该统计范围日志</button>
       </div>
       {rangeError && <div className="error-banner" role="alert">{rangeError}</div>}
 
@@ -470,101 +565,11 @@ export function AnalyticsDashboardPage({ preferences, onPreferencesChange, onNav
               </section>
             </div>
 
-            <section className="analytics-metric-section analytics-latency-metrics" aria-labelledby="analytics-latency-heading">
-              <div className="analytics-metric-section-header">
-                <h3 id="analytics-latency-heading">响应耗时与生成速度</h3>
-                <span>近 5 分钟与所选范围 · P50 / P95、平均值与上期变化</span>
-              </div>
-              <AnalyticsMetricGrid items={[
-                {
-                  label: "近 5 分钟首响应 P50 / P95",
-                  value: durationPair(
-                    fiveMinutes?.first_token_p50_ms ?? null,
-                    fiveMinutes?.first_token_p95_ms ?? null
-                  ),
-                  meta: `样本 ${fiveMinutes?.first_token_samples ?? 0} · 平均 ${formatDurationMs(roundMetric(fiveMinutes?.average_first_token_ms ?? null))} · 首个响应数据块，非首个生成 Token`
-                },
-                {
-                  label: "近 5 分钟总耗时 P50 / P95",
-                  value: durationPair(
-                    fiveMinutes?.duration_p50_ms ?? null,
-                    fiveMinutes?.duration_p95_ms ?? null
-                  ),
-                  meta: `样本 ${fiveMinutes?.duration_samples ?? 0} · 平均 ${formatDurationMs(roundMetric(fiveMinutes?.average_duration_ms ?? null))}`
-                },
-                {
-                  label: "近 5 分钟首响应后 P50 / P95",
-                  value: durationPair(
-                    fiveMinutes?.post_first_token_p50_ms ?? null,
-                    fiveMinutes?.post_first_token_p95_ms ?? null
-                  ),
-                  meta: `样本 ${fiveMinutes?.post_first_token_samples ?? 0} · 平均 ${formatDurationMs(roundMetric(fiveMinutes?.average_post_first_token_ms ?? null))} · 总耗时 − 首响应`
-                },
-                {
-                  label: `${rangeLabel}首响应 P50 / P95`,
-                  value: durationPair(
-                    stats.data.summary.first_token_p50_ms,
-                    stats.data.summary.first_token_p95_ms
-                  ),
-                  meta: (
-                    <>
-                      <span>{`样本 ${stats.data.summary.first_token_samples} · 平均 ${formatDurationMs(roundMetric(stats.data.summary.average_first_token_ms))} · 首个响应数据块，非首个生成 Token`}</span>
-                      {firstTokenDelta !== null && <span className="analytics-metric-delta">{firstTokenDelta}</span>}
-                    </>
-                  )
-                },
-                {
-                  label: `${rangeLabel}总耗时 P50 / P95`,
-                  value: durationPair(
-                    stats.data.summary.duration_p50_ms,
-                    stats.data.summary.duration_p95_ms
-                  ),
-                  meta: (
-                    <>
-                      <span>{`样本 ${stats.data.summary.duration_samples} · 平均 ${formatDurationMs(roundMetric(stats.data.summary.average_duration_ms))}`}</span>
-                      {durationDelta !== null && <span className="analytics-metric-delta">{durationDelta}</span>}
-                    </>
-                  )
-                },
-                {
-                  label: `${rangeLabel}首响应后 P50 / P95`,
-                  value: durationPair(
-                    stats.data.summary.post_first_token_p50_ms,
-                    stats.data.summary.post_first_token_p95_ms
-                  ),
-                  meta: (
-                    <>
-                      <span>{`样本 ${stats.data.summary.post_first_token_samples} · 平均 ${formatDurationMs(roundMetric(stats.data.summary.average_post_first_token_ms))} · 总耗时 − 首响应`}</span>
-                      {postFirstTokenDelta !== null && <span className="analytics-metric-delta">{postFirstTokenDelta}</span>}
-                    </>
-                  )
-                },
-                {
-                  label: "近 5 分钟生成速度 P50 / P95",
-                  value: speedPair(
-                    fiveMinutes?.generation_p50_tps ?? null,
-                    fiveMinutes?.generation_p95_tps ?? null
-                  ),
-                  meta: `样本 ${fiveMinutes?.generation_samples ?? 0} · 平均 ${formatGenerationSpeed(fiveMinutes?.average_generation_tps ?? null)} · 首个输出至终态`
-                },
-                {
-                  label: `${rangeLabel}生成速度 P50 / P95`,
-                  value: speedPair(
-                    stats.data.summary.generation_p50_tps,
-                    stats.data.summary.generation_p95_tps
-                  ),
-                  meta: (
-                    <>
-                      <span>{`样本 ${stats.data.summary.generation_samples} · 平均 ${formatGenerationSpeed(stats.data.summary.average_generation_tps)} · 首个输出至终态`}</span>
-                      {generationDelta !== null && <span className="analytics-metric-delta">{generationDelta}</span>}
-                    </>
-                  )
-                }
-              ]} />
-            </section>
-
             {stats.data.summary.requests === 0 ? (
-              <AnalyticsEmptyState hasRetainedLogs={stats.data.retained_range.oldest_at !== null} onNavigate={onNavigate} />
+              <>
+                <AnalyticsEmptyState hasRetainedLogs={stats.data.retained_range.oldest_at !== null} onNavigate={onNavigate} />
+                {latencyMetrics}
+              </>
             ) : <div className="analytics-detail-grid">
             <div className="analytics-chart-grid">
               <AnalyticsPanel title="请求趋势" meta={granularity === "hour" ? "按小时" : "按天"}>
@@ -694,6 +699,8 @@ export function AnalyticsDashboardPage({ preferences, onPreferencesChange, onNav
                 </div>
               )}
             </AnalyticsPanel>
+
+            {latencyMetrics}
 
             <AnalyticsPanel
               title="模型耗时"

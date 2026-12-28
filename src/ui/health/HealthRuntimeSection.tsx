@@ -24,7 +24,6 @@ export function HealthRuntimeSection({ health }: { health: HealthResponse | null
     return (
       <section className="health-runtime" aria-labelledby="health-runtime-title">
         <div className="health-card-head">
-          <p className="eyebrow">运行时</p>
           <h2 id="health-runtime-title">存储与客户端</h2>
         </div>
         <p className="health-runtime-empty" role="status">等待健康采样以显示日志库、Codex 客户端与客户端身份状态。</p>
@@ -46,7 +45,6 @@ export function HealthRuntimeSection({ health }: { health: HealthResponse | null
   return (
     <section className="health-runtime" aria-labelledby="health-runtime-title">
       <div className="health-card-head">
-        <p className="eyebrow">运行时</p>
         <h2 id="health-runtime-title">存储与客户端</h2>
       </div>
       <div className="health-runtime-grid">

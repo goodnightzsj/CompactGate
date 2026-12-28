@@ -66,7 +66,6 @@ export function HealthSearchFallbackSection({
     <section className="health-search-fallback" aria-labelledby="health-search-fallback-title">
       <div className="health-card-head">
         <div>
-          <p className="eyebrow">运行时</p>
           <h2 id="health-search-fallback-title">搜索回退</h2>
         </div>
         {onConfigure && (
