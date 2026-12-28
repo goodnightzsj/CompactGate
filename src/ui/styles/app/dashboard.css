@@ -1198,8 +1198,8 @@ button.analytics-scene-legend-item:focus-visible {
 .analytics-table th[aria-sort] .analytics-sort-button { color: var(--ink); }
 .analytics-table th[aria-sort] .analytics-sort-arrow { color: var(--accent); }
 
-/* The model path panel shares the narrow 2fr column; slightly tighter cells
-   keep all nine columns and their sort arrows visible at 1440px. */
+/* The model path panel spans the full detail row; slightly tighter cells
+   keep all nine columns and their sort arrows visible from 1024px upward. */
 .analytics-model-path-panel .analytics-table th,
 .analytics-model-path-panel .analytics-table td { padding: 9px 6px; }
 .analytics-model-path-panel .analytics-sort-button { gap: 2px; }
@@ -1233,7 +1233,12 @@ button.analytics-scene-legend-item:focus-visible {
   font-weight: 700;
 }
 
-.analytics-usage-table { min-width: 820px; }
+/* The period table shares row 1 with the Token trend chart. Let its eight
+   compact columns fit that half-width panel (down to ~410px of content) instead
+   of forcing an 820px scroll that hid 缓存创建 / 总 Token at every desktop width. */
+.usage-period-panel .analytics-table { min-width: 0; }
+.usage-period-panel .analytics-table th,
+.usage-period-panel .analytics-table td { padding: 9px 6px; }
 
 .analytics-retained-range {
   display: block;

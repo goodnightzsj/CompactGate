@@ -79,7 +79,8 @@ export const LogRowCells = memo(function LogRowCells({
       </>}
       <td><LogTextTooltip className="log-cell-code" value={entry.upstream_host}><span className="log-summary-stack"><span>{entry.upstream_host}</span>{!showAllColumns && entry.key_name && <small>上游凭据 · {entry.key_name}</small>}</span></LogTextTooltip></td>
       {showAllColumns && <>
-        <td><LogTextTooltip className="log-cell-code" value={entry.key_name ?? "—"}>
+        <td><LogTextTooltip className="log-cell-code"
+          value={`${entry.key_name ?? "—"}${entry.profile_name ? ` · 档案 ${entry.profile_name}` : ""}`}>
           <span className="log-summary-stack"><span>{entry.key_name ?? "—"}</span>
             {entry.profile_name && <small className="log-evidence-label">档案 · {entry.profile_name}</small>}
           </span>

@@ -1263,8 +1263,9 @@
 
 .log-table-full .log-table-grid {
   width: 100%;
-  /* Keep twelve metric columns readable between the card and desktop layouts. */
-  min-width: 1080px;
+  /* Twelve full columns need ~1100px once cell padding is counted; below that
+     the body scrolls horizontally instead of clipping individual values. */
+  min-width: 1100px;
   max-width: 100%;
   table-layout: fixed;
 }
@@ -1277,11 +1278,11 @@
 
 .log-table-full .log-table-grid th,
 .log-table-full .log-row > td {
-  padding-inline: 8px;
+  padding-inline: 6px;
 }
 
 .log-table-full .log-row.has-error td:first-child {
-  padding-left: calc(8px - 3px);
+  padding-left: calc(6px - 3px);
 }
 
 .log-table-full .log-cell-code,
@@ -1306,21 +1307,23 @@
 }
 
 /* Total must stay at exactly 100: `table-layout: fixed` does not renormalize a
-   short sum, and any shortfall becomes dead space past the last column. The
-   duration and first-token columns carry values like `132.9s`, so they need real
-   room — at the original 5% the duration text was clipped at every viewport. */
-.log-table-full .log-col-started { width: 11%; }
-.log-table-full .log-col-status { width: 5%; }
-.log-table-full .log-col-model-route { width: 14%; }
-.log-table-full .log-col-reasoning { width: 5%; }
-.log-table-full .log-col-response-model { width: 10%; }
-.log-table-full .log-col-host { width: 10%; }
-.log-table-full .log-col-key { width: 6%; }
-.log-table-full .log-col-endpoint { width: 6%; }
-.log-table-full .log-col-type { width: 11%; }
-.log-table-full .log-col-token { width: 10%; }
-.log-table-full .log-col-first-token { width: 6%; }
-.log-table-full .log-col-duration { width: 6%; }
+   short sum, and any shortfall becomes dead space past the last column. Widths
+   follow measured content needs at the 1100px minimum: the response model,
+   host, key/profile and endpoint columns previously clipped at every desktop
+   width, while type/throughput carried mostly empty space. Duration and
+   first-token keep real room for values like `132.9s`. */
+.log-table-full .log-col-started { width: 10.2%; }
+.log-table-full .log-col-status { width: 3.8%; }
+.log-table-full .log-col-model-route { width: 13.7%; }
+.log-table-full .log-col-reasoning { width: 3.2%; }
+.log-table-full .log-col-response-model { width: 11.7%; }
+.log-table-full .log-col-host { width: 11.3%; }
+.log-table-full .log-col-key { width: 10.1%; }
+.log-table-full .log-col-endpoint { width: 9.1%; }
+.log-table-full .log-col-type { width: 7.6%; }
+.log-table-full .log-col-token { width: 8.8%; }
+.log-table-full .log-col-first-token { width: 5.25%; }
+.log-table-full .log-col-duration { width: 5.25%; }
 
 /* Essential mode keeps the table readable; less frequent fields remain in details. */
 .log-table-full.is-essential .log-table-grid { min-width: 840px; }
@@ -1346,12 +1349,14 @@
 .log-table-summary .log-summary-col-started { width: 14%; }
 .log-table-summary .log-summary-col-completed { width: 14%; }
 .log-table-summary .log-summary-col-model { width: 16%; }
-.log-table-summary .log-summary-col-status { width: 7%; }
+.log-table-summary .log-summary-col-status { width: 6%; }
 .log-table-summary .log-summary-col-host { width: 17%; }
-.log-table-summary .log-summary-col-endpoint { width: 10%; }
+/* Endpoint paths like /v1/messages clipped at 10% from 1280px downward; the
+   status/type/duration cells only carry short values and lend it the room. */
+.log-table-summary .log-summary-col-endpoint { width: 13%; }
 .log-table-summary .log-summary-col-route { width: 8%; }
-.log-table-summary .log-summary-col-type { width: 7%; }
-.log-table-summary .log-summary-col-duration { width: 7%; }
+.log-table-summary .log-summary-col-type { width: 6%; }
+.log-table-summary .log-summary-col-duration { width: 6%; }
 
 .log-table-full .log-detail-row > td {
   overflow: visible;

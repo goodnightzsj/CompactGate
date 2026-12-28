@@ -74,29 +74,32 @@
     flex: 1 0 auto;
     min-height: min-content;
     display: grid;
-    grid-template-columns: minmax(0, 2fr) minmax(0, 1fr);
-    grid-template-rows: auto auto auto auto auto;
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto auto auto auto auto auto;
     gap: 12px;
   }
   .analytics-detail-grid > .analytics-chart-grid { grid-column: 1; grid-row: 1; }
+  /* Charts and the two distribution panels each keep their own two-column row;
+     the model-path table now spans the full width instead of clipping its last
+     two columns inside the old 2fr/1fr split. */
   .analytics-detail-grid > .analytics-breakdown-grid {
-    grid-column: 2;
-    grid-row: 1 / 3;
-    grid-template-columns: minmax(0, 1fr);
-    grid-template-rows: auto minmax(0, 1fr);
+    grid-column: 1;
+    grid-row: 2;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-template-rows: auto;
   }
-  .analytics-detail-grid > .analytics-panel { grid-column: 1; grid-row: 2; }
+  .analytics-detail-grid > .analytics-panel { grid-column: 1; grid-row: 3; }
   /* Latency/speed metrics sit below the chart row and model-path table, before
      the wide latency tables; charts stay above the fold. */
   .analytics-detail-grid > .analytics-latency-metrics {
     grid-column: 1 / -1;
-    grid-row: 3;
+    grid-row: 4;
     margin: 0;
   }
   /* The 12-column model latency table needs the full row. */
-  .analytics-detail-grid > .analytics-model-latency-panel { grid-column: 1 / -1; grid-row: 4; }
+  .analytics-detail-grid > .analytics-model-latency-panel { grid-column: 1 / -1; grid-row: 5; }
   /* 端点耗时 also carries twelve columns, so it takes its own full row below 模型耗时. */
-  .analytics-detail-grid > .analytics-endpoint-latency-panel { grid-column: 1 / -1; grid-row: 5; }
+  .analytics-detail-grid > .analytics-endpoint-latency-panel { grid-column: 1 / -1; grid-row: 6; }
 
   .usage-data-grid {
     display: grid;

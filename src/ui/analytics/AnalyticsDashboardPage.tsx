@@ -677,9 +677,9 @@ export function AnalyticsDashboardPage({ preferences, onPreferencesChange, onNav
                     <tbody>
                       {sortedModelMappings.map((row, index) => (
                         <tr key={`${row.host}-${row.source_model}-${row.target_model}-${row.response_model}-${index}`}>
-                          <td><code>{row.host}</code></td>
-                          <td><code>{row.source_model ?? "-"}</code></td>
-                          <td><code>{row.target_model ?? "-"}</code></td>
+                          <td><code title={row.host}>{row.host}</code></td>
+                          <td><code title={row.source_model ?? "-"}>{row.source_model ?? "-"}</code></td>
+                          <td><code title={row.target_model ?? "-"}>{row.target_model ?? "-"}</code></td>
                           <td><button type="button" className="analytics-drilldown"
                             aria-label={`查看 ${row.host} 上 ${row.response_model ?? "未识别模型"} 的请求日志`}
                             onClick={() => onOpenLogs({ ...stats.data!.range, host: row.host, model: row.response_model })}>
