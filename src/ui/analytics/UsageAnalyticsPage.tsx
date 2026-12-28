@@ -1,7 +1,7 @@
 import { useMemo, useState, type RefObject } from "react";
 import type { StudioPage } from "../app-types.js";
-import type { LogDrilldownFilter } from "../../shared/types.js";
-import { formatCompactMetricNumber, formatMetricNumber } from "../shared/format.js";
+import type { LogDrilldownFilter, LogStatsSnapshot } from "../../shared/types.js";
+import { formatCompactMetricNumber, formatDurationMs, formatMetricNumber } from "../shared/format.js";
 import {
   AnalyticsDistribution,
   AnalyticsEmptyState,
@@ -12,18 +12,26 @@ import {
   AnalyticsSegmented,
   AnalyticsTokenBreakdownChart,
   RetainedRange,
+  SortableHeader,
   cacheHitRate,
   cacheRate
 } from "./AnalyticsShared.js";
 import {
+  averageDurationMeta,
+  cacheHitRateValue,
+  compareSortValues,
   dateInputsToRange,
   defaultUsageDates,
   downloadUsageCsv,
+  downloadUsageModelCsv,
   groupTrend,
   inputDate,
+  nextSort,
   periodDeltaLabel,
+  roundMetric,
   type AnalyticsGranularity,
   type AnalyticsSnapshotCache,
+  type SortPreference,
   useLogStats
 } from "./analytics-data.js";
 import { DateRangePicker } from "./DateRangePicker.js";
@@ -31,23 +39,42 @@ import { CopyActionButton } from "../shared/CopyActionButton.js";
 
 const TABLE_PAGE_SIZE = 24;
 
+export type UsageModelSortKey =
+  | "requests"
+  | "error_requests"
+  | "input_tokens"
+  | "output_tokens"
+  | "cache_read_tokens"
+  | "cache_creation_tokens"
+  | "cache_hit_rate"
+  | "total_tokens"
+  | "average_duration_ms";
+
 export interface UsagePreferences {
   from: string;
   to: string;
   granularity: AnalyticsGranularity;
   endpointMeasure: "requests" | "total_tokens";
+  /** Sort state of the model usage table; mirrored into `#usage?model_sort=&model_dir=`. */
+  modelSort: SortPreference<UsageModelSortKey>;
 }
 
 export function UsageAnalyticsPage({ preferences, onPreferencesChange, onNavigate, onOpenLogs, snapshot }: {
   preferences: UsagePreferences | null;
   onPreferencesChange: (preferences: UsagePreferences) => void;
   onNavigate: (page: StudioPage) => void;
-  onOpenLogs: (filter: LogDrilldownFilter & { host?: string }) => void;
+  onOpenLogs: (filter: LogDrilldownFilter & { host?: string; endpoint?: string }) => void;
   snapshot?: RefObject<AnalyticsSnapshotCache<"usage"> | null>;
 }) {
   const defaults = useMemo(() => defaultUsageDates(), []);
-  const current: UsagePreferences = preferences ?? { ...defaults, granularity: "day", endpointMeasure: "requests" };
-  const { from: fromDate, to: toDate, granularity, endpointMeasure } = current;
+  const fallback: UsagePreferences = {
+    ...defaults,
+    granularity: "day",
+    endpointMeasure: "requests",
+    modelSort: { key: "requests", direction: "descending" }
+  };
+  const current: UsagePreferences = preferences ? { ...fallback, ...preferences } : fallback;
+  const { from: fromDate, to: toDate, granularity, endpointMeasure, modelSort } = current;
   const range = useMemo(() => dateInputsToRange(fromDate, toDate), [fromDate, toDate]);
   const [formError, setFormError] = useState<string | null>(null);
   const stats = useLogStats(range, { view: "usage", snapshot, compare: "previous" });
@@ -57,6 +84,19 @@ export function UsageAnalyticsPage({ preferences, onPreferencesChange, onNavigat
     () => stats.data ? groupTrend(stats.data, granularity) : [],
     [granularity, stats.data]
   );
+  const sortedModels = useMemo(() => {
+    if (!stats.data) return [];
+    return stats.data.by_model
+      .map((row, index) => ({ row, index }))
+      .sort((left, right) => compareSortValues(
+        usageModelSortValue(left.row, modelSort.key),
+        usageModelSortValue(right.row, modelSort.key),
+        modelSort.direction,
+        left.index,
+        right.index
+      ))
+      .map(({ row }) => row);
+  }, [modelSort, stats.data]);
   const tableKey = `${stats.data?.range.from}/${stats.data?.range.to}/${stats.data?.range.calendar_tz}/${granularity}`;
   const previous = stats.data?.previous?.summary ?? null;
   const tokenDelta = periodDeltaLabel(stats.data?.summary.total_tokens ?? 0, previous?.total_tokens);
@@ -74,6 +114,10 @@ export function UsageAnalyticsPage({ preferences, onPreferencesChange, onNavigat
     } catch (cause) {
       setFormError(cause instanceof Error ? cause.message : "日期范围无效。");
     }
+  }
+
+  function toggleModelSort(key: UsageModelSortKey) {
+    onPreferencesChange({ ...current, modelSort: nextSort(current.modelSort, key) });
   }
 
   return (
@@ -208,7 +252,7 @@ export function UsageAnalyticsPage({ preferences, onPreferencesChange, onNavigat
             <AnalyticsTokenBreakdownChart points={trend} />
           </AnalyticsPanel>
 
-          <AnalyticsPanel title="时段明细" meta={`${trend.length} 个${granularity === "hour" ? "小时" : "日期"} · CSV 包含全部时段`}
+          <AnalyticsPanel title="时段明细" className="usage-period-panel" meta={`${trend.length} 个${granularity === "hour" ? "小时" : "日期"} · CSV 包含全部时段`}
             actions={pageCount > 1 && <div className="analytics-pagination" role="group" aria-label="时段明细分页">
               <button className="btn btn-sm" type="button" disabled={tablePage === 0} onClick={() => selectTablePage(tablePage - 1)} aria-label="上一页时段">←</button>
               <select className="input" aria-label="时段页码" value={tablePage} onChange={(event) => selectTablePage(Number(event.target.value))}>
@@ -250,61 +294,89 @@ export function UsageAnalyticsPage({ preferences, onPreferencesChange, onNavigat
             </div>
           </AnalyticsPanel>
 
-          <div className="analytics-breakdown-grid">
-            <AnalyticsPanel title="响应模型" meta="Top 12">
+          <AnalyticsPanel
+            title="模型用量"
+            className="usage-model-usage-panel"
+            meta="请求量 Top 12 · Token 构成 / 缓存命中率 / 平均耗时 · 点击表头排序 · 点击模型查看日志"
+            actions={stats.data.by_model.length === 0 ? undefined : (
+              <button type="button" className="btn btn-sm" aria-label="导出模型用量 CSV"
+                onClick={() => downloadUsageModelCsv(sortedModels)}>导出 CSV</button>
+            )}
+          >
+            {stats.data.by_model.length === 0 ? (
+              <div className="analytics-inline-empty">暂无模型用量数据</div>
+            ) : (
               <div className="analytics-table-scroll">
-                <table className="analytics-table analytics-model-table">
+                <table className="analytics-table">
                   <thead>
                     <tr>
-                      <th scope="col">模型</th>
-                      <th scope="col">请求</th>
-                      <th scope="col">错误</th>
-                      <th scope="col">缓存命中率</th>
-                      <th scope="col">总 Token</th>
+                      <th scope="col">响应模型</th>
+                      <SortableHeader label="请求" sortKey="requests" sort={modelSort} onSort={toggleModelSort} />
+                      <SortableHeader label="错误" sortKey="error_requests" sort={modelSort} onSort={toggleModelSort} />
+                      <SortableHeader label="输入" sortKey="input_tokens" sort={modelSort} onSort={toggleModelSort} />
+                      <SortableHeader label="输出" sortKey="output_tokens" sort={modelSort} onSort={toggleModelSort} />
+                      <SortableHeader label="缓存读取" sortKey="cache_read_tokens" sort={modelSort} onSort={toggleModelSort} />
+                      <SortableHeader label="缓存创建" sortKey="cache_creation_tokens" sort={modelSort} onSort={toggleModelSort} />
+                      <SortableHeader label="缓存命中率" sortKey="cache_hit_rate" sort={modelSort} onSort={toggleModelSort} />
+                      <SortableHeader label="总 Token" sortKey="total_tokens" sort={modelSort} onSort={toggleModelSort} />
+                      <SortableHeader label="平均耗时" sortKey="average_duration_ms" sort={modelSort} onSort={toggleModelSort} />
                     </tr>
                   </thead>
                   <tbody>
-                    {stats.data.by_model.map((row) => (
-                      <tr key={JSON.stringify(row.model)}>
+                    {sortedModels.map((row, index) => (
+                      <tr key={`${row.model ?? "unknown"}-${index}`}>
                         <td><button type="button" className="analytics-drilldown"
                           aria-label={`查看 ${row.model ?? "未识别模型"} 的请求日志`}
                           onClick={() => onOpenLogs({ ...stats.data!.range, model: row.model })}>
-                          <code>{row.model ?? "未识别模型"} ↗</code>
+                          <code title={row.model ?? "未识别模型"}>{row.model ?? "未识别模型"} ↗</code>
                         </button></td>
                         <td>{formatMetricNumber(row.requests)}</td>
-                        <td>{formatMetricNumber(row.error_requests)}</td>
+                        <td className={row.error_requests > 0 ? "is-error" : undefined}>
+                          {formatMetricNumber(row.error_requests)}
+                        </td>
+                        <td>{formatMetricNumber(row.input_tokens)}</td>
+                        <td>{formatMetricNumber(row.output_tokens)}</td>
+                        <td>{formatMetricNumber(row.cache_read_tokens)}</td>
+                        <td>{formatMetricNumber(row.cache_creation_tokens)}</td>
                         <td>{cacheHitRate(row.input_tokens, row.cache_read_tokens)}</td>
-                        <td>{formatMetricNumber(row.total_tokens)}</td>
+                        <td><strong>{formatMetricNumber(row.total_tokens)}</strong></td>
+                        <td>{formatDurationMs(roundMetric(row.average_duration_ms))}</td>
                       </tr>
                     ))}
                   </tbody>
                 </table>
               </div>
-            </AnalyticsPanel>
-            <AnalyticsPanel
-              title="端点分布"
-              meta="请求量 Top 8 · 占当前范围"
-              actions={(
-                <AnalyticsSegmented
-                  label="端点分布度量"
-                  value={endpointMeasure}
-                  options={[
-                    { value: "requests", label: "请求" },
-                    { value: "total_tokens", label: "Token" }
-                  ]}
-                  onChange={(endpointMeasure) => onPreferencesChange({ ...current, endpointMeasure })}
-                />
-              )}
-            >
-              <AnalyticsDistribution total={stats.data.summary[endpointMeasure]} rows={stats.data.by_endpoint.map((row) => ({
-                label: row.endpoint,
-                value: row[endpointMeasure],
-                meta: endpointMeasure === "requests"
+            )}
+          </AnalyticsPanel>
+
+          <AnalyticsPanel
+            title="端点分布"
+            className="usage-endpoint-panel"
+            meta="请求量 Top 8 · 占当前范围 · 点击查看该端点日志"
+            actions={(
+              <AnalyticsSegmented
+                label="端点分布度量"
+                value={endpointMeasure}
+                options={[
+                  { value: "requests", label: "请求" },
+                  { value: "total_tokens", label: "Token" }
+                ]}
+                onChange={(endpointMeasure) => onPreferencesChange({ ...current, endpointMeasure })}
+              />
+            )}
+          >
+            <AnalyticsDistribution total={stats.data.summary[endpointMeasure]} rows={stats.data.by_endpoint.map((row) => ({
+              label: row.endpoint,
+              value: row[endpointMeasure],
+              meta: [
+                endpointMeasure === "requests"
                   ? `${formatCompactMetricNumber(row.error_requests)} 错误 · ${formatCompactMetricNumber(row.total_tokens)} Token`
-                  : `${formatCompactMetricNumber(row.requests)} 请求 · ${formatCompactMetricNumber(row.error_requests)} 错误`
-              }))} />
-            </AnalyticsPanel>
-          </div>
+                  : `${formatCompactMetricNumber(row.requests)} 请求 · ${formatCompactMetricNumber(row.error_requests)} 错误`,
+                averageDurationMeta(row.average_duration_ms)
+              ].filter(Boolean).join(" · "),
+              onOpenLogs: () => onOpenLogs({ ...stats.data!.range, endpoint: row.endpoint })
+            }))} />
+          </AnalyticsPanel>
           </div>}
 
           <RetainedRange stats={stats.data} />
@@ -312,4 +384,18 @@ export function UsageAnalyticsPage({ preferences, onPreferencesChange, onNavigat
       )}
     </>
   );
+}
+
+function usageModelSortValue(row: LogStatsSnapshot["by_model"][number], key: UsageModelSortKey): number | null {
+  switch (key) {
+    case "requests": return row.requests;
+    case "error_requests": return row.error_requests;
+    case "input_tokens": return row.input_tokens;
+    case "output_tokens": return row.output_tokens;
+    case "cache_read_tokens": return row.cache_read_tokens;
+    case "cache_creation_tokens": return row.cache_creation_tokens;
+    case "cache_hit_rate": return cacheHitRateValue(row.input_tokens, row.cache_read_tokens);
+    case "total_tokens": return row.total_tokens;
+    case "average_duration_ms": return row.average_duration_ms;
+  }
 }

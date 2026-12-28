@@ -359,6 +359,35 @@ describe("log statistics reader", () => {
     ]);
   });
 
+  it("returns the per-model token composition in both views", async () => {
+    const { writer } = await fixture();
+    writer.exec("DELETE FROM request_logs");
+    writer.exec(`
+      INSERT INTO request_logs(time, route, method, path, status, duration_ms, upstream_host, request_id, response_model, response_model_source, input_tokens, output_tokens, cache_read_input_tokens, cache_creation_input_tokens, reasoning_tokens, total_tokens, additive_cached_input_tokens)
+      VALUES
+        ('2026-08-07T00:00:00.000Z', 'primary', 'POST', '/v1/responses', 200, 100, 'fixture.invalid', 't-1', 'alpha', 'upstream', 100, 20, 30, 10, 4, 140, 1),
+        ('2026-08-07T00:01:00.000Z', 'primary', 'POST', '/v1/responses', 200, 200, 'fixture.invalid', 't-2', 'beta', 'upstream', 50, 7, 0, 0, 0, 57, 0)
+    `);
+    const columns = (rows: Array<{
+      model: string | null;
+      input_tokens: number;
+      output_tokens: number;
+      cache_read_tokens: number;
+      cache_creation_tokens: number;
+      reasoning_tokens: number;
+      total_tokens: number;
+    }>) => rows.map((row) => [
+      row.model, row.input_tokens, row.output_tokens, row.cache_read_tokens,
+      row.cache_creation_tokens, row.reasoning_tokens, row.total_tokens
+    ]);
+    const expected = [
+      ["alpha", 140, 20, 30, 10, 4, 160],
+      ["beta", 50, 7, 0, 0, 0, 57]
+    ];
+    expect(columns(readLogStats(writer, range).by_model)).toEqual(expected);
+    expect(columns(readLogStats(writer, { ...range, view: "usage" }).by_model)).toEqual(expected);
+  });
+
   it("adds per-endpoint duration, first-token and post-first-token percentiles to the full view only", async () => {
     const { writer } = await fixture();
     writer.exec("DELETE FROM request_logs");

@@ -4,7 +4,8 @@ import { createRoot } from "react-dom/client";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import * as analyticsData from "../src/ui/analytics/analytics-data.js";
 import { AnalyticsDashboardPage, type AnalyticsPreferences } from "../src/ui/analytics/AnalyticsDashboardPage.js";
-import type { LogStatsMetric, LogStatsSnapshot, LogStatsSummary } from "../src/shared/types.js";
+import { UsageAnalyticsPage, type UsagePreferences } from "../src/ui/analytics/UsageAnalyticsPage.js";
+import type { LogStatsMetric, LogStatsSnapshot, LogStatsSummary, LogUsageStatsSnapshot } from "../src/shared/types.js";
 
 class Observer { observe() {} unobserve() {} disconnect() {} }
 
@@ -62,6 +63,20 @@ function snapshot(): LogStatsSnapshot {
     slowest_first_token_requests: [],
     slowest_post_first_token_requests: [],
     model_mappings: [],
+    overview: null
+  };
+}
+
+function usageSnapshot(byModel: LogStatsSnapshot["by_model"], byEndpoint: LogStatsSnapshot["by_endpoint"] = []): LogUsageStatsSnapshot {
+  return {
+    view: "usage",
+    generated_at: "2026-08-07T03:00:00.000Z",
+    range: { from: "2026-08-07T00:00:00.000Z", to: "2026-08-07T03:00:00.000Z" },
+    retained_range: { oldest_at: null, newest_at: null },
+    trend: [],
+    by_model: byModel,
+    by_endpoint: byEndpoint,
+    summary: { ...metric({ requests: 4 }), average_rpm: 0, average_tpm: 0 },
     overview: null
   };
 }
@@ -331,7 +346,7 @@ describe("dashboard secondary breakdowns", () => {
     data.by_model = [
       {
         model: "gpt-a", requests: 3, error_requests: 1, usage_observed_requests: 3,
-        input_tokens: 100, cache_read_tokens: 40, total_tokens: 120,
+        input_tokens: 100, output_tokens: 0, cache_read_tokens: 40, cache_creation_tokens: 0, reasoning_tokens: 0, total_tokens: 120,
         average_duration_ms: 400.4, average_first_token_ms: 150.4, average_post_first_token_ms: 250.6,
         duration_p50_ms: 300, duration_p95_ms: 900,
         first_token_p50_ms: 200, first_token_p95_ms: 600,
@@ -340,7 +355,7 @@ describe("dashboard secondary breakdowns", () => {
       },
       {
         model: null, requests: 1, error_requests: 0, usage_observed_requests: 0,
-        input_tokens: 0, cache_read_tokens: 0, total_tokens: 0,
+        input_tokens: 0, output_tokens: 0, cache_read_tokens: 0, cache_creation_tokens: 0, reasoning_tokens: 0, total_tokens: 0,
         average_duration_ms: null, average_first_token_ms: null, average_post_first_token_ms: null,
         duration_p50_ms: null, duration_p95_ms: null,
         first_token_p50_ms: null, first_token_p95_ms: null,
@@ -405,21 +420,21 @@ describe("dashboard secondary breakdowns", () => {
     data.by_model = [
       {
         model: "alpha", requests: 5, error_requests: 0, usage_observed_requests: 0,
-        input_tokens: 0, cache_read_tokens: 0, total_tokens: 0,
+        input_tokens: 0, output_tokens: 0, cache_read_tokens: 0, cache_creation_tokens: 0, reasoning_tokens: 0, total_tokens: 0,
         average_duration_ms: 100, average_first_token_ms: 50, average_post_first_token_ms: 100,
         duration_p50_ms: 100, duration_p95_ms: 900, first_token_p50_ms: 50, first_token_p95_ms: 100,
         post_first_token_p50_ms: 50, post_first_token_p95_ms: 100
       },
       {
         model: "beta", requests: 2, error_requests: 0, usage_observed_requests: 0,
-        input_tokens: 0, cache_read_tokens: 0, total_tokens: 0,
+        input_tokens: 0, output_tokens: 0, cache_read_tokens: 0, cache_creation_tokens: 0, reasoning_tokens: 0, total_tokens: 0,
         average_duration_ms: 300, average_first_token_ms: 200, average_post_first_token_ms: 500,
         duration_p50_ms: 300, duration_p95_ms: 300, first_token_p50_ms: 200, first_token_p95_ms: 200,
         post_first_token_p50_ms: 500, post_first_token_p95_ms: 500
       },
       {
         model: "gamma", requests: 1, error_requests: 0, usage_observed_requests: 0,
-        input_tokens: 0, cache_read_tokens: 0, total_tokens: 0,
+        input_tokens: 0, output_tokens: 0, cache_read_tokens: 0, cache_creation_tokens: 0, reasoning_tokens: 0, total_tokens: 0,
         average_duration_ms: null, average_first_token_ms: null, average_post_first_token_ms: null,
         duration_p50_ms: null, duration_p95_ms: null, first_token_p50_ms: null, first_token_p95_ms: null,
         post_first_token_p50_ms: null, post_first_token_p95_ms: null
@@ -758,7 +773,7 @@ describe("dashboard secondary breakdowns", () => {
     data.by_model = [
       {
         model: "alpha", requests: 3, error_requests: 0, usage_observed_requests: 0,
-        input_tokens: 0, cache_read_tokens: 0, total_tokens: 0,
+        input_tokens: 0, output_tokens: 0, cache_read_tokens: 0, cache_creation_tokens: 0, reasoning_tokens: 0, total_tokens: 0,
         average_duration_ms: 100, average_first_token_ms: 50, average_post_first_token_ms: 100,
         duration_p50_ms: 100, duration_p95_ms: 900, first_token_p50_ms: 50, first_token_p95_ms: 100,
         post_first_token_p50_ms: 50, post_first_token_p95_ms: 100,
@@ -766,7 +781,7 @@ describe("dashboard secondary breakdowns", () => {
       },
       {
         model: "beta", requests: 2, error_requests: 0, usage_observed_requests: 0,
-        input_tokens: 0, cache_read_tokens: 0, total_tokens: 0,
+        input_tokens: 0, output_tokens: 0, cache_read_tokens: 0, cache_creation_tokens: 0, reasoning_tokens: 0, total_tokens: 0,
         average_duration_ms: 300, average_first_token_ms: 200, average_post_first_token_ms: 500,
         duration_p50_ms: 300, duration_p95_ms: 300, first_token_p50_ms: 200, first_token_p95_ms: 200,
         post_first_token_p50_ms: 500, post_first_token_p95_ms: 500,
@@ -975,6 +990,229 @@ describe("dashboard secondary breakdowns", () => {
       expect(buttons[1].textContent).toContain("未识别模型");
       await act(async () => { buttons[0].click(); });
       expect(onOpenLog).toHaveBeenCalledWith("req-post-1");
+    } finally {
+      await act(async () => root.unmount());
+    }
+  });
+});
+
+describe("usage model table", () => {
+  it("renders the usage model table with token composition and opens logs by exact model", async () => {
+    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+    vi.stubGlobal("ResizeObserver", Observer);
+    const data = usageSnapshot([
+      {
+        model: "gpt-a", requests: 3, error_requests: 1, usage_observed_requests: 3,
+        input_tokens: 100, output_tokens: 20, cache_read_tokens: 40, cache_creation_tokens: 5,
+        reasoning_tokens: 3, total_tokens: 125,
+        average_duration_ms: 400.4, average_first_token_ms: 150, average_post_first_token_ms: 250
+      },
+      {
+        model: null, requests: 1, error_requests: 0, usage_observed_requests: 0,
+        input_tokens: 0, output_tokens: 0, cache_read_tokens: 0, cache_creation_tokens: 0,
+        reasoning_tokens: 0, total_tokens: 0,
+        average_duration_ms: null, average_first_token_ms: null, average_post_first_token_ms: null
+      }
+    ]);
+    vi.spyOn(analyticsData, "useLogStats").mockReturnValue({ data, preset: null, loading: false, error: null, refresh: vi.fn() });
+    const onOpenLogs = vi.fn();
+    const container = document.createElement("div");
+    document.body.append(container);
+    const root = createRoot(container);
+    try {
+      await act(async () => root.render(
+        <UsageAnalyticsPage
+          preferences={null}
+          onPreferencesChange={() => undefined}
+          onNavigate={() => undefined}
+          onOpenLogs={onOpenLogs}
+        />
+      ));
+      const panel = [...container.querySelectorAll(".analytics-panel")]
+        .find((element) => element.querySelector("h3")?.textContent === "模型用量")!;
+      expect(panel).not.toBeUndefined();
+      expect(panel.querySelector(".analytics-panel-meta")?.textContent)
+        .toBe("请求量 Top 12 · Token 构成 / 缓存命中率 / 平均耗时 · 点击表头排序 · 点击模型查看日志");
+      expect([...panel.querySelectorAll("thead th")].map((cell) => cell.textContent))
+        .toEqual([
+          "响应模型", "请求↓", "错误↕", "输入↕", "输出↕", "缓存读取↕", "缓存创建↕",
+          "缓存命中率↕", "总 Token↕", "平均耗时↕"
+        ]);
+      const rows = [...panel.querySelectorAll("tbody tr")];
+      expect(rows.map((row) => [...row.querySelectorAll("td")].map((cell) => cell.textContent)))
+        .toEqual([
+          ["gpt-a ↗", "3", "1", "100", "20", "40", "5", "40.0%", "125", "400ms"],
+          ["未识别模型 ↗", "1", "0", "0", "0", "0", "0", "-", "0", "-"]
+        ]);
+      expect(rows[0].querySelector("td.is-error")).not.toBeNull();
+      expect(rows[1].querySelector("td.is-error")).toBeNull();
+      const buttons = rows.map((row) => row.querySelector<HTMLButtonElement>(".analytics-drilldown")!);
+      expect(buttons[0].getAttribute("aria-label")).toBe("查看 gpt-a 的请求日志");
+      await act(async () => { buttons[0].click(); });
+      expect(onOpenLogs).toHaveBeenLastCalledWith({ ...data.range, model: "gpt-a" });
+      await act(async () => { buttons[1].click(); });
+      expect(onOpenLogs).toHaveBeenLastCalledWith({ ...data.range, model: null });
+    } finally {
+      await act(async () => root.unmount());
+    }
+  });
+
+  it("sorts the usage model table by any column with nulls last and keeps aria-sort in sync", async () => {
+    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+    vi.stubGlobal("ResizeObserver", Observer);
+    const data = usageSnapshot([
+      {
+        model: "alpha", requests: 5, error_requests: 0, usage_observed_requests: 5,
+        input_tokens: 100, output_tokens: 10, cache_read_tokens: 50, cache_creation_tokens: 5,
+        reasoning_tokens: 1, total_tokens: 200,
+        average_duration_ms: 100, average_first_token_ms: 50, average_post_first_token_ms: 50
+      },
+      {
+        model: "beta", requests: 2, error_requests: 1, usage_observed_requests: 2,
+        input_tokens: 100, output_tokens: 30, cache_read_tokens: 10, cache_creation_tokens: 0,
+        reasoning_tokens: 0, total_tokens: 300,
+        average_duration_ms: 300, average_first_token_ms: 100, average_post_first_token_ms: 200
+      },
+      {
+        model: "gamma", requests: 1, error_requests: 0, usage_observed_requests: 0,
+        input_tokens: 0, output_tokens: 0, cache_read_tokens: 0, cache_creation_tokens: 0,
+        reasoning_tokens: 0, total_tokens: 0,
+        average_duration_ms: null, average_first_token_ms: null, average_post_first_token_ms: null
+      }
+    ]);
+    vi.spyOn(analyticsData, "useLogStats").mockReturnValue({ data, preset: null, loading: false, error: null, refresh: vi.fn() });
+    const container = document.createElement("div");
+    document.body.append(container);
+    const root = createRoot(container);
+    try {
+      function Harness() {
+        const [preferences, setPreferences] = useState<UsagePreferences | null>(null);
+        return (
+          <UsageAnalyticsPage
+            preferences={preferences}
+            onPreferencesChange={setPreferences}
+            onNavigate={() => undefined}
+            onOpenLogs={() => undefined}
+          />
+        );
+      }
+      await act(async () => root.render(<Harness />));
+      const panel = [...container.querySelectorAll(".analytics-panel")]
+        .find((element) => element.querySelector("h3")?.textContent === "模型用量")!;
+      const order = () => [...panel.querySelectorAll("tbody .analytics-drilldown")].map((button) => button.textContent);
+      const header = (label: string) => [...panel.querySelectorAll("thead th")]
+        .find((cell) => cell.querySelector("button")?.textContent?.startsWith(label))!;
+      const clickHeader = async (label: string) => {
+        await act(async () => { header(label).querySelector<HTMLButtonElement>("button")!.click(); });
+      };
+
+      expect(order()).toEqual(["alpha ↗", "beta ↗", "gamma ↗"]);
+      expect(header("请求").getAttribute("aria-sort")).toBe("descending");
+      expect(header("输出").getAttribute("aria-sort")).toBeNull();
+
+      await clickHeader("输出");
+      expect(order()).toEqual(["beta ↗", "alpha ↗", "gamma ↗"]);
+      expect(header("输出").getAttribute("aria-sort")).toBe("descending");
+      expect(header("请求").getAttribute("aria-sort")).toBeNull();
+      await clickHeader("输出");
+      expect(order()).toEqual(["gamma ↗", "alpha ↗", "beta ↗"]);
+      expect(header("输出").getAttribute("aria-sort")).toBe("ascending");
+
+      await clickHeader("缓存命中率");
+      expect(order()).toEqual(["alpha ↗", "beta ↗", "gamma ↗"]);
+      expect(header("缓存命中率").getAttribute("aria-sort")).toBe("descending");
+      await clickHeader("缓存命中率");
+      expect(order()).toEqual(["beta ↗", "alpha ↗", "gamma ↗"]);
+      expect(header("缓存命中率").getAttribute("aria-sort")).toBe("ascending");
+
+      await clickHeader("平均耗时");
+      expect(order()).toEqual(["beta ↗", "alpha ↗", "gamma ↗"]);
+      await clickHeader("平均耗时");
+      expect(order()).toEqual(["alpha ↗", "beta ↗", "gamma ↗"]);
+      await clickHeader("总 Token");
+      expect(order()).toEqual(["beta ↗", "alpha ↗", "gamma ↗"]);
+    } finally {
+      await act(async () => root.unmount());
+    }
+  });
+
+  it("exports the displayed usage model table as CSV", async () => {
+    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+    vi.stubGlobal("ResizeObserver", Observer);
+    const data = usageSnapshot([
+      {
+        model: "alpha", requests: 5, error_requests: 0, usage_observed_requests: 5,
+        input_tokens: 100, output_tokens: 10, cache_read_tokens: 50, cache_creation_tokens: 5,
+        reasoning_tokens: 1, total_tokens: 200,
+        average_duration_ms: 100, average_first_token_ms: 50, average_post_first_token_ms: 50
+      },
+      {
+        model: "beta", requests: 2, error_requests: 1, usage_observed_requests: 2,
+        input_tokens: 100, output_tokens: 30, cache_read_tokens: 10, cache_creation_tokens: 0,
+        reasoning_tokens: 0, total_tokens: 300,
+        average_duration_ms: 300, average_first_token_ms: 100, average_post_first_token_ms: 200
+      }
+    ]);
+    const download = vi.spyOn(analyticsData, "downloadUsageModelCsv").mockImplementation(() => undefined);
+    vi.spyOn(analyticsData, "useLogStats").mockReturnValue({ data, preset: null, loading: false, error: null, refresh: vi.fn() });
+    const container = document.createElement("div");
+    document.body.append(container);
+    const root = createRoot(container);
+    try {
+      await act(async () => root.render(
+        <UsageAnalyticsPage
+          preferences={null}
+          onPreferencesChange={() => undefined}
+          onNavigate={() => undefined}
+          onOpenLogs={() => undefined}
+        />
+      ));
+      const button = container.querySelector<HTMLButtonElement>('button[aria-label="导出模型用量 CSV"]')!;
+      expect(button.textContent).toBe("导出 CSV");
+      await act(async () => { button.click(); });
+      expect(download).toHaveBeenCalledTimes(1);
+      expect(download.mock.calls[0][0].map((row) => row.model)).toEqual(["alpha", "beta"]);
+    } finally {
+      await act(async () => root.unmount());
+    }
+  });
+
+  it("shows endpoint average duration and drills into logs from the usage endpoint distribution", async () => {
+    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+    vi.stubGlobal("ResizeObserver", Observer);
+    const data = usageSnapshot([], [
+      {
+        endpoint: "/v1/responses", requests: 3, error_requests: 1, total_tokens: 20,
+        average_duration_ms: 1_200, average_first_token_ms: null, average_post_first_token_ms: null
+      },
+      {
+        endpoint: "/v1/messages", requests: 1, error_requests: 0, total_tokens: 0,
+        average_duration_ms: null, average_first_token_ms: null, average_post_first_token_ms: null
+      }
+    ]);
+    vi.spyOn(analyticsData, "useLogStats").mockReturnValue({ data, preset: null, loading: false, error: null, refresh: vi.fn() });
+    const onOpenLogs = vi.fn();
+    const container = document.createElement("div");
+    document.body.append(container);
+    const root = createRoot(container);
+    try {
+      await act(async () => root.render(
+        <UsageAnalyticsPage
+          preferences={null}
+          onPreferencesChange={() => undefined}
+          onNavigate={() => undefined}
+          onOpenLogs={onOpenLogs}
+        />
+      ));
+      const panel = [...container.querySelectorAll(".analytics-panel")]
+        .find((element) => element.querySelector("h3")?.textContent === "端点分布")!;
+      expect(panel).not.toBeUndefined();
+      expect([...panel.querySelectorAll(".analytics-distribution-row > small")].map((small) => small.textContent))
+        .toEqual(["1 错误 · 20 Token · 平均 1.20s", "0 错误 · 0 Token"]);
+      const button = panel.querySelector<HTMLButtonElement>(".analytics-drilldown")!;
+      expect(button.getAttribute("aria-label")).toBe("查看 /v1/responses 的请求日志");
+      await act(async () => { button.click(); });
+      expect(onOpenLogs).toHaveBeenLastCalledWith({ ...data.range, endpoint: "/v1/responses" });
     } finally {
       await act(async () => root.unmount());
     }

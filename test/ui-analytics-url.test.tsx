@@ -166,18 +166,54 @@ it("reads and serializes model table sort preferences with defaults omitted", ()
 
 it("reads and serializes usage preferences against the default range", () => {
   const defaults = defaultUsageDates();
+  const defaultSort = { key: "requests" as const, direction: "descending" as const };
   expect(readUsagePreferencesFromHash("#analytics?from=2026-12-01")).toBeNull();
   expect(readUsagePreferencesFromHash("#usage")).toBeNull();
   expect(readUsagePreferencesFromHash("#usage?from=2026-12-10&to=2026-12-01")).toBeNull();
   expect(readUsagePreferencesFromHash("#usage?granularity=hour&endpoint=total_tokens")).toEqual({
-    ...defaults, granularity: "hour", endpointMeasure: "total_tokens"
+    ...defaults, granularity: "hour", endpointMeasure: "total_tokens", modelSort: defaultSort
   });
-  const custom = { from: "2026-12-01", to: "2026-12-07", granularity: "hour" as const, endpointMeasure: "total_tokens" as const };
+  const custom = {
+    from: "2026-12-01", to: "2026-12-07", granularity: "hour" as const,
+    endpointMeasure: "total_tokens" as const, modelSort: defaultSort
+  };
   expect(usagePreferencesQuery(custom)).toBe("from=2026-12-01&to=2026-12-07&granularity=hour&endpoint=total_tokens");
-  expect(usagePreferencesHash({ ...defaults, granularity: "day", endpointMeasure: "requests" }, "#usage")).toBe("#usage");
+  expect(usagePreferencesHash({ ...defaults, granularity: "day", endpointMeasure: "requests", modelSort: defaultSort }, "#usage")).toBe("#usage");
   expect(usagePreferencesHash(custom, "#usage")).toBe("#usage?from=2026-12-01&to=2026-12-07&granularity=hour&endpoint=total_tokens");
   expect(usagePreferencesHash(custom, "#analytics")).toBeNull();
   expect(readUsagePreferencesFromHash(usagePreferencesHash(custom, "#usage")!)).toEqual(custom);
+});
+
+it("reads and serializes the usage model table sort with defaults omitted", () => {
+  const defaults = defaultUsageDates();
+  const defaultSort = { key: "requests" as const, direction: "descending" as const };
+  expect(readUsagePreferencesFromHash("#usage?model_sort=total_tokens")).toEqual({
+    ...defaults, granularity: "day", endpointMeasure: "requests",
+    modelSort: { key: "total_tokens", direction: "descending" }
+  });
+  expect(readUsagePreferencesFromHash("#usage?model_sort=cache_hit_rate&model_dir=asc")).toEqual({
+    ...defaults, granularity: "day", endpointMeasure: "requests",
+    modelSort: { key: "cache_hit_rate", direction: "ascending" }
+  });
+  expect(readUsagePreferencesFromHash("#usage?model_dir=asc")).toEqual({
+    ...defaults, granularity: "day", endpointMeasure: "requests",
+    modelSort: { key: "requests", direction: "ascending" }
+  });
+  expect(readUsagePreferencesFromHash("#usage?model_sort=unknown&model_dir=sideways")).toBeNull();
+  expect(usagePreferencesQuery({
+    ...defaults, granularity: "day", endpointMeasure: "requests", modelSort: defaultSort
+  })).toBe("");
+  const sorted = {
+    ...defaults, granularity: "hour" as const, endpointMeasure: "requests" as const,
+    modelSort: { key: "output_tokens" as const, direction: "ascending" as const }
+  };
+  expect(usagePreferencesQuery(sorted)).toBe("granularity=hour&model_sort=output_tokens&model_dir=asc");
+  expect(usagePreferencesHash(sorted, "#usage")).toBe("#usage?granularity=hour&model_sort=output_tokens&model_dir=asc");
+  expect(readUsagePreferencesFromHash(usagePreferencesHash(sorted, "#usage")!)).toEqual(sorted);
+  expect(usagePreferencesQuery({
+    ...defaults, granularity: "day", endpointMeasure: "requests",
+    modelSort: { key: "requests", direction: "ascending" }
+  })).toBe("model_sort=requests&model_dir=asc");
 });
 
 it("writes preferences with replaceState and leaves other pages alone", () => {
@@ -190,14 +226,15 @@ it("writes preferences with replaceState and leaves other pages alone", () => {
 
   window.history.replaceState(null, "", "/#usage");
   const defaults = defaultUsageDates();
-  writeUsagePreferencesToHash({ ...defaults, granularity: "hour", endpointMeasure: "requests" });
+  const defaultSort = { key: "requests" as const, direction: "descending" as const };
+  writeUsagePreferencesToHash({ ...defaults, granularity: "hour", endpointMeasure: "requests", modelSort: defaultSort });
   expect(window.location.hash).toBe("#usage?granularity=hour");
-  writeUsagePreferencesToHash({ ...defaults, granularity: "day", endpointMeasure: "requests" });
+  writeUsagePreferencesToHash({ ...defaults, granularity: "day", endpointMeasure: "requests", modelSort: defaultSort });
   expect(window.location.hash).toBe("#usage");
 
   window.history.replaceState(null, "", "/#logs?route=claude");
   writeAnalyticsPreferencesToHash({ ...DEFAULT_ANALYTICS, preset: "30d" });
-  writeUsagePreferencesToHash({ from: "2026-12-01", to: "2026-12-07", granularity: "day", endpointMeasure: "requests" });
+  writeUsagePreferencesToHash({ from: "2026-12-01", to: "2026-12-07", granularity: "day", endpointMeasure: "requests", modelSort: defaultSort });
   expect(window.location.hash).toBe("#logs?route=claude");
 });
 
@@ -235,7 +272,10 @@ it("mirrors preferences into the hash only while their page is open", async () =
     await act(async () => { setPage("usage"); });
     window.history.replaceState(null, "", "/#usage");
     const defaults = defaultUsageDates();
-    await act(async () => { setUsage({ ...defaults, granularity: "hour", endpointMeasure: "total_tokens" }); });
+    await act(async () => { setUsage({
+      ...defaults, granularity: "hour", endpointMeasure: "total_tokens",
+      modelSort: { key: "requests", direction: "descending" }
+    }); });
     expect(window.location.hash).toBe("#usage?granularity=hour&endpoint=total_tokens");
   } finally {
     await act(async () => root.unmount());

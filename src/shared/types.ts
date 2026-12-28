@@ -885,7 +885,10 @@ export interface LogStatsSnapshot {
     error_requests: number;
     usage_observed_requests: number;
     input_tokens: number;
+    output_tokens: number;
     cache_read_tokens: number;
+    cache_creation_tokens: number;
+    reasoning_tokens: number;
     total_tokens: number;
     average_duration_ms: number | null;
     /** Per-model average first-token latency over rows with a first-token sample. */

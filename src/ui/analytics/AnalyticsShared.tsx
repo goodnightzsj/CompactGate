@@ -10,7 +10,7 @@ import {
   formatMetricNumber,
   formatShortDateTime
 } from "../shared/format.js";
-import { cacheHitRate, durationBucketLabel, type AnalyticsTrendPoint, type HourlyProfileBucket } from "./analytics-data.js";
+import { cacheHitRate, durationBucketLabel, type AnalyticsTrendPoint, type HourlyProfileBucket, type SortPreference } from "./analytics-data.js";
 
 export function AnalyticsMetricGrid({
   items
@@ -92,6 +92,26 @@ export function AnalyticsSegmented<T extends string>({
         </button>
       ))}
     </div>
+  );
+}
+
+/** A sortable table header button shared by the dashboard and usage tables. */
+export function SortableHeader<K extends string>({ label, sortKey, sort, onSort }: {
+  label: string;
+  sortKey: K;
+  sort: SortPreference<K>;
+  onSort: (key: K) => void;
+}) {
+  const active = sort.key === sortKey;
+  return (
+    <th scope="col" aria-sort={active ? sort.direction : undefined}>
+      <button type="button" className="analytics-sort-button" onClick={() => onSort(sortKey)}>
+        {label}
+        <span className="analytics-sort-arrow" aria-hidden="true">
+          {active ? (sort.direction === "ascending" ? "↑" : "↓") : "↕"}
+        </span>
+      </button>
+    </th>
   );
 }
 

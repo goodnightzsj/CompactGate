@@ -4,16 +4,16 @@ import type {
   AnalyticsPreferences,
   EndpointSortKey,
   ModelPathSortKey,
-  ModelSortKey,
-  SortDirection,
-  SortPreference
+  ModelSortKey
 } from "./AnalyticsDashboardPage.js";
-import type { UsagePreferences } from "./UsageAnalyticsPage.js";
+import type { UsagePreferences, UsageModelSortKey } from "./UsageAnalyticsPage.js";
 import {
   dateInputsToRange,
   defaultUsageDates,
   type AnalyticsGranularity,
-  type AnalyticsPreset
+  type AnalyticsPreset,
+  type SortDirection,
+  type SortPreference
 } from "./analytics-data.js";
 
 const DEFAULT_ANALYTICS_PREFERENCES: AnalyticsPreferences = {
@@ -41,6 +41,11 @@ const MODEL_PATH_SORT_KEYS: readonly ModelPathSortKey[] = [
   "requests", "error_requests", "cache_hit_rate", "total_tokens", "average_duration_ms"
 ];
 const ENDPOINT_SORT_KEYS: readonly EndpointSortKey[] = MODEL_SORT_KEYS;
+const USAGE_MODEL_SORT_KEYS: readonly UsageModelSortKey[] = [
+  "requests", "error_requests", "input_tokens", "output_tokens", "cache_read_tokens",
+  "cache_creation_tokens", "cache_hit_rate", "total_tokens", "average_duration_ms"
+];
+const DEFAULT_USAGE_MODEL_SORT: SortPreference<UsageModelSortKey> = { key: "requests", direction: "descending" };
 const GRANULARITIES: readonly AnalyticsGranularity[] = ["hour", "day"];
 
 function hashPage(hash: string): string {
@@ -169,7 +174,9 @@ export function readUsagePreferencesFromHash(hash: string): UsagePreferences | n
   if (hashPage(hash) !== "usage") return null;
   const params = hashQuery(hash);
   if (!params) return null;
-  const hasAny = params.has("from") || params.has("to") || params.has("granularity") || params.has("endpoint");
+  const modelSort = readSortPreference(params, "model_sort", "model_dir", USAGE_MODEL_SORT_KEYS, DEFAULT_USAGE_MODEL_SORT);
+  const hasAny = params.has("from") || params.has("to") || params.has("granularity") ||
+    params.has("endpoint") || modelSort !== null;
   if (!hasAny) return null;
   const defaults = defaultUsageDates();
   const from = params.get("from") ?? defaults.from;
@@ -183,7 +190,8 @@ export function readUsagePreferencesFromHash(hash: string): UsagePreferences | n
     from,
     to,
     granularity: pick(params.get("granularity"), GRANULARITIES) ?? "day",
-    endpointMeasure: pick(params.get("endpoint"), MEASURES) ?? "requests"
+    endpointMeasure: pick(params.get("endpoint"), MEASURES) ?? "requests",
+    modelSort: modelSort ?? DEFAULT_USAGE_MODEL_SORT
   };
 }
 
@@ -195,6 +203,7 @@ export function usagePreferencesQuery(preferences: UsagePreferences): string {
   if (preferences.to !== defaults.to) params.set("to", preferences.to);
   if (preferences.granularity !== "day") params.set("granularity", preferences.granularity);
   if (preferences.endpointMeasure !== "requests") params.set("endpoint", preferences.endpointMeasure);
+  writeSortPreference(params, "model_sort", "model_dir", preferences.modelSort, DEFAULT_USAGE_MODEL_SORT);
   return params.toString();
 }
 

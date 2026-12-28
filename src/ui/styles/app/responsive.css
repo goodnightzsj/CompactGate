@@ -19,11 +19,13 @@
   .page-appear > .dashboard-page,
   .page-appear > .routes-page,
   .page-appear > .analytics-data-shell,
-  .page-appear > .usage-data-grid,
   .page-appear > .log-sample-groups,
   .page-appear > .log-table,
   .routes-workspace,
   .health-workspace { flex: 1; min-height: 0; }
+  /* The usage grid grows with its full-width tables and lets the page scroll,
+     like the analytics detail grid, instead of squeezing three rows into one screen. */
+  .page-appear > .usage-data-grid { flex: 1 0 auto; min-height: min-content; }
 
   .page-appear:not(.page-appear-config) > .page-header,
   .page-appear > .analytics-refresh-status,
@@ -88,18 +90,18 @@
   .usage-data-grid {
     display: grid;
     grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr);
-    grid-template-rows: repeat(2, minmax(0, 1fr));
+    grid-template-rows: auto auto auto;
     gap: 12px;
   }
-  .usage-data-grid > .analytics-panel:first-child { grid-row: 1 / 3; }
-  .usage-data-grid > .analytics-breakdown-grid { grid-column: 2; }
-  .usage-data-grid .analytics-model-table { min-width: 340px; }
+  .usage-data-grid > .usage-model-usage-panel { grid-column: 1 / -1; grid-row: 2; }
+  .usage-data-grid > .usage-endpoint-panel { grid-column: 1 / -1; grid-row: 3; }
+  /* 时段明细 pages through 24 rows; cap the body so row 1 stays a compact chart pair. */
+  .usage-data-grid .usage-period-panel .analytics-panel-body { max-height: 340px; }
   .usage-data-grid .analytics-chart { height: auto; }
   .usage-data-grid .analytics-chart-readout { min-height: 0; }
 
   .analytics-detail-grid .analytics-chart-grid,
-  .analytics-detail-grid .analytics-breakdown-grid,
-  .usage-data-grid .analytics-breakdown-grid { min-height: 0; gap: 12px; margin: 0; }
+  .analytics-detail-grid .analytics-breakdown-grid { min-height: 0; gap: 12px; margin: 0; }
   .analytics-detail-grid .analytics-panel,
   .usage-data-grid .analytics-panel { display: flex; flex-direction: column; min-height: 0; padding: 12px; margin: 0; }
   .analytics-panel > .card-header { flex-shrink: 0; gap: 8px; margin-bottom: 8px; }

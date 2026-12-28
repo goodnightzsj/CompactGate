@@ -216,6 +216,14 @@ describe("RequestLogger stats", () => {
           total_tokens: 65
         })
       ]));
+      expect(stats.by_model.map((row) => [
+        row.model, row.input_tokens, row.output_tokens, row.cache_read_tokens,
+        row.cache_creation_tokens, row.reasoning_tokens, row.total_tokens
+      ])).toEqual([
+        [null, 0, 0, 0, 0, 0, 0],
+        ["claude-target", 60, 5, 30, 20, 3, 65],
+        ["upstream-model", 100, 20, 40, 0, 0, 120]
+      ]);
       // Single-sample models have P50 = P95 = their only sample; the null
       // model group carries the 500 row's duration and no first-token sample.
       expect(stats.by_model.map((row) => [
@@ -492,12 +500,19 @@ describe("RequestLogger stats", () => {
       expect(full.summary).toMatchObject(usage.summary);
       expect(usage.trend).toEqual(full.trend);
       expect(usage.by_model).toEqual(full.by_model.map(({
-        model, requests, error_requests, usage_observed_requests, input_tokens, cache_read_tokens, total_tokens,
+        model, requests, error_requests, usage_observed_requests, input_tokens, output_tokens,
+        cache_read_tokens, cache_creation_tokens, reasoning_tokens, total_tokens,
         average_duration_ms, average_first_token_ms, average_post_first_token_ms
       }) => ({
-        model, requests, error_requests, usage_observed_requests, input_tokens, cache_read_tokens, total_tokens,
+        model, requests, error_requests, usage_observed_requests, input_tokens, output_tokens,
+        cache_read_tokens, cache_creation_tokens, reasoning_tokens, total_tokens,
         average_duration_ms, average_first_token_ms, average_post_first_token_ms
       })));
+      // The token composition stays in the usage view; only percentiles and samples are stripped.
+      expect(usage.by_model.map((row) => [
+        row.model, row.input_tokens, row.output_tokens, row.cache_read_tokens,
+        row.cache_creation_tokens, row.reasoning_tokens, row.total_tokens
+      ])).toEqual([[null, 10, 5, 0, 0, 0, 15]]);
       for (const row of usage.by_model) {
         expect(row).not.toHaveProperty("duration_p50_ms");
         expect(row).not.toHaveProperty("duration_p95_ms");

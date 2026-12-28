@@ -8,6 +8,11 @@ import { formatDurationMs } from "../shared/format.js";
 export type AnalyticsGranularity = "hour" | "day";
 export type AnalyticsRange = LogStatsSnapshot["range"];
 export type AnalyticsPreset = "24h" | "7d" | "30d";
+export type SortDirection = "ascending" | "descending";
+export interface SortPreference<K extends string> {
+  key: K;
+  direction: SortDirection;
+}
 type AnalyticsView = "full" | "usage";
 type AnalyticsSnapshot<View extends AnalyticsView> = View extends "usage" ? LogUsageStatsSnapshot : LogStatsSnapshot;
 
@@ -425,6 +430,31 @@ export function downloadUsageCsv(points: AnalyticsTrendPoint[]): void {
   downloadCsv(`compactgate-usage-${inputDate(new Date())}.csv`, usageCsv(points));
 }
 
+/** Usage model rows as displayed (already sorted); token composition and the table's cache hit rate. */
+export function usageModelCsv(rows: LogStatsSnapshot["by_model"]): string {
+  const header = [
+    "model", "requests", "error_requests",
+    "input_tokens", "output_tokens", "cache_read_tokens", "cache_creation_tokens",
+    "cache_hit_rate", "total_tokens", "average_duration_ms"
+  ];
+  return csvDocument(header, rows.map((row) => [
+    row.model ?? "未识别模型",
+    row.requests,
+    row.error_requests,
+    row.input_tokens,
+    row.output_tokens,
+    row.cache_read_tokens,
+    row.cache_creation_tokens,
+    cacheHitRate(row.input_tokens, row.cache_read_tokens),
+    row.total_tokens,
+    row.average_duration_ms
+  ]));
+}
+
+export function downloadUsageModelCsv(rows: LogStatsSnapshot["by_model"]): void {
+  downloadCsv(`compactgate-usage-models-${inputDate(new Date())}.csv`, usageModelCsv(rows));
+}
+
 /** RFC 4180 field: quote only when the text carries a delimiter, quote or newline. */
 function csvField(value: string | number | null): string {
   if (value === null) return "";
@@ -551,6 +581,41 @@ export function downloadEndpointLatencyCsv(rows: LogStatsSnapshot["by_endpoint"]
 
 export function downloadHourProfileCsv(buckets: HourlyProfileBucket[]): void {
   downloadCsv(`compactgate-hour-profile-${inputDate(new Date())}.csv`, hourProfileCsv(buckets));
+}
+
+/** Nulls always sort last; ties keep their source order in both directions. */
+export function compareSortValues(
+  a: number | null,
+  b: number | null,
+  direction: SortDirection,
+  leftIndex: number,
+  rightIndex: number
+): number {
+  if (a === null && b === null) return leftIndex - rightIndex;
+  if (a === null) return 1;
+  if (b === null) return -1;
+  if (a === b) return leftIndex - rightIndex;
+  const order = a < b ? -1 : 1;
+  return direction === "ascending" ? order : -order;
+}
+
+/** Clicking the active descending column flips it; any other column starts descending. */
+export function nextSort<K extends string>(
+  previous: SortPreference<K>,
+  key: K
+): SortPreference<K> {
+  return {
+    key,
+    direction: previous.key === key && previous.direction === "descending" ? "ascending" : "descending"
+  };
+}
+
+export function roundMetric(value: number | null): number | null {
+  return value === null ? null : Math.round(value);
+}
+
+export function averageDurationMeta(average: number | null): string | null {
+  return average === null ? null : `平均 ${formatDurationMs(Math.round(average))}`;
 }
 
 /** Cache hit percentage used for sorting; null when there is no input to divide by. */

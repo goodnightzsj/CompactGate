@@ -20,7 +20,8 @@ import {
   periodDeltaLabel,
   platformBreakdown,
   rangeForPreset,
-  usageCsv
+  usageCsv,
+  usageModelCsv
 } from "../src/ui/analytics/analytics-data.js";
 import * as analyticsData from "../src/ui/analytics/analytics-data.js";
 import {
@@ -60,7 +61,7 @@ describe("analytics data helpers", () => {
     data.summary.requests = 1;
     vi.spyOn(analyticsData, "useLogStats").mockReturnValue({ data, preset: null, loading: false, error: null, refresh: vi.fn() });
     const markup = renderToStaticMarkup(createElement(UsageAnalyticsPage, { ...pageProps,
-      preferences: { from: "2026-08-01", to: "2026-08-07", granularity: "hour", endpointMeasure: "requests" }
+      preferences: { from: "2026-08-01", to: "2026-08-07", granularity: "hour", endpointMeasure: "requests", modelSort: { key: "requests", direction: "descending" } }
     }));
     const table = markup.split('analytics-usage-table')[1].split('</table>')[0];
     expect(table.match(/<tr>/g)).toHaveLength(25);
@@ -756,7 +757,7 @@ describe("analytics data helpers", () => {
     stats.range = dateInputsToRange("2026-08-01", "2026-08-07");
     vi.spyOn(analyticsData, "useLogStats").mockReturnValue({ data: stats, preset: null, loading, error: loading ? null : "fixture failed", refresh: vi.fn() });
     const markup = renderToStaticMarkup(createElement(UsageAnalyticsPage, { ...pageProps,
-      preferences: { from: "2026-08-08", to: "2026-08-14", granularity: "day", endpointMeasure: "requests" }
+      preferences: { from: "2026-08-08", to: "2026-08-14", granularity: "day", endpointMeasure: "requests", modelSort: { key: "requests", direction: "descending" } }
     }));
     expect(markup).toMatch(/<button[^>]*disabled[^>]*>导出 CSV<\/button>/);
     expect(markup).toContain("当前显示 2026-08-01 — 2026-08-07 的上次统计");
@@ -767,7 +768,7 @@ describe("analytics data helpers", () => {
     stats.range = dateInputsToRange("2026-08-01", "2026-08-07");
     vi.spyOn(analyticsData, "useLogStats").mockReturnValue({ data: stats, preset: null, loading: true, error: null, refresh: vi.fn() });
     const markup = renderToStaticMarkup(createElement(UsageAnalyticsPage, { ...pageProps,
-      preferences: { from: "2026-08-01", to: "2026-08-07", granularity: "day", endpointMeasure: "requests" }
+      preferences: { from: "2026-08-01", to: "2026-08-07", granularity: "day", endpointMeasure: "requests", modelSort: { key: "requests", direction: "descending" } }
     }));
     expect(markup).toMatch(/<button(?:(?!disabled)[^>])*>导出 CSV<\/button>/);
     expect(markup).not.toContain("usage-range-notice");
@@ -839,7 +840,7 @@ describe("analytics data helpers", () => {
     const latency = modelLatencyCsv([
       {
         model: "gpt-a", requests: 3, error_requests: 1, usage_observed_requests: 0,
-        input_tokens: 0, cache_read_tokens: 0, total_tokens: 0,
+        input_tokens: 0, output_tokens: 0, cache_read_tokens: 0, cache_creation_tokens: 0, reasoning_tokens: 0, total_tokens: 0,
         average_duration_ms: 1200, average_first_token_ms: 300, average_post_first_token_ms: 900,
         duration_p50_ms: 1000, duration_p95_ms: 2500, first_token_p50_ms: 250, first_token_p95_ms: 500,
         post_first_token_p50_ms: 800, post_first_token_p95_ms: 2000,
@@ -847,7 +848,7 @@ describe("analytics data helpers", () => {
       },
       {
         model: null, requests: 1, error_requests: 0, usage_observed_requests: 0,
-        input_tokens: 0, cache_read_tokens: 0, total_tokens: 0,
+        input_tokens: 0, output_tokens: 0, cache_read_tokens: 0, cache_creation_tokens: 0, reasoning_tokens: 0, total_tokens: 0,
         average_duration_ms: null, average_first_token_ms: null, average_post_first_token_ms: null
       }
     ]);
@@ -874,6 +875,28 @@ describe("analytics data helpers", () => {
     const localHour = new Date("2026-08-07T00:00:00.000Z").getHours();
     expect(hourLines).toContain(`${localHour},2,1,30`);
     expect(hourLines.filter((line) => line.endsWith(",0,0,0"))).toHaveLength(23);
+  });
+
+  it("exports usage model CSV with token composition and escaped models", () => {
+    const csv = usageModelCsv([
+      {
+        model: "gpt-a,quoted", requests: 3, error_requests: 1, usage_observed_requests: 3,
+        input_tokens: 100, output_tokens: 20, cache_read_tokens: 40, cache_creation_tokens: 5,
+        reasoning_tokens: 3, total_tokens: 125,
+        average_duration_ms: 1200, average_first_token_ms: 300, average_post_first_token_ms: 900
+      },
+      {
+        model: null, requests: 1, error_requests: 0, usage_observed_requests: 0,
+        input_tokens: 0, output_tokens: 0, cache_read_tokens: 0, cache_creation_tokens: 0,
+        reasoning_tokens: 0, total_tokens: 0,
+        average_duration_ms: null, average_first_token_ms: null, average_post_first_token_ms: null
+      }
+    ]);
+    expect(csv.startsWith("﻿")).toBe(true);
+    const lines = csv.trim().split("\n");
+    expect(lines[0]).toBe("model,requests,error_requests,input_tokens,output_tokens,cache_read_tokens,cache_creation_tokens,cache_hit_rate,total_tokens,average_duration_ms");
+    expect(lines[1]).toBe("\"gpt-a,quoted\",3,1,100,20,40,5,40.0%,125,1200");
+    expect(lines[2]).toBe("未识别模型,1,0,0,0,0,0,-,0,");
   });
 
   it("exports endpoint latency CSV with raw values, samples and escaped endpoints", () => {

@@ -22,12 +22,15 @@ import {
   AnalyticsSegmented,
   AnalyticsSlowestRequests,
   AnalyticsTrendChart,
+  SortableHeader,
   cacheHitRate,
   durationPair,
   RetainedRange
 } from "./AnalyticsShared.js";
 import {
+  averageDurationMeta,
   cacheHitRateValue,
+  compareSortValues,
   dateInputsToRange,
   defaultUsageDates,
   downloadEndpointLatencyCsv,
@@ -36,14 +39,17 @@ import {
   downloadModelPathCsv,
   groupTrend,
   hourlyProfile,
+  nextSort,
   parseInputDate,
   percentChangeLabel,
   periodDeltaLabel,
   platformBreakdown,
+  roundMetric,
   type AnalyticsGranularity,
   type AnalyticsPreset,
   type AnalyticsRange,
   type AnalyticsSnapshotCache,
+  type SortPreference,
   useLogStats
 } from "./analytics-data.js";
 
@@ -70,11 +76,6 @@ const LATENCY_TREND_OPTIONS = [
 type SourceDimension = typeof SOURCE_OPTIONS[number]["value"];
 type DistributionMeasure = typeof MEASURE_OPTIONS[number]["value"];
 export type LatencyTrendStat = typeof LATENCY_TREND_OPTIONS[number]["value"];
-export type SortDirection = "ascending" | "descending";
-export interface SortPreference<K extends string> {
-  key: K;
-  direction: SortDirection;
-}
 export type ModelSortKey =
   | "requests"
   | "error_requests"
@@ -871,14 +872,6 @@ export function AnalyticsDashboardPage({ preferences, onPreferencesChange, onNav
   );
 }
 
-function roundMetric(value: number | null): number | null {
-  return value === null ? null : Math.round(value);
-}
-
-function averageDurationMeta(average: number | null): string | null {
-  return average === null ? null : `平均 ${formatDurationMs(Math.round(average))}`;
-}
-
 function customRangeLabel(from: string, to: string): string {
   const start = parseInputDate(from);
   const end = parseInputDate(to);
@@ -911,33 +904,6 @@ function latencyDeltaLabel(
     p95 === null ? null : `P95 ${p95}`
   ].filter((part): part is string => part !== null);
   return parts.length === 0 ? null : `较上一周期 ${parts.join(" · ")}`;
-}
-
-/** Nulls always sort last; ties keep their source order in both directions. */
-function compareSortValues(
-  a: number | null,
-  b: number | null,
-  direction: SortDirection,
-  leftIndex: number,
-  rightIndex: number
-): number {
-  if (a === null && b === null) return leftIndex - rightIndex;
-  if (a === null) return 1;
-  if (b === null) return -1;
-  if (a === b) return leftIndex - rightIndex;
-  const order = a < b ? -1 : 1;
-  return direction === "ascending" ? order : -order;
-}
-
-/** Clicking the active descending column flips it; any other column starts descending. */
-function nextSort<K extends string>(
-  previous: SortPreference<K>,
-  key: K
-): SortPreference<K> {
-  return {
-    key,
-    direction: previous.key === key && previous.direction === "descending" ? "ascending" : "descending"
-  };
 }
 
 function modelPathSortValue(row: LogStatsSnapshot["model_mappings"][number], key: ModelPathSortKey): number | null {
@@ -980,25 +946,6 @@ function endpointSortValue(row: LogStatsSnapshot["by_endpoint"][number], key: En
     case "post_first_token_p50_ms": return row.post_first_token_p50_ms ?? null;
     case "post_first_token_p95_ms": return row.post_first_token_p95_ms ?? null;
   }
-}
-
-function SortableHeader<K extends string>({ label, sortKey, sort, onSort }: {
-  label: string;
-  sortKey: K;
-  sort: SortPreference<K>;
-  onSort: (key: K) => void;
-}) {
-  const active = sort.key === sortKey;
-  return (
-    <th scope="col" aria-sort={active ? sort.direction : undefined}>
-      <button type="button" className="analytics-sort-button" onClick={() => onSort(sortKey)}>
-        {label}
-        <span className="analytics-sort-arrow" aria-hidden="true">
-          {active ? (sort.direction === "ascending" ? "↑" : "↓") : "↕"}
-        </span>
-      </button>
-    </th>
-  );
 }
 
 /**
