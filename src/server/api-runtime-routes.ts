@@ -14,8 +14,9 @@ import {
   type ClientIdentityKindPatch,
   type ClientIdentityPatch
 } from "./client-identity-store.js";
-import type { ClientIdentityKind, PrimarySelectionReason } from "../shared/types.js";
+import type { ClientIdentityKind, RoutePreviewResponse } from "../shared/types.js";
 import { resolveRequestScopedProfile } from "./request-profile.js";
+import { applyProfile } from "./config-profile-mutations.js";
 import { ProtocolConversionError, UnsupportedClientProtocolError } from "./protocol-conversion.js";
 import { handleLogApi } from "./api-log-routes.js";
 import { handleModelApi } from "./api-model-routes.js";
@@ -160,7 +161,7 @@ export async function handleRuntimeApi(
       );
       // Claude resolves its profile after scene detection, just as the proxy does.
       let previewConfig = claudeIngress ? config : requestProfile?.config ?? config;
-      let profileSelectionReason: PrimarySelectionReason | undefined;
+      let primaryPreview: Partial<RoutePreviewResponse> = {};
       if (!claudeIngress) {
         const classification = classifyOpenAiRequest(parsedUrl.pathname, requestBody, previewHeaders);
         const usesPrimaryPlan = classification.route === "primary" ||
@@ -178,20 +179,42 @@ export async function handleRuntimeApi(
             )
           );
           previewConfig = selection.config;
-          profileSelectionReason = selection.reason;
+          const profileName = selection.profileId
+            ? (config.profile_scopes?.codex?.profiles ?? [])
+                .find((profile) => profile.id === selection.profileId)?.name ?? selection.profileName
+            : null;
+          primaryPreview = {
+            profile_id: selection.profileId,
+            profile_name: profileName,
+            profile_selection_reason: selection.reason,
+            key_id: selection.keyId,
+            key_label: selection.keyLabel
+          };
+        }
+      }
+      let preview: RoutePreviewResponse = previewRoute(method, body.path, requestBody, previewConfig, previewHeaders);
+      if (claudeIngress && preview.profile_id !== undefined) {
+        const routedConfig = preview.profile_id ? applyProfile(config, "claude", preview.profile_id) : config;
+        const key = claudeKeyPool.previewKey(routedConfig, preview.profile_id, previewHeaders ?? {});
+        if (key) {
+          preview = {
+            ...preview,
+            key_id: key.keyId,
+            key_label: key.keyLabel,
+            key_selection_reason: key.reason
+          };
         }
       }
       sendJson(res, 200, {
-        ...previewRoute(method, body.path, requestBody, previewConfig, previewHeaders),
+        ...preview,
         ...(requestProfile
           ? {
               profile_id: requestProfile.profileId,
+              profile_name: requestProfile.profileName,
               profile_source: requestProfile.source,
               profile_selection_reason: "explicit_profile" as const
             }
-          : profileSelectionReason
-            ? { profile_selection_reason: profileSelectionReason }
-            : {})
+          : primaryPreview)
       });
     } catch (error) {
       if (error instanceof ProtocolConversionError) {

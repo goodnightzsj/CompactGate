@@ -481,9 +481,14 @@ export interface RoutePreviewResponse {
   body_rewritten: boolean;
   stream_removed: boolean;
   profile_id?: string | null;
+  profile_name?: string | null;
   profile_source?: "explicit" | "scene" | "active";
   /** Why the primary profile/key was chosen; present for Codex primary plans. */
   profile_selection_reason?: PrimarySelectionReason;
+  /** Pooled key the scheduler would use for this request; never the key value. */
+  key_id?: string | null;
+  key_label?: string | null;
+  key_selection_reason?: ClaudeKeySelectionReason | null;
   claude_scene?: ClaudeScene;
   scene_text_bytes?: number;
 }
@@ -1204,6 +1209,13 @@ export type SchedulingResetScope = "health" | "stickiness";
 export type PrimaryFailoverResetScope = SchedulingResetScope;
 
 export type ClaudeSchedulingResetScope = SchedulingResetScope;
+
+export type ClaudeKeySelectionReason =
+  | "rotation_opt_out"
+  | "session_pin"
+  | "priority_fill"
+  | "priority_spread"
+  | "recovering";
 
 export type HealthClaudeKeyState = HealthSchedulingState;
 

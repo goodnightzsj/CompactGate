@@ -414,6 +414,7 @@ function previewClaudeRoute(
     body_rewritten: Boolean(sourceModel && targetModel && sourceModel !== targetModel),
     stream_removed: false,
     profile_id: routing.profileId,
+    profile_name: routing.profileName,
     profile_source: routing.profileSource,
     claude_scene: routing.scene,
     scene_text_bytes: routing.textBytes

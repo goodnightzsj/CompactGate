@@ -484,6 +484,55 @@ describe("ClaudeKeyPoolState.resetKey", () => {
   });
 });
 
+describe("ClaudeKeyPoolState.previewKey", () => {
+  it("previews the selected key without reserving load, touching health or pins", () => {
+    const { state, config } = setup([
+      { id: "k1", label: "主密钥", api_key: "sk-synthetic-1", enabled: true, priority: 10 },
+      { id: "k2", label: "备用", api_key: "sk-synthetic-2", enabled: true, priority: 0 }
+    ], 1_000);
+    const before = state.snapshot(config);
+    expect(state.previewKey(config, null, HEADERS)).toEqual({
+      keyId: "k1",
+      keyLabel: "主密钥",
+      reason: "priority_fill"
+    });
+    expect(state.snapshot(config)).toEqual(before);
+    expect(state.stickinessSize()).toBe(0);
+  });
+
+  it("follows session pins, rotation opt-out and blocked keys", () => {
+    const { state, config } = setup([
+      { id: "k1", label: "主密钥", api_key: "sk-synthetic-1", enabled: true, priority: 10 },
+      { id: "k2", label: "备用", api_key: "sk-synthetic-2", enabled: true, priority: 0 }
+    ], 1_000);
+    state.recordResult(state.select(config, null, HEADERS), { status: 200, responseHeaders: {} });
+    expect(state.previewKey(config, null, HEADERS)).toMatchObject({ keyId: "k1", reason: "session_pin" });
+
+    config.claude.primary.rotation_opt_out = true;
+    expect(state.previewKey(config, null, HEADERS)).toMatchObject({ keyId: "k1", reason: "rotation_opt_out" });
+    config.claude.primary.rotation_opt_out = false;
+
+    state.recordResult(state.select(config, null, { "x-claude-code-session-id": "other" }), {
+      status: 401,
+      responseHeaders: {}
+    });
+    expect(state.previewKey(config, null, HEADERS)).toEqual({
+      keyId: "k2",
+      keyLabel: "备用",
+      reason: "priority_fill"
+    });
+  });
+
+  it("returns null for an unpooled direct credential", () => {
+    const config = structuredClone(DEFAULT_CONFIG);
+    config.claude.primary.api_key = "sk-direct";
+    config.claude.primary.api_key_env = "";
+    config.claude.primary.api_keys = [];
+    const state = new ClaudeKeyPoolState({ now: () => 0 });
+    expect(state.previewKey(config, null, {})).toBeNull();
+  });
+});
+
 describe("ClaudeKeyPoolState.schedulingEvents", () => {
   it("records resets newest-first with resolved key labels", () => {
     const { state, config, advance } = setup([

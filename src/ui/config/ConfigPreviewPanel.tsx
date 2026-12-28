@@ -1,4 +1,5 @@
 import type * as React from "react";
+import { CLAUDE_SCENE_LABELS } from "../../shared/claude-scheduling.js";
 import { routeLabel } from "../../shared/route-meta.js";
 import type { RoutePreviewResponse } from "../../shared/types.js";
 import type { RoutePreviewMethod } from "../hooks/useRoutePreviewAction.js";
@@ -96,8 +97,41 @@ export function ConfigPreviewPanel({
           <div><span className="field-hint">协议路径</span><div><code>{preview.translation_mode === "translate" ? "协议转换 (translate)" : "直通 (passthrough)"}</code></div></div>
           <div><span className="field-hint">原始模型</span><div><code>{preview.source_model ?? "-"}</code></div></div>
           <div><span className="field-hint">目标模型</span><div><code>{preview.target_model ?? "-"}</code></div></div>
-          {preview.profile_selection_reason && (
-            <div><span className="field-hint">档案选择</span><div><code>{selectionReasonLabel(preview.profile_selection_reason)}</code></div></div>
+          {(preview.profile_id !== undefined || preview.profile_source || preview.profile_selection_reason) && (
+            <div>
+              <span className="field-hint">档案选择</span>
+              <div className="config-preview-profile">
+                <code>{previewProfileLabel(preview)}</code>
+                {preview.profile_source && (
+                  <span className="config-preview-tag">{profileSourceLabel(preview.profile_source)}</span>
+                )}
+                {preview.profile_selection_reason && (
+                  <span className="config-preview-tag">{selectionReasonLabel(preview.profile_selection_reason)}</span>
+                )}
+              </div>
+            </div>
+          )}
+          {preview.claude_scene && (
+            <div>
+              <span className="field-hint">Claude 场景</span>
+              <div>
+                <code>{CLAUDE_SCENE_LABELS[preview.claude_scene]}</code>
+                {preview.scene_text_bytes !== undefined && (
+                  <span className="config-preview-note"> · 文本 {preview.scene_text_bytes} bytes</span>
+                )}
+              </div>
+            </div>
+          )}
+          {(preview.key_id || preview.key_label) && (
+            <div>
+              <span className="field-hint">调度密钥</span>
+              <div className="config-preview-profile">
+                <code>{preview.key_label ?? preview.key_id}</code>
+                {preview.key_selection_reason && (
+                  <span className="config-preview-tag">{keySelectionReasonLabel(preview.key_selection_reason)}</span>
+                )}
+              </div>
+            </div>
           )}
         </div>
       ) : <p className="config-preview-empty">
@@ -122,5 +156,30 @@ function selectionReasonLabel(reason: NonNullable<RoutePreviewResponse["profile_
     case "priority": return "优先级与健康评分";
     case "recovering": return "候选均在冷却，选择最早恢复";
     case "empty": return "无可用候选";
+  }
+}
+
+function previewProfileLabel(preview: RoutePreviewResponse): string {
+  if (preview.profile_name) return preview.profile_name;
+  if (preview.profile_id) return preview.profile_id;
+  if (preview.profile_selection_reason === "empty") return "无可用候选";
+  return "默认路由";
+}
+
+function profileSourceLabel(source: NonNullable<RoutePreviewResponse["profile_source"]>): string {
+  switch (source) {
+    case "explicit": return "显式档案";
+    case "scene": return "场景路由";
+    case "active": return "当前档案";
+  }
+}
+
+function keySelectionReasonLabel(reason: NonNullable<RoutePreviewResponse["key_selection_reason"]>): string {
+  switch (reason) {
+    case "rotation_opt_out": return "固定首个";
+    case "session_pin": return "会话粘性";
+    case "priority_fill": return "优先级填充";
+    case "priority_spread": return "优先级轮转";
+    case "recovering": return "恢复选择";
   }
 }

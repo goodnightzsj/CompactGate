@@ -1,6 +1,7 @@
 import type { IncomingHttpHeaders } from "node:http";
 import { createHash } from "node:crypto";
 import type {
+  ClaudeKeySelectionReason,
   ClaudePrimaryConfig,
   ClaudeSchedulingResetScope,
   CompactGateConfig,
@@ -11,7 +12,8 @@ import type {
   HealthClaudeScene,
   PrimaryKeyStrategy,
   SchedulingEvent,
-  StreamOutcome
+  StreamOutcome,
+  UpstreamApiKey
 } from "../shared/types.js";
 import { CLAUDE_SCENES } from "../shared/claude-scheduling.js";
 import { credentialCandidateId, DIRECT_API_KEY_ID, enabledApiKeyPool } from "./credentials.js";
@@ -61,12 +63,7 @@ interface ClaudeKeyHealth {
   lastFirstTokenMs: number | null;
 }
 
-export type ClaudeKeySelectionReason =
-  | "rotation_opt_out"
-  | "session_pin"
-  | "priority_fill"
-  | "priority_spread"
-  | "recovering";
+export type { ClaudeKeySelectionReason } from "../shared/types.js";
 
 export interface ClaudeKeySelection {
   keyId: string;
@@ -138,19 +135,54 @@ export class ClaudeKeyPoolState {
     this.cleanupStickiness(stickyNow);
     const session = extractClaudeSessionKey(headers);
     const sessionKey = session === null ? null : JSON.stringify([profileId, session]);
-    const selectKey = (entry: (typeof entries)[number], reason: ClaudeKeySelectionReason) => reserve
-      ? this.reserve(entry, profileId, sessionKey, config, reason)
-      : { keyId: entry.id, apiKey: entry.api_key, reason };
+    const chosen = this.chooseEntry(config, profileId, entries, sessionKey, now, stickyNow);
+    return reserve
+      ? this.reserve(chosen.entry, profileId, sessionKey, config, chosen.reason)
+      : { keyId: chosen.entry.id, apiKey: chosen.entry.api_key, reason: chosen.reason };
+  }
+
+  /**
+   * Read-only key preview for route trials: applies the same selection rules
+   * as `select` without reconciling, cleaning pins, or reserving in-flight
+   * load. Returns only public identity (id, label, reason), never the key.
+   */
+  previewKey(
+    config: CompactGateConfig,
+    profileId: string | null,
+    headers: IncomingHttpHeaders
+  ): { keyId: string; keyLabel: string | null; reason: ClaudeKeySelectionReason } | null {
+    const entries = enabledApiKeyPool(config.claude.primary);
+    if (!entries.length || (entries.length === 1 && entries[0].id === DIRECT_API_KEY_ID)) {
+      return null;
+    }
+    const session = extractClaudeSessionKey(headers);
+    const sessionKey = session === null ? null : JSON.stringify([profileId, session]);
+    const chosen = this.chooseEntry(config, profileId, entries, sessionKey, this.elapsedNow(), this.now());
+    return {
+      keyId: chosen.entry.id,
+      keyLabel: chosen.entry.label.trim() || null,
+      reason: chosen.reason
+    };
+  }
+
+  private chooseEntry(
+    config: CompactGateConfig,
+    profileId: string | null,
+    entries: UpstreamApiKey[],
+    sessionKey: string | null,
+    now: number,
+    stickyNow: number
+  ): { entry: UpstreamApiKey; reason: ClaudeKeySelectionReason } {
     // Explicit fixed selection overrides affinity, even while the key is cooling.
     if (config.claude.primary.rotation_opt_out === true) {
-      return selectKey(entries[0], "rotation_opt_out");
+      return { entry: entries[0], reason: "rotation_opt_out" };
     }
     if (sessionKey) {
       const pin = this.sessionStickiness.get(sessionKey);
       if (pin && pin.expiresAt > stickyNow) {
         const pinned = entries.find((entry) => credentialCandidateId(profileId, entry.id) === pin.keyId);
         if (pinned && !this.isBlocked(credentialCandidateId(profileId, pinned.id), now)) {
-          return selectKey(pinned, "session_pin");
+          return { entry: pinned, reason: "session_pin" };
         }
       }
     }
@@ -180,7 +212,10 @@ export class ClaudeKeyPoolState {
       ? rollAmong(eligible.filter((candidate) => (candidate.entry.priority ?? 0) === priority), this.random)
       : firstRecoveringCandidate(candidates, candidate => this.blockedUntil(candidate.id, now), now, this.random);
 
-    return selectKey(pick.entry, eligible.length === 0 ? "recovering" : spread ? "priority_spread" : "priority_fill");
+    return {
+      entry: pick.entry,
+      reason: eligible.length === 0 ? "recovering" : spread ? "priority_spread" : "priority_fill"
+    };
   }
 
   private reserve(

@@ -73,9 +73,11 @@ describe("Claude request-scoped routing", () => {
       upstream_host: new URL(sceneUpstream.url).host,
       target_model: "scene-search-model",
       profile_id: sceneProfile.id,
+      profile_name: "Scene profile",
       profile_source: "scene",
       claude_scene: "web_search"
     });
+    expect(preview.body.scene_text_bytes).toBeGreaterThan(0);
 
     const configPath = path.join(app.dir, "compactgate.json");
     const beforeMtime = (await stat(configPath)).mtimeMs;

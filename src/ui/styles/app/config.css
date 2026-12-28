@@ -1074,6 +1074,32 @@
   font-size: 0.78rem;
 }
 
+.config-preview-profile {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 6px;
+  align-items: center;
+  min-width: 0;
+}
+
+.config-preview-tag {
+  display: inline-flex;
+  min-height: 18px;
+  align-items: center;
+  padding: 0 6px;
+  border-radius: 999px;
+  background: var(--surface-muted);
+  color: var(--muted);
+  font-family: var(--font-mono);
+  font-size: 0.62rem;
+  white-space: nowrap;
+}
+
+.config-preview-note {
+  color: var(--muted);
+  font-size: 0.72rem;
+}
+
 .config-portable-panel {
   display: grid;
   width: 100%;

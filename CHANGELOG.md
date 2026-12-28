@@ -1,5 +1,15 @@
 # 变更与验证记录
 
+## 2026-12-29 · 路由试算调度结果补全（档案名称、调度密钥、Claude 场景与文本字节）
+
+让 `/api/test-route` 与路由页“路由试算”展示实际调度目标。详见本地报告 `docs/2026-12-29-route-preview-scheduling.md`。
+
+- 共享类型：`RoutePreviewResponse` 新增 `profile_name`、`key_id`、`key_label`、`key_selection_reason`；`ClaudeKeySelectionReason` 移入 `src/shared/types.ts` 并由 `claude-key-pool.ts` 复用/重导出。
+- Claude 密钥池：抽取只读 `chooseEntry` 选择核心；`select` 复用同一逻辑；新增只读 `previewKey(config, profileId, headers)` 返回 `{keyId, keyLabel, reason}`（单一直填密钥或空池返回 null），不递增在途、不清理粘性、不修改健康。
+- 预览接口：`previewClaudeRoute` 输出 `profile_name`；`test-route` 为 Primary 自动选择补齐 `profile_id` / `profile_name`（按配置解析真实档案名）/ `profile_selection_reason` / `key_id` / `key_label`，为显式档案补齐 `profile_name`，为 Claude 补齐密钥预览字段。
+- 路由试算面板：`ConfigPreviewPanel` 显示“档案选择”（名称 + 来源/原因标签）、“Claude 场景”（中文标签 + 文本字节）与“调度密钥”（标签/ID + 选择原因标签）；`config.css` 新增 `.config-preview-profile` / `-tag` / `-note`。
+- 测试：`test/claude-key-pool.test.ts` 新增 3 个 `previewKey` 用例；新增 `test/server-route-preview-scheduling.scenarios.ts`（Primary 池化档案/显式档案、Claude 场景/显式档案与只读密钥预览、无密钥泄露）；`test/server-claude-scene-routing.scenarios.ts` 补 `profile_name` / `scene_text_bytes` 断言；`test/ui-config-preview-panel.test.tsx` 新增展示用例。
+
 ## 2026-12-29 · 调度事件时间线（健康快照 scheduling_events、健康页“最近调度事件”）
 
 为 Primary 与 Claude 调度增加有界进程内事件记录，并在 `/api/health` 与健康页暴露。详见本地报告 `docs/2026-12-29-scheduling-events.md`。
