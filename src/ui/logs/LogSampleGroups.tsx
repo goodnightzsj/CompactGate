@@ -1,6 +1,8 @@
 import { useId, useMemo, useRef, useState } from "react";
 import type { RequestLogEntry } from "../../shared/types.js";
+import { generationTokensPerSecond } from "../../shared/generation-metrics.js";
 import { routeLabel } from "../../shared/route-meta.js";
+import { formatGenerationSpeed } from "../analytics/analytics-data.js";
 import { formatDurationMs } from "../shared/format.js";
 import { logPostFirstTokenMs, logStatusKind } from "./log-utils.js";
 
@@ -8,7 +10,7 @@ export function buildLogSampleGroups(logs: RequestLogEntry[]) {
   const groups = new Map<string, { key: string; host: string; credential: string | null;
     model: string | null; route: RequestLogEntry["route"]; count: number; success: number; durationTotal: number;
     firstTokenTotal: number; firstTokenCount: number; postFirstTokenTotal: number; postFirstTokenCount: number;
-    recent: boolean[] }>();
+    generationTotal: number; generationCount: number; recent: boolean[] }>();
   for (const entry of logs) {
     const model = entry.target_model ?? entry.source_model;
     const key = JSON.stringify([entry.upstream_host, entry.key_name, entry.route, model]);
@@ -17,7 +19,7 @@ export function buildLogSampleGroups(logs: RequestLogEntry[]) {
       group = {
         key, host: entry.upstream_host, credential: entry.key_name, model, route: entry.route,
         count: 0, success: 0, durationTotal: 0, firstTokenTotal: 0, firstTokenCount: 0,
-        postFirstTokenTotal: 0, postFirstTokenCount: 0, recent: []
+        postFirstTokenTotal: 0, postFirstTokenCount: 0, generationTotal: 0, generationCount: 0, recent: []
       };
       groups.set(key, group);
     }
@@ -34,6 +36,13 @@ export function buildLogSampleGroups(logs: RequestLogEntry[]) {
       group.postFirstTokenTotal += postFirstToken;
       group.postFirstTokenCount++;
     }
+    // Same validity rules as the analytics SQL: only stored samples that pass
+    // readGenerationSample / generationTokensPerSecond contribute.
+    const generationTps = generationTokensPerSecond(entry.generation_sample);
+    if (generationTps !== null) {
+      group.generationTotal += generationTps;
+      group.generationCount++;
+    }
     // The log feed is newest-first. Retain only its first ten per group.
     if (group.recent.length < 10) group.recent.push(success);
   }
@@ -44,6 +53,7 @@ function sampleGroupLatency(group: ReturnType<typeof buildLogSampleGroups>[numbe
   if (order === "duration") return group.durationTotal / group.count;
   if (order === "firstToken") return group.firstTokenCount > 0 ? group.firstTokenTotal / group.firstTokenCount : null;
   if (order === "postFirstToken") return group.postFirstTokenCount > 0 ? group.postFirstTokenTotal / group.postFirstTokenCount : null;
+  if (order === "generation") return group.generationCount > 0 ? group.generationTotal / group.generationCount : null;
   return null;
 }
 
@@ -77,7 +87,9 @@ export function LogSampleGroups({ logs, stale, onOpenInLogs }: {
     if (left === null && right === null) return b.count - a.count;
     if (left === null) return 1;
     if (right === null) return -1;
-    return right - left || b.count - a.count;
+    // Latency orders put the slowest group first; generation speed is the
+    // inverse metric, so its "slowest" order is ascending tokens per second.
+    return (order === "generation" ? left - right : right - left) || b.count - a.count;
   });
   return <section className="log-sample-groups" aria-labelledby={headingId} aria-describedby={descriptionId}>
     <header className="log-sample-heading">
@@ -92,6 +104,7 @@ export function LogSampleGroups({ logs, stale, onOpenInLogs }: {
         <option value="duration">平均耗时最高</option>
         <option value="firstToken">平均首响应最慢</option>
         <option value="postFirstToken">平均首响应后最慢</option>
+        <option value="generation">平均生成速度最低</option>
       </select></label>
       <span role="status">显示 {visible.length} / {groups.length} 组</span>
       {query && <button type="button" className="btn btn-sm" onClick={() => { setQuery(""); searchRef.current?.focus(); }}>清除检索</button>}
@@ -117,6 +130,7 @@ export function LogSampleGroups({ logs, stale, onOpenInLogs }: {
             <div><dt>平均耗时</dt><dd>{formatDurationMs(Math.round(group.durationTotal / group.count))}</dd></div>
             <div><dt>平均首响应</dt><dd>{group.firstTokenCount > 0 ? formatDurationMs(Math.round(group.firstTokenTotal / group.firstTokenCount)) : "-"}</dd></div>
             <div><dt>平均首响应后</dt><dd>{group.postFirstTokenCount > 0 ? formatDurationMs(Math.round(group.postFirstTokenTotal / group.postFirstTokenCount)) : "-"}</dd></div>
+            <div><dt>平均生成速度</dt><dd>{group.generationCount > 0 ? formatGenerationSpeed(group.generationTotal / group.generationCount) : "-"}</dd></div>
           </dl>
           <div className="log-sample-recent">
             <small>最近 {recent.length} 次 · 旧 → 新</small>
@@ -135,6 +149,6 @@ export function LogSampleGroups({ logs, stale, onOpenInLogs }: {
         </li>;
       })}</ul>
     </div>
-    <p className="log-sample-note">按上游、凭据标签、通道与模型分组；模型优先取目标模型。平均首响应与平均首响应后只统计带有效样本的调用，无样本显示“-”；同名凭据无法区分，以上不代表上游健康状态。</p>
+    <p className="log-sample-note">按上游、凭据标签、通道与模型分组；模型优先取目标模型。平均首响应与平均首响应后只统计带有效样本的调用，无样本显示“-”；平均生成速度只统计带有效生成样本的调用，无样本显示“-”；同名凭据无法区分，以上不代表上游健康状态。</p>
   </section>;
 }

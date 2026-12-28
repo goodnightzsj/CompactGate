@@ -401,12 +401,29 @@ describe("log statistics reader", () => {
       ["alpha", 166.67],
       ["beta", 400]
     ]);
+    expect(full.by_model.map((row) => [
+      row.model, row.generation_p50_tps, row.generation_p95_tps, row.generation_samples
+    ])).toEqual([
+      ["gamma", null, null, 0],
+      ["alpha", 200, 200, 3],
+      ["beta", 400, 400, 1]
+    ]);
+    expect(full.slowest_generation_requests.map((row) => [row.request_id, row.generation_tps])).toEqual([
+      ["g-3", 100],
+      ["g-2", 200],
+      ["g-1", 200],
+      ["g-4", 400]
+    ]);
+    expect(full.slowest_generation_requests[0]).toMatchObject({
+      response_model: "alpha", status: 200, duration_ms: 1000, is_error: false, endpoint: "/v1/responses"
+    });
     const usage = readLogStats(writer, { ...range, view: "usage" });
     expect(usage.summary.average_generation_tps).toBeCloseTo(225);
     expect(usage.summary).not.toHaveProperty("generation_p50_tps");
     expect(usage.summary).not.toHaveProperty("generation_p95_tps");
     expect(usage.summary).not.toHaveProperty("generation_samples");
     expect(usage).not.toHaveProperty("generation_tps_histogram");
+    expect(usage).not.toHaveProperty("slowest_generation_requests");
     expect(usage.trend[0].average_generation_tps).toBeCloseTo(225);
     expect(usage.trend[0].generation_p50_tps).toBe(200);
     expect(usage.trend[0].generation_p95_tps).toBe(400);
@@ -415,6 +432,11 @@ describe("log statistics reader", () => {
       ["alpha", 166.67],
       ["beta", 400]
     ]);
+    for (const row of usage.by_model) {
+      expect(row).not.toHaveProperty("generation_p50_tps");
+      expect(row).not.toHaveProperty("generation_p95_tps");
+      expect(row).not.toHaveProperty("generation_samples");
+    }
   });
 
   it("returns the per-model token composition in both views", async () => {

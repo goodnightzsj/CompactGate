@@ -495,7 +495,8 @@ export function modelLatencyCsv(rows: LogStatsSnapshot["by_model"]): string {
     "duration_samples", "first_token_samples", "post_first_token_samples",
     "duration_p50_ms", "duration_p95_ms",
     "first_token_p50_ms", "first_token_p95_ms",
-    "post_first_token_p50_ms", "post_first_token_p95_ms"
+    "post_first_token_p50_ms", "post_first_token_p95_ms",
+    "average_generation_tps", "generation_samples", "generation_p50_tps", "generation_p95_tps"
   ];
   return csvDocument(header, rows.map((row) => [
     row.model ?? "未识别模型",
@@ -512,7 +513,11 @@ export function modelLatencyCsv(rows: LogStatsSnapshot["by_model"]): string {
     row.first_token_p50_ms ?? null,
     row.first_token_p95_ms ?? null,
     row.post_first_token_p50_ms ?? null,
-    row.post_first_token_p95_ms ?? null
+    row.post_first_token_p95_ms ?? null,
+    row.average_generation_tps,
+    row.generation_samples ?? 0,
+    row.generation_p50_tps ?? null,
+    row.generation_p95_tps ?? null
   ]));
 }
 

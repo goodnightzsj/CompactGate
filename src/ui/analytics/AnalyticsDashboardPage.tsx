@@ -18,6 +18,7 @@ import {
   AnalyticsLoadState,
   AnalyticsMetricGrid,
   AnalyticsPanel,
+  AnalyticsModelSpeed,
   AnalyticsRefreshStatus,
   AnalyticsSegmented,
   AnalyticsSlowestRequests,
@@ -873,6 +874,20 @@ export function AnalyticsDashboardPage({ preferences, onPreferencesChange, onNav
                       ...(bucket.max_tps !== null ? { maxGenerationTps: bucket.max_tps } : {})
                     })}
                   />
+                </AnalyticsPanel>
+              </div>
+            )}
+
+            {stats.data.summary.requests > 0 && (
+              <div className="analytics-chart-grid">
+                <AnalyticsPanel title="模型生成速度" meta="请求量 Top 12 · 平均 / P50 / P95（tok/s）· 点击模型查看日志">
+                  <AnalyticsModelSpeed
+                    rows={stats.data.by_model}
+                    onOpenModel={(model) => onOpenLogs({ ...stats.data!.range, model })}
+                  />
+                </AnalyticsPanel>
+                <AnalyticsPanel title="最慢生成" meta="生成速度最低 Top 5 · 点击在日志中打开">
+                  <AnalyticsSlowestRequests rows={stats.data.slowest_generation_requests} onOpenLog={onOpenLog} metric="generation" />
                 </AnalyticsPanel>
               </div>
             )}

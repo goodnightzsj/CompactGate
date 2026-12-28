@@ -891,6 +891,11 @@
 .log-sample-metrics dt { color: var(--muted); font-size: 0.68rem; }
 .log-sample-metrics dd { margin: 3px 0 0; font-size: 0.85rem; font-weight: 650; font-variant-numeric: tabular-nums; }
 .log-sample-metrics .is-err { color: var(--brick); }
+/* The seventh metric (average generation speed) starts a new grid row on its
+   own; span the row so the label and value stay on one line instead of
+   wrapping inside a single narrow column. */
+.log-sample-metrics > div:last-child:nth-child(3n + 1) { grid-column: 1 / -1; display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
+.log-sample-metrics > div:last-child:nth-child(3n + 1) dd { margin: 0; }
 .log-sample-note { margin: 0; padding: 8px 0 12px; color: var(--muted); font-size: 0.68rem; }
 .log-sample-open-logs { white-space: nowrap; }
 

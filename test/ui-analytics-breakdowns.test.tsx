@@ -65,6 +65,7 @@ function snapshot(): LogStatsSnapshot {
     slowest_requests: [],
     slowest_first_token_requests: [],
     slowest_post_first_token_requests: [],
+    slowest_generation_requests: [],
     model_mappings: [],
     overview: null
   };
@@ -1268,6 +1269,97 @@ describe("usage model table", () => {
       expect(button.getAttribute("aria-label")).toBe("查看 /v1/responses 的请求日志");
       await act(async () => { button.click(); });
       expect(onOpenLogs).toHaveBeenLastCalledWith({ ...data.range, endpoint: "/v1/responses" });
+    } finally {
+      await act(async () => root.unmount());
+    }
+  });
+});
+
+describe("model generation speed and slowest generation panels", () => {
+  it("ranks models by generation speed and opens logs by model or request", async () => {
+    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+    vi.stubGlobal("ResizeObserver", Observer);
+    const data = snapshot();
+    data.by_model = [
+      {
+        model: "gpt-a", requests: 4, error_requests: 1, usage_observed_requests: 4,
+        input_tokens: 0, output_tokens: 0, cache_read_tokens: 0, cache_creation_tokens: 0, reasoning_tokens: 0, total_tokens: 0,
+        average_duration_ms: 1_000, average_first_token_ms: null, average_post_first_token_ms: null, average_generation_tps: 100,
+        generation_p50_tps: 80, generation_p95_tps: 250, generation_samples: 3
+      },
+      {
+        model: "claude-b", requests: 3, error_requests: 0, usage_observed_requests: 3,
+        input_tokens: 0, output_tokens: 0, cache_read_tokens: 0, cache_creation_tokens: 0, reasoning_tokens: 0, total_tokens: 0,
+        average_duration_ms: 800, average_first_token_ms: null, average_post_first_token_ms: null, average_generation_tps: 250,
+        generation_p50_tps: 200, generation_p95_tps: 300, generation_samples: 2
+      },
+      {
+        model: null, requests: 1, error_requests: 0, usage_observed_requests: 1,
+        input_tokens: 0, output_tokens: 0, cache_read_tokens: 0, cache_creation_tokens: 0, reasoning_tokens: 0, total_tokens: 0,
+        average_duration_ms: 300, average_first_token_ms: null, average_post_first_token_ms: null, average_generation_tps: null,
+        generation_p50_tps: null, generation_p95_tps: null, generation_samples: 0
+      }
+    ];
+    data.slowest_generation_requests = [
+      {
+        request_id: "g-3", time: "2026-08-07T00:02:00.000Z", status: 200, route: "primary",
+        endpoint: "/v1/responses", response_model: "gpt-a", duration_ms: 1_000, first_token_ms: null, is_error: false, generation_tps: 100
+      },
+      {
+        request_id: "g-2", time: "2026-08-07T00:01:00.000Z", status: 200, route: "claude",
+        endpoint: "/v1/messages", response_model: "claude-b", duration_ms: 500, first_token_ms: 100, is_error: false, generation_tps: 200
+      }
+    ];
+    vi.spyOn(analyticsData, "useLogStats").mockReturnValue({ data, preset: null, loading: false, error: null, refresh: vi.fn() });
+    const onOpenLogs = vi.fn();
+    const onOpenLog = vi.fn();
+    const container = document.createElement("div");
+    document.body.append(container);
+    const root = createRoot(container);
+    try {
+      await act(async () => root.render(
+        <AnalyticsDashboardPage
+          preferences={null}
+          onPreferencesChange={() => undefined}
+          onNavigate={() => undefined}
+          onOpenLogs={onOpenLogs}
+          onOpenLog={onOpenLog}
+        />
+      ));
+      const panels = [...container.querySelectorAll(".analytics-panel")];
+      const titles = panels.map((panel) => panel.querySelector("h3")?.textContent);
+      expect(titles.indexOf("模型生成速度")).toBe(titles.indexOf("生成速度分布") + 1);
+      expect(titles.indexOf("最慢生成")).toBe(titles.indexOf("模型生成速度") + 1);
+      expect(titles.indexOf("结果分布")).toBe(titles.indexOf("最慢生成") + 1);
+
+      const speed = panels.find((panel) => panel.querySelector("h3")?.textContent === "模型生成速度")!;
+      expect(speed.querySelector(".analytics-panel-meta")?.textContent).toBe("请求量 Top 12 · 平均 / P50 / P95（tok/s）· 点击模型查看日志");
+      const rows = [...speed.querySelectorAll(".analytics-distribution-row")];
+      expect(rows.map((row) => row.querySelector(".analytics-drilldown")?.textContent)).toEqual(["claude-b ↗", "gpt-a ↗"]);
+      expect(rows.map((row) => row.querySelector("strong")?.textContent)).toEqual(["250.0 tok/s", "100.0 tok/s"]);
+      expect(rows.map((row) => row.querySelector("small")?.textContent)).toEqual([
+        "P50 200.0 tok/s · P95 300.0 tok/s · 样本 2 · 请求 3",
+        "P50 80.0 tok/s · P95 250.0 tok/s · 样本 3 · 请求 4"
+      ]);
+      expect(speed.textContent).not.toContain("未识别模型");
+      await act(async () => { rows[1].querySelector<HTMLButtonElement>(".analytics-drilldown")!.click(); });
+      expect(onOpenLogs).toHaveBeenLastCalledWith({ ...data.range, model: "gpt-a" });
+      await act(async () => { rows[0].querySelector<HTMLButtonElement>(".analytics-drilldown")!.click(); });
+      expect(onOpenLogs).toHaveBeenLastCalledWith({ ...data.range, model: "claude-b" });
+
+      const slowest = panels.find((panel) => panel.querySelector("h3")?.textContent === "最慢生成")!;
+      expect(slowest.querySelector(".analytics-panel-meta")?.textContent).toBe("生成速度最低 Top 5 · 点击在日志中打开");
+      const items = [...slowest.querySelectorAll<HTMLButtonElement>(".analytics-slowest-item")];
+      expect(items.map((item) => item.getAttribute("aria-label"))).toEqual([
+        "在日志中打开请求 g-3",
+        "在日志中打开请求 g-2"
+      ]);
+      expect(items.map((item) => item.querySelector(".analytics-slowest-duration")?.textContent)).toEqual(["100.0 tok/s", "200.0 tok/s"]);
+      expect(items[0].textContent).toContain("gpt-a");
+      expect(items[0].textContent).toContain("总耗时 1.00s");
+      expect(items[1].textContent).toContain("总耗时 500ms · 首响应 100ms");
+      await act(async () => { items[0].click(); });
+      expect(onOpenLog).toHaveBeenCalledWith("g-3");
     } finally {
       await act(async () => root.unmount());
     }

@@ -520,9 +520,12 @@ describe("RequestLogger stats", () => {
         expect(row).not.toHaveProperty("first_token_p95_ms");
         expect(row).not.toHaveProperty("post_first_token_p50_ms");
         expect(row).not.toHaveProperty("post_first_token_p95_ms");
+        expect(row).not.toHaveProperty("generation_p50_tps");
+        expect(row).not.toHaveProperty("generation_p95_tps");
         expect(row).not.toHaveProperty("duration_samples");
         expect(row).not.toHaveProperty("first_token_samples");
         expect(row).not.toHaveProperty("post_first_token_samples");
+        expect(row).not.toHaveProperty("generation_samples");
       }
       expect(usage.by_endpoint).toEqual(full.by_endpoint.map(({
         endpoint, requests, error_requests, total_tokens, average_duration_ms, average_first_token_ms, average_post_first_token_ms
@@ -540,7 +543,7 @@ describe("RequestLogger stats", () => {
         expect(row).not.toHaveProperty("first_token_samples");
         expect(row).not.toHaveProperty("post_first_token_samples");
       }
-      for (const field of ["by_host", "by_route", "by_status", "by_credential", "by_outcome", "by_error", "duration_histogram", "first_token_histogram", "post_first_token_histogram", "generation_tps_histogram", "slowest_requests", "slowest_first_token_requests", "slowest_post_first_token_requests", "model_mappings"]) expect(usage).not.toHaveProperty(field);
+      for (const field of ["by_host", "by_route", "by_status", "by_credential", "by_outcome", "by_error", "duration_histogram", "first_token_histogram", "post_first_token_histogram", "generation_tps_histogram", "slowest_requests", "slowest_first_token_requests", "slowest_post_first_token_requests", "slowest_generation_requests", "model_mappings"]) expect(usage).not.toHaveProperty(field);
       for (const field of ["duration_p50_ms", "duration_p95_ms", "first_token_p50_ms", "first_token_p95_ms", "post_first_token_p50_ms", "post_first_token_p95_ms", "generation_p50_tps", "generation_p95_tps", "duration_samples", "first_token_samples", "post_first_token_samples", "generation_samples"]) {
         expect(usage.summary).not.toHaveProperty(field);
       }

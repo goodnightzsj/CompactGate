@@ -1,5 +1,16 @@
 # 变更与验证记录
 
+## 2026-12-28 · 设计深化第三十六轮：生成速度画像补全（按模型分位、模型生成速度排行、最慢生成、样本分组生成速度）
+
+在 9d7bbe1 基础上继续按用户“设计可以比现在优秀 100 倍，大刀阔斧调整，不限前后端”的授权深化，保持既有行为、配置格式与管理 API 兼容。详见本地报告 `docs/2026-12-28-studio-2-round36.md`。
+
+- 后端按模型生成速度分位：完整视图 `by_model` 行新增 `generation_p50_tps` / `generation_p95_tps` / `generation_samples`（`readModelPercentiles(db, options, "generation_tps")`，复用 `PERCENTILE_SOURCE_SQL.generation_tps` 闭集列与 `readPercentiles` 同一排名公式，无有效样本为 `null` / `null` / `0`，用量视图不包含）；`by_endpoint` 不新增生成速度字段（生成速度是模型属性，与既有 `average_generation_tps` 不含 `by_endpoint` 一致）。
+- 后端最慢生成：`LogSlowestGenerationRequest extends LogSlowestRequest { generation_tps: number }`；`LogStatsSnapshot.slowest_generation_requests` 由 `readSlowestGenerationRequests` 查询 `generation_tps IS NOT NULL ORDER BY generation_tps ASC, time DESC, request_id LIMIT 5` 生成（最低生成速度 Top 5），复用 `readSlowestRow`；`LogUsageStatsSnapshot` 的 `Omit` 加入 `slowest_generation_requests`。
+- 前端仪表盘：`AnalyticsShared.tsx` 新增 `AnalyticsModelSpeed`（按平均生成速度降序的条形排行，条形宽度按最快模型归一，主值 `x.x tok/s`，meta 含 P50 / P95 / 样本数 / 请求数，无样本模型不参与，点击模型回调 `onOpenModel`）与 `AnalyticsSlowestRequests` 的 `metric="generation"`（主值 `x.x tok/s`，meta 含总耗时与首响应，空态“所选范围暂无带生成速度样本的请求”）；`AnalyticsDashboardPage` 在“生成速度趋势 / 生成速度分布”之后新增“模型生成速度”（`onOpenLogs({ ...range, model })`）与“最慢生成”（`onOpenLog(request_id)`）面板；`modelLatencyCsv` 末尾追加 `average_generation_tps` / `generation_samples` / `generation_p50_tps` / `generation_p95_tps` 四列（19 列）。
+- 前端样本概览：`LogSampleGroups.tsx` 用 `generationTokensPerSecond` 累计每个分组的有效生成样本（不足 100ms 或非法样本不计数），分组指标新增“平均生成速度”（无样本显示 `-`），排序新增 `generation`“平均生成速度最低”（升序、无样本排后），说明文案同步；`logs.css` 给 `.log-sample-metrics` 的第 7 项（`div:last-child:nth-child(3n + 1)`）加跨整行规则，避免“x.x tok/s”在窄列折行。
+- 回归测试：`test/log-stats-reader.test.ts` 扩展生成速度用例（`by_model` 分位 alpha 200 / 200 / 3、beta 400 / 400 / 1、gamma null / null / 0；`slowest_generation_requests` 顺序 `g-3 100、g-2 200、g-1 200、g-4 400`；usage 不含 `slowest_generation_requests` 与生成速度分位）；`test/logger-analytics.test.ts` usage Omit 与 `by_model` 字段剥离；`test/ui-analytics.test.ts` 新增 `AnalyticsModelSpeed` / `AnalyticsSlowestRequests metric="generation"` 用例并更新 `modelLatencyCsv` 为 19 列；`test/ui-analytics-breakdowns.test.tsx` 新增面板顺序 / 排行 / 下钻测试；`test/ui-log-sample-open-logs.test.tsx` 更新 7 项指标并新增生成速度排序用例；5 个 snapshot fixture 补 `slowest_generation_requests: []`。
+- 验证：本地 `lint:style`、`typecheck:strict` 通过；针对性后端 2 文件 / 40 项、前端 7 文件 / 86 项与 `test/ui-log` 33 文件 / 205 项通过；全量 `npx vitest run` 521/522 文件通过（7,313 通过 / 1 跳过），唯一失败为既有抓包文件写入竞态 `test/server-logs.scenarios.ts > redacts credential query values and Cookie headers in stored diagnostics`（`test/helpers/server-test-capture.ts:99` `JSON.parse` 读到写入中的文件，单独重跑 23/23 通过，与本次改动无关）。隔离副本完整 `npm run check`（`/tmp/compactgate-r36-check-20261228205404`，`rsync` 排除根服务运行文件）首次仅既有时序敏感回收用例 5 秒超时，同一副本复跑 `npm test` 522/522 文件通过（7,314 通过 / 1 跳过）、`npm run build` 通过；新空闲端口合成预览与浏览器验证结果见本地报告。
+
 ## 2026-12-28 · 设计深化第三十五轮：生成速度全链路（日志按生成速度筛选、仪表盘生成速度趋势与分布下钻）
 
 在 28ab68b 基础上继续按用户“设计可以比现在优秀 100 倍，大刀阔斧调整，不限前后端”的授权深化，保持既有行为、配置格式与管理 API 兼容。详见本地报告 `docs/2026-12-28-studio-2-round35.md`。

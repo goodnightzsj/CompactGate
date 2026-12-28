@@ -539,20 +539,69 @@ export function AnalyticsSpeedHistogram({
   );
 }
 
+/**
+ * Per-model generation-speed ranking: one bar per model scaled to the fastest
+ * model's average, with P50 / P95 and sample counts in the meta line. Models
+ * without a valid generation sample are left out rather than ranked as "-".
+ */
+export function AnalyticsModelSpeed({
+  rows,
+  onOpenModel
+}: {
+  rows: Array<Pick<LogStatsSnapshot["by_model"][number],
+    "model" | "requests" | "average_generation_tps" | "generation_p50_tps" | "generation_p95_tps" | "generation_samples">>;
+  /** When provided, a model opens the logs filtered to that response model. */
+  onOpenModel?: (model: string | null) => void;
+}) {
+  const measured = rows
+    .filter((row): row is typeof row & { average_generation_tps: number } => typeof row.average_generation_tps === "number")
+    .sort((a, b) => b.average_generation_tps - a.average_generation_tps || b.requests - a.requests);
+  if (measured.length === 0) {
+    return <div className="analytics-inline-empty">所选范围暂无带生成速度样本的模型</div>;
+  }
+  const max = Math.max(...measured.map((row) => row.average_generation_tps));
+  return (
+    <div className="analytics-distribution analytics-model-speed">
+      {measured.map((row) => {
+        const label = row.model ?? "未识别模型";
+        const share = max > 0 ? (row.average_generation_tps / max) * 100 : 0;
+        return (
+          <div className="analytics-distribution-row" key={row.model ?? "__unknown__"}>
+            <div className="analytics-distribution-label">
+              {onOpenModel
+                ? <button type="button" className="analytics-drilldown" title={label}
+                    aria-label={`查看 ${label} 的请求日志`} onClick={() => onOpenModel(row.model)}>{label} ↗</button>
+                : <span title={label}>{label}</span>}
+              <strong title={formatGenerationSpeed(row.average_generation_tps)}>{formatGenerationSpeed(row.average_generation_tps)}</strong>
+            </div>
+            <div className="analytics-distribution-track">
+              <span style={{ "--analytics-share": `${share}%` } as CSSProperties} />
+            </div>
+            <small>
+              {`P50 ${formatGenerationSpeed(row.generation_p50_tps ?? null)} · P95 ${formatGenerationSpeed(row.generation_p95_tps ?? null)} · 样本 ${formatCompactMetricNumber(row.generation_samples ?? 0)} · 请求 ${formatCompactMetricNumber(row.requests)}`}
+            </small>
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
 export function AnalyticsSlowestRequests({
   rows,
   onOpenLog,
   metric = "duration"
 }: {
-  rows: LogSlowestRequest[];
+  rows: Array<LogSlowestRequest & { generation_tps?: number | null }>;
   onOpenLog?: (requestId: string) => void;
-  /** `first_token` and `post_first_token` rank and display that latency as the primary value. */
-  metric?: "duration" | "first_token" | "post_first_token";
+  /** `first_token`, `post_first_token` and `generation` rank and display that metric as the primary value. */
+  metric?: "duration" | "first_token" | "post_first_token" | "generation";
 }) {
   const firstToken = metric === "first_token";
   const postFirstToken = metric === "post_first_token";
+  const generation = metric === "generation";
   if (rows.length === 0) {
-    return <div className="analytics-inline-empty">{firstToken ? "所选范围暂无带首响应样本的请求" : postFirstToken ? "所选范围暂无带首响应后耗时样本的请求" : "所选范围暂无带耗时样本的请求"}</div>;
+    return <div className="analytics-inline-empty">{generation ? "所选范围暂无带生成速度样本的请求" : firstToken ? "所选范围暂无带首响应样本的请求" : postFirstToken ? "所选范围暂无带首响应后耗时样本的请求" : "所选范围暂无带耗时样本的请求"}</div>;
   }
   return (
     <ol className="analytics-slowest-list">
@@ -566,20 +615,27 @@ export function AnalyticsSlowestRequests({
             onClick={() => onOpenLog?.(row.request_id)}
           >
             <span className="analytics-slowest-rank">{index + 1}</span>
-            <strong className="analytics-slowest-duration">{formatDurationMs(Math.round(
-              firstToken ? row.first_token_ms ?? 0 : postFirstToken ? row.duration_ms - (row.first_token_ms ?? 0) : row.duration_ms
-            ))}</strong>
+            <strong className="analytics-slowest-duration">{generation
+              ? formatGenerationSpeed(row.generation_tps ?? null)
+              : formatDurationMs(Math.round(
+                firstToken ? row.first_token_ms ?? 0 : postFirstToken ? row.duration_ms - (row.first_token_ms ?? 0) : row.duration_ms
+              ))}</strong>
             <span className={`log-status ${row.is_error ? "is-err" : "is-ok"}`}>{row.status}</span>
             <span className={`route-chip ${row.route}`}>{routeLabel(row.route)}</span>
             <code className="analytics-slowest-endpoint" title={row.endpoint}>{row.endpoint}</code>
             <span className="analytics-slowest-meta">
               {[
                 row.response_model ?? "未识别模型",
-                postFirstToken
-                  ? `总耗时 ${formatDurationMs(Math.round(row.duration_ms))} · 首响应 ${formatDurationMs(Math.round(row.first_token_ms ?? 0))}`
-                  : firstToken
-                    ? `总耗时 ${formatDurationMs(Math.round(row.duration_ms))}`
-                    : row.first_token_ms === null ? null : `首响应 ${formatDurationMs(Math.round(row.first_token_ms))}`,
+                generation
+                  ? [
+                    `总耗时 ${formatDurationMs(Math.round(row.duration_ms))}`,
+                    row.first_token_ms === null ? null : `首响应 ${formatDurationMs(Math.round(row.first_token_ms))}`
+                  ].filter(Boolean).join(" · ")
+                  : postFirstToken
+                    ? `总耗时 ${formatDurationMs(Math.round(row.duration_ms))} · 首响应 ${formatDurationMs(Math.round(row.first_token_ms ?? 0))}`
+                    : firstToken
+                      ? `总耗时 ${formatDurationMs(Math.round(row.duration_ms))}`
+                      : row.first_token_ms === null ? null : `首响应 ${formatDurationMs(Math.round(row.first_token_ms))}`,
                 formatDateTime(row.time)
               ].filter(Boolean).join(" · ")}
             </span>

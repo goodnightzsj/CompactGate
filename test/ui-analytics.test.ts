@@ -30,7 +30,9 @@ import {
   AnalyticsDistribution,
   AnalyticsDurationHistogram,
   AnalyticsHourProfile,
+  AnalyticsModelSpeed,
   AnalyticsRefreshStatus,
+  AnalyticsSlowestRequests,
   AnalyticsSpeedHistogram,
   AnalyticsTokenBreakdownChart,
   AnalyticsTrendChart,
@@ -577,6 +579,53 @@ describe("analytics data helpers", () => {
     expect(empty).toContain("暂无生成速度分布数据");
   });
 
+  it("ranks models by average generation speed with P50 / P95 meta and an empty state", () => {
+    const rows = [
+      { model: "gpt-a", requests: 4, average_generation_tps: 100, generation_p50_tps: 80, generation_p95_tps: 250, generation_samples: 3 },
+      { model: "claude-b", requests: 3, average_generation_tps: 250, generation_p50_tps: 200, generation_p95_tps: 300, generation_samples: 2 },
+      { model: null, requests: 1, average_generation_tps: null, generation_p50_tps: null, generation_p95_tps: null, generation_samples: 0 }
+    ];
+    const onOpenModel = vi.fn();
+    const markup = renderToStaticMarkup(createElement(AnalyticsModelSpeed, { rows, onOpenModel }));
+    expect(markup).toContain("analytics-model-speed");
+    expect(markup).not.toContain("未识别模型");
+    expect(markup.indexOf("claude-b")).toBeGreaterThan(-1);
+    expect(markup.indexOf("claude-b")).toBeLessThan(markup.indexOf("gpt-a"));
+    expect(markup).toContain("250.0 tok/s");
+    expect(markup).toContain("--analytics-share:100%");
+    expect(markup).toContain("--analytics-share:40%");
+    expect(markup).toContain("P50 200.0 tok/s · P95 300.0 tok/s · 样本 2 · 请求 3");
+    expect(markup).toContain("P50 80.0 tok/s · P95 250.0 tok/s · 样本 3 · 请求 4");
+    expect(markup).toContain('aria-label="查看 claude-b 的请求日志"');
+    const plain = renderToStaticMarkup(createElement(AnalyticsModelSpeed, { rows }));
+    expect(plain).not.toContain("analytics-drilldown");
+    const empty = renderToStaticMarkup(createElement(AnalyticsModelSpeed, { rows: [rows[2]] }));
+    expect(empty).toContain("所选范围暂无带生成速度样本的模型");
+  });
+
+  it("renders slowest generation requests with the generation rate as the primary value", () => {
+    const rows = [
+      {
+        request_id: "g-3", time: "2026-08-07T00:02:00.000Z", status: 200, route: "primary" as const,
+        endpoint: "/v1/responses", response_model: "alpha", duration_ms: 1_000, first_token_ms: null, is_error: false, generation_tps: 100
+      },
+      {
+        request_id: "g-2", time: "2026-08-07T00:01:00.000Z", status: 200, route: "claude" as const,
+        endpoint: "/v1/messages", response_model: null, duration_ms: 500, first_token_ms: 100, is_error: false, generation_tps: 200
+      }
+    ];
+    const onOpenLog = vi.fn();
+    const markup = renderToStaticMarkup(createElement(AnalyticsSlowestRequests, { rows, metric: "generation", onOpenLog }));
+    expect(markup).toContain("100.0 tok/s");
+    expect(markup).toContain("200.0 tok/s");
+    expect(markup).toContain("总耗时 1.00s");
+    expect(markup).toContain("总耗时 500ms · 首响应 100ms");
+    expect(markup).toContain("未识别模型");
+    expect(markup).toContain('aria-label="在日志中打开请求 g-3"');
+    const empty = renderToStaticMarkup(createElement(AnalyticsSlowestRequests, { rows: [], metric: "generation" }));
+    expect(empty).toContain("所选范围暂无带生成速度样本的请求");
+  });
+
   it("keeps existing statistics visible and announces a refresh", () => {
     const stats = vi.spyOn(analyticsData, "useLogStats").mockReturnValue({ data: snapshot([]), preset: null, loading: true, error: null, refresh: vi.fn() });
     const markup = renderToStaticMarkup(createElement(AnalyticsDashboardPage, pageProps));
@@ -1005,10 +1054,11 @@ describe("analytics data helpers", () => {
       {
         model: "gpt-a", requests: 3, error_requests: 1, usage_observed_requests: 0,
         input_tokens: 0, output_tokens: 0, cache_read_tokens: 0, cache_creation_tokens: 0, reasoning_tokens: 0, total_tokens: 0,
-        average_duration_ms: 1200, average_first_token_ms: 300, average_post_first_token_ms: 900, average_generation_tps: null,
+        average_duration_ms: 1200, average_first_token_ms: 300, average_post_first_token_ms: 900, average_generation_tps: 80.5,
         duration_p50_ms: 1000, duration_p95_ms: 2500, first_token_p50_ms: 250, first_token_p95_ms: 500,
         post_first_token_p50_ms: 800, post_first_token_p95_ms: 2000,
-        duration_samples: 3, first_token_samples: 2, post_first_token_samples: 2
+        generation_p50_tps: 75, generation_p95_tps: 120,
+        duration_samples: 3, first_token_samples: 2, post_first_token_samples: 2, generation_samples: 2
       },
       {
         model: null, requests: 1, error_requests: 0, usage_observed_requests: 0,
@@ -1018,9 +1068,9 @@ describe("analytics data helpers", () => {
     ]);
     expect(latency.startsWith("﻿")).toBe(true);
     const latencyLines = latency.trim().split("\n");
-    expect(latencyLines[0]).toBe("model,requests,error_requests,average_duration_ms,average_first_token_ms,average_post_first_token_ms,duration_samples,first_token_samples,post_first_token_samples,duration_p50_ms,duration_p95_ms,first_token_p50_ms,first_token_p95_ms,post_first_token_p50_ms,post_first_token_p95_ms");
-    expect(latencyLines[1]).toBe("gpt-a,3,1,1200,300,900,3,2,2,1000,2500,250,500,800,2000");
-    expect(latencyLines[2].split(",")).toEqual(["未识别模型", "1", "0", "", "", "", "0", "0", "0", "", "", "", "", "", ""]);
+    expect(latencyLines[0]).toBe("model,requests,error_requests,average_duration_ms,average_first_token_ms,average_post_first_token_ms,duration_samples,first_token_samples,post_first_token_samples,duration_p50_ms,duration_p95_ms,first_token_p50_ms,first_token_p95_ms,post_first_token_p50_ms,post_first_token_p95_ms,average_generation_tps,generation_samples,generation_p50_tps,generation_p95_tps");
+    expect(latencyLines[1]).toBe("gpt-a,3,1,1200,300,900,3,2,2,1000,2500,250,500,800,2000,80.5,2,75,120");
+    expect(latencyLines[2].split(",")).toEqual(["未识别模型", "1", "0", "", "", "", "0", "0", "0", "", "", "", "", "", "", "", "0", "", ""]);
 
     const path = modelPathCsv([{
       host: "api.example.test", source_model: "gpt-a,quoted", target_model: null, response_model: "gpt-a \"mini\"",
@@ -1146,6 +1196,7 @@ function snapshot(trend: LogStatsSnapshot["trend"]): LogStatsSnapshot {
     slowest_requests: [],
     slowest_first_token_requests: [],
     slowest_post_first_token_requests: [],
+    slowest_generation_requests: [],
     model_mappings: [],
     overview: null
   };

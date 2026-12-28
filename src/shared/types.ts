@@ -882,6 +882,12 @@ export interface LogSlowestRequest {
   is_error: boolean;
 }
 
+/** A slowest-generation request: lowest generation rate with a valid sample (full view only). */
+export interface LogSlowestGenerationRequest extends LogSlowestRequest {
+  /** Generation rate in output tokens per second, from the same stored sample as the summary. */
+  generation_tps: number;
+}
+
 export interface LogStatsSnapshot {
   generated_at: string;
   range: Pick<LogDrilldownFilter, "from" | "to" | "calendar_tz"> & {
@@ -929,6 +935,12 @@ export interface LogStatsSnapshot {
     post_first_token_p50_ms?: number | null;
     /** Per-model post-first-token P95 over rows with both samples (full view only). */
     post_first_token_p95_ms?: number | null;
+    /** Per-model generation-rate P50 over rows with a valid generation sample (full view only). */
+    generation_p50_tps?: number | null;
+    /** Per-model generation-rate P95 over rows with a valid generation sample (full view only). */
+    generation_p95_tps?: number | null;
+    /** Per-model valid generation-rate samples (full view only). */
+    generation_samples?: number;
     /** Per-model valid total-duration samples (full view only). */
     duration_samples?: number;
     /** Per-model valid first-token samples (full view only). */
@@ -987,6 +999,8 @@ export interface LogStatsSnapshot {
   slowest_first_token_requests: LogSlowestRequest[];
   /** Slowest requests with both duration and first-token samples, descending (full view only). */
   slowest_post_first_token_requests: LogSlowestRequest[];
+  /** Requests with the lowest generation rate (valid sample), ascending (full view only). */
+  slowest_generation_requests: LogSlowestGenerationRequest[];
   model_mappings: Array<{
     host: string;
     source_model: string | null;
@@ -1010,7 +1024,7 @@ export interface LogStatsSnapshot {
 }
 
 export type LogUsageStatsSnapshot = Omit<LogStatsSnapshot,
-  "summary" | "by_route" | "by_host" | "by_status" | "by_credential" | "by_outcome" | "by_error" | "duration_histogram" | "first_token_histogram" | "post_first_token_histogram" | "generation_tps_histogram" | "slowest_requests" | "slowest_first_token_requests" | "slowest_post_first_token_requests" | "model_mappings" | "overview" | "previous"
+  "summary" | "by_route" | "by_host" | "by_status" | "by_credential" | "by_outcome" | "by_error" | "duration_histogram" | "first_token_histogram" | "post_first_token_histogram" | "generation_tps_histogram" | "slowest_requests" | "slowest_first_token_requests" | "slowest_post_first_token_requests" | "slowest_generation_requests" | "model_mappings" | "overview" | "previous"
 > & {
   view: "usage";
   summary: LogUsageSummary;

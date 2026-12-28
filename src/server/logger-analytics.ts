@@ -339,6 +339,7 @@ function readStatsSnapshot(db: DatabaseSync, options: LogStatsOptions): LogAnaly
   const modelDuration = readModelPercentiles(db, options, "duration_ms");
   const modelFirstToken = readModelPercentiles(db, options, "first_token_ms");
   const modelPostFirstToken = readModelPercentiles(db, options, "post_first_token_ms");
+  const modelGeneration = readModelPercentiles(db, options, "generation_tps");
   const endpointDuration = readEndpointPercentiles(db, options, "duration_ms");
   const endpointFirstToken = readEndpointPercentiles(db, options, "first_token_ms");
   const endpointPostFirstToken = readEndpointPercentiles(db, options, "post_first_token_ms");
@@ -348,6 +349,7 @@ function readStatsSnapshot(db: DatabaseSync, options: LogStatsOptions): LogAnaly
       const duration = modelDuration.get(row.model);
       const firstToken = modelFirstToken.get(row.model);
       const postFirstToken = modelPostFirstToken.get(row.model);
+      const generation = modelGeneration.get(row.model);
       return {
         ...row,
         duration_p50_ms: duration?.p50 ?? null,
@@ -356,9 +358,12 @@ function readStatsSnapshot(db: DatabaseSync, options: LogStatsOptions): LogAnaly
         first_token_p95_ms: firstToken?.p95 ?? null,
         post_first_token_p50_ms: postFirstToken?.p50 ?? null,
         post_first_token_p95_ms: postFirstToken?.p95 ?? null,
+        generation_p50_tps: generation?.p50 ?? null,
+        generation_p95_tps: generation?.p95 ?? null,
         duration_samples: duration?.samples ?? 0,
         first_token_samples: firstToken?.samples ?? 0,
-        post_first_token_samples: postFirstToken?.samples ?? 0
+        post_first_token_samples: postFirstToken?.samples ?? 0,
+        generation_samples: generation?.samples ?? 0
       };
     }),
     by_endpoint: endpoints.map((row) => {
@@ -425,6 +430,7 @@ function readStatsSnapshot(db: DatabaseSync, options: LogStatsOptions): LogAnaly
     slowest_requests: readSlowestRequests(db, options),
     slowest_first_token_requests: readSlowestFirstTokenRequests(db, options),
     slowest_post_first_token_requests: readSlowestPostFirstTokenRequests(db, options),
+    slowest_generation_requests: readSlowestGenerationRequests(db, options),
     model_mappings: mappings.map((row) => ({
       host: readString(row.key1) ?? "未知 Host",
       source_model: readString(row.key2),
@@ -884,6 +890,25 @@ function readSlowestPostFirstTokenRequests(
   `);
   const rows = statement.all(options.from, options.to) as Array<Record<string, unknown>>;
   return rows.map(readSlowestRow);
+}
+
+function readSlowestGenerationRequests(
+  db: DatabaseSync,
+  options: LogStatsOptions
+): LogStatsSnapshot["slowest_generation_requests"] {
+  const statement = db.prepare(`
+    WITH analytics_rows AS MATERIALIZED (${ANALYTICS_ROWS_SQL})
+    SELECT request_id, time, status, route, endpoint, response_model, is_error, duration_ms, first_token_ms, generation_tps
+    FROM analytics_rows
+    WHERE generation_tps IS NOT NULL
+    ORDER BY generation_tps ASC, time DESC, request_id
+    LIMIT ${SLOWEST_REQUEST_LIMIT}
+  `);
+  const rows = statement.all(options.from, options.to) as Array<Record<string, unknown>>;
+  return rows.map((row) => ({
+    ...readSlowestRow(row),
+    generation_tps: readFiniteNumber(row.generation_tps) ?? 0
+  }));
 }
 
 function readSlowestRow(row: Record<string, unknown>): LogStatsSnapshot["slowest_requests"][number] {

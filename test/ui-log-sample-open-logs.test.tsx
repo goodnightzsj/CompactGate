@@ -91,9 +91,10 @@ describe("sample group open in logs", () => {
         .querySelectorAll(".log-sample-metrics dd")].map((element) => element.textContent);
       expect(container.textContent).toContain("平均首响应");
       expect(container.textContent).toContain("平均首响应后");
+      expect(container.textContent).toContain("平均生成速度");
       expect(order()).toEqual(["gpt-a", "gpt-b", "gpt-c"]);
-      expect(metrics(0)).toEqual(["1", "0", "100.0%", "500ms", "20ms", "480ms"]);
-      expect(metrics(2)).toEqual(["1", "0", "100.0%", "100ms", "-", "-"]);
+      expect(metrics(0)).toEqual(["1", "0", "100.0%", "500ms", "20ms", "480ms", "-"]);
+      expect(metrics(2)).toEqual(["1", "0", "100.0%", "100ms", "-", "-", "-"]);
 
       const select = container.querySelector<HTMLSelectElement>(".log-sample-toolbar select")!;
       const choose = async (value: string) => {
@@ -111,6 +112,42 @@ describe("sample group open in logs", () => {
       expect(order()).toEqual(["gpt-a", "gpt-b", "gpt-c"]);
       await choose("calls");
       expect(order()).toEqual(["gpt-a", "gpt-b", "gpt-c"]);
+    } finally {
+      await act(async () => root.unmount());
+    }
+  });
+
+  it("shows per-group average generation speed and sorts slowest generation first", async () => {
+    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+    const logs = [
+      log("a1", { target_model: "gpt-a", generation_sample: { first_output_ms: 50, duration_ms: 500, output_tokens: 100 } }),
+      log("a2", { target_model: "gpt-a", generation_sample: null }),
+      log("b1", { target_model: "gpt-b", generation_sample: { first_output_ms: 50, duration_ms: 1000, output_tokens: 30 } }),
+      log("c1", { target_model: "gpt-c", generation_sample: null }),
+      // Below MIN_GENERATION_DURATION_MS: kept as a sample but not a valid rate.
+      log("d1", { target_model: "gpt-b", generation_sample: { first_output_ms: 10, duration_ms: 50, output_tokens: 100 } })
+    ];
+    const container = document.createElement("div");
+    document.body.append(container);
+    const root = createRoot(container);
+    try {
+      await act(async () => root.render(<LogSampleGroups logs={logs} stale={false} />));
+      const order = () => [...container.querySelectorAll(".log-sample-list li .log-sample-identity span")]
+        .map((element) => element.textContent);
+      const metrics = (index: number) => [...container.querySelectorAll(".log-sample-list li")[index]
+        .querySelectorAll(".log-sample-metrics dd")].map((element) => element.textContent);
+      expect(order()).toEqual(["gpt-a", "gpt-b", "gpt-c"]);
+      expect(metrics(0)[6]).toBe("200.0 tok/s");
+      expect(metrics(1)[6]).toBe("30.0 tok/s");
+      expect(metrics(2)[6]).toBe("-");
+
+      const select = container.querySelector<HTMLSelectElement>(".log-sample-toolbar select")!;
+      await act(async () => {
+        select.value = "generation";
+        select.dispatchEvent(new Event("change", { bubbles: true }));
+      });
+      expect([...select.options].map((option) => option.textContent)).toContain("平均生成速度最低");
+      expect(order()).toEqual(["gpt-b", "gpt-a", "gpt-c"]);
     } finally {
       await act(async () => root.unmount());
     }
