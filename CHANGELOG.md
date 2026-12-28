@@ -1,5 +1,9 @@
 # 变更与验证记录
 
+## 2026-12-28 · 修复总览页堆叠隐藏（桌面工作区卡片被压扁）
+
+按用户反馈“总览页面出现堆叠隐藏现象”修复 `src/ui/styles/app/responsive.css` 桌面工作区块（`@media (min-width: 981px) and (min-height: 700px)`）：此前 `.page-appear > .dashboard-page` 固定 `height: 100%`，`.dashboard-page > .card { flex: 1; min-height: 120px; }` 在内容总高超过视口时把“最近错误”和“最近请求”两张卡片压到 120px；`.dashboard-request-table > .log-table-body { min-height: 0; max-height: none; }` 随之收缩到约 25px（scrollHeight ≈ 397px），最近请求的行被堆叠隐藏在极小的内部滚动区里，多条错误也会溢出卡片被下一张卡片遮住。现改为 `.page-appear > .dashboard-page { flex: 1 0 auto; height: auto; min-height: 0; }` 与 `.dashboard-page > .card { flex: 0 0 auto; min-height: 0; }`：卡片按内容自然定高，内容超过一屏时由 `.main-content` 滚动，最近请求 8 行完整显示。同步更新 `README.md`（总览页布局说明）与 `llmdoc/reference/logging-and-studio.md`（响应式说明）；验证见本地报告 `docs/2026-12-28-overview-layout-fix.md`。
+
 ## 2026-12-28 · 搜索回退可观测性（统计 `search_recovery`、日志筛选、详情区块、仪表盘面板与下钻）
 
 把 `web_search_recovery` 从仅存在于日志字段/诊断摘要扩展为可筛选、可聚合、可下钻的观测面，保持既有行为与日志 API 兼容。详见本地报告 `docs/2026-12-28-web-search-observability.md`。

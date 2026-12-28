@@ -44,7 +44,11 @@
   .page-appear > .log-table[hidden] { display: none; }
   .page-appear > .log-table > .log-table-body { flex: 1; min-height: 0; max-height: none; }
 
-  .dashboard-page > .card { display: flex; flex-direction: column; flex: 1; min-height: 120px; }
+  /* The overview stacks more cards than a typical screen holds; let it grow and
+     scroll in main-content instead of squeezing cards to their 120px floor,
+     which collapsed the recent-requests table body and clipped extra errors. */
+  .page-appear > .dashboard-page { flex: 1 0 auto; height: auto; min-height: 0; }
+  .dashboard-page > .card { display: flex; flex-direction: column; flex: 0 0 auto; min-height: 0; }
   .dashboard-page > .card > .card-header { flex-shrink: 0; }
   .dashboard-request-table { display: flex; flex-direction: column; min-height: 0; }
   .dashboard-request-table > .log-table-body { min-height: 0; max-height: none; }
