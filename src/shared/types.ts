@@ -218,15 +218,22 @@ export interface WebSearchFallbackConfig {
   max_searches?: number;
 }
 
+export type WebSearchRecoveryReason = "unsupported" | "remembered" | "wire_format" | "native_error" | "always";
+
+export type WebSearchRecoveryOutcome = "running" | "success" | "failed";
+
+/** Log page search_recovery filter: any record, a fallback outcome, or a trigger reason. */
+export type LogSearchRecoveryFilter = "any" | "success" | "failed" | WebSearchRecoveryReason;
+
 export interface WebSearchRecoveryLog {
-  reason: "unsupported" | "remembered" | "wire_format" | "native_error" | "always";
+  reason: WebSearchRecoveryReason;
   native_status: number | null;
   /** Truncated native failure summary when the fallback was triggered by an upstream error. */
   native_error?: string;
   providers: Array<"mysearch" | "tavily">;
   searches: number;
   model_rounds: number;
-  outcome: "running" | "success" | "failed";
+  outcome: WebSearchRecoveryOutcome;
 }
 
 export interface SavedCodexProfileConfig {
@@ -995,6 +1002,8 @@ export interface LogStatsSnapshot {
   by_outcome: LogOutcomeBucket[];
   /** Top non-empty error summaries by request count (full view only). */
   by_error: LogErrorBucket[];
+  /** Native-search MCP fallback activity over rows with a valid web_search_recovery record (full view only). */
+  search_recovery: LogSearchRecoveryStats;
   /** Total-duration histogram in ascending bucket order (full view only). */
   duration_histogram: LogDurationBucket[];
   /** First-token latency histogram in ascending bucket order (full view only). */
@@ -1033,8 +1042,26 @@ export interface LogStatsSnapshot {
   } | null;
 }
 
+/** Search fallback aggregate for the selected range; counts only rows with a valid recovery record. */
+export interface LogSearchRecoveryStats {
+  requests: number;
+  success_requests: number;
+  failed_requests: number;
+  running_requests: number;
+  /** MCP searches executed across all fallback requests. */
+  searches: number;
+  reasons: Array<{
+    reason: WebSearchRecoveryReason;
+    requests: number;
+    failed_requests: number;
+    searches: number;
+  }>;
+  /** Requests grouped by the provider that produced the final answer (last entry of providers). */
+  providers: Array<{ provider: "mysearch" | "tavily"; requests: number }>;
+}
+
 export type LogUsageStatsSnapshot = Omit<LogStatsSnapshot,
-  "summary" | "by_route" | "by_host" | "by_status" | "by_credential" | "by_outcome" | "by_error" | "duration_histogram" | "first_token_histogram" | "post_first_token_histogram" | "generation_tps_histogram" | "slowest_requests" | "slowest_first_token_requests" | "slowest_post_first_token_requests" | "slowest_generation_requests" | "model_mappings" | "overview" | "previous"
+  "summary" | "by_route" | "by_host" | "by_status" | "by_credential" | "by_outcome" | "by_error" | "search_recovery" | "duration_histogram" | "first_token_histogram" | "post_first_token_histogram" | "generation_tps_histogram" | "slowest_requests" | "slowest_first_token_requests" | "slowest_post_first_token_requests" | "slowest_generation_requests" | "model_mappings" | "overview" | "previous"
 > & {
   view: "usage";
   summary: LogUsageSummary;

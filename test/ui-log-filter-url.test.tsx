@@ -73,6 +73,17 @@ it("round-trips filters and drilldown through the hash query", () => {
   expect(logFiltersToQuery({ route: "all", status: "all", host: ALL_HOSTS_FILTER, search: "" })).toBe("");
 });
 
+it("round-trips the search recovery filter and ignores unknown values", () => {
+  const base = { route: "all" as const, status: "all" as const, host: ALL_HOSTS_FILTER, search: "" };
+  for (const searchRecovery of ["any", "success", "failed", "unsupported", "remembered", "wire_format", "native_error", "always"] as const) {
+    const filters = { ...base, searchRecovery };
+    expect(readLogFiltersFromHash(logFilterHash(filters, "#logs")!)).toEqual(filters);
+    expect(logFiltersToQuery(filters)).toBe(`search_recovery=${searchRecovery}`);
+  }
+  expect(readLogFiltersFromHash("#logs?search_recovery=unknown")).toEqual(base);
+  expect(readLogFiltersFromHash("#logs?search_recovery=")).toEqual(base);
+});
+
 it("round-trips an exact response model filter, including the unknown group", () => {
   const base = { route: "all" as const, status: "all" as const, host: ALL_HOSTS_FILTER, search: "" };
   const exact = { ...base, responseModel: "gpt-5-codex" };

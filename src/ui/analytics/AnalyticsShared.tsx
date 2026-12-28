@@ -1,6 +1,18 @@
 import { useEffect, useId, useState, type CSSProperties, type PointerEvent, type ReactNode } from "react";
-import type { LogDurationBucket, LogSlowestRequest, LogSpeedBucket, LogStatsSnapshot, LogStatsSummary } from "../../shared/types.js";
+import type {
+  LogDurationBucket,
+  LogSearchRecoveryFilter,
+  LogSearchRecoveryStats,
+  LogSlowestRequest,
+  LogSpeedBucket,
+  LogStatsSnapshot,
+  LogStatsSummary
+} from "../../shared/types.js";
 import { routeLabel } from "../../shared/route-meta.js";
+import {
+  WEB_SEARCH_RECOVERY_PROVIDER_LABELS,
+  webSearchRecoveryReasonLabel
+} from "../../shared/web-search-recovery.js";
 import type { StudioPage } from "../app-types.js";
 import {
   clamp,
@@ -591,6 +603,43 @@ export function AnalyticsModelSpeed({
           </div>
         );
       })}
+    </div>
+  );
+}
+
+export function AnalyticsSearchRecovery({
+  stats,
+  onOpenLogs
+}: {
+  stats: LogSearchRecoveryStats;
+  /** When provided, a trigger reason opens the logs filtered to that reason. */
+  onOpenLogs?: (filter: LogSearchRecoveryFilter) => void;
+}) {
+  if (stats.requests === 0) {
+    return <div className="analytics-inline-empty">所选范围没有搜索回退记录</div>;
+  }
+  const providers = stats.providers
+    .map((row) => `${WEB_SEARCH_RECOVERY_PROVIDER_LABELS[row.provider]} ${formatCompactMetricNumber(row.requests)}`)
+    .join(" · ");
+  return (
+    <div className="analytics-search-recovery">
+      <dl className="analytics-search-recovery-summary" aria-label="搜索回退汇总">
+        <div><dt>回退请求</dt><dd>{formatCompactMetricNumber(stats.requests)}</dd></div>
+        <div><dt>成功</dt><dd>{formatCompactMetricNumber(stats.success_requests)}</dd></div>
+        <div><dt>失败</dt><dd className={stats.failed_requests > 0 ? "is-error" : undefined}>{formatCompactMetricNumber(stats.failed_requests)}</dd></div>
+        <div><dt>MCP 搜索</dt><dd>{formatCompactMetricNumber(stats.searches)}</dd></div>
+        {providers && <div><dt>最终提供方</dt><dd>{providers}</dd></div>}
+      </dl>
+      <AnalyticsDistribution
+        total={stats.requests}
+        rows={stats.reasons.map((row) => ({
+          label: webSearchRecoveryReasonLabel(row.reason),
+          value: row.requests,
+          meta: `失败 ${formatCompactMetricNumber(row.failed_requests)} · MCP 搜索 ${formatCompactMetricNumber(row.searches)}`,
+          tone: row.failed_requests > 0 ? "is-error" : undefined,
+          onOpenLogs: onOpenLogs ? () => onOpenLogs(row.reason) : undefined
+        }))}
+      />
     </div>
   );
 }

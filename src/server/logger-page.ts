@@ -28,15 +28,15 @@ function readPageSnapshot(db: DatabaseSync, options: LogPageOptions): RequestLog
   const rows = readLogRows(db, options, anchored ? limit + 1 : limit, offset);
   const logs = anchored ? rows.slice(0, limit) : rows;
   // The facet table has no response model, credential, endpoint, status code,
-  // error summary, duration, first-token, post-first-token or generation-sample
-  // column, so an exact or threshold filter must read the matching rows instead of the fast path.
+  // error summary, duration, first-token, post-first-token, generation-sample or
+  // search-recovery column, so an exact or threshold filter must read the matching rows instead of the fast path.
   const filtered = options.search?.trim() || options.drilldown || options.responseModel !== undefined ||
     options.keyName !== undefined || options.minDurationMs !== undefined || options.maxDurationMs !== undefined ||
     options.minFirstTokenMs !== undefined || options.maxFirstTokenMs !== undefined ||
     options.minPostFirstTokenMs !== undefined || options.maxPostFirstTokenMs !== undefined ||
     options.minGenerationTps !== undefined || options.maxGenerationTps !== undefined ||
     options.outcome !== undefined || options.endpoint !== undefined || options.statusCode !== undefined ||
-    options.errorSummary !== undefined
+    options.errorSummary !== undefined || options.searchRecovery !== undefined
     ? readFilteredFacets(db, options)
     : null;
   const total = filtered ? filtered.total : readFacetTotal(db, options);
@@ -77,7 +77,8 @@ function readFilteredFacets(db: DatabaseSync, options: LogPageOptions): Pick<Req
     outcome: options.outcome,
     endpoint: options.endpoint,
     statusCode: options.statusCode,
-    errorSummary: options.errorSummary
+    errorSummary: options.errorSummary,
+    searchRecovery: options.searchRecovery
   });
   const total = buildFacetWhereClause(options);
   const routes = buildFacetWhereClause({ status: options.status, host: options.host });

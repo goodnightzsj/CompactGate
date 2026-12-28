@@ -1,5 +1,6 @@
 import { routeLabel } from "../../shared/route-meta.js";
 import { isStreamOutcome, streamOutcomeLabel } from "../../shared/stream-outcome.js";
+import { isLogSearchRecoveryFilter, logSearchRecoveryFilterLabel } from "../../shared/web-search-recovery.js";
 import { formatDurationMs } from "../shared/format.js";
 import type { LogDrilldownFilter } from "../../shared/types.js";
 import type { LogFilterState } from "./log-filter-url.js";
@@ -76,6 +77,7 @@ export function sanitizeLogFilters(value: unknown): LogFilterState {
   if (typeof record.maxGenerationTps === "number" && Number.isSafeInteger(record.maxGenerationTps) && record.maxGenerationTps >= 1) {
     state.maxGenerationTps = record.maxGenerationTps;
   }
+  if (isLogSearchRecoveryFilter(record.searchRecovery)) state.searchRecovery = record.searchRecovery;
   const drilldown = sanitizeDrilldown(record.drilldown);
   if (drilldown) state.drilldown = drilldown;
   return state;
@@ -160,6 +162,7 @@ export function logViewSummary(filters: LogFilterState): string {
     filters.maxPostFirstTokenMs !== undefined ? `首响应后耗时 < ${formatDurationMs(filters.maxPostFirstTokenMs)}` : null,
     filters.minGenerationTps !== undefined ? `生成速度 ≥ ${filters.minGenerationTps} tok/s` : null,
     filters.maxGenerationTps !== undefined ? `生成速度 < ${filters.maxGenerationTps} tok/s` : null,
+    filters.searchRecovery !== undefined ? `搜索回退：${logSearchRecoveryFilterLabel(filters.searchRecovery)}` : null,
     filters.drilldown ? "限定时间与模型" : null
   ].filter(Boolean);
   return parts.length > 0 ? parts.join(" · ") : "无筛选条件";

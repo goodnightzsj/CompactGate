@@ -1,10 +1,17 @@
 import { routeProvider } from "../shared/route-meta.js";
 import { isStreamOutcome } from "../shared/stream-outcome.js";
+import {
+  isWebSearchRecoveryOutcome,
+  isWebSearchRecoveryReason,
+  WEB_SEARCH_RECOVERY_OUTCOMES,
+  WEB_SEARCH_RECOVERY_REASONS
+} from "../shared/web-search-recovery.js";
 import type {
   CompactResponseNormalizeReason,
   CompactResponseSyntheticSource,
   CompactionDiagnostics,
   ClientDisconnectPhase,
+  LogSearchRecoveryFilter,
   LogStatusKind,
   LogDrilldownFilter,
   ProviderLogCounts,
@@ -76,6 +83,8 @@ export interface LogPageOptions {
   statusCode?: number;
   /** Exact trimmed, non-empty error summary. */
   errorSummary?: string;
+  /** Search fallback filter: any record, a fallback outcome, or a trigger reason. */
+  searchRecovery?: LogSearchRecoveryFilter;
   drilldown?: LogDrilldownFilter;
   limit: number;
   offset: number;
@@ -169,6 +178,16 @@ export const LOG_GENERATION_TPS_SQL = `(CASE WHEN json_valid(generation_sample) 
     THEN ${generationField("$.output_tokens")} * 1000.0 / ${generationField("$.duration_ms")}
   END
 END)`;
+
+// Search fallback metadata (web_search_recovery), guarded like readWebSearchRecovery:
+// malformed JSON or non-object values read as absent. json_extract/json_type throw
+// on malformed JSON, so json_valid guards them inside CASE, which short-circuits.
+const recoveryField = (path: string) => `json_extract(web_search_recovery, '${path}')`;
+const recoveryObjectSql = (expression: string) =>
+  `(CASE WHEN json_valid(web_search_recovery) THEN CASE WHEN json_type(web_search_recovery) = 'object' THEN ${expression} END END)`;
+export const LOG_WEB_SEARCH_RECOVERY_REASON_SQL = recoveryObjectSql(recoveryField("$.reason"));
+export const LOG_WEB_SEARCH_RECOVERY_OUTCOME_SQL = recoveryObjectSql(recoveryField("$.outcome"));
+export const LOG_WEB_SEARCH_RECOVERY_VALID_SQL = `(${LOG_WEB_SEARCH_RECOVERY_REASON_SQL} IN (${WEB_SEARCH_RECOVERY_REASONS.map(reason => `'${reason}'`).join(", ")}) AND ${LOG_WEB_SEARCH_RECOVERY_OUTCOME_SQL} IN (${WEB_SEARCH_RECOVERY_OUTCOMES.map(outcome => `'${outcome}'`).join(", ")}))`;
 
 export function buildWhereClause(options: Omit<LogPageOptions, "limit" | "offset">): {
   sql: string;
@@ -284,6 +303,19 @@ export function buildWhereClause(options: Omit<LogPageOptions, "limit" | "offset
   if (options.errorSummary !== undefined) {
     conditions.push(`(${LOG_ERROR_SUMMARY_SQL}) = ?`);
     params.push(options.errorSummary);
+  }
+
+  if (options.searchRecovery !== undefined) {
+    // Every branch requires a fully valid record, matching readWebSearchRecovery:
+    // a known reason or outcome alone does not make a malformed record visible.
+    conditions.push(LOG_WEB_SEARCH_RECOVERY_VALID_SQL);
+    if (options.searchRecovery === "success" || options.searchRecovery === "failed") {
+      conditions.push(`(${LOG_WEB_SEARCH_RECOVERY_OUTCOME_SQL}) = ?`);
+      params.push(options.searchRecovery);
+    } else if (options.searchRecovery !== "any") {
+      conditions.push(`(${LOG_WEB_SEARCH_RECOVERY_REASON_SQL}) = ?`);
+      params.push(options.searchRecovery);
+    }
   }
 
   const keyword = options.search?.trim();
@@ -523,15 +555,14 @@ function readWebSearchRecovery(value: unknown): WebSearchRecoveryLog | null {
     if (!isRecord(parsed)) return null;
     const { reason, native_status, native_error, providers, searches, model_rounds, outcome } = parsed;
     if (
-      (reason !== "unsupported" && reason !== "remembered" && reason !== "wire_format" &&
-        reason !== "native_error" && reason !== "always") ||
+      !isWebSearchRecoveryReason(reason) ||
       (native_status !== null && (typeof native_status !== "number" ||
         !Number.isInteger(native_status) || native_status < 100 || native_status > 599)) ||
       (native_error !== undefined && (typeof native_error !== "string" || native_error.length === 0 || native_error.length > 240)) ||
       !Array.isArray(providers) || !providers.every(provider => provider === "mysearch" || provider === "tavily") ||
       typeof searches !== "number" || !Number.isSafeInteger(searches) || searches < 0 ||
       typeof model_rounds !== "number" || !Number.isSafeInteger(model_rounds) || model_rounds < 0 ||
-      (outcome !== "running" && outcome !== "success" && outcome !== "failed")
+      !isWebSearchRecoveryOutcome(outcome)
     ) return null;
     return { reason, native_status, ...(native_error !== undefined ? { native_error } : {}), providers, searches, model_rounds, outcome };
   } catch {

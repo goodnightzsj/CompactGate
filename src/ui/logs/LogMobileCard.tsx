@@ -1,7 +1,7 @@
 import { memo } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import { routeLabel } from "../../shared/route-meta.js";
-import type { RequestLogEntry, StreamOutcome } from "../../shared/types.js";
+import type { LogSearchRecoveryFilter, RequestLogEntry, StreamOutcome } from "../../shared/types.js";
 import { formatDateTime } from "../shared/format.js";
 import { LogModelSummary, LogTokenSummary, LogTimingSummary, LogThroughputSummary } from "./LogSummary.js";
 import { LogDetailPanel } from "./LogDetailRow.js";
@@ -25,6 +25,7 @@ export const LogMobileCard = memo(function LogMobileCard({
   onFilterEndpoint,
   onFilterStatus,
   onFilterErrorSummary,
+  onFilterSearchRecovery,
   onPreviewRoute,
   reduceMotion
 }: {
@@ -40,6 +41,7 @@ export const LogMobileCard = memo(function LogMobileCard({
   onFilterEndpoint?: (endpoint: string) => void;
   onFilterStatus?: (status: number) => void;
   onFilterErrorSummary?: (errorSummary: string) => void;
+  onFilterSearchRecovery?: (filter: LogSearchRecoveryFilter) => void;
   onPreviewRoute?: (entry: RequestLogEntry) => void;
   reduceMotion: boolean;
 }) {
@@ -91,6 +93,7 @@ export const LogMobileCard = memo(function LogMobileCard({
               onFilterEndpoint={onFilterEndpoint}
               onFilterStatus={onFilterStatus}
               onFilterErrorSummary={onFilterErrorSummary}
+              onFilterSearchRecovery={onFilterSearchRecovery}
               onPreviewRoute={onPreviewRoute ? () => onPreviewRoute(entry) : undefined}
               onCollapse={() => {
               onToggle(logKey);

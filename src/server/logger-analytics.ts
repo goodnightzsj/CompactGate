@@ -1,8 +1,15 @@
 import type { DatabaseSync } from "node:sqlite";
 import { DAY_MS } from "../shared/log-range.js";
 import { isStreamOutcome, STREAM_OUTCOMES } from "../shared/stream-outcome.js";
+import {
+  isWebSearchRecoveryOutcome,
+  isWebSearchRecoveryReason,
+  WEB_SEARCH_RECOVERY_OUTCOMES,
+  WEB_SEARCH_RECOVERY_REASONS
+} from "../shared/web-search-recovery.js";
 import type {
   LogDurationBucket,
+  LogSearchRecoveryStats,
   LogSpeedBucket,
   LogStatsMetric,
   LogStatsSnapshot,
@@ -11,7 +18,8 @@ import type {
   LogUsageStatsSnapshot,
   LogAnalyticsSnapshot,
   RouteKind,
-  StreamOutcome
+  StreamOutcome,
+  WebSearchRecoveryReason
 } from "../shared/types.js";
 import {
   LOG_STANDALONE_ERROR_SQL,
@@ -448,6 +456,7 @@ function readStatsSnapshot(db: DatabaseSync, options: LogStatsOptions): LogAnaly
       total_tokens: readNumber(row.total_tokens),
       average_duration_ms: readFiniteNumber(row.average_duration_ms)
     })),
+    search_recovery: readSearchRecoveryStats(db, options, filter),
     duration_histogram: readHistogram(durations),
     first_token_histogram: readHistogram(firstTokens),
     post_first_token_histogram: readHistogram(postFirstTokens),
@@ -649,6 +658,81 @@ function readSummaryMetric(
   statement.setReadBigInts(true);
   const row = statement.get(from, to, ...filter.params) as Record<string, unknown>;
   return readMetric(row);
+}
+
+/**
+ * Search fallback aggregate over rows with a valid web_search_recovery record.
+ * The SQL validity rules mirror readWebSearchRecovery: malformed JSON, non-object
+ * values and unknown reasons/outcomes are ignored instead of forming buckets.
+ */
+function readSearchRecoveryStats(db: DatabaseSync, options: LogStatsOptions, filter: StatsRouteFilter): LogSearchRecoveryStats {
+  const statement = db.prepare(`
+    WITH valid AS (
+      SELECT CASE WHEN json_valid(web_search_recovery) THEN
+        CASE WHEN json_type(web_search_recovery) = 'object' THEN web_search_recovery END
+      END AS raw
+      FROM request_logs
+      WHERE time >= ? AND time < ?${filter.sql}
+    ),
+    recovery AS (
+      SELECT
+        json_extract(raw, '$.reason') AS reason,
+        json_extract(raw, '$.outcome') AS outcome,
+        CASE WHEN typeof(json_extract(raw, '$.searches')) = 'integer'
+            AND json_extract(raw, '$.searches') BETWEEN 0 AND 9007199254740991
+          THEN json_extract(raw, '$.searches') ELSE 0 END AS searches,
+        CASE WHEN json_type(json_extract(raw, '$.providers')) = 'array'
+            AND json_array_length(raw, '$.providers') > 0
+          THEN json_extract(raw, '$.providers[' || (json_array_length(raw, '$.providers') - 1) || ']')
+        END AS provider
+      FROM valid WHERE raw IS NOT NULL
+    )
+    SELECT reason, outcome, provider, COUNT(*) AS requests, COALESCE(SUM(searches), 0) AS searches
+    FROM recovery
+    WHERE reason IN (${WEB_SEARCH_RECOVERY_REASONS.map(reason => `'${reason}'`).join(", ")})
+      AND outcome IN (${WEB_SEARCH_RECOVERY_OUTCOMES.map(outcome => `'${outcome}'`).join(", ")})
+    GROUP BY reason, outcome, provider
+  `);
+  statement.setReadBigInts(true);
+  const rows = statement.all(options.from, options.to, ...filter.params) as Array<Record<string, unknown>>;
+  let requests = 0;
+  let success = 0;
+  let failed = 0;
+  let running = 0;
+  let searches = 0;
+  const reasons = new Map<WebSearchRecoveryReason, { requests: number; failed_requests: number; searches: number }>();
+  const providers = new Map<"mysearch" | "tavily", number>();
+  for (const row of rows) {
+    if (!isWebSearchRecoveryReason(row.reason) || !isWebSearchRecoveryOutcome(row.outcome)) continue;
+    const count = readNumber(row.requests);
+    const searchCount = readNumber(row.searches);
+    requests += count;
+    searches += searchCount;
+    if (row.outcome === "success") success += count;
+    else if (row.outcome === "failed") failed += count;
+    else running += count;
+    const bucket = reasons.get(row.reason) ?? { requests: 0, failed_requests: 0, searches: 0 };
+    bucket.requests += count;
+    bucket.searches += searchCount;
+    if (row.outcome === "failed") bucket.failed_requests += count;
+    reasons.set(row.reason, bucket);
+    if (row.provider === "mysearch" || row.provider === "tavily") {
+      providers.set(row.provider, (providers.get(row.provider) ?? 0) + count);
+    }
+  }
+  return {
+    requests,
+    success_requests: success,
+    failed_requests: failed,
+    running_requests: running,
+    searches,
+    reasons: [...reasons.entries()]
+      .sort((left, right) => right[1].requests - left[1].requests || left[0].localeCompare(right[0]))
+      .map(([reason, bucket]) => ({ reason, ...bucket })),
+    providers: [...providers.entries()]
+      .sort((left, right) => right[1] - left[1] || left[0].localeCompare(right[0]))
+      .map(([provider, count]) => ({ provider, requests: count }))
+  };
 }
 
 function readMetric(row: Record<string, unknown>): LogStatsMetric {

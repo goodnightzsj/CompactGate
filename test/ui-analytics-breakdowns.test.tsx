@@ -58,6 +58,7 @@ function snapshot(): LogStatsSnapshot {
     ],
     by_outcome: [],
     by_error: [],
+    search_recovery: { requests: 0, success_requests: 0, failed_requests: 0, running_requests: 0, searches: 0, reasons: [], providers: [] },
     duration_histogram: [],
     first_token_histogram: [],
     post_first_token_histogram: [],
@@ -1360,6 +1361,89 @@ describe("model generation speed and slowest generation panels", () => {
       expect(items[1].textContent).toContain("总耗时 500ms · 首响应 100ms");
       await act(async () => { items[0].click(); });
       expect(onOpenLog).toHaveBeenCalledWith("g-3");
+    } finally {
+      await act(async () => root.unmount());
+    }
+  });
+});
+
+describe("search recovery panel", () => {
+  it("renders the summary, reasons and drilldowns to the logs page", async () => {
+    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+    vi.stubGlobal("ResizeObserver", Observer);
+    const data = snapshot();
+    data.search_recovery = {
+      requests: 3, success_requests: 2, failed_requests: 1, running_requests: 0, searches: 4,
+      reasons: [
+        { reason: "unsupported", requests: 2, failed_requests: 0, searches: 2 },
+        { reason: "native_error", requests: 1, failed_requests: 1, searches: 2 }
+      ],
+      providers: [{ provider: "mysearch", requests: 2 }, { provider: "tavily", requests: 1 }]
+    };
+    vi.spyOn(analyticsData, "useLogStats").mockReturnValue({ data, preset: null, loading: false, error: null, refresh: vi.fn() });
+    const onOpenLogs = vi.fn();
+    const container = document.createElement("div");
+    document.body.append(container);
+    const root = createRoot(container);
+    try {
+      await act(async () => root.render(
+        <AnalyticsDashboardPage
+          preferences={null}
+          onPreferencesChange={() => undefined}
+          onNavigate={() => undefined}
+          onOpenLogs={onOpenLogs}
+        />
+      ));
+      const panel = [...container.querySelectorAll(".analytics-panel")]
+        .find((element) => element.querySelector("h3")?.textContent === "搜索回退")!;
+      expect(panel).not.toBeUndefined();
+      expect(panel.querySelector(".analytics-panel-meta")?.textContent).toBe("原生搜索失败后由 MCP 接管 · 点击原因查看日志");
+      const summary = [...panel.querySelectorAll(".analytics-search-recovery-summary > div")]
+        .map((item) => [item.querySelector("dt")?.textContent, item.querySelector("dd")?.textContent]);
+      expect(summary).toEqual([
+        ["回退请求", "3"], ["成功", "2"], ["失败", "1"], ["MCP 搜索", "4"], ["最终提供方", "MySearch 2 · Tavily 1"]
+      ]);
+      expect(panel.querySelector(".analytics-search-recovery-summary dd.is-error")?.textContent).toBe("1");
+      const rows = [...panel.querySelectorAll(".analytics-distribution-row")];
+      expect(rows.map((row) => row.querySelector(".analytics-distribution-label button")?.textContent))
+        .toEqual(["原生不支持 ↗", "原生失败 ↗"]);
+      expect(rows.map((row) => row.querySelector(":scope > small")?.textContent))
+        .toEqual(["失败 0 · MCP 搜索 2", "失败 1 · MCP 搜索 2"]);
+      expect(rows[0].querySelector(".analytics-distribution-track .is-error")).toBeNull();
+      expect(rows[1].querySelector(".analytics-distribution-track .is-error")).not.toBeNull();
+      await act(async () => { rows[1].querySelector<HTMLButtonElement>(".analytics-drilldown")!.click(); });
+      expect(onOpenLogs).toHaveBeenLastCalledWith({ ...data.range, searchRecovery: "native_error" });
+      const viewAll = [...panel.querySelectorAll<HTMLButtonElement>("button")]
+        .find((button) => button.textContent === "查看全部回退日志")!;
+      await act(async () => { viewAll.click(); });
+      expect(onOpenLogs).toHaveBeenLastCalledWith({ ...data.range, searchRecovery: "any" });
+    } finally {
+      await act(async () => root.unmount());
+    }
+  });
+
+  it("shows the empty state and hides the view-all action when no search fallback was recorded", async () => {
+    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+    vi.stubGlobal("ResizeObserver", Observer);
+    const data = snapshot();
+    vi.spyOn(analyticsData, "useLogStats").mockReturnValue({ data, preset: null, loading: false, error: null, refresh: vi.fn() });
+    const container = document.createElement("div");
+    document.body.append(container);
+    const root = createRoot(container);
+    try {
+      await act(async () => root.render(
+        <AnalyticsDashboardPage
+          preferences={null}
+          onPreferencesChange={() => undefined}
+          onNavigate={() => undefined}
+          onOpenLogs={vi.fn()}
+        />
+      ));
+      const panel = [...container.querySelectorAll(".analytics-panel")]
+        .find((element) => element.querySelector("h3")?.textContent === "搜索回退")!;
+      expect(panel.querySelector(".analytics-inline-empty")?.textContent).toBe("所选范围没有搜索回退记录");
+      expect(panel.querySelector(".analytics-search-recovery")).toBeNull();
+      expect([...panel.querySelectorAll("button")].some((button) => button.textContent === "查看全部回退日志")).toBe(false);
     } finally {
       await act(async () => root.unmount());
     }

@@ -619,6 +619,53 @@ describe("CompactGate logs and capture", () => {
     await bad.arrayBuffer();
   });
 
+  it("filters log pages by search fallback record, outcome and reason", async () => {
+    const app = await startApp();
+    const db = new DatabaseSync(path.join(app.dir, "compactgate-logs.sqlite"));
+    try {
+      const insert = db.prepare(`
+        INSERT INTO request_logs (time, route, method, path, status, duration_ms, upstream_host, request_id, web_search_recovery)
+        VALUES (?, ?, 'POST', '/anthropic/v1/messages', ?, ?, ?, ?, ?)
+      `);
+      const now = new Date().toISOString();
+      insert.run(now, "claude", 200, 100, "c.example", "sr-1", '{"reason":"unsupported","native_status":400,"providers":["mysearch"],"searches":1,"model_rounds":2,"outcome":"success"}');
+      insert.run(now, "claude", 502, 100, "c.example", "sr-2", '{"reason":"native_error","native_status":502,"native_error":"boom","providers":["mysearch","tavily"],"searches":2,"model_rounds":3,"outcome":"failed"}');
+      insert.run(now, "claude", 200, 100, "c.example", "sr-3", '{"reason":"always","native_status":null,"providers":["tavily"],"searches":1,"model_rounds":2,"outcome":"success"}');
+      insert.run(now, "claude", 200, 100, "c.example", "sr-4", '{"reason":"remembered","native_status":null,"providers":[],"searches":0,"model_rounds":0,"outcome":"running"}');
+      insert.run(now, "claude", 200, 100, "c.example", "sr-5", "not json");
+      insert.run(now, "claude", 200, 100, "c.example", "sr-6", null);
+    } finally {
+      db.close();
+    }
+
+    const any = await fetchLogPage(app.url, "?search_recovery=any");
+    expect(any.total).toBe(4);
+    expect(any.logs.map((entry) => entry.request_id).sort()).toEqual(["sr-1", "sr-2", "sr-3", "sr-4"]);
+    expect(any.counts).toEqual({ all: 4, primary: 0, compact: 0, claude: 4 });
+    expect(any.logs.find((entry) => entry.request_id === "sr-2")?.web_search_recovery).toMatchObject({
+      reason: "native_error", native_error: "boom", searches: 2, model_rounds: 3, outcome: "failed"
+    });
+
+    const success = await fetchLogPage(app.url, "?search_recovery=success");
+    expect(success.logs.map((entry) => entry.request_id).sort()).toEqual(["sr-1", "sr-3"]);
+    const failed = await fetchLogPage(app.url, "?search_recovery=failed");
+    expect(failed.logs.map((entry) => entry.request_id)).toEqual(["sr-2"]);
+    expect(failed.status_counts).toEqual({ all: 1, normal: 0, error: 1 });
+
+    const reason = await fetchLogPage(app.url, "?search_recovery=native_error");
+    expect(reason.logs.map((entry) => entry.request_id)).toEqual(["sr-2"]);
+    const combined = await fetchLogPage(app.url, "?search_recovery=success&status=error");
+    expect(combined.total).toBe(0);
+    const successClaude = await fetchLogPage(app.url, "?search_recovery=success&route=claude");
+    expect(successClaude.total).toBe(2);
+
+    for (const bad of ["unknown", "", "any2"]) {
+      const response = await fetch(`${app.url}/api/logs/recent?search_recovery=${bad}`);
+      expect(response.status).toBe(400);
+      await response.arrayBuffer();
+    }
+  });
+
   it("filters log pages by exact endpoint and status code", async () => {
     const app = await startApp();
     const db = new DatabaseSync(path.join(app.dir, "compactgate-logs.sqlite"));

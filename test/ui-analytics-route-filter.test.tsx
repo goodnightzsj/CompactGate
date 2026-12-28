@@ -43,6 +43,7 @@ function snapshot(): LogStatsSnapshot {
     trend: [],
     by_route: [], by_host: [], by_model: [], by_endpoint: [], by_status: [], by_credential: [],
     by_outcome: [], by_error: [],
+    search_recovery: { requests: 0, success_requests: 0, failed_requests: 0, running_requests: 0, searches: 0, reasons: [], providers: [] },
     duration_histogram: [], first_token_histogram: [], post_first_token_histogram: [], generation_tps_histogram: [],
     slowest_requests: [], slowest_first_token_requests: [], slowest_post_first_token_requests: [], slowest_generation_requests: [],
     model_mappings: [], overview: null

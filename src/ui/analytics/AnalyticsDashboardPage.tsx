@@ -1,6 +1,6 @@
 import { useMemo, useState, type RefObject } from "react";
 import type { StudioPage } from "../app-types.js";
-import type { LogDrilldownFilter, LogStatsSnapshot, RouteKind, StreamOutcome } from "../../shared/types.js";
+import type { LogDrilldownFilter, LogSearchRecoveryFilter, LogStatsSnapshot, RouteKind, StreamOutcome } from "../../shared/types.js";
 import { streamOutcomeLabel } from "../../shared/stream-outcome.js";
 import { routeLabel } from "../../shared/route-meta.js";
 import { DAY_MS } from "../../shared/log-range.js";
@@ -21,6 +21,7 @@ import {
   AnalyticsPanel,
   AnalyticsModelSpeed,
   AnalyticsRefreshStatus,
+  AnalyticsSearchRecovery,
   AnalyticsSegmented,
   AnalyticsSlowestRequests,
   AnalyticsSpeedHistogram,
@@ -138,7 +139,7 @@ export function AnalyticsDashboardPage({ preferences, onPreferencesChange, onNav
   preferences: AnalyticsPreferences | null;
   onPreferencesChange: (preferences: AnalyticsPreferences) => void;
   onNavigate: (page: StudioPage) => void;
-  onOpenLogs: (filter: LogDrilldownFilter & { host?: string; search?: string; keyName?: string | null; outcome?: StreamOutcome | null; endpoint?: string; statusCode?: number; errorSummary?: string; minDurationMs?: number; maxDurationMs?: number; minFirstTokenMs?: number; maxFirstTokenMs?: number; minPostFirstTokenMs?: number; maxPostFirstTokenMs?: number; minGenerationTps?: number; maxGenerationTps?: number; route?: RouteKind }) => void;
+  onOpenLogs: (filter: LogDrilldownFilter & { host?: string; search?: string; keyName?: string | null; outcome?: StreamOutcome | null; endpoint?: string; statusCode?: number; errorSummary?: string; minDurationMs?: number; maxDurationMs?: number; minFirstTokenMs?: number; maxFirstTokenMs?: number; minPostFirstTokenMs?: number; maxPostFirstTokenMs?: number; minGenerationTps?: number; maxGenerationTps?: number; searchRecovery?: LogSearchRecoveryFilter; route?: RouteKind }) => void;
   onOpenLog?: (requestId: string) => void;
   snapshot?: RefObject<AnalyticsSnapshotCache | null>;
 }) {
@@ -933,6 +934,27 @@ export function AnalyticsDashboardPage({ preferences, onPreferencesChange, onNav
                   <AnalyticsSlowestRequests rows={stats.data.slowest_requests} onOpenLog={onOpenLog} />
                 </AnalyticsPanel>
               </div>
+            )}
+
+            {stats.data.summary.requests > 0 && (
+              <AnalyticsPanel
+                title="搜索回退"
+                meta="原生搜索失败后由 MCP 接管 · 点击原因查看日志"
+                actions={stats.data.search_recovery.requests > 0 ? (
+                  <button
+                    type="button"
+                    className="btn btn-sm"
+                    onClick={() => onOpenLogs({ ...stats.data!.range, searchRecovery: "any" })}
+                  >
+                    查看全部回退日志
+                  </button>
+                ) : undefined}
+              >
+                <AnalyticsSearchRecovery
+                  stats={stats.data.search_recovery}
+                  onOpenLogs={(searchRecovery) => onOpenLogs({ ...stats.data!.range, searchRecovery })}
+                />
+              </AnalyticsPanel>
             )}
 
             {stats.data.summary.requests > 0 && (

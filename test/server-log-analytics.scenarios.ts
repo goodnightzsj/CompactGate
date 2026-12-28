@@ -91,6 +91,33 @@ describe("log stats API", () => {
     }
   });
 
+  it("reports search fallback activity in the full stats view only", async () => {
+    const app = await startApp();
+    const from = "2026-08-07T00:00:00.000Z";
+    const to = "2026-08-08T00:00:00.000Z";
+    const db = new DatabaseSync(path.join(app.dir, "compactgate-logs.sqlite"));
+    try {
+      const insert = db.prepare(`INSERT INTO request_logs (time, route, method, path, status, duration_ms, upstream_host, request_id, web_search_recovery)
+        VALUES (?, ?, 'POST', '/anthropic/v1/messages', 200, 10, 'synthetic.invalid', ?, ?)`);
+      insert.run(from, "claude", "sr-api-1", '{"reason":"unsupported","native_status":400,"providers":["mysearch"],"searches":1,"model_rounds":2,"outcome":"success"}');
+      insert.run(from, "claude", "sr-api-2", '{"reason":"native_error","native_status":502,"providers":["tavily"],"searches":2,"model_rounds":3,"outcome":"failed"}');
+      insert.run(from, "primary", "sr-api-3", '{"reason":"always","native_status":null,"providers":["tavily"],"searches":1,"model_rounds":2,"outcome":"success"}');
+    } finally { db.close(); }
+    const base = `${app.url}/api/logs/stats?${new URLSearchParams({ from, to })}`;
+    const full = await (await fetch(base)).json();
+    expect(full.search_recovery).toMatchObject({
+      requests: 3, success_requests: 2, failed_requests: 1, searches: 4,
+      providers: [{ provider: "tavily", requests: 2 }, { provider: "mysearch", requests: 1 }]
+    });
+    const claude = await (await fetch(`${base}&route=claude`)).json();
+    expect(claude.search_recovery).toMatchObject({
+      requests: 2, success_requests: 1, failed_requests: 1, searches: 3,
+      providers: [{ provider: "mysearch", requests: 1 }, { provider: "tavily", requests: 1 }]
+    });
+    const usage = await (await fetch(`${base}&view=usage`)).json();
+    expect(usage).not.toHaveProperty("search_recovery");
+  });
+
   it("uses the selected window's actual duration for per-minute rates", async () => {
     const app = await startApp();
     const from = "2026-08-07T00:00:00.000Z";

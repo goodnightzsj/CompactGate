@@ -280,6 +280,33 @@ describe("log page reader", () => {
     expect(combined.logs.every((entry) => entry.error_summary?.trim() === "upstream down" && entry.status === 500)).toBe(true);
   });
 
+  it("serves search recovery filters through the read worker, ignoring malformed or unknown records", async () => {
+    const { logger, writer } = await fixture();
+    writer.exec(`
+      UPDATE request_logs SET web_search_recovery = '{"reason":"unsupported","native_status":400,"providers":["mysearch"],"searches":1,"model_rounds":2,"outcome":"success"}' WHERE id <= 20;
+      UPDATE request_logs SET web_search_recovery = '{"reason":"native_error","native_status":502,"native_error":"boom","providers":[],"searches":0,"model_rounds":1,"outcome":"failed"}' WHERE id > 20 AND id <= 40;
+      UPDATE request_logs SET web_search_recovery = '{"reason":"always","native_status":null,"providers":[],"searches":0,"model_rounds":0,"outcome":"running"}' WHERE id > 40 AND id <= 50;
+      UPDATE request_logs SET web_search_recovery = 'not json' WHERE id > 50 AND id <= 60;
+      UPDATE request_logs SET web_search_recovery = '{"reason":"weird","outcome":"success"}' WHERE id > 60 AND id <= 70;
+      UPDATE request_logs SET web_search_recovery = '{"reason":"always","outcome":"weird"}' WHERE id > 70 AND id <= 75;
+    `);
+    const expected = [
+      ["any", 50], ["success", 20], ["failed", 20], ["unsupported", 20],
+      ["native_error", 20], ["always", 10], ["remembered", 0], ["wire_format", 0]
+    ] as const;
+    for (const [searchRecovery, total] of expected) {
+      const options = { searchRecovery, limit: 5, offset: 0 };
+      const page = await logger.pageAsync(options);
+      expect(page).toEqual(logger.page(options));
+      expect(page.total, searchRecovery).toBe(total);
+    }
+    const failed = { searchRecovery: "failed" as const, statusCode: 500, limit: 5, offset: 0 };
+    const failedPage = await logger.pageAsync(failed);
+    expect(failedPage).toEqual(logger.page(failed));
+    expect(failedPage.total).toBe(10);
+    expect(failedPage.logs.every((entry) => entry.web_search_recovery?.reason === "native_error" && entry.status === 500)).toBe(true);
+  });
+
   it("retains paging, facet exclusions and committed updates", async () => {
     const { logger, writer } = await fixture();
     const page = await logger.pageAsync({ limit: 10, offset: 0, search: "fixture", route: "compact" });

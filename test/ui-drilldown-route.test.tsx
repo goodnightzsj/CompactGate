@@ -46,6 +46,15 @@ it("carries a drilldown route into the log route filter and resets it when absen
       from: "2026-08-07T00:00:00.000Z", to: "2026-08-08T00:00:00.000Z", model: "gpt-a"
     }));
     expect(models.pageOutlet.logsPage.routeFilter).toBe("all");
+    await act(async () => models.pageOutlet.onLogDrilldown({
+      from: "2026-08-07T00:00:00.000Z", to: "2026-08-08T00:00:00.000Z", searchRecovery: "native_error"
+    }));
+    expect(models.pageOutlet.logsPage.searchRecoveryFilter).toBe("native_error");
+    await act(async () => models.pageOutlet.onLogDrilldown({
+      from: "2026-08-07T00:00:00.000Z", to: "2026-08-08T00:00:00.000Z", route: "claude"
+    }));
+    expect(models.pageOutlet.logsPage.searchRecoveryFilter).toBeUndefined();
+    expect(models.pageOutlet.logsPage.routeFilter).toBe("claude");
   } finally {
     await act(async () => root.unmount());
     host.remove();

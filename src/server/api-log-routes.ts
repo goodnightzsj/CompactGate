@@ -18,9 +18,10 @@ import { LogStatsBusyError } from "./log-stats-reader.js";
 import type { CaptureReadResult, DebugCaptureWriter } from "./debug-capture.js";
 import type { StudioEventBroadcaster } from "./studio-events.js";
 import type { ServerRuntime } from "./server-runtime.js";
-import type { LogDrilldownFilter, StreamOutcome } from "../shared/types.js";
+import type { LogDrilldownFilter, LogSearchRecoveryFilter, StreamOutcome } from "../shared/types.js";
 import { DAY_MS, MAX_LOG_RANGE_DAYS } from "../shared/log-range.js";
 import { isStreamOutcome } from "../shared/stream-outcome.js";
+import { isLogSearchRecoveryFilter } from "../shared/web-search-recovery.js";
 
 export async function handleLogApi(
   req: IncomingMessage,
@@ -367,6 +368,14 @@ function readLogPageQuery(url: URL, configStore: ConfigStore) {
     }
     errorSummary = trimmed;
   }
+  const searchRecoveryParam = url.searchParams.get("search_recovery");
+  let searchRecovery: LogSearchRecoveryFilter | undefined;
+  if (searchRecoveryParam !== null) {
+    if (!isLogSearchRecoveryFilter(searchRecoveryParam)) {
+      throw new ConfigError("Log search_recovery must be any, success, failed, unsupported, remembered, wire_format, native_error or always.");
+    }
+    searchRecovery = searchRecoveryParam;
+  }
   let drilldown: LogDrilldownFilter | undefined;
   if (["from", "to", "model", "calendar_tz"].some((key) => url.searchParams.has(key))) {
     if (!url.searchParams.get("from") || !url.searchParams.get("to")) {
@@ -405,6 +414,7 @@ function readLogPageQuery(url: URL, configStore: ConfigStore) {
     ...(endpoint !== undefined ? { endpoint } : {}),
     ...(statusCode !== undefined ? { statusCode } : {}),
     ...(errorSummary !== undefined ? { errorSummary } : {}),
+    ...(searchRecovery !== undefined ? { searchRecovery } : {}),
     limit, offset, beforeSequence
   };
 }

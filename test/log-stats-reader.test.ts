@@ -293,6 +293,60 @@ describe("log statistics reader", () => {
     expect(readLogStats(writer, { ...range, view: "usage" })).not.toHaveProperty("by_error");
   });
 
+  it("aggregates search fallback records and ignores malformed or unknown ones", async () => {
+    const { writer } = await fixture();
+    writer.exec(`
+      INSERT INTO request_logs(time, route, method, path, status, duration_ms, upstream_host, request_id, web_search_recovery)
+      VALUES ('2026-08-07T00:00:00.000Z', 'primary', 'POST', '/anthropic/v1/messages', 200, 10, 'fixture.invalid', 'sr-1',
+              '{"reason":"unsupported","native_status":400,"providers":["mysearch"],"searches":1,"model_rounds":2,"outcome":"success"}'),
+             ('2026-08-07T00:01:00.000Z', 'primary', 'POST', '/anthropic/v1/messages', 200, 10, 'fixture.invalid', 'sr-2',
+              '{"reason":"unsupported","native_status":400,"providers":["mysearch"],"searches":1,"model_rounds":2,"outcome":"success"}'),
+             ('2026-08-07T00:02:00.000Z', 'primary', 'POST', '/anthropic/v1/messages', 502, 10, 'fixture.invalid', 'sr-3',
+              '{"reason":"native_error","native_status":502,"native_error":"boom","providers":["mysearch","tavily"],"searches":2,"model_rounds":3,"outcome":"failed"}'),
+             ('2026-08-07T00:03:00.000Z', 'primary', 'POST', '/anthropic/v1/messages', 200, 10, 'fixture.invalid', 'sr-4',
+              '{"reason":"remembered","native_status":null,"providers":[],"searches":0,"model_rounds":0,"outcome":"running"}'),
+             ('2026-08-07T00:04:00.000Z', 'claude', 'POST', '/anthropic/v1/messages', 200, 10, 'fixture.invalid', 'sr-5',
+              '{"reason":"always","native_status":null,"providers":["tavily"],"searches":1,"model_rounds":2,"outcome":"success"}'),
+             ('2026-08-07T00:05:00.000Z', 'claude', 'POST', '/anthropic/v1/messages', 200, 10, 'fixture.invalid', 'sr-6',
+              '{"reason":"wire_format","native_status":null,"providers":["mysearch"],"searches":3,"model_rounds":4,"outcome":"success"}'),
+             ('2026-08-07T00:06:00.000Z', 'primary', 'POST', '/anthropic/v1/messages', 200, 10, 'fixture.invalid', 'sr-7', 'not json'),
+             ('2026-08-07T00:07:00.000Z', 'primary', 'POST', '/anthropic/v1/messages', 200, 10, 'fixture.invalid', 'sr-8',
+              '{"reason":"unknown","native_status":null,"providers":[],"searches":0,"model_rounds":0,"outcome":"success"}'),
+             ('2026-08-07T00:08:00.000Z', 'primary', 'POST', '/anthropic/v1/messages', 200, 10, 'fixture.invalid', 'sr-9',
+              '{"reason":"always","outcome":"weird"}'),
+             ('2026-08-07T00:09:00.000Z', 'primary', 'POST', '/anthropic/v1/messages', 200, 10, 'fixture.invalid', 'sr-10',
+              '["not","an","object"]')
+    `);
+    const full = readLogStats(writer, range);
+    expect(full.search_recovery).toEqual({
+      requests: 6, success_requests: 4, failed_requests: 1, running_requests: 1, searches: 8,
+      reasons: [
+        { reason: "unsupported", requests: 2, failed_requests: 0, searches: 2 },
+        { reason: "always", requests: 1, failed_requests: 0, searches: 1 },
+        { reason: "native_error", requests: 1, failed_requests: 1, searches: 2 },
+        { reason: "remembered", requests: 1, failed_requests: 0, searches: 0 },
+        { reason: "wire_format", requests: 1, failed_requests: 0, searches: 3 }
+      ],
+      providers: [
+        { provider: "mysearch", requests: 3 },
+        { provider: "tavily", requests: 2 }
+      ]
+    });
+    const claude = readLogStats(writer, { ...range, route: "claude" });
+    expect(claude.search_recovery).toEqual({
+      requests: 2, success_requests: 2, failed_requests: 0, running_requests: 0, searches: 4,
+      reasons: [
+        { reason: "always", requests: 1, failed_requests: 0, searches: 1 },
+        { reason: "wire_format", requests: 1, failed_requests: 0, searches: 3 }
+      ],
+      providers: [
+        { provider: "mysearch", requests: 1 },
+        { provider: "tavily", requests: 1 }
+      ]
+    });
+    expect(readLogStats(writer, { ...range, view: "usage" })).not.toHaveProperty("search_recovery");
+  });
+
   it("adds per-model duration and first-token percentiles to the full view only", async () => {
     const { writer } = await fixture();
     writer.exec(`
@@ -442,7 +496,9 @@ describe("log statistics reader", () => {
   it("scopes every aggregate to one route when the stats request filters by route", async () => {
     const { writer } = await fixture();
     writer.exec("DELETE FROM request_logs");
-    const now = new Date().toISOString();
+    // The five-minute overview window is [generatedAt - 5min, generatedAt); a row
+    // stamped with the same millisecond as generatedAt would fall outside it.
+    const now = new Date(Date.now() - 1000).toISOString();
     writer.exec(`
       INSERT INTO request_logs(time, route, method, path, status, duration_ms, first_token_ms, upstream_host, request_id, response_model, response_model_source, input_tokens, total_tokens, error_summary, generation_sample)
       VALUES

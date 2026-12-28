@@ -919,6 +919,41 @@
   gap: 12px;
 }
 
+.analytics-search-recovery {
+  display: grid;
+  gap: 14px;
+}
+
+.analytics-search-recovery-summary {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 18px;
+  margin: 0;
+  padding: 0 0 12px;
+  border-bottom: 1px solid var(--hairline);
+}
+
+.analytics-search-recovery-summary > div {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+
+.analytics-search-recovery-summary dt {
+  color: var(--muted);
+  font-size: 0.68rem;
+  letter-spacing: 0.04em;
+}
+
+.analytics-search-recovery-summary dd {
+  margin: 0;
+  color: var(--ink);
+  font-family: var(--font-mono);
+  font-size: 0.78rem;
+}
+
+.analytics-search-recovery-summary dd.is-error { color: var(--brick); }
+
 .analytics-distribution-row {
   display: grid;
   gap: 5px;

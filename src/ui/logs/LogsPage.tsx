@@ -4,7 +4,9 @@ import { AnimatePresence, motion } from "framer-motion";
 import type { HTMLMotionProps } from "framer-motion";
 import { PROVIDER_LABELS, routeLabel } from "../../shared/route-meta.js";
 import { STREAM_OUTCOMES, streamOutcomeLabel } from "../../shared/stream-outcome.js";
+import { LOG_SEARCH_RECOVERY_FILTERS, logSearchRecoveryFilterLabel } from "../../shared/web-search-recovery.js";
 import type {
+  LogSearchRecoveryFilter,
   LogStatusKind,
   LogDrilldownFilter,
   ProviderLogCounts,
@@ -108,8 +110,8 @@ export function LogsPage({
   logs, pendingLogCount = 0,
   logCounts, providerCounts, statusCounts, totalLogCount, allLogCount,
   hostOptions, hasMoreLogs, isLoadingLogs, isLoadingMoreLogs, hasStaleLogs,
-  routeFilter, statusFilter, hostFilter, searchFilter, responseModelFilter, keyNameFilter, outcomeFilter, endpointFilter, statusCodeFilter, errorSummaryFilter, minDurationMs, maxDurationMs, minFirstTokenMs, maxFirstTokenMs, minPostFirstTokenMs, maxPostFirstTokenMs, minGenerationTps, maxGenerationTps, drilldown, onDrilldownChange,
-  onRouteFilterChange, onStatusFilterChange, onHostFilterChange, onSearchFilterChange, onResponseModelFilterChange, onKeyNameFilterChange, onOutcomeFilterChange, onEndpointFilterChange, onStatusCodeFilterChange, onErrorSummaryFilterChange, onMinDurationMsChange, onMaxDurationMsChange, onMinFirstTokenMsChange, onMaxFirstTokenMsChange, onMinPostFirstTokenMsChange, onMaxPostFirstTokenMsChange, onMinGenerationTpsChange, onMaxGenerationTpsChange,
+  routeFilter, statusFilter, hostFilter, searchFilter, responseModelFilter, keyNameFilter, outcomeFilter, endpointFilter, statusCodeFilter, errorSummaryFilter, minDurationMs, maxDurationMs, minFirstTokenMs, maxFirstTokenMs, minPostFirstTokenMs, maxPostFirstTokenMs, minGenerationTps, maxGenerationTps, searchRecoveryFilter, drilldown, onDrilldownChange,
+  onRouteFilterChange, onStatusFilterChange, onHostFilterChange, onSearchFilterChange, onResponseModelFilterChange, onKeyNameFilterChange, onOutcomeFilterChange, onEndpointFilterChange, onStatusCodeFilterChange, onErrorSummaryFilterChange, onMinDurationMsChange, onMaxDurationMsChange, onMinFirstTokenMsChange, onMaxFirstTokenMsChange, onMinPostFirstTokenMsChange, onMaxPostFirstTokenMsChange, onMinGenerationTpsChange, onMaxGenerationTpsChange, onSearchRecoveryFilterChange,
   onLoadMore, onRetryLogs, onOpenSamples, onPreviewRoute, error
 }: {
   logs: RequestLogEntry[];
@@ -148,6 +150,8 @@ export function LogsPage({
   minGenerationTps?: number;
   /** Exclusive maximum generation rate filter in output tokens per second (positive integer). */
   maxGenerationTps?: number;
+  /** Search fallback filter: any record, a fallback outcome, or a trigger reason. */
+  searchRecoveryFilter?: LogSearchRecoveryFilter;
   drilldown?: LogDrilldownFilter;
   onDrilldownChange: (filter: LogDrilldownFilter | undefined) => void;
   onRouteFilterChange: (route: "all" | RouteKind) => void;
@@ -168,6 +172,7 @@ export function LogsPage({
   onMaxPostFirstTokenMsChange?: (maxPostFirstTokenMs: number | undefined) => void;
   onMinGenerationTpsChange?: (minGenerationTps: number | undefined) => void;
   onMaxGenerationTpsChange?: (maxGenerationTps: number | undefined) => void;
+  onSearchRecoveryFilterChange?: (filter: LogSearchRecoveryFilter | undefined) => void;
   onOpenSamples: () => void;
   /** Prefills the route test form with this request and opens the routes page. */
   onPreviewRoute?: (entry: RequestLogEntry) => void;
@@ -215,7 +220,7 @@ export function LogsPage({
     narrowViewport,
     onLoadMore
   });
-  const hasActiveFilters = Boolean(drilldown) || responseModelFilter !== undefined || keyNameFilter !== undefined || outcomeFilter !== undefined || endpointFilter !== undefined || statusCodeFilter !== undefined || errorSummaryFilter !== undefined || minDurationMs !== undefined || maxDurationMs !== undefined || minFirstTokenMs !== undefined || maxFirstTokenMs !== undefined || minPostFirstTokenMs !== undefined || maxPostFirstTokenMs !== undefined || minGenerationTps !== undefined || maxGenerationTps !== undefined || routeFilter !== "all" || statusFilter !== "all" || hostFilter !== ALL_HOSTS_FILTER || searchFilter.trim().length > 0;
+  const hasActiveFilters = Boolean(drilldown) || responseModelFilter !== undefined || keyNameFilter !== undefined || outcomeFilter !== undefined || endpointFilter !== undefined || statusCodeFilter !== undefined || errorSummaryFilter !== undefined || minDurationMs !== undefined || maxDurationMs !== undefined || minFirstTokenMs !== undefined || maxFirstTokenMs !== undefined || minPostFirstTokenMs !== undefined || maxPostFirstTokenMs !== undefined || minGenerationTps !== undefined || maxGenerationTps !== undefined || searchRecoveryFilter !== undefined || routeFilter !== "all" || statusFilter !== "all" || hostFilter !== ALL_HOSTS_FILTER || searchFilter.trim().length > 0;
   const activePreset = activeLogTimePreset(drilldown);
   const pickerDates = useMemo(() => logDrilldownDateInputs(drilldown), [drilldown]);
   // The loaded window supplies endpoint choices; the active filter stays listed
@@ -402,6 +407,7 @@ export function LogsPage({
               onFilterEndpoint={onEndpointFilterChange}
               onFilterStatus={onStatusCodeFilterChange}
               onFilterErrorSummary={onErrorSummaryFilterChange}
+              onFilterSearchRecovery={onSearchRecoveryFilterChange}
               onPreviewRoute={onPreviewRoute}
             />
           </LogMotionCard>
@@ -472,6 +478,7 @@ export function LogsPage({
                     onFilterEndpoint={onEndpointFilterChange}
                     onFilterStatus={onStatusCodeFilterChange}
                     onFilterErrorSummary={onErrorSummaryFilterChange}
+                    onFilterSearchRecovery={onSearchRecoveryFilterChange}
                     onPreviewRoute={onPreviewRoute ? () => onPreviewRoute(entry) : undefined}
                     onCollapse={() => {
                     toggleLog(logKey);
@@ -485,7 +492,7 @@ export function LogsPage({
 
         return rows;
       })
-  ), [narrowViewport, expandedLogKey, reduceMotion, effectiveRowTransition, effectiveDetailTransition, toggleLog, handleRowKeyDown, keyboardHintId, showAllColumns, onHostFilterChange, onResponseModelFilterChange, onKeyNameFilterChange, onOutcomeFilterChange, onEndpointFilterChange, onStatusCodeFilterChange, onErrorSummaryFilterChange, onPreviewRoute]);
+  ), [narrowViewport, expandedLogKey, reduceMotion, effectiveRowTransition, effectiveDetailTransition, toggleLog, handleRowKeyDown, keyboardHintId, showAllColumns, onHostFilterChange, onResponseModelFilterChange, onKeyNameFilterChange, onOutcomeFilterChange, onEndpointFilterChange, onStatusCodeFilterChange, onErrorSummaryFilterChange, onSearchRecoveryFilterChange, onPreviewRoute]);
 
   const renderedLogs = useMemo(() => {
     // An exact tail trim cannot move surviving groups. All other changes retain
@@ -516,6 +523,7 @@ export function LogsPage({
       ...(maxPostFirstTokenMs !== undefined ? { maxPostFirstTokenMs } : {}),
       ...(minGenerationTps !== undefined ? { minGenerationTps } : {}),
       ...(maxGenerationTps !== undefined ? { maxGenerationTps } : {}),
+      ...(searchRecoveryFilter !== undefined ? { searchRecovery: searchRecoveryFilter } : {}),
       ...(drilldown ? { drilldown } : {})
     };
   }
@@ -541,6 +549,7 @@ export function LogsPage({
       ...(maxPostFirstTokenMs !== undefined ? { maxPostFirstTokenMs } : {}),
       ...(minGenerationTps !== undefined ? { minGenerationTps } : {}),
       ...(maxGenerationTps !== undefined ? { maxGenerationTps } : {}),
+      ...(searchRecoveryFilter !== undefined ? { searchRecovery: searchRecoveryFilter } : {}),
       ...(drilldown ? { drilldown } : {})
     };
   }
@@ -565,6 +574,7 @@ export function LogsPage({
     onMaxPostFirstTokenMsChange?.(saved.maxPostFirstTokenMs);
     onMinGenerationTpsChange?.(saved.minGenerationTps);
     onMaxGenerationTpsChange?.(saved.maxGenerationTps);
+    onSearchRecoveryFilterChange?.(saved.searchRecovery);
     onDrilldownChange(saved.drilldown);
   }
 
@@ -592,6 +602,7 @@ export function LogsPage({
     onMaxPostFirstTokenMsChange?.(undefined);
     onMinGenerationTpsChange?.(undefined);
     onMaxGenerationTpsChange?.(undefined);
+    onSearchRecoveryFilterChange?.(undefined);
     clearDrilldown();
   }
 
@@ -731,6 +742,7 @@ export function LogsPage({
               maxPostFirstTokenMs !== undefined ? `首响应后耗时 < ${formatDurationMs(maxPostFirstTokenMs)}` : null,
               minGenerationTps !== undefined ? `生成速度 ≥ ${minGenerationTps} tok/s` : null,
               maxGenerationTps !== undefined ? `生成速度 < ${maxGenerationTps} tok/s` : null,
+              searchRecoveryFilter !== undefined ? `搜索回退：${logSearchRecoveryFilterLabel(searchRecoveryFilter)}` : null,
               drilldown?.model !== undefined ? `响应模型：${drilldown.model ?? "未识别模型"}` : null,
               drilldown ? "已限定时间" : null,
               routeFilter !== "all" ? routeLabel(routeFilter) : null,
@@ -769,6 +781,15 @@ export function LogsPage({
                 { value: "", label: "未记录结果" }
               ]}
               onChange={(value) => onOutcomeFilterChange?.(value === "all" ? undefined : value === "" ? null : value as StreamOutcome)}
+            />
+            <CustomSelect
+              label="搜索回退"
+              value={searchRecoveryFilter ?? "all"}
+              options={[
+                { value: "all", label: "全部搜索回退" },
+                ...LOG_SEARCH_RECOVERY_FILTERS.map((filter) => ({ value: filter, label: logSearchRecoveryFilterLabel(filter) }))
+              ]}
+              onChange={(value) => onSearchRecoveryFilterChange?.(value === "all" ? undefined : value as LogSearchRecoveryFilter)}
             />
             <CustomSelect
               label="上游 Host"
@@ -1015,6 +1036,7 @@ export function LogsPage({
         {maxPostFirstTokenMs !== undefined && <button type="button" onClick={() => removeFilter(() => onMaxPostFirstTokenMsChange?.(undefined))} aria-label="移除最大首响应后耗时筛选">首响应后耗时 &lt; {formatDurationMs(maxPostFirstTokenMs)} ×</button>}
         {minGenerationTps !== undefined && <button type="button" onClick={() => removeFilter(() => onMinGenerationTpsChange?.(undefined))} aria-label="移除最小生成速度筛选">生成速度 ≥ {minGenerationTps} tok/s ×</button>}
         {maxGenerationTps !== undefined && <button type="button" onClick={() => removeFilter(() => onMaxGenerationTpsChange?.(undefined))} aria-label="移除最大生成速度筛选">生成速度 &lt; {maxGenerationTps} tok/s ×</button>}
+        {searchRecoveryFilter !== undefined && <button type="button" onClick={() => removeFilter(() => onSearchRecoveryFilterChange?.(undefined))} aria-label="移除搜索回退筛选">搜索回退：{logSearchRecoveryFilterLabel(searchRecoveryFilter)} ×</button>}
         {drilldown?.model !== undefined && <button type="button" onClick={() => removeFilter(() => onDrilldownChange({ ...drilldown, model: undefined }))} aria-label="移除响应模型筛选">{drilldown.model ?? "未识别模型"} ×</button>}
         {drilldown && <button type="button" onClick={clearDrilldown} aria-label="移除时间与模型范围">限定时间与模型 ×</button>}
       </div>}
@@ -1045,6 +1067,7 @@ export function LogsPage({
             onFilterEndpoint={onEndpointFilterChange}
             onFilterStatus={onStatusCodeFilterChange}
             onFilterErrorSummary={onErrorSummaryFilterChange}
+            onFilterSearchRecovery={onSearchRecoveryFilterChange}
             onPreviewRoute={onPreviewRoute ? () => onPreviewRoute(pinnedLinkedEntry) : undefined}
             onCollapse={dismissLinkedRequest}
           />

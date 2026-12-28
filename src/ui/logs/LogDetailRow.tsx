@@ -2,7 +2,12 @@ import type { ReactNode } from "react";
 import { useEffect, useRef, useState } from "react";
 import { routeLabel } from "../../shared/route-meta.js";
 import { streamOutcomeLabel } from "../../shared/stream-outcome.js";
-import type { RequestLogEntry, StreamOutcome } from "../../shared/types.js";
+import {
+  WEB_SEARCH_RECOVERY_PROVIDER_LABELS,
+  webSearchRecoveryOutcomeLabel,
+  webSearchRecoveryReasonLabel
+} from "../../shared/web-search-recovery.js";
+import type { LogSearchRecoveryFilter, RequestLogEntry, StreamOutcome } from "../../shared/types.js";
 import { formatDateTime, formatDurationMs, formatMetricNumber } from "../shared/format.js";
 import { errorSummary } from "../shared/api.js";
 import {
@@ -128,7 +133,7 @@ function DetailField({ label, children }: { label: string; children: ReactNode }
   return <div className="log-detail-field"><dt>{label}</dt><dd>{children}</dd></div>;
 }
 
-export function LogDetailPanel({ entry, onCollapse, onFilterHost, onFilterModel, onFilterKeyName, onFilterOutcome, onFilterEndpoint, onFilterStatus, onFilterErrorSummary, onPreviewRoute }: {
+export function LogDetailPanel({ entry, onCollapse, onFilterHost, onFilterModel, onFilterKeyName, onFilterOutcome, onFilterEndpoint, onFilterStatus, onFilterErrorSummary, onFilterSearchRecovery, onPreviewRoute }: {
   entry: RequestLogEntry;
   onCollapse?: () => void;
   onFilterHost?: (host: string) => void;
@@ -144,6 +149,8 @@ export function LogDetailPanel({ entry, onCollapse, onFilterHost, onFilterModel,
   onFilterStatus?: (status: number) => void;
   /** Filters the log list to this request's trimmed, non-empty error summary. */
   onFilterErrorSummary?: (errorSummary: string) => void;
+  /** Filters the log list to this request's search fallback trigger reason. */
+  onFilterSearchRecovery?: (filter: LogSearchRecoveryFilter) => void;
   /** Prefills the route test form with this request and opens the routes page. */
   onPreviewRoute?: () => void;
 }) {
@@ -152,6 +159,7 @@ export function LogDetailPanel({ entry, onCollapse, onFilterHost, onFilterModel,
   const effectiveModel = entry.response_model_source === "target_fallback"
     ? entry.target_model
     : entry.response_model ?? null;
+  const searchRecovery = entry.web_search_recovery ?? null;
   return (
     <div className="log-detail-panel">
       <header className="log-detail-header">
@@ -272,6 +280,38 @@ export function LogDetailPanel({ entry, onCollapse, onFilterHost, onFilterModel,
       </section>}
 
       <LogDecisionTimeline trace={entry.decision_trace} />
+
+      {searchRecovery && (
+        <section className="log-detail-section log-detail-search-recovery" aria-label="搜索回退">
+          <div className="log-detail-section-head">
+            <h3>搜索回退</h3>
+            <span className="log-detail-note">{webSearchRecoveryOutcomeLabel(searchRecovery.outcome)}</span>
+            {onFilterSearchRecovery && (
+              <button
+                type="button"
+                className="btn btn-sm log-detail-filter-search-recovery"
+                onClick={() => onFilterSearchRecovery(searchRecovery.reason)}
+                aria-label={`筛选同搜索回退原因 ${webSearchRecoveryReasonLabel(searchRecovery.reason)}`}
+              >
+                筛同回退原因
+              </button>
+            )}
+          </div>
+          <dl className="log-detail-fields">
+            <DetailField label="触发原因">{webSearchRecoveryReasonLabel(searchRecovery.reason)}</DetailField>
+            <DetailField label="回退结果">{webSearchRecoveryOutcomeLabel(searchRecovery.outcome)}</DetailField>
+            <DetailField label="原生状态">{searchRecovery.native_status ?? "—"}</DetailField>
+            <DetailField label="MCP 提供方">
+              {searchRecovery.providers.length > 0
+                ? searchRecovery.providers.map((provider) => WEB_SEARCH_RECOVERY_PROVIDER_LABELS[provider] ?? provider).join(" → ")
+                : "未使用"}
+            </DetailField>
+            <DetailField label="MCP 搜索次数">{searchRecovery.searches}</DetailField>
+            <DetailField label="模型轮次">{searchRecovery.model_rounds}</DetailField>
+            {searchRecovery.native_error && <DetailField label="原生错误">{searchRecovery.native_error}</DetailField>}
+          </dl>
+        </section>
+      )}
 
       <section className="log-detail-performance" aria-label="性能">
         <dl className="log-detail-metrics">
