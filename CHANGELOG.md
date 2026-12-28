@@ -1,3 +1,13 @@
+## 2026-12-29 · 档案用量分析（用量视图 `by_profile`、用量页档案面板与样本按档案分组）
+
+把第 55 轮的档案统计维度补齐到用量视图与样本概览：用量视图返回完整 Token 构成的 `by_profile`，用量页新增可排序、可导出的“档案用量”面板，仪表盘档案分布补充缓存命中率，样本分组按档案拆分并回写档案筛选。
+
+- 共享类型：`LogProfileBucket` 扩展为 `usage_observed_requests`、`input_tokens`、`output_tokens`、`cache_read_tokens`、`cache_creation_tokens`、`reasoning_tokens`、`average_generation_tps` 等字段；`LogUsageStatsSnapshot` 不再排除 `by_profile`。
+- 统计后端：`logger-analytics.ts` 把 `profile` 聚合移出完整视图分支，用量与完整视图共用 `by_profile`（按 `profile_id` 分组，含未记录 `null` 组，Top 12）。
+- 用量页：新增“档案用量”表格（档案、请求、错误、输入、输出、缓存读取、缓存创建、缓存命中率、总 Token、平均耗时、生成速度），支持点击表头排序（`UsagePreferences.profileSort`，默认不写入 URL，非默认写入 `#usage?profile_sort=&profile_dir=`）、导出 `compactgate-usage-profiles-*.csv` 与按档案下钻日志；`.usage-data-grid` 增加一行并更新 981px 媒体查询行号。
+- 仪表盘与样本：仪表盘“档案分布”行 meta 增加 `缓存 X%`；`LogSampleGroups` 分组键加入 `profile_id`，显示、检索与 `aria-label` 包含档案，`LogSampleGroupTarget.profile_id` 经 `onLogSampleFilter` 写回日志档案筛选；`LogSamplesPage` 传递 `profileOptions`。
+- 测试：更新 `test/log-stats-reader.test.ts`、`test/server-log-analytics.scenarios.ts`、`test/ui-analytics-profile-filter.test.tsx`、`test/ui-drilldown-route.test.tsx`、`test/ui-log-sample-open-logs.test.tsx` 与用量快照夹具。
+
 # 变更与验证记录
 
 ## 2026-12-29 · 档案统计维度（`by_profile`、统计筛选与面板）

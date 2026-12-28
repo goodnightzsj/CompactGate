@@ -66,7 +66,7 @@ export function LogSamplesPage({
       </button>
     </div>}
 
-    {logs.length > 0 ? <LogSampleGroups logs={logs} stale={hasStaleLogs || isLoadingLogs} onOpenInLogs={onOpenGroupInLogs} /> : (
+    {logs.length > 0 ? <LogSampleGroups logs={logs} stale={hasStaleLogs || isLoadingLogs} onOpenInLogs={onOpenGroupInLogs} profileOptions={profileOptions} /> : (
       <div className="empty-state" role="status">
         <strong>{isLoadingLogs ? "正在加载样本..." : error ? "尚无可显示的样本" : "暂无请求样本"}</strong>
         {!isLoadingLogs && <span>{error ? "可重试加载，已选筛选条件会保留。" : "当前范围内没有已加载记录，可返回请求日志调整筛选。"}</span>}

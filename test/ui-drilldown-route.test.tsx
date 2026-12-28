@@ -67,6 +67,19 @@ it("carries a drilldown route into the log route filter and resets it when absen
     await act(async () => models.pageOutlet.onSearchRecoveryLogs());
     expect(models.pageOutlet.logsPage.searchRecoveryFilter).toBe("any");
     expect(models.pageOutlet.logsPage.routeFilter).toBe("all");
+    await act(async () => models.pageOutlet.onLogSampleFilter({
+      host: "upstream.example", model: "gpt-a", route: "primary", profile_id: "codex-a"
+    }));
+    expect(models.pageOutlet.logsPage.routeFilter).toBe("primary");
+    expect(models.pageOutlet.logsPage.hostFilter).toBe("upstream.example");
+    expect(models.pageOutlet.logsPage.searchFilter).toBe("gpt-a");
+    expect(models.pageOutlet.logsPage.profileIdFilter).toBe("codex-a");
+    await act(async () => models.pageOutlet.onLogSampleFilter({
+      host: "upstream.example", model: null, route: "claude", profile_id: null
+    }));
+    expect(models.pageOutlet.logsPage.routeFilter).toBe("claude");
+    expect(models.pageOutlet.logsPage.searchFilter).toBe("");
+    expect(models.pageOutlet.logsPage.profileIdFilter).toBeNull();
   } finally {
     await act(async () => root.unmount());
     host.remove();

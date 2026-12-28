@@ -50,11 +50,62 @@ describe("sample group open in logs", () => {
       ));
       const buttons = [...container.querySelectorAll<HTMLButtonElement>(".log-sample-open-logs")];
       expect(buttons).toHaveLength(2);
-      expect(buttons[0].getAttribute("aria-label")).toBe("在日志中查看 upstream.example gpt-a");
+      expect(buttons[0].getAttribute("aria-label")).toBe("在日志中查看 upstream.example gpt-a · 未记录档案");
       expect(container.textContent).toContain("平均耗时");
       expect(container.textContent).toContain("10ms");
+      expect(container.textContent).toContain("普通 · 未记录档案");
       await act(async () => { buttons[0].click(); });
-      expect(onOpenGroupInLogs).toHaveBeenCalledWith({ host: "upstream.example", model: "gpt-a", route: "primary" });
+      expect(onOpenGroupInLogs).toHaveBeenCalledWith({ host: "upstream.example", model: "gpt-a", route: "primary", profile_id: null });
+    } finally {
+      await act(async () => root.unmount());
+    }
+  });
+
+  it("groups samples by routing profile and opens logs filtered to that profile", async () => {
+    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+    const onOpenGroupInLogs = vi.fn();
+    const logs = [
+      log("a", { profile_id: "codex-a", profile_name: "Codex A" }),
+      log("b", { profile_id: "codex-b", profile_name: "Codex B" }),
+      log("c", { profile_id: null, profile_name: null }),
+      log("d", { profile_id: "codex-a", profile_name: "Codex A" })
+    ];
+    const container = document.createElement("div");
+    document.body.append(container);
+    const root = createRoot(container);
+    try {
+      await act(async () => root.render(
+        <LogSamplesPage
+          logs={logs} totalLogCount={logs.length} hasMoreLogs={false}
+          isLoadingLogs={false} isLoadingMoreLogs={false} hasStaleLogs={false} error={null}
+          onRetryLogs={() => {}} onLoadMore={() => {}} onBack={() => {}}
+          drilldown={undefined} routeFilter="all" statusFilter="all" hostFilter={ALL_HOSTS_FILTER} searchFilter=""
+          profileOptions={[
+            { value: "codex-a", label: "Codex A", meta: "Codex" },
+            { value: "codex-b", label: "Codex B", meta: "Codex" }
+          ]}
+          onOpenGroupInLogs={onOpenGroupInLogs}
+        />
+      ));
+      const items = [...container.querySelectorAll(".log-sample-list li")];
+      expect(items).toHaveLength(3);
+      expect(items.map((item) => item.querySelector(".log-sample-source small")?.textContent)).toEqual([
+        "普通 · Codex A · Codex",
+        "普通 · Codex B · Codex",
+        "普通 · 未记录档案"
+      ]);
+      const search = container.querySelector<HTMLInputElement>(".log-sample-toolbar input")!;
+      await act(async () => {
+        Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, "value")!.set!.call(search, "codex b");
+        search.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+      const visible = [...container.querySelectorAll(".log-sample-list li")];
+      expect(visible).toHaveLength(1);
+      expect(visible[0].querySelector(".log-sample-source small")?.textContent).toBe("普通 · Codex B · Codex");
+      const open = visible[0].querySelector<HTMLButtonElement>(".log-sample-open-logs")!;
+      expect(open.getAttribute("aria-label")).toBe("在日志中查看 upstream.example gpt-a · Codex B · Codex");
+      await act(async () => { open.click(); });
+      expect(onOpenGroupInLogs).toHaveBeenCalledWith({ host: "upstream.example", model: "gpt-a", route: "primary", profile_id: "codex-b" });
     } finally {
       await act(async () => root.unmount());
     }

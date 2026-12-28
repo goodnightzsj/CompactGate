@@ -261,6 +261,10 @@ function readStatsSnapshot(db: DatabaseSync, options: LogStatsOptions): LogAnaly
       SELECT endpoint AS key1, NULL, NULL, NULL, ${METRIC_SQL}
       FROM analytics_rows GROUP BY endpoint ORDER BY requests DESC, key1 LIMIT 8
     )
+    UNION ALL SELECT 'profile', * FROM (
+      SELECT profile_id AS key1, MAX(profile_name) AS key2, NULL, NULL, ${METRIC_SQL}
+      FROM analytics_rows GROUP BY profile_id ORDER BY requests DESC, key1 LIMIT 12
+    )
     ${options.view === "usage" ? "" : `
     UNION ALL SELECT 'status', * FROM (
       SELECT CAST(status AS TEXT) AS key1, NULL, NULL, NULL, ${METRIC_SQL}
@@ -279,10 +283,6 @@ function readStatsSnapshot(db: DatabaseSync, options: LogStatsOptions): LogAnaly
       SELECT claude_scene AS key1, NULL, NULL, NULL, ${METRIC_SQL}
       FROM analytics_rows WHERE claude_scene IN (${CLAUDE_SCENE_SQL})
       GROUP BY key1 ORDER BY requests DESC, key1 LIMIT 12
-    )
-    UNION ALL SELECT 'profile', * FROM (
-      SELECT profile_id AS key1, MAX(profile_name) AS key2, NULL, NULL, ${METRIC_SQL}
-      FROM analytics_rows GROUP BY profile_id ORDER BY requests DESC, key1 LIMIT 12
     )
     UNION ALL SELECT 'scene_trend', * FROM (
       SELECT substr(time, 1, 13) || ':00:00.000Z' AS key1, claude_scene AS key2, NULL, NULL, ${METRIC_SQL}
@@ -403,6 +403,21 @@ function readStatsSnapshot(db: DatabaseSync, options: LogStatsOptions): LogAnaly
       average_generation_tps: readFiniteNumber(row.average_generation_tps)
     })),
     by_endpoint: endpoints.map(endpointBase),
+    by_profile: profiles.map((row) => ({
+      profile_id: readString(row.key1),
+      profile_name: readString(row.key2),
+      requests: readNumber(row.requests),
+      error_requests: readNumber(row.error_requests),
+      usage_observed_requests: readNumber(row.usage_observed_requests),
+      input_tokens: readNumber(row.input_tokens),
+      output_tokens: readNumber(row.output_tokens),
+      cache_read_tokens: readNumber(row.cache_read_tokens),
+      cache_creation_tokens: readNumber(row.cache_creation_tokens),
+      reasoning_tokens: readNumber(row.reasoning_tokens),
+      total_tokens: readNumber(row.total_tokens),
+      average_duration_ms: readFiniteNumber(row.average_duration_ms),
+      average_generation_tps: readFiniteNumber(row.average_generation_tps)
+    }))
   };
   if (options.view === "usage") {
     return {
@@ -500,14 +515,6 @@ function readStatsSnapshot(db: DatabaseSync, options: LogStatsOptions): LogAnaly
       total_tokens: readNumber(row.total_tokens),
       average_duration_ms: readFiniteNumber(row.average_duration_ms)
     }] : []),
-    by_profile: profiles.map((row) => ({
-      profile_id: readString(row.key1),
-      profile_name: readString(row.key2),
-      requests: readNumber(row.requests),
-      error_requests: readNumber(row.error_requests),
-      total_tokens: readNumber(row.total_tokens),
-      average_duration_ms: readFiniteNumber(row.average_duration_ms)
-    })),
     scene_trend: sceneTrend.flatMap((row) => isClaudeScene(row.key2) ? [{
       bucket_start: String(row.key1),
       scene: row.key2,

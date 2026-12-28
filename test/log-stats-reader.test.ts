@@ -223,34 +223,44 @@ describe("log statistics reader", () => {
              ('2026-08-07T00:02:00.000Z', 'primary', 'POST', '/v1/responses', 200, 5, 'fixture.invalid', 'pr-3', 7, 'profile-b', 'Profile B', NULL),
              ('2026-08-07T00:03:00.000Z', 'primary', 'POST', '/v1/responses', 200, 5, 'fixture.invalid', 'pr-4', 2, NULL, NULL, NULL)
     `);
+    const profileA = {
+      profile_id: "profile-a", profile_name: "Profile A", requests: 2, error_requests: 1,
+      usage_observed_requests: 2, input_tokens: 0, output_tokens: 0, cache_read_tokens: 0,
+      cache_creation_tokens: 0, reasoning_tokens: 0, total_tokens: 5,
+      average_duration_ms: 20, average_generation_tps: null
+    };
+    const unrecordedRow = {
+      profile_id: null, profile_name: null, requests: 1, error_requests: 0,
+      usage_observed_requests: 1, input_tokens: 0, output_tokens: 0, cache_read_tokens: 0,
+      cache_creation_tokens: 0, reasoning_tokens: 0, total_tokens: 2,
+      average_duration_ms: 5, average_generation_tps: null
+    };
+    const profileB = {
+      profile_id: "profile-b", profile_name: "Profile B", requests: 1, error_requests: 0,
+      usage_observed_requests: 1, input_tokens: 0, output_tokens: 0, cache_read_tokens: 0,
+      cache_creation_tokens: 0, reasoning_tokens: 0, total_tokens: 7,
+      average_duration_ms: 5, average_generation_tps: null
+    };
     const full = readLogStats(writer, { ...range, includeOverview: true, compare: "previous" });
-    expect(full.by_profile).toEqual([
-      { profile_id: "profile-a", profile_name: "Profile A", requests: 2, error_requests: 1, total_tokens: 5, average_duration_ms: 20 },
-      { profile_id: null, profile_name: null, requests: 1, error_requests: 0, total_tokens: 2, average_duration_ms: 5 },
-      { profile_id: "profile-b", profile_name: "Profile B", requests: 1, error_requests: 0, total_tokens: 7, average_duration_ms: 5 }
-    ]);
-    expect(readLogStats(writer, { ...range, view: "usage" })).not.toHaveProperty("by_profile");
+    expect(full.by_profile).toEqual([profileA, unrecordedRow, profileB]);
+    expect(readLogStats(writer, { ...range, view: "usage" }).by_profile).toEqual([profileA, unrecordedRow, profileB]);
     const scoped = { ...range, profile_id: "profile-a" as const };
     const filtered = readLogStats(writer, { ...scoped, includeOverview: true, compare: "previous" });
     expect(filtered.range).toMatchObject(scoped);
     expect(filtered.summary).toMatchObject({ requests: 2, error_requests: 1, total_tokens: 5, average_duration_ms: 20 });
-    expect(filtered.by_profile).toEqual([
-      { profile_id: "profile-a", profile_name: "Profile A", requests: 2, error_requests: 1, total_tokens: 5, average_duration_ms: 20 }
-    ]);
+    expect(filtered.by_profile).toEqual([profileA]);
     expect(filtered.trend.reduce((sum, row) => sum + row.requests, 0)).toBe(2);
     expect(filtered.slowest_requests.map((row) => row.request_id)).toEqual(["pr-2", "pr-1"]);
     expect(filtered.overview?.retained.summary.requests).toBe(2);
     const unrecorded = readLogStats(writer, { ...range, profile_id: null });
     expect(unrecorded.range).toMatchObject({ profile_id: null });
     expect(unrecorded.summary).toMatchObject({ requests: 1, total_tokens: 2 });
-    expect(unrecorded.by_profile).toEqual([
-      { profile_id: null, profile_name: null, requests: 1, error_requests: 0, total_tokens: 2, average_duration_ms: 5 }
-    ]);
+    expect(unrecorded.by_profile).toEqual([unrecordedRow]);
     expect(readLogStats(writer, { ...range, profile_id: "missing" }).summary.requests).toBe(0);
     const usage = readLogStats(writer, { ...range, view: "usage", profile_id: "profile-a" });
     expect(usage.range).toMatchObject(scoped);
     expect(usage.summary).toMatchObject({ requests: 2, total_tokens: 5 });
-    expect(usage).not.toHaveProperty("by_profile");
+    expect(usage.by_profile).toEqual([profileA]);
   });
 
   it("buckets total duration and returns the slowest requests in the full view only", async () => {

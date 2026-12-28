@@ -95,11 +95,12 @@
   .usage-data-grid {
     display: grid;
     grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr);
-    grid-template-rows: auto auto auto;
+    grid-template-rows: auto auto auto auto;
     gap: 12px;
   }
-  .usage-data-grid > .usage-model-usage-panel { grid-column: 1 / -1; grid-row: 2; }
-  .usage-data-grid > .usage-endpoint-panel { grid-column: 1 / -1; grid-row: 3; }
+  .usage-data-grid > .usage-profile-usage-panel { grid-column: 1 / -1; grid-row: 2; }
+  .usage-data-grid > .usage-model-usage-panel { grid-column: 1 / -1; grid-row: 3; }
+  .usage-data-grid > .usage-endpoint-panel { grid-column: 1 / -1; grid-row: 4; }
   /* 时段明细 pages through 24 rows; cap the body so row 1 stays a compact chart pair. */
   .usage-data-grid .usage-period-panel .analytics-panel-body { max-height: 340px; }
   .usage-data-grid .analytics-chart { height: auto; }

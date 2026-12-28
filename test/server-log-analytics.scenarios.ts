@@ -153,25 +153,35 @@ describe("log stats API", () => {
       insert.run(from, "primary", "/v1/responses", "pf-none-1", null, null);
     } finally { db.close(); }
     const base = `${app.url}/api/logs/stats?${new URLSearchParams({ from, to })}`;
+    const profileA = {
+      profile_id: "profile-a", profile_name: "Profile A", requests: 2, error_requests: 0,
+      usage_observed_requests: 2, input_tokens: 0, output_tokens: 0, cache_read_tokens: 0,
+      cache_creation_tokens: 0, reasoning_tokens: 0, total_tokens: 20,
+      average_duration_ms: 10, average_generation_tps: null
+    };
+    const unrecordedRow = {
+      profile_id: null, profile_name: null, requests: 1, error_requests: 0,
+      usage_observed_requests: 1, input_tokens: 0, output_tokens: 0, cache_read_tokens: 0,
+      cache_creation_tokens: 0, reasoning_tokens: 0, total_tokens: 10,
+      average_duration_ms: 10, average_generation_tps: null
+    };
+    const profileB = {
+      profile_id: "profile-b", profile_name: "Profile B", requests: 1, error_requests: 0,
+      usage_observed_requests: 1, input_tokens: 0, output_tokens: 0, cache_read_tokens: 0,
+      cache_creation_tokens: 0, reasoning_tokens: 0, total_tokens: 10,
+      average_duration_ms: 10, average_generation_tps: null
+    };
     const all = await (await fetch(base)).json();
-    expect(all.by_profile).toEqual([
-      { profile_id: "profile-a", profile_name: "Profile A", requests: 2, error_requests: 0, total_tokens: 20, average_duration_ms: 10 },
-      { profile_id: null, profile_name: null, requests: 1, error_requests: 0, total_tokens: 10, average_duration_ms: 10 },
-      { profile_id: "profile-b", profile_name: "Profile B", requests: 1, error_requests: 0, total_tokens: 10, average_duration_ms: 10 }
-    ]);
+    expect(all.by_profile).toEqual([profileA, unrecordedRow, profileB]);
     const filtered = await (await fetch(`${base}&profile_id=profile-a`)).json();
     expect(filtered.range).toMatchObject({ from, to, profile_id: "profile-a" });
     expect(filtered.summary.requests).toBe(2);
-    expect(filtered.by_profile).toEqual([
-      { profile_id: "profile-a", profile_name: "Profile A", requests: 2, error_requests: 0, total_tokens: 20, average_duration_ms: 10 }
-    ]);
+    expect(filtered.by_profile).toEqual([profileA]);
     expect((await (await fetch(`${base}&profile_id=profile-a&route=claude`)).json()).summary.requests).toBe(0);
     const unrecorded = await (await fetch(`${base}&profile_id=`)).json();
     expect(unrecorded.range).toMatchObject({ from, to, profile_id: null });
     expect(unrecorded.summary.requests).toBe(1);
-    expect(unrecorded.by_profile).toEqual([
-      { profile_id: null, profile_name: null, requests: 1, error_requests: 0, total_tokens: 10, average_duration_ms: 10 }
-    ]);
+    expect(unrecorded.by_profile).toEqual([unrecordedRow]);
     expect((await (await fetch(`${base}&profile_id=missing`)).json()).summary.requests).toBe(0);
     const usage = await fetch(`${base}&view=usage&profile_id=profile-a&compare=previous`);
     expect(usage.status).toBe(200);
@@ -179,7 +189,9 @@ describe("log stats API", () => {
     expect(usageBody).toMatchObject({
       view: "usage", range: expect.objectContaining({ from, to, profile_id: "profile-a" }), summary: { requests: 2 }
     });
-    expect(usageBody).not.toHaveProperty("by_profile");
+    expect(usageBody.by_profile).toEqual([profileA]);
+    const allUsage = await (await fetch(`${base}&view=usage`)).json();
+    expect(allUsage.by_profile).toEqual([profileA, unrecordedRow, profileB]);
     const tooLong = await fetch(`${base}&profile_id=${"x".repeat(8193)}`);
     expect(tooLong.status).toBe(400);
     await expect(tooLong.json()).resolves.toMatchObject({ error: "logs stats profile filter is too long." });

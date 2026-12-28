@@ -17,6 +17,7 @@ import {
   cacheHitRate,
   cacheRate,
   profileFilterSelectOptions,
+  profileRowLabel,
   ROUTE_FILTER_OPTIONS,
   SCENE_FILTER_OPTIONS,
   type AnalyticsProfileOption
@@ -29,6 +30,7 @@ import {
   defaultUsageDates,
   downloadUsageCsv,
   downloadUsageModelCsv,
+  downloadUsageProfileCsv,
   formatGenerationSpeed,
   groupTrend,
   inputDate,
@@ -60,6 +62,11 @@ export type UsageModelSortKey =
   | "average_duration_ms"
   | "average_generation_tps";
 
+/** Profile usage rows sort on the same metric keys as the model usage table. */
+export type UsageProfileSortKey = UsageModelSortKey;
+
+const DEFAULT_USAGE_PROFILE_SORT: SortPreference<UsageProfileSortKey> = { key: "requests", direction: "descending" };
+
 export interface UsagePreferences {
   from: string;
   to: string;
@@ -73,6 +80,8 @@ export interface UsagePreferences {
   sceneFilter?: AnalyticsSceneFilter;
   /** Routing profile scope applied to every statistics query; `undefined` = all, `null` = unrecorded, mirrored into `#usage?profile_id=`. */
   profileFilter?: string | null;
+  /** Sort state of the profile usage table; mirrored into `#usage?profile_sort=&profile_dir=`. */
+  profileSort?: SortPreference<UsageProfileSortKey>;
 }
 
 export function UsageAnalyticsPage({ preferences, onPreferencesChange, onNavigate, onOpenLogs, snapshot, profileOptions }: {
@@ -98,6 +107,7 @@ export function UsageAnalyticsPage({ preferences, onPreferencesChange, onNavigat
   const statsScene = sceneFilter === "all" ? undefined : sceneFilter;
   const profileFilter = current.profileFilter;
   const statsProfile = profileFilter;
+  const profileSort = current.profileSort ?? DEFAULT_USAGE_PROFILE_SORT;
   const range = useMemo(() => dateInputsToRange(fromDate, toDate), [fromDate, toDate]);
   const [formError, setFormError] = useState<string | null>(null);
   const stats = useLogStats(range, { view: "usage", snapshot, compare: "previous", route: statsRoute, scene: statsScene, profileId: statsProfile });
@@ -113,14 +123,27 @@ export function UsageAnalyticsPage({ preferences, onPreferencesChange, onNavigat
     return stats.data.by_model
       .map((row, index) => ({ row, index }))
       .sort((left, right) => compareSortValues(
-        usageModelSortValue(left.row, modelSort.key),
-        usageModelSortValue(right.row, modelSort.key),
+        usageSortValue(left.row, modelSort.key),
+        usageSortValue(right.row, modelSort.key),
         modelSort.direction,
         left.index,
         right.index
       ))
       .map(({ row }) => row);
   }, [modelSort, stats.data]);
+  const sortedProfiles = useMemo(() => {
+    if (!stats.data) return [];
+    return stats.data.by_profile
+      .map((row, index) => ({ row, index }))
+      .sort((left, right) => compareSortValues(
+        usageSortValue(left.row, profileSort.key),
+        usageSortValue(right.row, profileSort.key),
+        profileSort.direction,
+        left.index,
+        right.index
+      ))
+      .map(({ row }) => row);
+  }, [profileSort, stats.data]);
   const tableKey = `${stats.data?.range.from}/${stats.data?.range.to}/${stats.data?.range.calendar_tz}/${granularity}/${statsRoute ?? "all"}/${statsScene ?? "all"}/${statsProfile === undefined ? "all" : statsProfile ?? "none"}`;
   const previous = stats.data?.previous?.summary ?? null;
   const tokenDelta = periodDeltaLabel(stats.data?.summary.total_tokens ?? 0, previous?.total_tokens);
@@ -142,6 +165,10 @@ export function UsageAnalyticsPage({ preferences, onPreferencesChange, onNavigat
 
   function toggleModelSort(key: UsageModelSortKey) {
     onPreferencesChange({ ...current, modelSort: nextSort(current.modelSort, key) });
+  }
+
+  function toggleProfileSort(key: UsageProfileSortKey) {
+    onPreferencesChange({ ...current, profileSort: nextSort(profileSort, key) });
   }
 
   return (
@@ -340,6 +367,66 @@ export function UsageAnalyticsPage({ preferences, onPreferencesChange, onNavigat
           </AnalyticsPanel>
 
           <AnalyticsPanel
+            title="档案用量"
+            className="usage-profile-usage-panel"
+            meta="请求量 Top 12 · 含未记录档案 · Token 构成 / 缓存命中率 / 平均耗时 / 生成速度 · 点击表头排序 · 点击档案查看日志"
+            actions={stats.data.by_profile.length === 0 ? undefined : (
+              <button type="button" className="btn btn-sm" aria-label="导出档案用量 CSV"
+                onClick={() => downloadUsageProfileCsv(sortedProfiles)}>导出 CSV</button>
+            )}
+          >
+            {stats.data.by_profile.length === 0 ? (
+              <div className="analytics-inline-empty">暂无档案用量数据</div>
+            ) : (
+              <div className="analytics-table-scroll">
+                <table className="analytics-table">
+                  <thead>
+                    <tr>
+                      <th scope="col">档案</th>
+                      <SortableHeader label="请求" sortKey="requests" sort={profileSort} onSort={toggleProfileSort} />
+                      <SortableHeader label="错误" sortKey="error_requests" sort={profileSort} onSort={toggleProfileSort} />
+                      <SortableHeader label="输入" sortKey="input_tokens" sort={profileSort} onSort={toggleProfileSort} />
+                      <SortableHeader label="输出" sortKey="output_tokens" sort={profileSort} onSort={toggleProfileSort} />
+                      <SortableHeader label="缓存读取" sortKey="cache_read_tokens" sort={profileSort} onSort={toggleProfileSort} />
+                      <SortableHeader label="缓存创建" sortKey="cache_creation_tokens" sort={profileSort} onSort={toggleProfileSort} />
+                      <SortableHeader label="缓存命中率" sortKey="cache_hit_rate" sort={profileSort} onSort={toggleProfileSort} />
+                      <SortableHeader label="总 Token" sortKey="total_tokens" sort={profileSort} onSort={toggleProfileSort} />
+                      <SortableHeader label="平均耗时" sortKey="average_duration_ms" sort={profileSort} onSort={toggleProfileSort} />
+                      <SortableHeader label="生成速度" sortKey="average_generation_tps" sort={profileSort} onSort={toggleProfileSort} />
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {sortedProfiles.map((row, index) => {
+                      const label = profileRowLabel(profileOptions, row.profile_id, row.profile_name);
+                      return (
+                        <tr key={row.profile_id ?? `unrecorded-${index}`}>
+                          <td><button type="button" className="analytics-drilldown"
+                            aria-label={`查看 ${label} 的请求日志`}
+                            onClick={() => onOpenLogs({ ...stats.data!.range, profile_id: row.profile_id })}>
+                            <span title={label}>{label} ↗</span>
+                          </button></td>
+                          <td>{formatMetricNumber(row.requests)}</td>
+                          <td className={row.error_requests > 0 ? "is-error" : undefined}>
+                            {formatMetricNumber(row.error_requests)}
+                          </td>
+                          <td>{formatMetricNumber(row.input_tokens)}</td>
+                          <td>{formatMetricNumber(row.output_tokens)}</td>
+                          <td>{formatMetricNumber(row.cache_read_tokens)}</td>
+                          <td>{formatMetricNumber(row.cache_creation_tokens)}</td>
+                          <td>{cacheHitRate(row.input_tokens, row.cache_read_tokens)}</td>
+                          <td><strong>{formatMetricNumber(row.total_tokens)}</strong></td>
+                          <td>{formatDurationMs(roundMetric(row.average_duration_ms))}</td>
+                          <td>{formatGenerationSpeed(row.average_generation_tps)}</td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </AnalyticsPanel>
+
+          <AnalyticsPanel
             title="模型用量"
             className="usage-model-usage-panel"
             meta="请求量 Top 12 · Token 构成 / 缓存命中率 / 平均耗时 / 生成速度 · 点击表头排序 · 点击模型查看日志"
@@ -433,7 +520,11 @@ export function UsageAnalyticsPage({ preferences, onPreferencesChange, onNavigat
   );
 }
 
-function usageModelSortValue(row: LogStatsSnapshot["by_model"][number], key: UsageModelSortKey): number | null {
+type UsageSortRow = Pick<LogStatsSnapshot["by_model"][number],
+  | "requests" | "error_requests" | "input_tokens" | "output_tokens" | "cache_read_tokens"
+  | "cache_creation_tokens" | "total_tokens" | "average_duration_ms" | "average_generation_tps">;
+
+function usageSortValue(row: UsageSortRow, key: UsageModelSortKey): number | null {
   switch (key) {
     case "requests": return row.requests;
     case "error_requests": return row.error_requests;

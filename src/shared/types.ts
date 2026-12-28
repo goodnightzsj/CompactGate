@@ -884,8 +884,15 @@ export interface LogProfileBucket {
   profile_name: string | null;
   requests: number;
   error_requests: number;
+  usage_observed_requests: number;
+  input_tokens: number;
+  output_tokens: number;
+  cache_read_tokens: number;
+  cache_creation_tokens: number;
+  reasoning_tokens: number;
   total_tokens: number;
   average_duration_ms: number | null;
+  average_generation_tps: number | null;
 }
 
 /** One UTC-hour Claude scene request bucket from the stats snapshot (full view only). */
@@ -1110,7 +1117,7 @@ export interface LogSearchRecoveryStats {
 }
 
 export type LogUsageStatsSnapshot = Omit<LogStatsSnapshot,
-  "summary" | "by_route" | "by_host" | "by_status" | "by_credential" | "by_outcome" | "by_scene" | "by_profile" | "scene_trend" | "by_error" | "search_recovery" | "duration_histogram" | "first_token_histogram" | "post_first_token_histogram" | "generation_tps_histogram" | "slowest_requests" | "slowest_first_token_requests" | "slowest_post_first_token_requests" | "slowest_generation_requests" | "model_mappings" | "overview" | "previous"
+  "summary" | "by_route" | "by_host" | "by_status" | "by_credential" | "by_outcome" | "by_scene" | "scene_trend" | "by_error" | "search_recovery" | "duration_histogram" | "first_token_histogram" | "post_first_token_histogram" | "generation_tps_histogram" | "slowest_requests" | "slowest_first_token_requests" | "slowest_post_first_token_requests" | "slowest_generation_requests" | "model_mappings" | "overview" | "previous"
 > & {
   view: "usage";
   summary: LogUsageSummary;

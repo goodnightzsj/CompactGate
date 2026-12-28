@@ -6,7 +6,7 @@ import type {
   ModelPathSortKey,
   ModelSortKey
 } from "./AnalyticsDashboardPage.js";
-import type { UsagePreferences, UsageModelSortKey } from "./UsageAnalyticsPage.js";
+import type { UsagePreferences, UsageModelSortKey, UsageProfileSortKey } from "./UsageAnalyticsPage.js";
 import { CLAUDE_SCENES } from "../../shared/claude-scheduling.js";
 import {
   dateInputsToRange,
@@ -51,6 +51,8 @@ const USAGE_MODEL_SORT_KEYS: readonly UsageModelSortKey[] = [
   "cache_creation_tokens", "cache_hit_rate", "total_tokens", "average_duration_ms", "average_generation_tps"
 ];
 const DEFAULT_USAGE_MODEL_SORT: SortPreference<UsageModelSortKey> = { key: "requests", direction: "descending" };
+const USAGE_PROFILE_SORT_KEYS: readonly UsageProfileSortKey[] = USAGE_MODEL_SORT_KEYS;
+const DEFAULT_USAGE_PROFILE_SORT: SortPreference<UsageProfileSortKey> = { key: "requests", direction: "descending" };
 const GRANULARITIES: readonly AnalyticsGranularity[] = ["hour", "day"];
 const ROUTE_FILTERS: readonly AnalyticsRouteFilter[] = ["all", "primary", "compact", "claude"];
 const SCENE_FILTERS: readonly AnalyticsSceneFilter[] = ["all", ...CLAUDE_SCENES];
@@ -210,12 +212,13 @@ export function readUsagePreferencesFromHash(hash: string): UsagePreferences | n
   const params = hashQuery(hash);
   if (!params) return null;
   const modelSort = readSortPreference(params, "model_sort", "model_dir", USAGE_MODEL_SORT_KEYS, DEFAULT_USAGE_MODEL_SORT);
+  const profileSort = readSortPreference(params, "profile_sort", "profile_dir", USAGE_PROFILE_SORT_KEYS, DEFAULT_USAGE_PROFILE_SORT);
   const routeFilter = pick(params.get("route"), ROUTE_FILTERS);
   const sceneFilter = pick(params.get("scene"), SCENE_FILTERS);
   const profileFilter = readProfileFilter(params);
   const hasAny = params.has("from") || params.has("to") || params.has("granularity") ||
-    params.has("endpoint") || modelSort !== null || routeFilter !== undefined || sceneFilter !== undefined ||
-    profileFilter !== undefined;
+    params.has("endpoint") || modelSort !== null || profileSort !== null || routeFilter !== undefined ||
+    sceneFilter !== undefined || profileFilter !== undefined;
   if (!hasAny) return null;
   const defaults = defaultUsageDates();
   const from = params.get("from") ?? defaults.from;
@@ -233,7 +236,8 @@ export function readUsagePreferencesFromHash(hash: string): UsagePreferences | n
     modelSort: modelSort ?? DEFAULT_USAGE_MODEL_SORT,
     routeFilter: routeFilter ?? "all",
     ...(sceneFilter !== undefined ? { sceneFilter } : {}),
-    ...(profileFilter !== undefined ? { profileFilter } : {})
+    ...(profileFilter !== undefined ? { profileFilter } : {}),
+    ...(profileSort !== null ? { profileSort } : {})
   };
 }
 
@@ -249,6 +253,7 @@ export function usagePreferencesQuery(preferences: UsagePreferences): string {
   if (preferences.sceneFilter && preferences.sceneFilter !== "all") params.set("scene", preferences.sceneFilter);
   writeProfileFilter(params, preferences.profileFilter);
   writeSortPreference(params, "model_sort", "model_dir", preferences.modelSort, DEFAULT_USAGE_MODEL_SORT);
+  writeSortPreference(params, "profile_sort", "profile_dir", preferences.profileSort ?? DEFAULT_USAGE_PROFILE_SORT, DEFAULT_USAGE_PROFILE_SORT);
   return params.toString();
 }
 

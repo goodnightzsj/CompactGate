@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, useSyncExternalStore, type RefObject } from "react";
 import { flushSync } from "react-dom";
-import type { ClaudeScene, LogDurationBucket, LogSpeedBucket, LogStatsMetric, LogStatsSnapshot, LogTrendPercentiles, LogUsageStatsSnapshot, RouteKind } from "../../shared/types.js";
+import type { ClaudeScene, LogDurationBucket, LogProfileBucket, LogSpeedBucket, LogStatsMetric, LogStatsSnapshot, LogTrendPercentiles, LogUsageStatsSnapshot, RouteKind } from "../../shared/types.js";
 import { DAY_MS, MAX_LOG_RANGE_DAYS } from "../../shared/log-range.js";
 import { CLAUDE_SCENES } from "../../shared/claude-scheduling.js";
 import { api, errorSummary } from "../shared/api.js";
@@ -543,6 +543,33 @@ export function usageModelCsv(rows: LogStatsSnapshot["by_model"]): string {
 
 export function downloadUsageModelCsv(rows: LogStatsSnapshot["by_model"]): void {
   downloadCsv(`compactgate-usage-models-${inputDate(new Date())}.csv`, usageModelCsv(rows));
+}
+
+/** Usage profile rows as displayed (already sorted); token composition and the table's cache hit rate. */
+export function usageProfileCsv(rows: LogProfileBucket[]): string {
+  const header = [
+    "profile_id", "profile_name", "requests", "error_requests",
+    "input_tokens", "output_tokens", "cache_read_tokens", "cache_creation_tokens",
+    "cache_hit_rate", "total_tokens", "average_duration_ms", "average_generation_tps"
+  ];
+  return csvDocument(header, rows.map((row) => [
+    row.profile_id ?? "",
+    row.profile_name ?? "",
+    row.requests,
+    row.error_requests,
+    row.input_tokens,
+    row.output_tokens,
+    row.cache_read_tokens,
+    row.cache_creation_tokens,
+    cacheHitRate(row.input_tokens, row.cache_read_tokens),
+    row.total_tokens,
+    row.average_duration_ms,
+    row.average_generation_tps
+  ]));
+}
+
+export function downloadUsageProfileCsv(rows: LogProfileBucket[]): void {
+  downloadCsv(`compactgate-usage-profiles-${inputDate(new Date())}.csv`, usageProfileCsv(rows));
 }
 
 /** RFC 4180 field: quote only when the text carries a delimiter, quote or newline. */

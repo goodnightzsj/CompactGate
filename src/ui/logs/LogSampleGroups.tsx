@@ -3,21 +3,25 @@ import type { RequestLogEntry } from "../../shared/types.js";
 import { generationTokensPerSecond } from "../../shared/generation-metrics.js";
 import { routeLabel } from "../../shared/route-meta.js";
 import { formatGenerationSpeed } from "../analytics/analytics-data.js";
+import { profileRowLabel, type AnalyticsProfileOption } from "../analytics/AnalyticsShared.js";
 import { formatDurationMs } from "../shared/format.js";
 import { logPostFirstTokenMs, logStatusKind } from "./log-utils.js";
 
 export function buildLogSampleGroups(logs: RequestLogEntry[]) {
   const groups = new Map<string, { key: string; host: string; credential: string | null;
-    model: string | null; route: RequestLogEntry["route"]; count: number; success: number; durationTotal: number;
+    model: string | null; route: RequestLogEntry["route"]; profile_id: string | null; profile_name: string | null;
+    count: number; success: number; durationTotal: number;
     firstTokenTotal: number; firstTokenCount: number; postFirstTokenTotal: number; postFirstTokenCount: number;
     generationTotal: number; generationCount: number; recent: boolean[] }>();
   for (const entry of logs) {
     const model = entry.target_model ?? entry.source_model;
-    const key = JSON.stringify([entry.upstream_host, entry.key_name, entry.route, model]);
+    const profileId = entry.profile_id ?? null;
+    const key = JSON.stringify([entry.upstream_host, entry.key_name, entry.route, model, profileId]);
     let group = groups.get(key);
     if (!group) {
       group = {
         key, host: entry.upstream_host, credential: entry.key_name, model, route: entry.route,
+        profile_id: profileId, profile_name: entry.profile_name ?? null,
         count: 0, success: 0, durationTotal: 0, firstTokenTotal: 0, firstTokenCount: 0,
         postFirstTokenTotal: 0, postFirstTokenCount: 0, generationTotal: 0, generationCount: 0, recent: []
       };
@@ -57,17 +61,19 @@ function sampleGroupLatency(group: ReturnType<typeof buildLogSampleGroups>[numbe
   return null;
 }
 
-/** The host/route/model identity of one sample group, used to reopen it in the logs page. */
+/** The host/route/model/profile identity of one sample group, used to reopen it in the logs page. */
 export interface LogSampleGroupTarget {
   host: string;
   model: string | null;
   route: RequestLogEntry["route"];
+  profile_id: string | null;
 }
 
-export function LogSampleGroups({ logs, stale, onOpenInLogs }: {
+export function LogSampleGroups({ logs, stale, onOpenInLogs, profileOptions }: {
   logs: RequestLogEntry[];
   stale: boolean;
   onOpenInLogs?: (target: LogSampleGroupTarget) => void;
+  profileOptions?: readonly AnalyticsProfileOption[];
 }) {
   const headingId = useId();
   const descriptionId = useId();
@@ -77,7 +83,7 @@ export function LogSampleGroups({ logs, stale, onOpenInLogs }: {
   const [order, setOrder] = useState("calls");
   const terms = query.trim().toLocaleLowerCase().split(/\s+/).filter(Boolean);
   const visible = groups.filter((group) => {
-    const label = `${group.host} ${group.model ?? "未知模型"} ${group.credential ?? "未记录凭据"} ${routeLabel(group.route)}`.toLocaleLowerCase();
+    const label = `${group.host} ${group.model ?? "未知模型"} ${group.credential ?? "未记录凭据"} ${routeLabel(group.route)} ${profileRowLabel(profileOptions, group.profile_id, group.profile_name)}`.toLocaleLowerCase();
     return terms.every((term) => label.includes(term));
   }).sort((a, b) => {
     if (order === "failures") return (b.count - b.success) - (a.count - a.success) || b.count - a.count;
@@ -121,7 +127,7 @@ export function LogSampleGroups({ logs, stale, onOpenInLogs }: {
           </div>
           <div className="log-sample-source">
             <span>{group.credential ?? "未记录凭据"}</span>
-            <small>{routeLabel(group.route)}</small>
+            <small>{routeLabel(group.route)} · {profileRowLabel(profileOptions, group.profile_id, group.profile_name)}</small>
           </div>
           <dl className="log-sample-metrics">
             <div><dt>调用</dt><dd>{group.count}</dd></div>
@@ -141,14 +147,14 @@ export function LogSampleGroups({ logs, stale, onOpenInLogs }: {
           {onOpenInLogs && <button
             type="button"
             className="btn btn-sm log-sample-open-logs"
-            aria-label={`在日志中查看 ${group.host}${group.model ? ` ${group.model}` : ""}`}
-            onClick={() => onOpenInLogs({ host: group.host, model: group.model, route: group.route })}
+            aria-label={`在日志中查看 ${group.host}${group.model ? ` ${group.model}` : ""} · ${profileRowLabel(profileOptions, group.profile_id, group.profile_name)}`}
+            onClick={() => onOpenInLogs({ host: group.host, model: group.model, route: group.route, profile_id: group.profile_id })}
           >
             在日志中查看
           </button>}
         </li>;
       })}</ul>
     </div>
-    <p className="log-sample-note">按上游、凭据标签、通道与模型分组；模型优先取目标模型。平均首响应与平均首响应后只统计带有效样本的调用，无样本显示“-”；平均生成速度只统计带有效生成样本的调用，无样本显示“-”；同名凭据无法区分，以上不代表上游健康状态。</p>
+    <p className="log-sample-note">按上游、凭据标签、通道、模型与档案分组；模型优先取目标模型。平均首响应与平均首响应后只统计带有效样本的调用，无样本显示“-”；平均生成速度只统计带有效生成样本的调用，无样本显示“-”；同名凭据无法区分，以上不代表上游健康状态。</p>
   </section>;
 }

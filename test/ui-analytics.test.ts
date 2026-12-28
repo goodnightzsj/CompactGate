@@ -103,7 +103,7 @@ describe("analytics data helpers", () => {
     const usage = {
       view: "usage" as const, generated_at: full.generated_at, range: full.range,
       retained_range: full.retained_range, trend: full.trend, by_model: full.by_model,
-      by_endpoint: full.by_endpoint, overview: null,
+      by_endpoint: full.by_endpoint, by_profile: [], overview: null,
       summary: { ...metric(), average_rpm: 0, average_tpm: 0 }
     };
     const fetcher = vi.spyOn(globalThis, "fetch").mockResolvedValue(Response.json(usage));
@@ -183,6 +183,7 @@ describe("analytics data helpers", () => {
       trend: base.trend,
       by_model: base.by_model,
       by_endpoint: base.by_endpoint,
+      by_profile: [],
       overview: null,
       summary,
       previous: {

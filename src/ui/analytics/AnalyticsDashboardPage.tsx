@@ -862,6 +862,9 @@ export function AnalyticsDashboardPage({ preferences, onPreferencesChange, onNav
                     value: row.requests,
                     meta: [
                       `${formatCompactMetricNumber(row.error_requests)} 错误 · ${formatCompactMetricNumber(row.total_tokens)} Token`,
+                      cacheHitRateValue(row.input_tokens, row.cache_read_tokens) === null
+                        ? null
+                        : `缓存 ${cacheHitRate(row.input_tokens, row.cache_read_tokens)}`,
                       averageDurationMeta(row.average_duration_ms)
                     ].filter(Boolean).join(" · "),
                     tone: row.error_requests > 0 ? "is-error" : undefined,

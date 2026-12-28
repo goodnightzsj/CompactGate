@@ -227,6 +227,7 @@ export function useStudioPageModels({
         logFeed.setRouteFilter(target.route);
         logFeed.setHostFilter(target.host);
         logFeed.setSearchFilter(target.model ?? "");
+        logFeed.setProfileIdFilter(target.profile_id);
       },
       onSearchRecoveryLogs: () => {
         resetLogFilters();

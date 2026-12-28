@@ -159,8 +159,14 @@ describe("analytics profile filter", () => {
     vi.stubGlobal("ResizeObserver", Observer);
     const data = snapshot();
     data.by_profile = [
-      { profile_id: "codex-a", profile_name: "Codex A", requests: 2, error_requests: 1, total_tokens: 15, average_duration_ms: 25 },
-      { profile_id: null, profile_name: null, requests: 1, error_requests: 0, total_tokens: 2, average_duration_ms: 5 }
+      { profile_id: "codex-a", profile_name: "Codex A", requests: 2, error_requests: 1,
+        usage_observed_requests: 2, input_tokens: 100, output_tokens: 0, cache_read_tokens: 40,
+        cache_creation_tokens: 0, reasoning_tokens: 0, total_tokens: 15,
+        average_duration_ms: 25, average_generation_tps: null },
+      { profile_id: null, profile_name: null, requests: 1, error_requests: 0,
+        usage_observed_requests: 1, input_tokens: 0, output_tokens: 0, cache_read_tokens: 0,
+        cache_creation_tokens: 0, reasoning_tokens: 0, total_tokens: 2,
+        average_duration_ms: 5, average_generation_tps: null }
     ];
     vi.spyOn(analyticsData, "useLogStats").mockReturnValue({
       data, preset: "24h", loading: false, error: null, refresh: vi.fn()
@@ -183,7 +189,7 @@ describe("analytics profile filter", () => {
         .toEqual(["Codex A · Codex ↗", "未记录档案 ↗"]);
       expect(rows.map((row) => row.querySelector(".analytics-share-label")?.textContent)).toEqual(["66.7%", "33.3%"]);
       expect(rows.map((row) => row.querySelector(":scope > small")?.textContent))
-        .toEqual(["1 错误 · 15 Token · 平均 25ms", "0 错误 · 2 Token · 平均 5ms"]);
+        .toEqual(["1 错误 · 15 Token · 缓存 40.0% · 平均 25ms", "0 错误 · 2 Token · 平均 5ms"]);
       expect(rows[0].querySelector(".analytics-distribution-track .is-error")).not.toBeNull();
       expect(rows[1].querySelector(".analytics-distribution-track .is-error")).toBeNull();
       const buttons = rows.map((row) => row.querySelector<HTMLButtonElement>(".analytics-drilldown")!);
@@ -195,6 +201,85 @@ describe("analytics profile filter", () => {
     } finally {
       await act(async () => root.unmount());
     }
+  });
+
+  it("renders the usage profile panel with sortable token metrics, CSV export and profile drilldown", async () => {
+    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+    vi.stubGlobal("ResizeObserver", Observer);
+    const data = snapshot();
+    data.range = analyticsData.dateInputsToRange(USAGE_DATES.from, USAGE_DATES.to);
+    data.by_profile = [
+      { profile_id: "codex-a", profile_name: "Codex A", requests: 3, error_requests: 1,
+        usage_observed_requests: 3, input_tokens: 100, output_tokens: 20, cache_read_tokens: 40,
+        cache_creation_tokens: 5, reasoning_tokens: 2, total_tokens: 130,
+        average_duration_ms: 120, average_generation_tps: 30 },
+      { profile_id: null, profile_name: null, requests: 1, error_requests: 0,
+        usage_observed_requests: 1, input_tokens: 50, output_tokens: 10, cache_read_tokens: 0,
+        cache_creation_tokens: 0, reasoning_tokens: 0, total_tokens: 60,
+        average_duration_ms: 40, average_generation_tps: null }
+    ];
+    const download = vi.spyOn(analyticsData, "downloadUsageProfileCsv").mockImplementation(() => undefined);
+    vi.spyOn(analyticsData, "useLogStats").mockReturnValue({
+      data, preset: null, loading: false, error: null, refresh: vi.fn()
+    });
+    const onOpenLogs = vi.fn();
+    const changes: UsagePreferences[] = [];
+    function Harness() {
+      const [preferences, setPreferences] = useState<UsagePreferences>(BASE_USAGE);
+      return <UsageAnalyticsPage
+        preferences={preferences}
+        onPreferencesChange={(next) => { changes.push(next); setPreferences(next); }}
+        onNavigate={() => undefined}
+        onOpenLogs={onOpenLogs}
+        profileOptions={PROFILE_OPTIONS}
+      />;
+    }
+    const { container, root } = await mount(<Harness />);
+    try {
+      const panel = [...container.querySelectorAll(".analytics-panel")]
+        .find((element) => element.querySelector("h3")?.textContent === "档案用量")!;
+      expect(panel).not.toBeUndefined();
+      expect(panel.querySelector(".analytics-panel-meta")?.textContent)
+        .toBe("请求量 Top 12 · 含未记录档案 · Token 构成 / 缓存命中率 / 平均耗时 / 生成速度 · 点击表头排序 · 点击档案查看日志");
+      const rows = () => [...panel.querySelectorAll("tbody tr")]
+        .map((row) => [...row.querySelectorAll("td")].map((cell) => cell.textContent));
+      expect(rows().map((cells) => cells[0])).toEqual(["Codex A · Codex ↗", "未记录档案 ↗"]);
+      expect(rows()[0].slice(1)).toEqual(["3", "1", "100", "20", "40", "5", "40.0%", "130", "120ms", "30.0 tok/s"]);
+      expect(rows()[1].slice(1)).toEqual(["1", "0", "50", "10", "0", "0", "0.0%", "60", "40ms", "-"]);
+
+      const header = [...panel.querySelectorAll<HTMLButtonElement>("th button")]
+        .find((item) => item.textContent?.includes("总 Token"))!;
+      await act(async () => { header.click(); });
+      expect(changes.at(-1)?.profileSort).toEqual({ key: "total_tokens", direction: "descending" });
+      await act(async () => { header.click(); });
+      expect(changes.at(-1)?.profileSort).toEqual({ key: "total_tokens", direction: "ascending" });
+      expect(rows().map((cells) => cells[0])).toEqual(["未记录档案 ↗", "Codex A · Codex ↗"]);
+
+      const exportButton = panel.querySelector<HTMLButtonElement>('button[aria-label="导出档案用量 CSV"]')!;
+      await act(async () => { exportButton.click(); });
+      expect(download).toHaveBeenCalledTimes(1);
+      expect(download.mock.calls[0][0].map((row) => row.profile_id)).toEqual([null, "codex-a"]);
+
+      const drillButton = [...panel.querySelectorAll<HTMLButtonElement>(".analytics-drilldown")]
+        .find((item) => item.textContent?.includes("Codex A"))!;
+      await act(async () => { drillButton.click(); });
+      expect(onOpenLogs).toHaveBeenLastCalledWith({ ...data.range, profile_id: "codex-a" });
+    } finally {
+      await act(async () => root.unmount());
+    }
+  });
+
+  it("round-trips the usage profile table sort through the usage hash", () => {
+    const defaults = { ...analyticsData.defaultUsageDates(), routeFilter: "all" as const };
+    const defaultSort = { key: "requests" as const, direction: "descending" as const };
+    const sorted = {
+      ...defaults, granularity: "day" as const, endpointMeasure: "requests" as const,
+      modelSort: defaultSort, profileSort: { key: "total_tokens" as const, direction: "ascending" as const }
+    };
+    expect(usagePreferencesQuery(sorted)).toBe("profile_sort=total_tokens&profile_dir=asc");
+    expect(usagePreferencesHash(sorted, "#usage")).toBe("#usage?profile_sort=total_tokens&profile_dir=asc");
+    expect(readUsagePreferencesFromHash(usagePreferencesHash(sorted, "#usage")!)).toEqual(sorted);
+    expect(readUsagePreferencesFromHash("#usage?profile_sort=unknown&profile_dir=sideways")).toBeNull();
   });
 
   it("scopes the usage page request to the selected profile and gates export until it loads", async () => {

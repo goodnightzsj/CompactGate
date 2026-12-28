@@ -140,7 +140,7 @@ describe("analytics view link copy buttons", () => {
       range: { from: "2026-08-07T00:00:00.000Z", to: "2026-08-07T03:00:00.000Z" },
       retained_range: { oldest_at: null, newest_at: null },
       summary: { ...metric(), average_rpm: 0, average_tpm: 0 },
-      trend: [], by_model: [], by_endpoint: [], overview: null
+      trend: [], by_model: [], by_endpoint: [], by_profile: [], overview: null
     };
     vi.spyOn(analyticsData, "useLogStats").mockReturnValue({
       data: usage, preset: null, loading: false, error: null, refresh: vi.fn()

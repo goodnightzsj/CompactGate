@@ -81,6 +81,7 @@ function usageSnapshot(byModel: LogStatsSnapshot["by_model"], byEndpoint: LogSta
     trend: [],
     by_model: byModel,
     by_endpoint: byEndpoint,
+    by_profile: [],
     summary: { ...metric({ requests: 4 }), average_rpm: 0, average_tpm: 0 },
     overview: null
   };
