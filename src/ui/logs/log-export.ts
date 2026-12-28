@@ -9,6 +9,7 @@ export interface LogExportFilters {
   search: string;
   responseModel?: string | null;
   keyName?: string | null;
+  profileId?: string | null;
   outcome?: StreamOutcome | null;
   endpoint?: string;
   statusCode?: number;

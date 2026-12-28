@@ -21,6 +21,7 @@ export const LogMobileCard = memo(function LogMobileCard({
   onFilterHost,
   onFilterModel,
   onFilterKeyName,
+  onFilterProfileId,
   onFilterOutcome,
   onFilterEndpoint,
   onFilterStatus,
@@ -38,6 +39,7 @@ export const LogMobileCard = memo(function LogMobileCard({
   onFilterHost?: (host: string) => void;
   onFilterModel?: (model: string | null) => void;
   onFilterKeyName?: (keyName: string | null) => void;
+  onFilterProfileId?: (profileId: string | null) => void;
   onFilterOutcome?: (outcome: StreamOutcome | null) => void;
   onFilterEndpoint?: (endpoint: string) => void;
   onFilterStatus?: (status: number) => void;
@@ -68,6 +70,7 @@ export const LogMobileCard = memo(function LogMobileCard({
         <span className="log-mobile-model"><LogModelSummary entry={entry} /></span>
         <span className="log-mobile-host">{entry.upstream_host}</span>
         {entry.key_name && <span className="log-mobile-key">上游凭据 · {entry.key_name}</span>}
+        {entry.profile_name && <span className="log-mobile-key">档案 · {entry.profile_name}</span>}
         <span className="log-mobile-endpoint">{entry.endpoint}</span>
         <span className="log-mobile-metrics">
           <span>{entry.request_type}</span>
@@ -91,6 +94,7 @@ export const LogMobileCard = memo(function LogMobileCard({
           >
             <LogDetailPanel entry={entry} onFilterHost={onFilterHost} onFilterModel={onFilterModel}
               onFilterKeyName={onFilterKeyName}
+              onFilterProfileId={onFilterProfileId}
               onFilterOutcome={onFilterOutcome}
               onFilterEndpoint={onFilterEndpoint}
               onFilterStatus={onFilterStatus}

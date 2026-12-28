@@ -134,7 +134,7 @@ function DetailField({ label, children }: { label: string; children: ReactNode }
   return <div className="log-detail-field"><dt>{label}</dt><dd>{children}</dd></div>;
 }
 
-export function LogDetailPanel({ entry, onCollapse, onFilterHost, onFilterModel, onFilterKeyName, onFilterOutcome, onFilterEndpoint, onFilterStatus, onFilterErrorSummary, onFilterSearchRecovery, onFilterScene, onPreviewRoute }: {
+export function LogDetailPanel({ entry, onCollapse, onFilterHost, onFilterModel, onFilterKeyName, onFilterProfileId, onFilterOutcome, onFilterEndpoint, onFilterStatus, onFilterErrorSummary, onFilterSearchRecovery, onFilterScene, onPreviewRoute }: {
   entry: RequestLogEntry;
   onCollapse?: () => void;
   onFilterHost?: (host: string) => void;
@@ -142,6 +142,8 @@ export function LogDetailPanel({ entry, onCollapse, onFilterHost, onFilterModel,
   onFilterModel?: (model: string | null) => void;
   /** Filters the log list to this request's upstream credential label (null = unlabeled). */
   onFilterKeyName?: (keyName: string | null) => void;
+  /** Filters the log list to this request's routing profile id (null = unrecorded). */
+  onFilterProfileId?: (profileId: string | null) => void;
   /** Filters the log list to this request's stream outcome (null = unrecorded). */
   onFilterOutcome?: (outcome: StreamOutcome | null) => void;
   /** Filters the log list to this request's display endpoint. */
@@ -215,6 +217,16 @@ export function LogDetailPanel({ entry, onCollapse, onFilterHost, onFilterModel,
               aria-label={`筛选同上游凭据 ${entry.key_name ?? "未标注凭据"}`}
             >
               筛同凭据
+            </button>
+          )}
+          {onFilterProfileId && (
+            <button
+              type="button"
+              className="btn btn-sm log-detail-filter-profile"
+              onClick={() => onFilterProfileId(entry.profile_id ?? null)}
+              aria-label={`筛选同档案 ${entry.profile_name ?? entry.profile_id ?? "未记录档案"}`}
+            >
+              筛同档案
             </button>
           )}
           {onFilterOutcome && (
@@ -355,6 +367,7 @@ export function LogDetailPanel({ entry, onCollapse, onFilterHost, onFilterModel,
           </DetailField>
           <DetailField label="上游 Host">{entry.upstream_host}</DetailField>
           <DetailField label="上游凭据标签">{entry.key_name ?? "—"}</DetailField>
+          <DetailField label="档案">{entry.profile_name ?? entry.profile_id ?? "—"}</DetailField>
           {entry.claude_scene && <DetailField label="Claude 场景">
             <span className="protocol-chip">{CLAUDE_SCENE_LABELS[entry.claude_scene]}</span>
           </DetailField>}

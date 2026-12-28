@@ -618,7 +618,9 @@ export async function proxyPrimaryRequest(
         providerStatePortability,
         decisionTrace: trace.finish(),
         persistBody: config.logging.persist_body,
-        keyName: primarySelection?.keyLabel ?? primarySelection?.profileName ?? null
+        keyName: primarySelection?.keyLabel ?? primarySelection?.profileName ?? null,
+        profileId: primarySelection?.profileId ?? requestProfile?.profileId ?? null,
+        profileName: primarySelection?.profileName ?? requestProfile?.profileName ?? null
       });
     }
   }

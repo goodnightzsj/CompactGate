@@ -55,7 +55,7 @@ export const LogRowCells = memo(function LogRowCells({
     {modelCell}
     {showAllColumns && <><td>{reasoningEffortLabel(entry)}</td><td>{responseModelDisplay(entry)} · {responseEvidence}</td></>}
     <td>{entry.upstream_host}{!showAllColumns && entry.key_name ? ` · 上游凭据 ${entry.key_name}` : ""}</td>
-    {showAllColumns && <><td>{entry.key_name ?? "—"}</td><td>{entry.endpoint}</td>{transportCell}</>}
+    {showAllColumns && <><td>{entry.key_name ?? "—"}{entry.profile_name ? ` · 档案 ${entry.profile_name}` : ""}</td><td>{entry.endpoint}</td>{transportCell}</>}
     <td>{formatCompactMetricNumber(displayTotalTokens(entry))} · 入 {formatCompactMetricNumber(totalInputTokens(entry))} · 出 {formatCompactMetricNumber(entry.output_tokens)} · 缓存命中率 {formatCacheHitRate(entry)}</td>
     <td>{showAllColumns ? formatDurationMs(entry.first_token_ms) : `总 ${formatDurationMs(entry.duration_ms)} · 首 ${formatDurationMs(entry.first_token_ms)}`}</td>
     <td>{showAllColumns ? formatDurationMs(entry.duration_ms) : generationThroughputLabel(entry)}</td>
@@ -79,7 +79,11 @@ export const LogRowCells = memo(function LogRowCells({
       </>}
       <td><LogTextTooltip className="log-cell-code" value={entry.upstream_host}><span className="log-summary-stack"><span>{entry.upstream_host}</span>{!showAllColumns && entry.key_name && <small>上游凭据 · {entry.key_name}</small>}</span></LogTextTooltip></td>
       {showAllColumns && <>
-        <td><LogTextTooltip className="log-cell-code" value={entry.key_name ?? "—"} /></td>
+        <td><LogTextTooltip className="log-cell-code" value={entry.key_name ?? "—"}>
+          <span className="log-summary-stack"><span>{entry.key_name ?? "—"}</span>
+            {entry.profile_name && <small className="log-evidence-label">档案 · {entry.profile_name}</small>}
+          </span>
+        </LogTextTooltip></td>
         <td><LogTextTooltip className="log-cell-code" value={entry.endpoint} /></td>
         {transportCell}
       </>}

@@ -273,6 +273,12 @@ function readLogPageQuery(url: URL, configStore: ConfigStore) {
     if (keyNameParam.length > 8192) throw new ConfigError("Log key name filter is too long.");
     keyName = keyNameParam === "" ? null : keyNameParam;
   }
+  const profileIdParam = url.searchParams.get("profile_id");
+  let profileId: string | null | undefined;
+  if (profileIdParam !== null) {
+    if (profileIdParam.length > 8192) throw new ConfigError("Log profile filter is too long.");
+    profileId = profileIdParam === "" ? null : profileIdParam;
+  }
   const minDurationParam = url.searchParams.get("min_duration_ms");
   let minDurationMs: number | undefined;
   if (minDurationParam !== null) {
@@ -425,6 +431,7 @@ function readLogPageQuery(url: URL, configStore: ConfigStore) {
     ...(errorSummary !== undefined ? { errorSummary } : {}),
     ...(searchRecovery !== undefined ? { searchRecovery } : {}),
     ...(claudeScene !== undefined ? { claudeScene } : {}),
+    ...(profileId !== undefined ? { profileId } : {}),
     limit, offset, beforeSequence
   };
 }

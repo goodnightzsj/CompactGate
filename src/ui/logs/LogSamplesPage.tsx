@@ -12,15 +12,18 @@ import { ALL_HOSTS_FILTER } from "./log-utils.js";
 type LogSamplesPageProps = Pick<ComponentProps<typeof LogsPage>,
   "logs" | "totalLogCount" | "hasMoreLogs" | "isLoadingLogs" | "isLoadingMoreLogs" |
   "hasStaleLogs" | "error" | "onRetryLogs" | "onLoadMore" | "drilldown" |
-  "routeFilter" | "statusFilter" | "hostFilter" | "searchFilter" | "keyNameFilter" | "outcomeFilter" | "endpointFilter" | "statusCodeFilter" | "errorSummaryFilter" | "minDurationMs" | "maxDurationMs" | "minFirstTokenMs" | "maxFirstTokenMs" | "minPostFirstTokenMs" | "maxPostFirstTokenMs" | "minGenerationTps" | "maxGenerationTps" | "searchRecoveryFilter" | "sceneFilter"
+  "routeFilter" | "statusFilter" | "hostFilter" | "searchFilter" | "keyNameFilter" | "outcomeFilter" | "endpointFilter" | "statusCodeFilter" | "errorSummaryFilter" | "minDurationMs" | "maxDurationMs" | "minFirstTokenMs" | "maxFirstTokenMs" | "minPostFirstTokenMs" | "maxPostFirstTokenMs" | "minGenerationTps" | "maxGenerationTps" | "searchRecoveryFilter" | "sceneFilter" | "profileIdFilter" | "profileOptions"
 > & { onBack: () => void; onOpenGroupInLogs?: (target: LogSampleGroupTarget) => void };
 
 export function LogSamplesPage({
   logs, totalLogCount, hasMoreLogs, isLoadingLogs, isLoadingMoreLogs, hasStaleLogs,
-  error, onRetryLogs, onLoadMore, drilldown, routeFilter, statusFilter, hostFilter, searchFilter, keyNameFilter, outcomeFilter, endpointFilter, statusCodeFilter, errorSummaryFilter, minDurationMs, maxDurationMs, minFirstTokenMs, maxFirstTokenMs, minPostFirstTokenMs, maxPostFirstTokenMs, minGenerationTps, maxGenerationTps, searchRecoveryFilter, sceneFilter, onBack,
+  error, onRetryLogs, onLoadMore, drilldown, routeFilter, statusFilter, hostFilter, searchFilter, keyNameFilter, outcomeFilter, endpointFilter, statusCodeFilter, errorSummaryFilter, minDurationMs, maxDurationMs, minFirstTokenMs, maxFirstTokenMs, minPostFirstTokenMs, maxPostFirstTokenMs, minGenerationTps, maxGenerationTps, searchRecoveryFilter, sceneFilter, profileIdFilter, profileOptions, onBack,
   onOpenGroupInLogs
 }: LogSamplesPageProps) {
   const drilldownRange = drilldown ? logDrilldownRange(drilldown) : null;
+  const profileLabel = profileIdFilter === undefined ? null
+    : !profileIdFilter ? "未记录档案"
+      : profileOptions?.find((option) => option.value === profileIdFilter)?.label ?? profileIdFilter;
   const scope = [
     drilldown?.model !== undefined ? `响应模型：${drilldown.model ?? "未识别模型"}（精确）` : null,
     drilldownRange ? `开始时间：${drilldownRange.label}（${drilldownRange.meta}）` : null,
@@ -28,6 +31,7 @@ export function LogSamplesPage({
     statusFilter !== "all" ? (statusFilter === "error" ? "错误" : "正常") : null,
     hostFilter !== ALL_HOSTS_FILTER ? `上游：${hostFilter}` : null,
     keyNameFilter !== undefined ? `凭据：${keyNameFilter ?? "未标注凭据"}` : null,
+    profileLabel !== null ? `档案：${profileLabel}` : null,
     outcomeFilter !== undefined ? `结果：${streamOutcomeLabel(outcomeFilter)}` : null,
     endpointFilter !== undefined ? `端点：${endpointFilter}` : null,
     statusCodeFilter !== undefined ? `状态码：${statusCodeFilter}` : null,

@@ -521,6 +521,8 @@ export async function proxyClaudeRequest(
         : transaction.rawBody,
       decisionTrace: trace.finish(),
       claudeScene: routing?.scene ?? null,
+      profileId: routing?.profileId ?? null,
+      profileName: routing?.profileName ?? null,
       persistBody: config.logging.persist_body,
       keyName
     });

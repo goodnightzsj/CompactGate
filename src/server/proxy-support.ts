@@ -101,6 +101,8 @@ export function addLog(
     providerStatePortability?: ProviderStatePortabilityLog | null;
     webSearchRecovery?: WebSearchRecoveryLog | null;
     claudeScene?: ClaudeScene | null;
+    profileId?: string | null;
+    profileName?: string | null;
     decisionTrace?: RequestDecisionTrace | null;
     compactResponseNormalized: boolean;
     compactResponseNormalizeReason: CompactResponseNormalizeReason | null;
@@ -130,6 +132,8 @@ export function addLog(
     completed_at: input.completedAtIso,
     route: input.route,
     claude_scene: input.claudeScene ?? null,
+    profile_id: input.profileId ?? null,
+    profile_name: input.profileName ?? null,
     compaction_mode: input.compactionMode ?? null,
     compaction_detection_source: input.compactionDetectionSource ?? null,
     method: input.req.method ?? "GET",

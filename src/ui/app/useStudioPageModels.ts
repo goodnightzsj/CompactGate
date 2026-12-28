@@ -134,6 +134,16 @@ export function useStudioPageModels({
       ? renderLinkedModel(config.primary.model_override ?? "", config.compact.model_template)
       : config.compact.model_override || "手动模型";
   }, [config, effectiveCompactModel]);
+  const profileOptions = useMemo(() => {
+    const options: Array<{ value: string; label: string; meta?: string }> = [];
+    for (const scope of ["codex", "claude"] as const) {
+      const meta = scope === "codex" ? "Codex" : "Claude";
+      for (const profile of config?.profile_scopes?.[scope]?.profiles ?? []) {
+        options.push({ value: profile.id, label: profile.name, meta });
+      }
+    }
+    return options;
+  }, [config?.profile_scopes]);
 
   const resetLogFilters = () => {
     logFeed.setRouteFilter("all");
@@ -142,6 +152,7 @@ export function useStudioPageModels({
     logFeed.setSearchFilter("");
     logFeed.setResponseModelFilter(undefined);
     logFeed.setKeyNameFilter(undefined);
+    logFeed.setProfileIdFilter(undefined);
     logFeed.setOutcomeFilter(undefined);
     logFeed.setEndpointFilter(undefined);
     logFeed.setStatusCodeFilter(undefined);
@@ -173,6 +184,7 @@ export function useStudioPageModels({
         logFeed.setSearchFilter(search ?? "");
         logFeed.setResponseModelFilter(undefined);
         logFeed.setKeyNameFilter(keyName);
+        logFeed.setProfileIdFilter(undefined);
         logFeed.setOutcomeFilter(outcome);
         logFeed.setEndpointFilter(endpoint);
         logFeed.setStatusCodeFilter(statusCode);
@@ -294,6 +306,7 @@ export function useStudioPageModels({
         totalLogCount: logFeed.logPage.total,
         allLogCount: logFeed.logPage.all_total,
         hostOptions: logFeed.hostOptions,
+        profileOptions,
         hasMoreLogs: logFeed.logPage.has_more,
         isLoadingLogs: logFeed.isLoadingLogs,
         isLoadingMoreLogs: logFeed.isLoadingMoreLogs,
@@ -318,6 +331,7 @@ export function useStudioPageModels({
         maxGenerationTps: logFeed.maxGenerationTps,
         searchRecoveryFilter: logFeed.searchRecoveryFilter,
         sceneFilter: logFeed.sceneFilter,
+        profileIdFilter: logFeed.profileIdFilter,
         drilldown: logFeed.drilldown,
         onDrilldownChange: logFeed.setDrilldown,
         onRouteFilterChange: logFeed.setRouteFilter,
@@ -340,6 +354,7 @@ export function useStudioPageModels({
         onMaxGenerationTpsChange: logFeed.setMaxGenerationTps,
         onSearchRecoveryFilterChange: logFeed.setSearchRecoveryFilter,
         onSceneFilterChange: logFeed.setSceneFilter,
+        onProfileIdFilterChange: logFeed.setProfileIdFilter,
         onLoadMore: logFeed.loadMoreLogs,
         onRetryLogs: logFeed.retryLogs,
         error: logFeed.logError

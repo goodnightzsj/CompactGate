@@ -48,6 +48,7 @@ export function sanitizeLogFilters(value: unknown): LogFilterState {
   const state: LogFilterState = { route, status, host, search };
   if (record.responseModel === null || typeof record.responseModel === "string") state.responseModel = record.responseModel;
   if (record.keyName === null || typeof record.keyName === "string") state.keyName = record.keyName;
+  if (record.profileId === null || typeof record.profileId === "string") state.profileId = record.profileId === "" ? null : record.profileId;
   if (record.outcome === null || isStreamOutcome(record.outcome)) state.outcome = record.outcome;
   if (typeof record.endpoint === "string" && record.endpoint) state.endpoint = record.endpoint;
   if (typeof record.statusCode === "number" && Number.isSafeInteger(record.statusCode) && record.statusCode >= 100 && record.statusCode <= 599) {
@@ -152,6 +153,7 @@ export function logViewSummary(filters: LogFilterState): string {
     filters.search ? `搜索：${filters.search}` : null,
     filters.responseModel !== undefined ? `响应模型：${filters.responseModel ?? "未识别模型"}` : null,
     filters.keyName !== undefined ? `凭据：${filters.keyName ?? "未标注凭据"}` : null,
+    filters.profileId !== undefined ? `档案：${filters.profileId || "未记录档案"}` : null,
     filters.outcome !== undefined ? `结果：${streamOutcomeLabel(filters.outcome)}` : null,
     filters.endpoint !== undefined ? `端点：${filters.endpoint}` : null,
     filters.statusCode !== undefined ? `状态码：${filters.statusCode}` : null,

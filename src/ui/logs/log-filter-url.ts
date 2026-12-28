@@ -42,6 +42,8 @@ export interface LogFilterState {
   searchRecovery?: LogSearchRecoveryFilter;
   /** Exact Claude scene recorded for Claude requests. */
   scene?: ClaudeScene;
+  /** Exact routing profile id; null selects rows without a recorded profile. */
+  profileId?: string | null;
   drilldown?: LogDrilldownFilter;
 }
 
@@ -85,6 +87,10 @@ export function readLogFiltersFromHash(hash: string): LogFilterState {
   if (params.has("key_name")) {
     const keyName = params.get("key_name") ?? "";
     state.keyName = keyName === "" ? null : keyName;
+  }
+  if (params.has("profile_id")) {
+    const profileId = params.get("profile_id") ?? "";
+    state.profileId = profileId === "" ? null : profileId;
   }
   if (params.has("outcome")) {
     const outcome = params.get("outcome") ?? "";
@@ -170,6 +176,7 @@ export function logFiltersToQuery(filters: LogFilterState): string {
   if (filters.search) params.set("q", filters.search);
   if (filters.responseModel !== undefined) params.set("response_model", filters.responseModel ?? "");
   if (filters.keyName !== undefined) params.set("key_name", filters.keyName ?? "");
+  if (filters.profileId !== undefined) params.set("profile_id", filters.profileId ?? "");
   if (filters.outcome !== undefined) params.set("outcome", filters.outcome ?? "");
   if (filters.endpoint !== undefined) params.set("endpoint", filters.endpoint);
   if (filters.statusCode !== undefined) params.set("status_code", String(filters.statusCode));

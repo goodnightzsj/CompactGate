@@ -89,6 +89,8 @@ export interface LogPageOptions {
   searchRecovery?: LogSearchRecoveryFilter;
   /** Exact Claude scene recorded for Claude requests. */
   claudeScene?: ClaudeScene;
+  /** Exact routing profile id; null selects rows without a recorded profile. */
+  profileId?: string | null;
   drilldown?: LogDrilldownFilter;
   limit: number;
   offset: number;
@@ -245,6 +247,15 @@ export function buildWhereClause(options: Omit<LogPageOptions, "limit" | "offset
     }
   }
 
+  if (options.profileId !== undefined) {
+    if (options.profileId === null) {
+      conditions.push("profile_id IS NULL");
+    } else {
+      conditions.push("profile_id = ?");
+      params.push(options.profileId);
+    }
+  }
+
   if (options.minDurationMs !== undefined) {
     conditions.push("duration_ms >= ?");
     params.push(options.minDurationMs);
@@ -381,6 +392,8 @@ export function rowToLogEntry(row: Record<string, unknown>): RequestLogEntry {
     completed_at: readCompletedAt(row.completed_at, row.time),
     route: normalizeRoute(row.route),
     claude_scene: readClaudeScene(row.claude_scene),
+    profile_id: readNullableString(row.profile_id),
+    profile_name: readNullableString(row.profile_name),
     compaction_mode: readCompactionMode(row.compaction_mode),
     compaction_detection_source: readCompactionDetectionSource(row.compaction_detection_source),
     method: String(row.method),

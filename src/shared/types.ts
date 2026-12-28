@@ -542,6 +542,9 @@ export interface RequestLogEntry {
   route: RouteKind;
   /** Detected Claude scene for Claude requests; null on other routes and legacy rows. */
   claude_scene?: ClaudeScene | null;
+  /** Routing profile that carried the request; null when no profile applied or on legacy rows. */
+  profile_id?: string | null;
+  profile_name?: string | null;
   compaction_mode?: OpenAiCompactionMode | null;
   compaction_detection_source?: OpenAiRequestDetectionSource | null;
   method: string;

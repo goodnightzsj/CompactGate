@@ -1,5 +1,14 @@
 # 变更与验证记录
 
+## 2026-12-29 · 请求日志档案维度（持久化与筛选）
+
+把请求实际使用的路由档案写入请求日志，并在日志页按档案筛选与查看。详见本地报告 `docs/2026-12-29-log-profile-dimension.md`。
+
+- 持久化与迁移：`request_logs` 新增可空 `profile_id` / `profile_name`（`logger-schema.ts` 表定义、`RECENT_LOG_FIELDS`、`MIGRATION_COLUMNS`），`RequestLogEntry` 增加同名字段；Claude 代理写入 `routing?.profileId/profileName ?? null`，OpenAI Primary / Compact 写入 `primarySelection?.profileId/profileName ?? requestProfile?.profileId/profileName ?? null`（经 `openai-proxy-transaction.ts` / `proxy-support.ts` 透传）。
+- API 筛选：`GET /api/logs/recent?profile_id=` 按档案 ID 精确筛选（空值选择无档案行，超长 8192 返回 400 `Log profile filter is too long.`）；`LogPageOptions.profileId` 进入 `buildWhereClause`、`readFilteredFacets` 与 `pageAsync` 快路径。
+- 日志 UI：`LogsPage` 新增“档案”下拉（选项来自 `PublicConfig.profile_scopes` 的 Codex/Claude 档案，含“未记录档案”与已不在配置的当前值）、摘要、chip、清除、保存视图、复制链接与导出；`LogDetailPanel` 显示档案并提供“筛同档案”；桌面凭据列与移动摘要卡显示档案名；`LogSamplesPage` 范围包含档案；`log-filter-url` / `log-feed-query` / `log-utils` / `useLogFeed` / `log-views` / `log-export` 贯穿 `#logs?profile_id=…` 与实时合并/重放。
+- 测试：新增 `test/server-log-profile-filter.scenarios.ts`（活跃档案、显式档案、Claude 档案、空档案筛选、超长 400、旧库迁移）与 `test/ui-log-profile-filter.test.tsx`（实时匹配、下拉与 chip、API/URL/保存视图、详情字段与“筛同档案”）。
+
 ## 2026-12-29 · Claude 场景趋势图下钻与导出
 
 让“Claude 场景趋势”图支持按场景/时段下钻日志并导出 CSV。详见本地报告 `docs/2026-12-29-scene-trend-interactions.md`。

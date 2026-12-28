@@ -111,9 +111,9 @@ const LogAnimationGroup = memo(function LogAnimationGroup({ group, render, initi
 export function LogsPage({
   logs, pendingLogCount = 0,
   logCounts, providerCounts, statusCounts, totalLogCount, allLogCount,
-  hostOptions, hasMoreLogs, isLoadingLogs, isLoadingMoreLogs, hasStaleLogs,
-  routeFilter, statusFilter, hostFilter, searchFilter, responseModelFilter, keyNameFilter, outcomeFilter, endpointFilter, statusCodeFilter, errorSummaryFilter, minDurationMs, maxDurationMs, minFirstTokenMs, maxFirstTokenMs, minPostFirstTokenMs, maxPostFirstTokenMs, minGenerationTps, maxGenerationTps, searchRecoveryFilter, sceneFilter, drilldown, onDrilldownChange,
-  onRouteFilterChange, onStatusFilterChange, onHostFilterChange, onSearchFilterChange, onResponseModelFilterChange, onKeyNameFilterChange, onOutcomeFilterChange, onEndpointFilterChange, onStatusCodeFilterChange, onErrorSummaryFilterChange, onMinDurationMsChange, onMaxDurationMsChange, onMinFirstTokenMsChange, onMaxFirstTokenMsChange, onMinPostFirstTokenMsChange, onMaxPostFirstTokenMsChange, onMinGenerationTpsChange, onMaxGenerationTpsChange, onSearchRecoveryFilterChange, onSceneFilterChange,
+  hostOptions, profileOptions, hasMoreLogs, isLoadingLogs, isLoadingMoreLogs, hasStaleLogs,
+  routeFilter, statusFilter, hostFilter, searchFilter, responseModelFilter, keyNameFilter, outcomeFilter, endpointFilter, statusCodeFilter, errorSummaryFilter, minDurationMs, maxDurationMs, minFirstTokenMs, maxFirstTokenMs, minPostFirstTokenMs, maxPostFirstTokenMs, minGenerationTps, maxGenerationTps, searchRecoveryFilter, sceneFilter, profileIdFilter, drilldown, onDrilldownChange,
+  onRouteFilterChange, onStatusFilterChange, onHostFilterChange, onSearchFilterChange, onResponseModelFilterChange, onKeyNameFilterChange, onOutcomeFilterChange, onEndpointFilterChange, onStatusCodeFilterChange, onErrorSummaryFilterChange, onMinDurationMsChange, onMaxDurationMsChange, onMinFirstTokenMsChange, onMaxFirstTokenMsChange, onMinPostFirstTokenMsChange, onMaxPostFirstTokenMsChange, onMinGenerationTpsChange, onMaxGenerationTpsChange, onSearchRecoveryFilterChange, onSceneFilterChange, onProfileIdFilterChange,
   onLoadMore, onRetryLogs, onOpenSamples, onPreviewRoute, error
 }: {
   logs: RequestLogEntry[];
@@ -121,6 +121,8 @@ export function LogsPage({
   logCounts: Record<"all" | RouteKind, number>;
   providerCounts: ProviderLogCounts; statusCounts: StatusLogCounts;
   totalLogCount: number; allLogCount: number; hostOptions: HostFilterOption[];
+  /** Configured profiles offered in the 档案 filter; the active filter stays listed even if absent. */
+  profileOptions?: Array<{ value: string; label: string; meta?: string }>;
   hasMoreLogs: boolean; isLoadingLogs: boolean; isLoadingMoreLogs: boolean;
   hasStaleLogs: boolean;
   routeFilter: "all" | RouteKind; statusFilter: "all" | LogStatusKind; hostFilter: string; searchFilter: string;
@@ -156,6 +158,8 @@ export function LogsPage({
   searchRecoveryFilter?: LogSearchRecoveryFilter;
   /** Exact Claude scene recorded for Claude requests. */
   sceneFilter?: ClaudeScene;
+  /** Exact routing profile id; null means rows without a recorded profile. */
+  profileIdFilter?: string | null;
   drilldown?: LogDrilldownFilter;
   onDrilldownChange: (filter: LogDrilldownFilter | undefined) => void;
   onRouteFilterChange: (route: "all" | RouteKind) => void;
@@ -178,6 +182,7 @@ export function LogsPage({
   onMaxGenerationTpsChange?: (maxGenerationTps: number | undefined) => void;
   onSearchRecoveryFilterChange?: (filter: LogSearchRecoveryFilter | undefined) => void;
   onSceneFilterChange?: (scene: ClaudeScene | undefined) => void;
+  onProfileIdFilterChange?: (profileId: string | null | undefined) => void;
   onOpenSamples: () => void;
   /** Prefills the route test form with this request and opens the routes page. */
   onPreviewRoute?: (entry: RequestLogEntry) => void;
@@ -225,7 +230,7 @@ export function LogsPage({
     narrowViewport,
     onLoadMore
   });
-  const hasActiveFilters = Boolean(drilldown) || responseModelFilter !== undefined || keyNameFilter !== undefined || outcomeFilter !== undefined || endpointFilter !== undefined || statusCodeFilter !== undefined || errorSummaryFilter !== undefined || minDurationMs !== undefined || maxDurationMs !== undefined || minFirstTokenMs !== undefined || maxFirstTokenMs !== undefined || minPostFirstTokenMs !== undefined || maxPostFirstTokenMs !== undefined || minGenerationTps !== undefined || maxGenerationTps !== undefined || searchRecoveryFilter !== undefined || sceneFilter !== undefined || routeFilter !== "all" || statusFilter !== "all" || hostFilter !== ALL_HOSTS_FILTER || searchFilter.trim().length > 0;
+  const hasActiveFilters = Boolean(drilldown) || responseModelFilter !== undefined || keyNameFilter !== undefined || outcomeFilter !== undefined || endpointFilter !== undefined || statusCodeFilter !== undefined || errorSummaryFilter !== undefined || minDurationMs !== undefined || maxDurationMs !== undefined || minFirstTokenMs !== undefined || maxFirstTokenMs !== undefined || minPostFirstTokenMs !== undefined || maxPostFirstTokenMs !== undefined || minGenerationTps !== undefined || maxGenerationTps !== undefined || searchRecoveryFilter !== undefined || sceneFilter !== undefined || profileIdFilter !== undefined || routeFilter !== "all" || statusFilter !== "all" || hostFilter !== ALL_HOSTS_FILTER || searchFilter.trim().length > 0;
   const activePreset = activeLogTimePreset(drilldown);
   const pickerDates = useMemo(() => logDrilldownDateInputs(drilldown), [drilldown]);
   // The loaded window supplies endpoint choices; the active filter stays listed
@@ -236,6 +241,9 @@ export function LogsPage({
     if (endpointFilter !== undefined) endpoints.add(endpointFilter);
     return [...endpoints].sort((left, right) => left.localeCompare(right));
   }, [logs, endpointFilter]);
+  const profileFilterLabel = (profileId: string | null) => profileId
+    ? profileOptions?.find((option) => option.value === profileId)?.label ?? profileId
+    : "未记录档案";
 
   // useCallback not for this function's own sake: LogMobileCard is memoized, so
   // a fresh onToggle identity on every render would defeat the memo and rerender
@@ -408,6 +416,7 @@ export function LogsPage({
               onFilterHost={onHostFilterChange}
               onFilterModel={onResponseModelFilterChange}
               onFilterKeyName={onKeyNameFilterChange}
+              onFilterProfileId={onProfileIdFilterChange}
               onFilterOutcome={onOutcomeFilterChange}
               onFilterEndpoint={onEndpointFilterChange}
               onFilterStatus={onStatusCodeFilterChange}
@@ -480,6 +489,7 @@ export function LogsPage({
                   <LogDetailPanel entry={entry} onFilterHost={onHostFilterChange}
                     onFilterModel={onResponseModelFilterChange}
                     onFilterKeyName={onKeyNameFilterChange}
+                    onFilterProfileId={onProfileIdFilterChange}
                     onFilterOutcome={onOutcomeFilterChange}
                     onFilterEndpoint={onEndpointFilterChange}
                     onFilterStatus={onStatusCodeFilterChange}
@@ -499,7 +509,7 @@ export function LogsPage({
 
         return rows;
       })
-  ), [narrowViewport, expandedLogKey, reduceMotion, effectiveRowTransition, effectiveDetailTransition, toggleLog, handleRowKeyDown, keyboardHintId, showAllColumns, onHostFilterChange, onResponseModelFilterChange, onKeyNameFilterChange, onOutcomeFilterChange, onEndpointFilterChange, onStatusCodeFilterChange, onErrorSummaryFilterChange, onSearchRecoveryFilterChange, onSceneFilterChange, onPreviewRoute]);
+  ), [narrowViewport, expandedLogKey, reduceMotion, effectiveRowTransition, effectiveDetailTransition, toggleLog, handleRowKeyDown, keyboardHintId, showAllColumns, onHostFilterChange, onResponseModelFilterChange, onKeyNameFilterChange, onProfileIdFilterChange, onOutcomeFilterChange, onEndpointFilterChange, onStatusCodeFilterChange, onErrorSummaryFilterChange, onSearchRecoveryFilterChange, onSceneFilterChange, onPreviewRoute]);
 
   const renderedLogs = useMemo(() => {
     // An exact tail trim cannot move surviving groups. All other changes retain
@@ -518,6 +528,7 @@ export function LogsPage({
       search: searchFilter,
       ...(responseModelFilter !== undefined ? { responseModel: responseModelFilter } : {}),
       ...(keyNameFilter !== undefined ? { keyName: keyNameFilter } : {}),
+      ...(profileIdFilter !== undefined ? { profileId: profileIdFilter } : {}),
       ...(outcomeFilter !== undefined ? { outcome: outcomeFilter } : {}),
       ...(endpointFilter !== undefined ? { endpoint: endpointFilter } : {}),
       ...(statusCodeFilter !== undefined ? { statusCode: statusCodeFilter } : {}),
@@ -545,6 +556,7 @@ export function LogsPage({
       search: searchFilter,
       ...(responseModelFilter !== undefined ? { responseModel: responseModelFilter } : {}),
       ...(keyNameFilter !== undefined ? { keyName: keyNameFilter } : {}),
+      ...(profileIdFilter !== undefined ? { profileId: profileIdFilter } : {}),
       ...(outcomeFilter !== undefined ? { outcome: outcomeFilter } : {}),
       ...(endpointFilter !== undefined ? { endpoint: endpointFilter } : {}),
       ...(statusCodeFilter !== undefined ? { statusCode: statusCodeFilter } : {}),
@@ -571,6 +583,7 @@ export function LogsPage({
     onSearchFilterChange(saved.search);
     onResponseModelFilterChange?.(saved.responseModel);
     onKeyNameFilterChange?.(saved.keyName);
+    onProfileIdFilterChange?.(saved.profileId);
     onOutcomeFilterChange?.(saved.outcome);
     onEndpointFilterChange?.(saved.endpoint);
     onStatusCodeFilterChange?.(saved.statusCode);
@@ -600,6 +613,7 @@ export function LogsPage({
     onSearchFilterChange("");
     onResponseModelFilterChange?.(undefined);
     onKeyNameFilterChange?.(undefined);
+    onProfileIdFilterChange?.(undefined);
     onOutcomeFilterChange?.(undefined);
     onEndpointFilterChange?.(undefined);
     onStatusCodeFilterChange?.(undefined);
@@ -741,6 +755,7 @@ export function LogsPage({
             <span>{[
               responseModelFilter !== undefined ? `响应模型：${responseModelFilter ?? "未识别模型"}` : null,
               keyNameFilter !== undefined ? `凭据：${keyNameFilter ?? "未标注凭据"}` : null,
+              profileIdFilter !== undefined ? `档案：${profileFilterLabel(profileIdFilter)}` : null,
               outcomeFilter !== undefined ? `结果：${streamOutcomeLabel(outcomeFilter)}` : null,
               endpointFilter !== undefined ? `端点：${endpointFilter}` : null,
               statusCodeFilter !== undefined ? `状态码：${statusCodeFilter}` : null,
@@ -811,6 +826,19 @@ export function LogsPage({
                 ...CLAUDE_SCENES.map((scene) => ({ value: scene, label: CLAUDE_SCENE_LABELS[scene], meta: scene }))
               ]}
               onChange={(value) => onSceneFilterChange?.(value === "all" ? undefined : isClaudeScene(value) ? value : undefined)}
+            />
+            <CustomSelect
+              label="档案"
+              value={profileIdFilter === undefined ? "all" : profileIdFilter ?? ""}
+              options={[
+                { value: "all", label: "全部档案" },
+                ...(profileOptions ?? []).map((option) => ({ value: option.value, label: option.label, meta: option.meta })),
+                { value: "", label: "未记录档案" },
+                ...(profileIdFilter && !(profileOptions ?? []).some((option) => option.value === profileIdFilter)
+                  ? [{ value: profileIdFilter, label: profileIdFilter, meta: "已不在配置" }]
+                  : [])
+              ]}
+              onChange={(value) => onProfileIdFilterChange?.(value === "all" ? undefined : value === "" ? null : value)}
             />
             <CustomSelect
               label="上游 Host"
@@ -1045,6 +1073,7 @@ export function LogsPage({
         {searchFilter.trim() && <button type="button" title={searchFilter} onClick={() => removeFilter(() => onSearchFilterChange(""))} aria-label="移除搜索条件">搜索：{searchFilter} ×</button>}
         {responseModelFilter !== undefined && <button type="button" onClick={() => removeFilter(() => onResponseModelFilterChange?.(undefined))} aria-label="移除响应模型筛选">响应模型：{responseModelFilter ?? "未识别模型"} ×</button>}
         {keyNameFilter !== undefined && <button type="button" title={keyNameFilter ?? undefined} onClick={() => removeFilter(() => onKeyNameFilterChange?.(undefined))} aria-label="移除上游凭据筛选">凭据：{keyNameFilter ?? "未标注凭据"} ×</button>}
+        {profileIdFilter !== undefined && <button type="button" title={profileIdFilter ?? undefined} onClick={() => removeFilter(() => onProfileIdFilterChange?.(undefined))} aria-label="移除档案筛选">档案：{profileFilterLabel(profileIdFilter)} ×</button>}
         {outcomeFilter !== undefined && <button type="button" onClick={() => removeFilter(() => onOutcomeFilterChange?.(undefined))} aria-label="移除结果筛选">结果：{streamOutcomeLabel(outcomeFilter)} ×</button>}
         {endpointFilter !== undefined && <button type="button" title={endpointFilter} onClick={() => removeFilter(() => onEndpointFilterChange?.(undefined))} aria-label="移除端点筛选">端点：{endpointFilter} ×</button>}
         {statusCodeFilter !== undefined && <button type="button" onClick={() => removeFilter(() => onStatusCodeFilterChange?.(undefined))} aria-label="移除状态码筛选">状态码：{statusCodeFilter} ×</button>}
@@ -1085,6 +1114,7 @@ export function LogsPage({
             entry={pinnedLinkedEntry}
             onFilterHost={onHostFilterChange}
             onFilterKeyName={onKeyNameFilterChange}
+            onFilterProfileId={onProfileIdFilterChange}
             onFilterOutcome={onOutcomeFilterChange}
             onFilterEndpoint={onEndpointFilterChange}
             onFilterStatus={onStatusCodeFilterChange}

@@ -207,6 +207,7 @@ export async function fetchLogPage({
   maxGenerationTps,
   searchRecovery,
   scene,
+  profileId,
   drilldown,
   limit,
   offset,
@@ -232,6 +233,7 @@ export async function fetchLogPage({
   maxGenerationTps?: number;
   searchRecovery?: LogSearchRecoveryFilter;
   scene?: ClaudeScene;
+  profileId?: string | null;
   drilldown?: LogDrilldownFilter;
   limit: number;
   offset: number;
@@ -317,6 +319,10 @@ export async function fetchLogPage({
     params.set("scene", scene);
   }
 
+  if (profileId !== undefined) {
+    params.set("profile_id", profileId ?? "");
+  }
+
   const keyword = search.trim();
   if (drilldown) {
     params.set("from", drilldown.from);
@@ -388,7 +394,8 @@ export function mergeLiveLogPage(
   minGenerationTps?: number,
   maxGenerationTps?: number,
   searchRecoveryFilter?: LogSearchRecoveryFilter,
-  sceneFilter?: ClaudeScene
+  sceneFilter?: ClaudeScene,
+  profileIdFilter?: string | null
 ): RequestLogPage {
   if (operation === "update") {
     const existingIndex = previous.logs.findIndex(
@@ -409,10 +416,10 @@ export function mergeLiveLogPage(
   const duplicate = (nextEntry.sequence !== undefined && previous.latest_sequence !== undefined &&
     nextEntry.sequence <= previous.latest_sequence) ||
     previous.logs.some((entry) => entry.request_id === nextEntry.request_id);
-  const matchesFilter = logEntryMatchesFilter(nextEntry, routeFilter, statusFilter, hostFilter, searchFilter, drilldown, responseModelFilter, keyNameFilter, minDurationMs, maxDurationMs, outcomeFilter, endpointFilter, statusCodeFilter, errorSummaryFilter, minFirstTokenMs, maxFirstTokenMs, minPostFirstTokenMs, maxPostFirstTokenMs, minGenerationTps, maxGenerationTps, searchRecoveryFilter, sceneFilter);
-  const matchesRouteCountScope = logEntryMatchesFilter(nextEntry, "all", statusFilter, hostFilter, searchFilter, drilldown, responseModelFilter, keyNameFilter, minDurationMs, maxDurationMs, outcomeFilter, endpointFilter, statusCodeFilter, errorSummaryFilter, minFirstTokenMs, maxFirstTokenMs, minPostFirstTokenMs, maxPostFirstTokenMs, minGenerationTps, maxGenerationTps, searchRecoveryFilter, sceneFilter);
-  const matchesStatusCountScope = logEntryMatchesFilter(nextEntry, routeFilter, "all", hostFilter, searchFilter, drilldown, responseModelFilter, keyNameFilter, minDurationMs, maxDurationMs, outcomeFilter, endpointFilter, statusCodeFilter, errorSummaryFilter, minFirstTokenMs, maxFirstTokenMs, minPostFirstTokenMs, maxPostFirstTokenMs, minGenerationTps, maxGenerationTps, searchRecoveryFilter, sceneFilter);
-  const matchesHostCountScope = logEntryMatchesFilter(nextEntry, routeFilter, statusFilter, ALL_HOSTS_FILTER, searchFilter, drilldown, responseModelFilter, keyNameFilter, minDurationMs, maxDurationMs, outcomeFilter, endpointFilter, statusCodeFilter, errorSummaryFilter, minFirstTokenMs, maxFirstTokenMs, minPostFirstTokenMs, maxPostFirstTokenMs, minGenerationTps, maxGenerationTps, searchRecoveryFilter, sceneFilter);
+  const matchesFilter = logEntryMatchesFilter(nextEntry, routeFilter, statusFilter, hostFilter, searchFilter, drilldown, responseModelFilter, keyNameFilter, minDurationMs, maxDurationMs, outcomeFilter, endpointFilter, statusCodeFilter, errorSummaryFilter, minFirstTokenMs, maxFirstTokenMs, minPostFirstTokenMs, maxPostFirstTokenMs, minGenerationTps, maxGenerationTps, searchRecoveryFilter, sceneFilter, profileIdFilter);
+  const matchesRouteCountScope = logEntryMatchesFilter(nextEntry, "all", statusFilter, hostFilter, searchFilter, drilldown, responseModelFilter, keyNameFilter, minDurationMs, maxDurationMs, outcomeFilter, endpointFilter, statusCodeFilter, errorSummaryFilter, minFirstTokenMs, maxFirstTokenMs, minPostFirstTokenMs, maxPostFirstTokenMs, minGenerationTps, maxGenerationTps, searchRecoveryFilter, sceneFilter, profileIdFilter);
+  const matchesStatusCountScope = logEntryMatchesFilter(nextEntry, routeFilter, "all", hostFilter, searchFilter, drilldown, responseModelFilter, keyNameFilter, minDurationMs, maxDurationMs, outcomeFilter, endpointFilter, statusCodeFilter, errorSummaryFilter, minFirstTokenMs, maxFirstTokenMs, minPostFirstTokenMs, maxPostFirstTokenMs, minGenerationTps, maxGenerationTps, searchRecoveryFilter, sceneFilter, profileIdFilter);
+  const matchesHostCountScope = logEntryMatchesFilter(nextEntry, routeFilter, statusFilter, ALL_HOSTS_FILTER, searchFilter, drilldown, responseModelFilter, keyNameFilter, minDurationMs, maxDurationMs, outcomeFilter, endpointFilter, statusCodeFilter, errorSummaryFilter, minFirstTokenMs, maxFirstTokenMs, minPostFirstTokenMs, maxPostFirstTokenMs, minGenerationTps, maxGenerationTps, searchRecoveryFilter, sceneFilter, profileIdFilter);
   const loadedWindowSize = Math.max(previous.limit, previous.logs.length);
   const matchingLogs = matchesFilter
     ? mergeUniqueLogs([nextEntry, ...previous.logs.filter((entry) => entry.request_id !== nextEntry.request_id)])
@@ -474,7 +481,8 @@ export function replayLiveLogEvents(
   minGenerationTps?: number,
   maxGenerationTps?: number,
   searchRecoveryFilter?: LogSearchRecoveryFilter,
-  sceneFilter?: ClaudeScene
+  sceneFilter?: ClaudeScene,
+  profileIdFilter?: string | null
 ): RequestLogPage {
   return events.reduce(
     (current, event) => mergeLiveLogPage(
@@ -501,7 +509,8 @@ export function replayLiveLogEvents(
       minGenerationTps,
       maxGenerationTps,
       searchRecoveryFilter,
-      sceneFilter
+      sceneFilter,
+      profileIdFilter
     ),
     page
   );
@@ -554,7 +563,8 @@ function logEntryMatchesFilter(
   minGenerationTps?: number,
   maxGenerationTps?: number,
   searchRecoveryFilter?: LogSearchRecoveryFilter,
-  sceneFilter?: ClaudeScene
+  sceneFilter?: ClaudeScene,
+  profileIdFilter?: string | null
 ): boolean {
   const routeMatches = routeFilter === "all" || entry.route === routeFilter;
   const statusMatches = statusFilter === "all" || logStatusKind(entry) === statusFilter;
@@ -584,11 +594,12 @@ function logEntryMatchesFilter(
   // Mirrors LOG_WEB_SEARCH_RECOVERY_* SQL: only fully valid recovery records match.
   const searchRecoveryMatches = searchRecoveryFilter === undefined || matchesWebSearchRecovery(entry.web_search_recovery, searchRecoveryFilter);
   const sceneMatches = sceneFilter === undefined || entry.claude_scene === sceneFilter;
+  const profileIdMatches = profileIdFilter === undefined || (entry.profile_id ?? null) === profileIdFilter;
   const drilldownMatches = !drilldown || (
     entry.time >= drilldown.from && entry.time < drilldown.to &&
     (drilldown.model === undefined || model === drilldown.model)
   );
-  return routeMatches && statusMatches && hostMatches && searchMatches && responseModelMatches && keyNameMatches && durationMatches && firstTokenMatches && postFirstTokenMatches && generationMatches && outcomeMatches && endpointMatches && statusCodeMatches && errorSummaryMatches && searchRecoveryMatches && sceneMatches && drilldownMatches;
+  return routeMatches && statusMatches && hostMatches && searchMatches && responseModelMatches && keyNameMatches && durationMatches && firstTokenMatches && postFirstTokenMatches && generationMatches && outcomeMatches && endpointMatches && statusCodeMatches && errorSummaryMatches && searchRecoveryMatches && sceneMatches && profileIdMatches && drilldownMatches;
 }
 
 function logEntryMatchesSearch(entry: RequestLogEntry, searchFilter: string): boolean {

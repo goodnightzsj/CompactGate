@@ -417,7 +417,9 @@ export async function proxyCompactRequest(
       providerStatePortability,
       decisionTrace: trace.finish(),
       persistBody: config.logging.persist_body,
-      keyName: null
+      keyName: null,
+      profileId: primarySelection?.profileId ?? requestProfile?.profileId ?? null,
+      profileName: primarySelection?.profileName ?? requestProfile?.profileName ?? null
     });
   }
 }

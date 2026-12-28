@@ -139,6 +139,8 @@ export interface OpenAiProxyTransactionInput {
   providerStatePortability?: ProviderStatePortabilityLog | null;
   webSearchRecovery?: WebSearchRecoveryLog | null;
   claudeScene?: ClaudeScene | null;
+  profileId?: string | null;
+  profileName?: string | null;
   decisionTrace?: RequestDecisionTrace | null;
   compactBridgeReplacements: number;
   rawBody: Buffer;
@@ -455,6 +457,8 @@ export async function finalizeOpenAiProxyTransaction(input: OpenAiProxyTransacti
     providerStatePortability: input.providerStatePortability ?? null,
     webSearchRecovery: input.webSearchRecovery ?? null,
     claudeScene: input.claudeScene ?? null,
+    profileId: input.profileId ?? null,
+    profileName: input.profileName ?? null,
     decisionTrace: input.decisionTrace ?? null,
     compactResponseNormalized: input.compactResponseNormalized,
     compactResponseNormalizeReason: input.compactResponseNormalizeReason,
