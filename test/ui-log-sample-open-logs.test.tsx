@@ -72,4 +72,47 @@ describe("sample group open in logs", () => {
       await act(async () => root.unmount());
     }
   });
+
+  it("shows per-group first-token and post-first-token averages and sorts by latency", async () => {
+    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+    const logs = [
+      log("a", { target_model: "gpt-a", duration_ms: 500, first_token_ms: 20 }),
+      log("b", { target_model: "gpt-b", duration_ms: 300, first_token_ms: 150 }),
+      log("c", { target_model: "gpt-c", duration_ms: 100, first_token_ms: null })
+    ];
+    const container = document.createElement("div");
+    document.body.append(container);
+    const root = createRoot(container);
+    try {
+      await act(async () => root.render(<LogSampleGroups logs={logs} stale={false} />));
+      const order = () => [...container.querySelectorAll(".log-sample-list li .log-sample-identity span")]
+        .map((element) => element.textContent);
+      const metrics = (index: number) => [...container.querySelectorAll(".log-sample-list li")[index]
+        .querySelectorAll(".log-sample-metrics dd")].map((element) => element.textContent);
+      expect(container.textContent).toContain("平均首响应");
+      expect(container.textContent).toContain("平均首响应后");
+      expect(order()).toEqual(["gpt-a", "gpt-b", "gpt-c"]);
+      expect(metrics(0)).toEqual(["1", "0", "100.0%", "500ms", "20ms", "480ms"]);
+      expect(metrics(2)).toEqual(["1", "0", "100.0%", "100ms", "-", "-"]);
+
+      const select = container.querySelector<HTMLSelectElement>(".log-sample-toolbar select")!;
+      const choose = async (value: string) => {
+        await act(async () => {
+          select.value = value;
+          select.dispatchEvent(new Event("change", { bubbles: true }));
+        });
+      };
+
+      await choose("firstToken");
+      expect(order()).toEqual(["gpt-b", "gpt-a", "gpt-c"]);
+      await choose("postFirstToken");
+      expect(order()).toEqual(["gpt-a", "gpt-b", "gpt-c"]);
+      await choose("duration");
+      expect(order()).toEqual(["gpt-a", "gpt-b", "gpt-c"]);
+      await choose("calls");
+      expect(order()).toEqual(["gpt-a", "gpt-b", "gpt-c"]);
+    } finally {
+      await act(async () => root.unmount());
+    }
+  });
 });

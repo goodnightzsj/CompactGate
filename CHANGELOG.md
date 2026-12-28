@@ -1,5 +1,14 @@
 # 变更与验证记录
 
+## 2026-12-28 · 设计深化第二十九轮：模型耗时表排序与完整均值、模型路径平均耗时、样本分组延迟画像
+
+在 132937e 基础上继续按用户“设计可以比现在优秀 100 倍，大刀阔斧调整，不限前后端”的授权深化，保持既有行为、配置格式与管理 API 兼容。详见本地报告 `docs/2026-12-28-studio-2-round29.md`。
+
+- 后端模型均值：`LogStatsSnapshot.by_model` 行（完整与 usage 视图）新增 `average_first_token_ms` / `average_post_first_token_ms`（`logger-analytics.ts` 的 `common.by_model` 从既有 `METRIC_SQL` 结果映射，无有效样本为 `null`），与 `average_duration_ms` 一起构成每模型完整均值。
+- 仪表盘模型表：`AnalyticsDashboardPage` 的“模型耗时”表改为 12 列（响应模型 / 请求 / 错误 / 平均总耗时 / 平均首响应 / 平均首响应后 / 总耗时 P50 / 总耗时 P95 / 首响应 P50 / 首响应 P95 / 首响应后 P50 / 首响应后 P95），数值列表头改为 `SortableHeader` 按钮（默认请求降序，点同列切换方向、点其他列改为降序，空值始终排后、并列保持原顺序，`th[aria-sort]` 与 ↑/↓/↕ 同步，`dashboard.css` 增加 `.analytics-sort-button` / `.analytics-sort-arrow`），meta 改为“请求量 Top 12 · 平均 / P50 / P95（总耗时 / 首响应 / 首响应后）· 点击表头排序 · 点击模型查看日志”；“模型路径”表新增“平均耗时”列（9 列）。宽屏布局修复：`.analytics-model-latency-panel` 在 `responsive.css` 独占第三行全宽（`grid-template-rows: auto auto auto`，修复“模型路径”与“模型耗时”同处 `grid-row: 2` 互相覆盖、模型路径被遮住的问题），右栏分布网格改为 `auto minmax(0, 1fr)`，1440 宽下 12 列模型耗时表 1114px 无需横向滚动。
+- 样本概览：`LogSampleGroups.tsx` 的 `buildLogSampleGroups` 累计有效首响应（非负有限 `first_token_ms`）与首响应后（`logPostFirstTokenMs`）样本，分组卡展示调用 / 失败 / 成功率 / 平均耗时 / 平均首响应 / 平均首响应后（`logs.css` 指标网格改为 3 列，无样本显示 `-`），排序新增“平均耗时最高 / 平均首响应最慢 / 平均首响应后最慢”（延迟排序无样本分组排后、并列按调用数降序），说明文案更新。
+- 验证：针对性 8 文件 / 112 项、全 UI 113 文件 / 915 项、场景 44 文件 / 546 项通过；`lint:style`、`typecheck:strict`、`git diff HEAD --check` 通过；隔离副本完整 `npm run check` 两次通过（布局修复前 `/tmp/compactgate-r29-check-20261228164324`、修复后 `/tmp/compactgate-r29b-check-20261228164952`）：520 个测试文件、7,276 项通过、1 项既有私有抓包 fixture 跳过，构建 753ms / 773ms。隔离预览（合成数据）首次 `http://127.0.0.1:64377`（PID 50877）验证 API 完整/usage `by_model` 均值与排序交互，发现并修复宽屏布局重叠；最终 `http://127.0.0.1:50060`（PID 63347，配置目录 `.../compactgate-isolated-e2e-5BzwdM`，注入 `r29-1`…`r29-12`）验证：API `by_model` 六行均值（gpt-a 4 请求 2500/250/2250、claude-b 3 请求 1500/500/1500、gemini-c 2 请求 3000/300/2700、未识别模型与 nofirst-e 1 请求 300/null/null、slow-d 1 请求 9000/900/8100），usage 视图一致；1440×900 下“模型路径”（含平均耗时，9 列）与全宽“模型耗时”（12 列、表宽 1114px 与面板等宽无横向滚动）无重叠，网格行 376/475/483，右栏 221/630 对齐；真实点击“平均首响应后”表头：降序 slow-d 8.10s → gemini-c 2.70s → gpt-a 2.25s → claude-b 1.50s → 空值两组排后（`aria-sort="descending"`），再点升序 claude-b → gpt-a → gemini-c → slow-d → 空值仍排后（`aria-sort="ascending"`），点“请求”回到默认降序；模型耗时表 slow-d 下钻跳转 `#logs?...&model=slow-d` 仅 1 行；样本概览 6 组展示三项均值（无样本显示 `-`），排序调用最多 / 失败最多 / 平均耗时最高 / 平均首响应最慢 / 平均首响应后最慢均正确（无样本排后）；1280×800、1024×768、390×844 无页面横向溢出与重叠；控制台 0 错误。截图 `.playwright-mcp/r29-model-table-final.png`、`r29-samples-final.png`、`r29-mobile-model-table.png`。本会话未写入根 `dist/`、未向 7865 发信号；核对时根服务 PID 94042（`/api/health` 200，`dist/server/main.js` 修改时间 01:11:51，与上一轮开始时一致）；未部署、未切换现有服务；已按用户要求更新文档并提交推送。真实上游、生产负载与屏幕阅读器未实测。
+
 ## 2026-12-28 · 设计深化第二十八轮：响应耗时趋势分位化（每小时/每日 P50 / P95）
 
 在 2642ed3 基础上继续按用户“设计可以比现在优秀 100 倍，大刀阔斧调整，不限前后端”的授权深化，保持既有行为、配置格式与管理 API 兼容。详见本地报告 `docs/2026-12-28-studio-2-round28.md`。

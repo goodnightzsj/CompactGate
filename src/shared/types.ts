@@ -881,6 +881,10 @@ export interface LogStatsSnapshot {
     cache_read_tokens: number;
     total_tokens: number;
     average_duration_ms: number | null;
+    /** Per-model average first-token latency over rows with a first-token sample. */
+    average_first_token_ms: number | null;
+    /** Per-model average post-first-token latency over rows with both samples. */
+    average_post_first_token_ms: number | null;
     /** Per-model total-duration P50 over rows with a duration sample (full view only). */
     duration_p50_ms?: number | null;
     /** Per-model total-duration P95 over rows with a duration sample (full view only). */

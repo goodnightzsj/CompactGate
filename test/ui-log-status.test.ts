@@ -36,6 +36,21 @@ describe("UI log status helpers", () => {
     expect(buildLogSampleGroups([])).toEqual([]);
   });
 
+  it("averages only valid first-token and post-first-token samples per sample group", () => {
+    const groups = buildLogSampleGroups([
+      requestLog({ request_id: "a", duration_ms: 10, first_token_ms: 5 }),
+      requestLog({ request_id: "b", duration_ms: 25, first_token_ms: 15 }),
+      requestLog({ request_id: "c", duration_ms: 30, first_token_ms: null }),
+      requestLog({ request_id: "d", duration_ms: 20, first_token_ms: 40 }),
+      requestLog({ request_id: "e", duration_ms: 5, first_token_ms: -1 })
+    ]);
+    expect(groups).toHaveLength(1);
+    expect(groups[0]).toMatchObject({
+      count: 5, durationTotal: 90, firstTokenTotal: 60, firstTokenCount: 3,
+      postFirstTokenTotal: 15, postFirstTokenCount: 2
+    });
+  });
+
   it("compares only explicit response and target names, independently of request success", () => {
     expect(hasResponseModelMismatch(requestLog({ source_model: "alias", target_model: "actual", response_model: "actual" }))).toBe(false);
     expect(hasResponseModelMismatch(requestLog({ target_model: "actual", response_model: " actual " }))).toBe(false);

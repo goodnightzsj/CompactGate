@@ -1,6 +1,6 @@
 import { useMemo, useState, type RefObject } from "react";
 import type { StudioPage } from "../app-types.js";
-import type { LogDrilldownFilter, StreamOutcome } from "../../shared/types.js";
+import type { LogDrilldownFilter, LogStatsSnapshot, StreamOutcome } from "../../shared/types.js";
 import { streamOutcomeLabel } from "../../shared/stream-outcome.js";
 import { DAY_MS } from "../../shared/log-range.js";
 import {
@@ -126,6 +126,24 @@ export function AnalyticsDashboardPage({ preferences, onPreferencesChange, onNav
     () => stats.data ? hourlyProfile(stats.data.trend) : [],
     [stats.data]
   );
+  const [modelSort, setModelSort] = useState<{ key: ModelSortKey; direction: SortDirection }>({
+    key: "requests",
+    direction: "descending"
+  });
+  const sortedModels = useMemo(() => {
+    if (!stats.data) return [];
+    const indexed = stats.data.by_model.map((row, index) => ({ row, index }));
+    return indexed.sort((left, right) => {
+      const a = modelSortValue(left.row, modelSort.key);
+      const b = modelSortValue(right.row, modelSort.key);
+      if (a === null && b === null) return left.index - right.index;
+      if (a === null) return 1;
+      if (b === null) return -1;
+      if (a === b) return left.index - right.index;
+      const order = a < b ? -1 : 1;
+      return modelSort.direction === "ascending" ? order : -order;
+    }).map(({ row }) => row);
+  }, [modelSort, stats.data]);
   const rangeLabel = displayedPreset !== null
     ? PRESETS.find((item) => item.value === displayedPreset)?.label ?? "所选范围"
     : customRange ? customRangeLabel(customRange.from, customRange.to) : "所选范围";
@@ -159,6 +177,13 @@ export function AnalyticsDashboardPage({ preferences, onPreferencesChange, onNav
     } catch (cause) {
       setRangeError(cause instanceof Error ? cause.message : "日期范围无效。");
     }
+  }
+
+  function toggleModelSort(key: ModelSortKey) {
+    setModelSort((previous) => ({
+      key,
+      direction: previous.key === key && previous.direction === "descending" ? "ascending" : "descending"
+    }));
   }
 
   return (
@@ -456,6 +481,7 @@ export function AnalyticsDashboardPage({ preferences, onPreferencesChange, onNav
                         <th scope="col">错误</th>
                         <th scope="col">缓存命中率</th>
                         <th scope="col">总 Token</th>
+                        <th scope="col">平均耗时</th>
                       </tr>
                     </thead>
                     <tbody>
@@ -475,6 +501,7 @@ export function AnalyticsDashboardPage({ preferences, onPreferencesChange, onNav
                           </td>
                           <td>{cacheHitRate(row.input_tokens, row.cache_read_tokens)}</td>
                           <td>{formatMetricNumber(row.total_tokens)}</td>
+                          <td>{formatDurationMs(roundMetric(row.average_duration_ms))}</td>
                         </tr>
                       ))}
                     </tbody>
@@ -483,7 +510,11 @@ export function AnalyticsDashboardPage({ preferences, onPreferencesChange, onNav
               )}
             </AnalyticsPanel>
 
-            <AnalyticsPanel title="模型耗时" meta="请求量 Top 12 · 总耗时 / 首响应 / 首响应后 P50 / P95 · 点击查看该模型日志">
+            <AnalyticsPanel
+              title="模型耗时"
+              className="analytics-model-latency-panel"
+              meta="请求量 Top 12 · 平均 / P50 / P95（总耗时 / 首响应 / 首响应后）· 点击表头排序 · 点击模型查看日志"
+            >
               {stats.data.by_model.length === 0 ? (
                 <div className="analytics-inline-empty">暂无模型耗时数据</div>
               ) : (
@@ -492,19 +523,21 @@ export function AnalyticsDashboardPage({ preferences, onPreferencesChange, onNav
                     <thead>
                       <tr>
                         <th scope="col">响应模型</th>
-                        <th scope="col">请求</th>
-                        <th scope="col">错误</th>
-                        <th scope="col">平均</th>
-                        <th scope="col">总耗时 P50</th>
-                        <th scope="col">总耗时 P95</th>
-                        <th scope="col">首响应 P50</th>
-                        <th scope="col">首响应 P95</th>
-                        <th scope="col">首响应后 P50</th>
-                        <th scope="col">首响应后 P95</th>
+                        <SortableHeader label="请求" sortKey="requests" sort={modelSort} onSort={toggleModelSort} />
+                        <SortableHeader label="错误" sortKey="error_requests" sort={modelSort} onSort={toggleModelSort} />
+                        <SortableHeader label="平均总耗时" sortKey="average_duration_ms" sort={modelSort} onSort={toggleModelSort} />
+                        <SortableHeader label="平均首响应" sortKey="average_first_token_ms" sort={modelSort} onSort={toggleModelSort} />
+                        <SortableHeader label="平均首响应后" sortKey="average_post_first_token_ms" sort={modelSort} onSort={toggleModelSort} />
+                        <SortableHeader label="总耗时 P50" sortKey="duration_p50_ms" sort={modelSort} onSort={toggleModelSort} />
+                        <SortableHeader label="总耗时 P95" sortKey="duration_p95_ms" sort={modelSort} onSort={toggleModelSort} />
+                        <SortableHeader label="首响应 P50" sortKey="first_token_p50_ms" sort={modelSort} onSort={toggleModelSort} />
+                        <SortableHeader label="首响应 P95" sortKey="first_token_p95_ms" sort={modelSort} onSort={toggleModelSort} />
+                        <SortableHeader label="首响应后 P50" sortKey="post_first_token_p50_ms" sort={modelSort} onSort={toggleModelSort} />
+                        <SortableHeader label="首响应后 P95" sortKey="post_first_token_p95_ms" sort={modelSort} onSort={toggleModelSort} />
                       </tr>
                     </thead>
                     <tbody>
-                      {stats.data.by_model.map((row, index) => (
+                      {sortedModels.map((row, index) => (
                         <tr key={`${row.model ?? "unknown"}-${index}`}>
                           <td><button type="button" className="analytics-drilldown"
                             aria-label={`查看 ${row.model ?? "未识别模型"} 的请求日志`}
@@ -516,6 +549,8 @@ export function AnalyticsDashboardPage({ preferences, onPreferencesChange, onNav
                             {formatMetricNumber(row.error_requests)}
                           </td>
                           <td>{formatDurationMs(roundMetric(row.average_duration_ms))}</td>
+                          <td>{formatDurationMs(roundMetric(row.average_first_token_ms))}</td>
+                          <td>{formatDurationMs(roundMetric(row.average_post_first_token_ms))}</td>
                           <td>{formatDurationMs(roundMetric(row.duration_p50_ms ?? null))}</td>
                           <td>{formatDurationMs(roundMetric(row.duration_p95_ms ?? null))}</td>
                           <td>{formatDurationMs(roundMetric(row.first_token_p50_ms ?? null))}</td>
@@ -729,6 +764,55 @@ function latencyDeltaLabel(
     p95 === null ? null : `P95 ${p95}`
   ].filter((part): part is string => part !== null);
   return parts.length === 0 ? null : `较上一周期 ${parts.join(" · ")}`;
+}
+
+type ModelSortKey =
+  | "requests"
+  | "error_requests"
+  | "average_duration_ms"
+  | "average_first_token_ms"
+  | "average_post_first_token_ms"
+  | "duration_p50_ms"
+  | "duration_p95_ms"
+  | "first_token_p50_ms"
+  | "first_token_p95_ms"
+  | "post_first_token_p50_ms"
+  | "post_first_token_p95_ms";
+type SortDirection = "ascending" | "descending";
+
+function modelSortValue(row: LogStatsSnapshot["by_model"][number], key: ModelSortKey): number | null {
+  switch (key) {
+    case "requests": return row.requests;
+    case "error_requests": return row.error_requests;
+    case "average_duration_ms": return row.average_duration_ms;
+    case "average_first_token_ms": return row.average_first_token_ms;
+    case "average_post_first_token_ms": return row.average_post_first_token_ms;
+    case "duration_p50_ms": return row.duration_p50_ms ?? null;
+    case "duration_p95_ms": return row.duration_p95_ms ?? null;
+    case "first_token_p50_ms": return row.first_token_p50_ms ?? null;
+    case "first_token_p95_ms": return row.first_token_p95_ms ?? null;
+    case "post_first_token_p50_ms": return row.post_first_token_p50_ms ?? null;
+    case "post_first_token_p95_ms": return row.post_first_token_p95_ms ?? null;
+  }
+}
+
+function SortableHeader({ label, sortKey, sort, onSort }: {
+  label: string;
+  sortKey: ModelSortKey;
+  sort: { key: ModelSortKey; direction: SortDirection };
+  onSort: (key: ModelSortKey) => void;
+}) {
+  const active = sort.key === sortKey;
+  return (
+    <th scope="col" aria-sort={active ? sort.direction : undefined}>
+      <button type="button" className="analytics-sort-button" onClick={() => onSort(sortKey)}>
+        {label}
+        <span className="analytics-sort-arrow" aria-hidden="true">
+          {active ? (sort.direction === "ascending" ? "↑" : "↓") : "↕"}
+        </span>
+      </button>
+    </th>
+  );
 }
 
 /**

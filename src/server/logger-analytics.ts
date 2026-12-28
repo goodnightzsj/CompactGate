@@ -289,7 +289,9 @@ function readStatsSnapshot(db: DatabaseSync, options: LogStatsOptions): LogAnaly
       input_tokens: readNumber(row.input_tokens),
       cache_read_tokens: readNumber(row.cache_read_tokens),
       total_tokens: readNumber(row.total_tokens),
-      average_duration_ms: readFiniteNumber(row.average_duration_ms)
+      average_duration_ms: readFiniteNumber(row.average_duration_ms),
+      average_first_token_ms: readFiniteNumber(row.average_first_token_ms),
+      average_post_first_token_ms: readFiniteNumber(row.average_post_first_token_ms)
     })),
     by_endpoint: endpoints.map((row) => ({
       endpoint: readString(row.key1) ?? "未知端点",

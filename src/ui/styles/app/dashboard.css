@@ -1022,6 +1022,37 @@
   text-transform: uppercase;
 }
 
+.analytics-sort-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  letter-spacing: inherit;
+  text-transform: inherit;
+  cursor: pointer;
+}
+
+.analytics-sort-button:hover { color: var(--ink); }
+
+.analytics-sort-button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+  border-radius: 3px;
+}
+
+.analytics-sort-arrow {
+  color: var(--muted);
+  font-size: 0.7rem;
+  line-height: 1;
+}
+
+.analytics-table th[aria-sort] .analytics-sort-button { color: var(--ink); }
+.analytics-table th[aria-sort] .analytics-sort-arrow { color: var(--accent); }
+
 .analytics-table td {
   color: var(--ink-soft);
   font-variant-numeric: tabular-nums;

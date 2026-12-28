@@ -319,12 +319,28 @@ describe("log statistics reader", () => {
       ["delta", 1, 70, 70, 70, 70, 0, 0],
       ["gamma", 1, null, null, null, null, null, null]
     ]);
+    expect(full.by_model.map((row) => [
+      row.model, row.average_duration_ms, row.average_first_token_ms, row.average_post_first_token_ms
+    ])).toEqual([
+      ["alpha", 300, 80, 220],
+      ["beta", 15, 20, 5],
+      [null, 1, null, null],
+      ["delta", 70, 70, 0],
+      ["gamma", null, null, null]
+    ]);
     const usage = readLogStats(writer, { ...range, view: "usage" });
     expect(usage.by_model.every((row) =>
       !("duration_p50_ms" in row) && !("duration_p95_ms" in row) &&
       !("first_token_p50_ms" in row) && !("first_token_p95_ms" in row) &&
       !("post_first_token_p50_ms" in row) && !("post_first_token_p95_ms" in row)
     )).toBe(true);
+    expect(usage.by_model.map((row) => [row.model, row.average_first_token_ms, row.average_post_first_token_ms])).toEqual([
+      ["alpha", 80, 220],
+      ["beta", 20, 5],
+      [null, null, null],
+      ["delta", 70, 0],
+      ["gamma", null, null]
+    ]);
   });
 
   it("adds hourly and calendar-day latency percentiles to trend rows in both views", async () => {

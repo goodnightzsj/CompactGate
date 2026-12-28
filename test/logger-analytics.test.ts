@@ -223,6 +223,13 @@ describe("RequestLogger stats", () => {
         ["claude-target", 300, 300, 100, 100, 200, 200],
         ["upstream-model", 101, 101, 51, 51, 50, 50]
       ]);
+      expect(stats.by_model.map((row) => [
+        row.model, row.average_duration_ms, row.average_first_token_ms, row.average_post_first_token_ms
+      ])).toEqual([
+        [null, 200, null, null],
+        ["claude-target", 300, 100, 200],
+        ["upstream-model", 101, 51, 50]
+      ]);
       expect(stats.by_endpoint).toEqual(expect.arrayContaining([
         expect.objectContaining({ endpoint: "/v1/responses", requests: 1 }),
         expect.objectContaining({ endpoint: "/responses", requests: 1 }),
@@ -456,9 +463,11 @@ describe("RequestLogger stats", () => {
       expect(full.summary).toMatchObject(usage.summary);
       expect(usage.trend).toEqual(full.trend);
       expect(usage.by_model).toEqual(full.by_model.map(({
-        model, requests, error_requests, usage_observed_requests, input_tokens, cache_read_tokens, total_tokens, average_duration_ms
+        model, requests, error_requests, usage_observed_requests, input_tokens, cache_read_tokens, total_tokens,
+        average_duration_ms, average_first_token_ms, average_post_first_token_ms
       }) => ({
-        model, requests, error_requests, usage_observed_requests, input_tokens, cache_read_tokens, total_tokens, average_duration_ms
+        model, requests, error_requests, usage_observed_requests, input_tokens, cache_read_tokens, total_tokens,
+        average_duration_ms, average_first_token_ms, average_post_first_token_ms
       })));
       for (const row of usage.by_model) {
         expect(row).not.toHaveProperty("duration_p50_ms");

@@ -886,7 +886,7 @@
 .log-sample-recent small { color: var(--muted); font-size: 0.7rem; }
 .log-sample-identity strong { font-weight: 650; }
 
-.log-sample-metrics { display: grid; grid-template-columns: 1fr 1fr 1.3fr 1.2fr; gap: 12px; margin: 0; }
+.log-sample-metrics { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px 12px; margin: 0; }
 .log-sample-metrics > div { text-align: right; }
 .log-sample-metrics dt { color: var(--muted); font-size: 0.68rem; }
 .log-sample-metrics dd { margin: 3px 0 0; font-size: 0.85rem; font-weight: 650; font-variant-numeric: tabular-nums; }
