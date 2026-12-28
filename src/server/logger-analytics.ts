@@ -112,7 +112,8 @@ const METRIC_SQL = `
   COALESCE(SUM(reasoning_tokens), 0) AS reasoning_tokens,
   COALESCE(SUM(total_tokens), 0) AS total_tokens,
   AVG(duration_ms) AS average_duration_ms,
-  AVG(first_token_ms) AS average_first_token_ms
+  AVG(first_token_ms) AS average_first_token_ms,
+  AVG(post_first_token_ms) AS average_post_first_token_ms
 `;
 
 // Ascending total-duration buckets; the SQL CASE keys and the response rows
@@ -290,17 +291,21 @@ function readStatsSnapshot(db: DatabaseSync, options: LogStatsOptions): LogAnaly
   }
   const modelDuration = readModelPercentiles(db, options, "duration_ms");
   const modelFirstToken = readModelPercentiles(db, options, "first_token_ms");
+  const modelPostFirstToken = readModelPercentiles(db, options, "post_first_token_ms");
   return {
     ...common,
     by_model: common.by_model.map((row) => {
       const duration = modelDuration.get(row.model);
       const firstToken = modelFirstToken.get(row.model);
+      const postFirstToken = modelPostFirstToken.get(row.model);
       return {
         ...row,
         duration_p50_ms: duration?.p50 ?? null,
         duration_p95_ms: duration?.p95 ?? null,
         first_token_p50_ms: firstToken?.p50 ?? null,
-        first_token_p95_ms: firstToken?.p95 ?? null
+        first_token_p95_ms: firstToken?.p95 ?? null,
+        post_first_token_p50_ms: postFirstToken?.p50 ?? null,
+        post_first_token_p95_ms: postFirstToken?.p95 ?? null
       };
     }),
     range: options,
@@ -488,8 +493,7 @@ function readSummary(db: DatabaseSync, options: LogStatsOptions, metric?: LogSta
     first_token_p50_ms: firstToken.p50,
     first_token_p95_ms: firstToken.p95,
     post_first_token_p50_ms: postFirstToken.p50,
-    post_first_token_p95_ms: postFirstToken.p95,
-    average_post_first_token_ms: postFirstToken.average
+    post_first_token_p95_ms: postFirstToken.p95
   };
 }
 
@@ -526,7 +530,8 @@ function readMetric(row: Record<string, unknown>): LogStatsMetric {
     reasoning_tokens: readNumber(row.reasoning_tokens),
     total_tokens: readNumber(row.total_tokens),
     average_duration_ms: readFiniteNumber(row.average_duration_ms),
-    average_first_token_ms: readFiniteNumber(row.average_first_token_ms)
+    average_first_token_ms: readFiniteNumber(row.average_first_token_ms),
+    average_post_first_token_ms: readFiniteNumber(row.average_post_first_token_ms)
   };
 }
 
@@ -554,53 +559,50 @@ function readPercentiles(
   db: DatabaseSync,
   column: PercentileColumn,
   options: LogStatsOptions
-): { p50: number | null; p95: number | null; average: number | null } {
+): { p50: number | null; p95: number | null } {
   const source = PERCENTILE_SOURCE_SQL[column];
   const row = db.prepare(`
     WITH ranked AS (
       SELECT
         ${source.value} AS value,
         ROW_NUMBER() OVER (ORDER BY ${source.value}) AS row_number,
-        COUNT(*) OVER () AS row_count,
-        AVG(${source.value}) OVER () AS average
+        COUNT(*) OVER () AS row_count
       FROM request_logs
       WHERE time >= ? AND time < ?
         AND ${source.valid}
     )
     SELECT
       MAX(CASE WHEN row_number = CAST(row_count * 0.50 + 0.999999 AS INTEGER) THEN value END) AS p50,
-      MAX(CASE WHEN row_number = CAST(row_count * 0.95 + 0.999999 AS INTEGER) THEN value END) AS p95,
-      MAX(average) AS average
+      MAX(CASE WHEN row_number = CAST(row_count * 0.95 + 0.999999 AS INTEGER) THEN value END) AS p95
     FROM ranked
   `).get(options.from, options.to) as Record<string, unknown>;
 
   return {
     p50: readNullableNumber(row.p50),
-    p95: readNullableNumber(row.p95),
-    average: readFiniteNumber(row.average)
+    p95: readNullableNumber(row.p95)
   };
 }
 
 // Per-model latency percentiles use the same rank formula as readPercentiles,
 // partitioned by the effective response model that keys by_model, so a model's
 // P50/P95 matches the range percentiles when it is the only model. Rows
-// without a valid sample for the closed-union latency column are excluded.
+// without a valid sample for the closed-set latency column are excluded.
 function readModelPercentiles(
   db: DatabaseSync,
   options: LogStatsOptions,
-  column: "duration_ms" | "first_token_ms"
+  column: PercentileColumn
 ): Map<string | null, { p50: number | null; p95: number | null }> {
+  const source = PERCENTILE_SOURCE_SQL[column];
   const rows = db.prepare(`
     WITH ranked AS (
       SELECT
         (${LOG_EFFECTIVE_MODEL_SQL}) AS model,
-        ${column} AS value,
-        ROW_NUMBER() OVER (PARTITION BY (${LOG_EFFECTIVE_MODEL_SQL}) ORDER BY ${column}) AS row_number,
+        ${source.value} AS value,
+        ROW_NUMBER() OVER (PARTITION BY (${LOG_EFFECTIVE_MODEL_SQL}) ORDER BY ${source.value}) AS row_number,
         COUNT(*) OVER (PARTITION BY (${LOG_EFFECTIVE_MODEL_SQL})) AS row_count
       FROM request_logs
       WHERE time >= ? AND time < ?
-        AND typeof(${column}) IN ('integer', 'real')
-        AND ${column} >= 0
+        AND ${source.valid}
     )
     SELECT
       model,

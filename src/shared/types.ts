@@ -752,6 +752,8 @@ export interface LogStatsMetric {
   total_tokens: number;
   average_duration_ms: number | null;
   average_first_token_ms: number | null;
+  /** Average post-first-token latency (duration minus first token) over rows with both samples. */
+  average_post_first_token_ms: number | null;
 }
 
 export interface LogStatsSummary extends LogStatsMetric {
@@ -763,8 +765,6 @@ export interface LogStatsSummary extends LogStatsMetric {
   post_first_token_p50_ms: number | null;
   /** Post-first-token latency (duration minus first token) P95 over rows with both samples. */
   post_first_token_p95_ms: number | null;
-  /** Average post-first-token latency over rows with both samples. */
-  average_post_first_token_ms: number | null;
   average_rpm: number;
   average_tpm: number;
 }
@@ -772,7 +772,7 @@ export interface LogStatsSummary extends LogStatsMetric {
 /** Usage view summary: the full summary without the latency percentiles. */
 export type LogUsageSummary = Omit<LogStatsSummary,
   "duration_p50_ms" | "duration_p95_ms" | "first_token_p50_ms" | "first_token_p95_ms" |
-  "post_first_token_p50_ms" | "post_first_token_p95_ms" | "average_post_first_token_ms"
+  "post_first_token_p50_ms" | "post_first_token_p95_ms"
 >;
 
 /** The equally long window immediately before the requested range (`compare=previous`). */
@@ -875,6 +875,10 @@ export interface LogStatsSnapshot {
     first_token_p50_ms?: number | null;
     /** Per-model first-token P95 over rows with a first-token sample (full view only). */
     first_token_p95_ms?: number | null;
+    /** Per-model post-first-token P50 over rows with both samples (full view only). */
+    post_first_token_p50_ms?: number | null;
+    /** Per-model post-first-token P95 over rows with both samples (full view only). */
+    post_first_token_p95_ms?: number | null;
   }>;
   by_endpoint: Array<{
     endpoint: string;

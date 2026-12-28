@@ -388,7 +388,7 @@ export function AnalyticsDashboardPage({ preferences, onPreferencesChange, onNav
               )}
             </AnalyticsPanel>
 
-            <AnalyticsPanel title="模型耗时" meta="请求量 Top 12 · 总耗时与首响应 P50 / P95 · 点击查看该模型日志">
+            <AnalyticsPanel title="模型耗时" meta="请求量 Top 12 · 总耗时 / 首响应 / 首响应后 P50 / P95 · 点击查看该模型日志">
               {stats.data.by_model.length === 0 ? (
                 <div className="analytics-inline-empty">暂无模型耗时数据</div>
               ) : (
@@ -404,6 +404,8 @@ export function AnalyticsDashboardPage({ preferences, onPreferencesChange, onNav
                         <th scope="col">总耗时 P95</th>
                         <th scope="col">首响应 P50</th>
                         <th scope="col">首响应 P95</th>
+                        <th scope="col">首响应后 P50</th>
+                        <th scope="col">首响应后 P95</th>
                       </tr>
                     </thead>
                     <tbody>
@@ -423,6 +425,8 @@ export function AnalyticsDashboardPage({ preferences, onPreferencesChange, onNav
                           <td>{formatDurationMs(roundMetric(row.duration_p95_ms ?? null))}</td>
                           <td>{formatDurationMs(roundMetric(row.first_token_p50_ms ?? null))}</td>
                           <td>{formatDurationMs(roundMetric(row.first_token_p95_ms ?? null))}</td>
+                          <td>{formatDurationMs(roundMetric(row.post_first_token_p50_ms ?? null))}</td>
+                          <td>{formatDurationMs(roundMetric(row.post_first_token_p95_ms ?? null))}</td>
                         </tr>
                       ))}
                     </tbody>
@@ -473,7 +477,7 @@ export function AnalyticsDashboardPage({ preferences, onPreferencesChange, onNav
 
             {stats.data.summary.requests > 0 && (
               <div className="analytics-chart-grid">
-                <AnalyticsPanel title="响应耗时趋势" meta={granularity === "hour" ? "按小时 · 平均总耗时" : "按天 · 平均总耗时"}>
+                <AnalyticsPanel title="响应耗时趋势" meta={granularity === "hour" ? "按小时 · 平均总耗时 / 首响应 / 首响应后" : "按天 · 平均总耗时 / 首响应 / 首响应后"}>
                   <AnalyticsTrendChart points={trend} metric="average_duration_ms" />
                 </AnalyticsPanel>
                 <AnalyticsPanel title="耗时分布" meta="按总耗时 · 点击柱体查看该区间日志">

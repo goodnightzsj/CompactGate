@@ -52,6 +52,7 @@ export interface AnalyticsTrendPoint {
   total_tokens: number;
   average_duration_ms: number | null;
   average_first_token_ms: number | null;
+  average_post_first_token_ms: number | null;
 }
 
 export interface HourlyProfileBucket {
@@ -457,7 +458,8 @@ function emptyTrendPoint(key: string, label: string): AnalyticsTrendPoint {
     reasoning_tokens: 0,
     total_tokens: 0,
     average_duration_ms: null,
-    average_first_token_ms: null
+    average_first_token_ms: null,
+    average_post_first_token_ms: null
   };
 }
 
@@ -475,6 +477,7 @@ function addMetric(target: AnalyticsTrendPoint, metric: LogStatsMetric): void {
   target.total_tokens += metric.total_tokens;
   target.average_duration_ms = weightedAverage(target.average_duration_ms, previousRequests, metric.average_duration_ms, metric.requests);
   target.average_first_token_ms = weightedAverage(target.average_first_token_ms, previousRequests, metric.average_first_token_ms, metric.requests);
+  target.average_post_first_token_ms = weightedAverage(target.average_post_first_token_ms, previousRequests, metric.average_post_first_token_ms, metric.requests);
 }
 
 /**

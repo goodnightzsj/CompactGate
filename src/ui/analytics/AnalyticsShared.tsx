@@ -121,10 +121,12 @@ export function AnalyticsTrendChart({
   const inset = { top: 18, right: 18, bottom: 30, left: 52 };
   const isDuration = metric === "average_duration_ms";
   const hasFirstToken = isDuration && points.some((point) => point.average_first_token_ms !== null);
+  const hasPostFirstToken = isDuration && points.some((point) => point.average_post_first_token_ms !== null);
   const values = points.map((point) => trendMetricValue(point, metric));
   const errors = metric === "requests" ? points.map((point) => point.error_requests) : [];
   const firstTokenValues = hasFirstToken ? points.map((point) => point.average_first_token_ms ?? 0) : [];
-  const max = Math.max(1, ...values, ...errors, ...firstTokenValues);
+  const postFirstTokenValues = hasPostFirstToken ? points.map((point) => point.average_post_first_token_ms ?? 0) : [];
+  const max = Math.max(1, ...values, ...errors, ...firstTokenValues, ...postFirstTokenValues);
   const x = (index: number) => inset.left +
     (points.length <= 1 ? 0 : index / (points.length - 1)) * (width - inset.left - inset.right);
   const y = (value: number) => inset.top +
@@ -134,13 +136,19 @@ export function AnalyticsTrendChart({
   const firstTokenLine = hasFirstToken
     ? points.map((point, index) => `${x(index)},${y(point.average_first_token_ms ?? 0)}`).join(" ")
     : "";
+  const postFirstTokenLine = hasPostFirstToken
+    ? points.map((point, index) => `${x(index)},${y(point.average_post_first_token_ms ?? 0)}`).join(" ")
+    : "";
   const describePoint = (point: AnalyticsTrendPoint): string => {
     if (metric === "requests") return `${point.label}：${trendMetricLabel(point, metric)} 请求，错误 ${point.error_requests}`;
     if (isDuration) {
       const first = point.average_first_token_ms === null
         ? ""
         : `，首响应 ${formatDurationMs(Math.round(point.average_first_token_ms))}`;
-      return `${point.label}：${trendMetricLabel(point, metric)}${first}`;
+      const post = point.average_post_first_token_ms === null
+        ? ""
+        : `，首响应后 ${formatDurationMs(Math.round(point.average_post_first_token_ms))}`;
+      return `${point.label}：${trendMetricLabel(point, metric)}${first}${post}`;
     }
     return `${point.label}：${trendMetricLabel(point, metric)} Token`;
   };
@@ -165,12 +173,17 @@ export function AnalyticsTrendChart({
         <span className="is-primary">{metric === "requests" ? "请求" : isDuration ? "平均总耗时" : "Token"}</span>
         {metric === "requests" && <span className="is-error">错误</span>}
         {hasFirstToken && <span className="is-secondary">平均首响应</span>}
+        {hasPostFirstToken && <span className="is-tertiary">平均首响应后</span>}
       </div>
       <svg
         className="analytics-chart"
         viewBox={`0 0 ${width} ${height}`}
         role="img"
-        aria-label={metric === "requests" ? "请求与错误趋势" : isDuration ? (hasFirstToken ? "平均总耗时与首响应趋势" : "平均总耗时趋势") : "Token 使用趋势"}
+        aria-label={metric === "requests"
+          ? "请求与错误趋势"
+          : isDuration
+            ? (hasPostFirstToken ? "平均总耗时、首响应与首响应后趋势" : hasFirstToken ? "平均总耗时与首响应趋势" : "平均总耗时趋势")
+            : "Token 使用趋势"}
         onPointerMove={(event) => cursor.pickAt(event, inset)}
         onPointerDown={(event) => cursor.pickAt(event, inset)}
       >
@@ -192,6 +205,9 @@ export function AnalyticsTrendChart({
         )}
         {hasFirstToken && (
           <polyline className="analytics-chart-line is-secondary" points={firstTokenLine} />
+        )}
+        {hasPostFirstToken && (
+          <polyline className="analytics-chart-line is-tertiary" points={postFirstTokenLine} />
         )}
         <line className="analytics-chart-cursor" x1={x(cursor.index)} x2={x(cursor.index)} y1={inset.top} y2={height - inset.bottom} />
         {markers.map(({ index, point }) => (

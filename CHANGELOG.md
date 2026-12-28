@@ -1,5 +1,13 @@
 # 变更与验证记录
 
+## 2026-12-28 · 设计深化第二十六轮：首响应后耗时全链路（每模型分位、趋势与详情）
+
+在 6c55d0b 基础上继续按用户“设计可以比现在优秀 100 倍，大刀阔斧调整，不限前后端”的授权深化，保持既有行为、配置格式与管理 API 兼容。详见本地报告 `docs/2026-12-28-studio-2-round26.md`。
+
+- 后端每模型首响应后分位与趋势平均值：`readModelPercentiles` 与 `readPercentiles` 共用 `PERCENTILE_SOURCE_SQL` 闭集列（`duration_ms` / `first_token_ms` / `post_first_token_ms`），完整统计 `by_model` 行新增 `post_first_token_p50_ms` / `post_first_token_p95_ms`（usage 视图不含）；`METRIC_SQL` 增 `AVG(post_first_token_ms) AS average_post_first_token_ms` 并进入 `LogStatsMetric`（趋势、模型、端点等桶与 usage 摘要均携带平均值，`LogUsageSummary` 仍排除分位数）；`readPercentiles` 移除 `average` 返回，`readSummary` 平均值由 metric 提供。
+- 仪表盘与日志详情：`AnalyticsTrendPoint` / `groupTrend` 增加 `average_post_first_token_ms`（按请求数加权）；`AnalyticsTrendChart` 在 `average_duration_ms` 模式存在首响应后样本时叠加 `.is-tertiary` 点线（图例“平均首响应后”、`aria-label="平均总耗时、首响应与首响应后趋势"`、读数追加“首响应后 x”），`dashboard.css` 增加样式；“模型耗时”表新增“首响应后 P50 / 首响应后 P95”两列（10 列）并更新两处 meta；`log-utils.ts` 抽出 `logPostFirstTokenMs`，日志详情摘要条（6 列）与性能区新增“首响应后（总耗时 − 首响应）”，`logs.css` 摘要条改为 6 列。
+- 验证：针对性 5 文件 / 78 项、全 UI 111 文件 / 901 项、场景 44 文件 / 546 项通过；隔离副本完整 `npm run check` 通过：518 个测试文件、7,261 项通过、1 项既有私有抓包 fixture 跳过，`check:diff`、`lint:style`、`typecheck:strict` 与构建通过（`built in 731ms`）。隔离预览 `http://127.0.0.1:54329`（合成数据，PID 88827）验证：API `summary` 首响应后 P50 900 / P95 37000 / 平均 8066.67，`by_model` 为 `claude-x`（500/40000、300/3000、600/37000）与 `gpt-a`（1200/9000、300/1000、900/8000），`trend` 05:00Z 桶平均首响应后 400、06:00Z 桶 9600，usage 摘要携带平均值且不含两分位数；`#analytics` 模型耗时表 10 列与两行值正确、三线趋势图（图例 3 项、`is-tertiary`、读数“12/28 14时：7.64s，首响应 867ms，首响应后 9.60s”）；`#logs?open=pm-5` 摘要条 6 项（首响应后 37.00s）与性能区“首响应后（总耗时 − 首响应）37.00s”，`pm-6`（无首响应）显示 `-`；控制台 0 错误。本会话未写入根 `dist/`、未向 7865 发信号；核对时根服务 PID 94042（`/api/health` 200，`dist/server/main.js` 修改时间 01:11:51，与上一轮开始时一致）；未部署、未切换现有服务；已按用户要求更新文档并提交推送。真实上游、生产负载与屏幕阅读器未实测。
+
 ## 2026-12-28 · 设计深化第二十五轮：首响应后耗时画像（总耗时 − 首响应）
 
 在 1d2086d 基础上继续按用户“设计可以比现在优秀 100 倍，大刀阔斧调整，不限前后端”的授权深化，保持既有行为、配置格式与管理 API 兼容。详见本地报告 `docs/2026-12-28-studio-2-round25.md`。

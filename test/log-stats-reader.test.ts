@@ -252,7 +252,8 @@ describe("log statistics reader", () => {
     expect(usage).not.toHaveProperty("slowest_post_first_token_requests");
     expect(usage.summary).not.toHaveProperty("post_first_token_p50_ms");
     expect(usage.summary).not.toHaveProperty("post_first_token_p95_ms");
-    expect(usage.summary).not.toHaveProperty("average_post_first_token_ms");
+    // The average stays in the usage summary, like the other average latencies.
+    expect(usage.summary.average_post_first_token_ms).toBeCloseTo(37040 / 6);
   });
 
   it("groups the full stats snapshot by stream outcome and omits it from the usage view", async () => {
@@ -309,18 +310,20 @@ describe("log statistics reader", () => {
     writer.exec("UPDATE request_logs SET target_model = 'delta' WHERE request_id = 'm-9'");
     const full = readLogStats(writer, range);
     expect(full.by_model.map((row) => [
-      row.model, row.requests, row.duration_p50_ms, row.duration_p95_ms, row.first_token_p50_ms, row.first_token_p95_ms
+      row.model, row.requests, row.duration_p50_ms, row.duration_p95_ms, row.first_token_p50_ms, row.first_token_p95_ms,
+      row.post_first_token_p50_ms, row.post_first_token_p95_ms
     ])).toEqual([
-      ["alpha", 5, 300, 500, 80, 120],
-      ["beta", 2, 10, 20, 15, 25],
-      [null, 1, 1, 1, null, null],
-      ["delta", 1, 70, 70, 70, 70],
-      ["gamma", 1, null, null, null, null]
+      ["alpha", 5, 300, 500, 80, 120, 220, 440],
+      ["beta", 2, 10, 20, 15, 25, 5, 5],
+      [null, 1, 1, 1, null, null, null, null],
+      ["delta", 1, 70, 70, 70, 70, 0, 0],
+      ["gamma", 1, null, null, null, null, null, null]
     ]);
     const usage = readLogStats(writer, { ...range, view: "usage" });
     expect(usage.by_model.every((row) =>
       !("duration_p50_ms" in row) && !("duration_p95_ms" in row) &&
-      !("first_token_p50_ms" in row) && !("first_token_p95_ms" in row)
+      !("first_token_p50_ms" in row) && !("first_token_p95_ms" in row) &&
+      !("post_first_token_p50_ms" in row) && !("post_first_token_p95_ms" in row)
     )).toBe(true);
   });
 

@@ -343,24 +343,36 @@ describe("analytics data helpers", () => {
 
   it("renders average total duration trends with duration formatting", () => {
     const stats = snapshot([
-      { bucket_start: "2026-08-07T00:00:00.000Z", ...metric({ requests: 2, average_duration_ms: 1_500, average_first_token_ms: 400 }) },
-      { bucket_start: "2026-08-07T01:00:00.000Z", ...metric({ requests: 1, average_duration_ms: 300, average_first_token_ms: 100 }) }
+      { bucket_start: "2026-08-07T00:00:00.000Z", ...metric({ requests: 2, average_duration_ms: 1_500, average_first_token_ms: 400, average_post_first_token_ms: 900 }) },
+      { bucket_start: "2026-08-07T01:00:00.000Z", ...metric({ requests: 1, average_duration_ms: 300, average_first_token_ms: 100, average_post_first_token_ms: 200 }) }
     ]);
     const points = groupTrend(stats, "hour");
-    expect(points.map((point) => [point.key, point.average_duration_ms, point.average_first_token_ms])).toEqual([
-      ["2026-08-07T00:00:00.000Z", 1_500, 400],
-      ["2026-08-07T01:00:00.000Z", 300, 100],
-      ["2026-08-07T02:00:00.000Z", null, null]
+    expect(points.map((point) => [point.key, point.average_duration_ms, point.average_first_token_ms, point.average_post_first_token_ms])).toEqual([
+      ["2026-08-07T00:00:00.000Z", 1_500, 400, 900],
+      ["2026-08-07T01:00:00.000Z", 300, 100, 200],
+      ["2026-08-07T02:00:00.000Z", null, null, null]
     ]);
     const markup = renderToStaticMarkup(createElement(AnalyticsTrendChart, { points, metric: "average_duration_ms" }));
-    expect(markup).toContain('aria-label="平均总耗时与首响应趋势"');
+    expect(markup).toContain('aria-label="平均总耗时、首响应与首响应后趋势"');
     expect(markup).toContain("平均总耗时");
     expect(markup).toContain("平均首响应");
+    expect(markup).toContain("平均首响应后");
     expect(markup).toContain("analytics-chart-line is-secondary");
+    expect(markup).toContain("analytics-chart-line is-tertiary");
     expect(markup).toContain("1.50s");
     expect(markup).toContain("首响应 400ms");
+    expect(markup).toContain("首响应后 900ms");
     expect(markup).toContain('aria-label="耗时趋势时段"');
     expect(markup).not.toContain("is-error");
+
+    const firstOnly = groupTrend(snapshot([
+      { bucket_start: "2026-08-07T00:00:00.000Z", ...metric({ requests: 1, average_duration_ms: 800, average_first_token_ms: 300 }) }
+    ]), "hour");
+    const firstOnlyMarkup = renderToStaticMarkup(createElement(AnalyticsTrendChart, { points: firstOnly, metric: "average_duration_ms" }));
+    expect(firstOnlyMarkup).toContain('aria-label="平均总耗时与首响应趋势"');
+    expect(firstOnlyMarkup).toContain("is-secondary");
+    expect(firstOnlyMarkup).not.toContain("is-tertiary");
+    expect(firstOnlyMarkup).not.toContain("平均首响应后");
 
     const totalsOnly = groupTrend(snapshot([
       { bucket_start: "2026-08-07T00:00:00.000Z", ...metric({ requests: 1, average_duration_ms: 800 }) }
@@ -368,6 +380,7 @@ describe("analytics data helpers", () => {
     const totalsMarkup = renderToStaticMarkup(createElement(AnalyticsTrendChart, { points: totalsOnly, metric: "average_duration_ms" }));
     expect(totalsMarkup).toContain('aria-label="平均总耗时趋势"');
     expect(totalsMarkup).not.toContain("is-secondary");
+    expect(totalsMarkup).not.toContain("is-tertiary");
     expect(totalsMarkup).not.toContain("平均首响应");
 
     // Combining hourly buckets into days (no daily_trend) weights each
@@ -375,12 +388,13 @@ describe("analytics data helpers", () => {
     const daily = groupTrend({
       range: { from: "2026-08-07T12:00:00.000Z", to: "2026-08-07T15:00:00.000Z" },
       trend: [
-        { bucket_start: "2026-08-07T12:00:00.000Z", ...metric({ requests: 2, average_duration_ms: 1_500 }) },
-        { bucket_start: "2026-08-07T13:00:00.000Z", ...metric({ requests: 1, average_duration_ms: 300 }) }
+        { bucket_start: "2026-08-07T12:00:00.000Z", ...metric({ requests: 2, average_duration_ms: 1_500, average_post_first_token_ms: 600 }) },
+        { bucket_start: "2026-08-07T13:00:00.000Z", ...metric({ requests: 1, average_duration_ms: 300, average_post_first_token_ms: 300 }) }
       ]
     }, "day");
     expect(daily).toHaveLength(1);
     expect(daily[0].average_duration_ms).toBeCloseTo(1_100);
+    expect(daily[0].average_post_first_token_ms).toBeCloseTo(500);
   });
 
   it("keeps existing statistics visible and announces a refresh", () => {
@@ -639,7 +653,6 @@ function snapshot(trend: LogStatsSnapshot["trend"]): LogStatsSnapshot {
     first_token_p95_ms: null,
     post_first_token_p50_ms: null,
     post_first_token_p95_ms: null,
-    average_post_first_token_ms: null,
     average_rpm: 0,
     average_tpm: 0
   };
@@ -685,6 +698,7 @@ function metric(overrides: Partial<LogStatsMetric> = {}): LogStatsMetric {
     total_tokens: 0,
     average_duration_ms: null,
     average_first_token_ms: null,
+    average_post_first_token_ms: null,
     ...overrides
   };
 }

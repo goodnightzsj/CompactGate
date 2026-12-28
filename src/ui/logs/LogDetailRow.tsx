@@ -22,7 +22,8 @@ import {
   compactionDetectionLabel,
   compactionModeClass,
   compactionModeLabel,
-  codexClientDisplay
+  codexClientDisplay,
+  logPostFirstTokenMs
 } from "./log-utils.js";
 import { LogCaptureViewer } from "./LogCaptureViewer.js";
 import { LogStoredBodyViewer } from "./LogStoredBodyViewer.js";
@@ -257,6 +258,7 @@ export function LogDetailPanel({ entry, onCollapse, onFilterHost, onFilterModel,
       <dl className="log-detail-summary" aria-label="请求摘要">
         <div><dt>总耗时</dt><dd>{formatDurationMs(entry.duration_ms)}</dd></div>
         <div><dt>首响应</dt><dd>{formatDurationMs(entry.first_token_ms)}</dd></div>
+        <div><dt>首响应后</dt><dd>{formatDurationMs(logPostFirstTokenMs(entry))}</dd></div>
         <div><dt>Token</dt><dd>{formatMetricNumber(displayTotalTokens(entry))}</dd></div>
         <div><dt>缓存命中</dt><dd>{formatCacheHitRate(entry)}</dd></div>
         <div><dt>生成速度</dt><dd>{generationThroughputLabel(entry)}</dd></div>
@@ -275,6 +277,7 @@ export function LogDetailPanel({ entry, onCollapse, onFilterHost, onFilterModel,
         <dl className="log-detail-metrics">
           <DetailField label="首响应（首个数据块）">{formatDurationMs(entry.first_token_ms)}</DetailField>
           <DetailField label="总耗时">{formatDurationMs(entry.duration_ms)}</DetailField>
+          <DetailField label="首响应后（总耗时 − 首响应）">{formatDurationMs(logPostFirstTokenMs(entry))}</DetailField>
           <DetailField label="生成速度">{generationThroughputLabel(entry)}</DetailField>
           <DetailField label="平均输出吞吐">{outputThroughputLabel(entry)}</DetailField>
         </dl>

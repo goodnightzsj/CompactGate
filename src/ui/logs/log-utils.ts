@@ -484,6 +484,14 @@ function mergeUniqueLogs(logs: RequestLogEntry[]): RequestLogEntry[] {
     ? right.sequence - left.sequence : 0);
 }
 
+/** Post-first-token latency (duration minus first token); null unless both samples are valid. */
+export function logPostFirstTokenMs(entry: Pick<RequestLogEntry, "duration_ms" | "first_token_ms">): number | null {
+  return entry.first_token_ms !== null && entry.duration_ms >= 0 && entry.first_token_ms >= 0 &&
+    entry.duration_ms >= entry.first_token_ms
+    ? entry.duration_ms - entry.first_token_ms
+    : null;
+}
+
 function logEntryMatchesFilter(
   entry: RequestLogEntry,
   routeFilter: "all" | RouteKind,
@@ -517,10 +525,7 @@ function logEntryMatchesFilter(
     (maxFirstTokenMs === undefined || (entry.first_token_ms !== null && entry.first_token_ms < maxFirstTokenMs));
   // Mirrors LOG_POST_FIRST_TOKEN_MS_SQL: both samples valid and non-negative,
   // with the first token arriving no later than the request finished.
-  const postFirstTokenMs = entry.first_token_ms !== null && entry.duration_ms >= 0 && entry.first_token_ms >= 0 &&
-    entry.duration_ms >= entry.first_token_ms
-    ? entry.duration_ms - entry.first_token_ms
-    : null;
+  const postFirstTokenMs = logPostFirstTokenMs(entry);
   const postFirstTokenMatches = (minPostFirstTokenMs === undefined || (postFirstTokenMs !== null && postFirstTokenMs >= minPostFirstTokenMs)) &&
     (maxPostFirstTokenMs === undefined || (postFirstTokenMs !== null && postFirstTokenMs < maxPostFirstTokenMs));
   const outcomeMatches = outcomeFilter === undefined || (entry.stream_outcome ?? null) === outcomeFilter;

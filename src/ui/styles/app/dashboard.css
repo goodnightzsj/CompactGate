@@ -553,6 +553,9 @@
 .analytics-chart-legend .is-secondary::before {
   background: repeating-linear-gradient(90deg, var(--jade) 0 5px, transparent 5px 8px);
 }
+.analytics-chart-legend .is-tertiary::before {
+  background: repeating-linear-gradient(90deg, var(--amber) 0 3px, transparent 3px 7px);
+}
 .analytics-chart-legend .is-input::before { background: var(--accent); }
 .analytics-chart-legend .is-output::before { background: var(--jade); }
 .analytics-chart-legend .is-cache-read::before { background: var(--amber); }
@@ -609,6 +612,12 @@
 .analytics-chart-line.is-secondary {
   stroke: var(--jade);
   stroke-dasharray: 6 4;
+  stroke-width: 1.75;
+}
+
+.analytics-chart-line.is-tertiary {
+  stroke: var(--amber);
+  stroke-dasharray: 2 4;
   stroke-width: 1.75;
 }
 

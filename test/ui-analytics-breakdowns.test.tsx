@@ -19,6 +19,7 @@ function metric(overrides: Partial<LogStatsMetric> = {}): LogStatsMetric {
     requests: 0, normal_requests: 0, error_requests: 0, usage_observed_requests: 0,
     input_tokens: 0, output_tokens: 0, cache_read_tokens: 0, cache_creation_tokens: 0,
     reasoning_tokens: 0, total_tokens: 0, average_duration_ms: null, average_first_token_ms: null,
+    average_post_first_token_ms: null,
     ...overrides
   };
 }
@@ -27,7 +28,7 @@ function snapshot(): LogStatsSnapshot {
   const summary: LogStatsSummary = {
     ...metric({ requests: 3, normal_requests: 1, error_requests: 2 }),
     duration_p50_ms: null, duration_p95_ms: null, first_token_p50_ms: null, first_token_p95_ms: null,
-    post_first_token_p50_ms: null, post_first_token_p95_ms: null, average_post_first_token_ms: null,
+    post_first_token_p50_ms: null, post_first_token_p95_ms: null,
     average_rpm: 0, average_tpm: 0
   };
   return {
@@ -328,13 +329,15 @@ describe("dashboard secondary breakdowns", () => {
         model: "gpt-a", requests: 3, error_requests: 1, usage_observed_requests: 3,
         input_tokens: 100, cache_read_tokens: 40, total_tokens: 120,
         average_duration_ms: 400.4, duration_p50_ms: 300, duration_p95_ms: 900,
-        first_token_p50_ms: 200, first_token_p95_ms: 600
+        first_token_p50_ms: 200, first_token_p95_ms: 600,
+        post_first_token_p50_ms: 100, post_first_token_p95_ms: 400
       },
       {
         model: null, requests: 1, error_requests: 0, usage_observed_requests: 0,
         input_tokens: 0, cache_read_tokens: 0, total_tokens: 0,
         average_duration_ms: null, duration_p50_ms: null, duration_p95_ms: null,
-        first_token_p50_ms: null, first_token_p95_ms: null
+        first_token_p50_ms: null, first_token_p95_ms: null,
+        post_first_token_p50_ms: null, post_first_token_p95_ms: null
       }
     ];
     vi.spyOn(analyticsData, "useLogStats").mockReturnValue({ data, preset: null, loading: false, error: null, refresh: vi.fn() });
@@ -354,14 +357,14 @@ describe("dashboard secondary breakdowns", () => {
       const panel = [...container.querySelectorAll(".analytics-panel")]
         .find((element) => element.querySelector("h3")?.textContent === "模型耗时")!;
       expect(panel).not.toBeUndefined();
-      expect(panel.querySelector(".analytics-panel-meta")?.textContent).toBe("请求量 Top 12 · 总耗时与首响应 P50 / P95 · 点击查看该模型日志");
+      expect(panel.querySelector(".analytics-panel-meta")?.textContent).toBe("请求量 Top 12 · 总耗时 / 首响应 / 首响应后 P50 / P95 · 点击查看该模型日志");
       expect([...panel.querySelectorAll("thead th")].map((cell) => cell.textContent))
-        .toEqual(["响应模型", "请求", "错误", "平均", "总耗时 P50", "总耗时 P95", "首响应 P50", "首响应 P95"]);
+        .toEqual(["响应模型", "请求", "错误", "平均", "总耗时 P50", "总耗时 P95", "首响应 P50", "首响应 P95", "首响应后 P50", "首响应后 P95"]);
       const rows = [...panel.querySelectorAll("tbody tr")];
       expect(rows.map((row) => [...row.querySelectorAll("td")].slice(1).map((cell) => cell.textContent)))
         .toEqual([
-          ["3", "1", "400ms", "300ms", "900ms", "200ms", "600ms"],
-          ["1", "0", "-", "-", "-", "-", "-"]
+          ["3", "1", "400ms", "300ms", "900ms", "200ms", "600ms", "100ms", "400ms"],
+          ["1", "0", "-", "-", "-", "-", "-", "-", "-"]
         ]);
       expect(rows[0].querySelector("td.is-error")).not.toBeNull();
       expect(rows[1].querySelector("td.is-error")).toBeNull();

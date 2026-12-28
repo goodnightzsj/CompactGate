@@ -37,6 +37,9 @@ it("renders the request summary strip and hides the host filter without a callba
   expect(markup).toContain("1.50s");
   expect(markup).toContain("首响应");
   expect(markup).toContain("200ms");
+  expect(markup).toContain("首响应后");
+  expect(markup).toContain("1.30s");
+  expect(markup).toContain("首响应后（总耗时 − 首响应）");
   expect(markup).toContain("Token");
   expect(markup).toContain("120");
   expect(markup).toContain("缓存命中");
