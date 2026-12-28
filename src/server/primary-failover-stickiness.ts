@@ -93,6 +93,24 @@ export class PrimaryStickinessStore {
     return this.selectProfileId(context, () => true);
   }
 
+  /** Count live pins per candidate without pruning expired entries. */
+  activeCounts(now: number): Map<string, number> {
+    const counts = new Map<string, number>();
+    for (const map of [
+      this.sessionStickiness,
+      this.continuationStickiness,
+      this.remoteConversationOwners,
+      this.compactionStateStickiness
+    ]) {
+      for (const entry of map.values()) {
+        if (entry.expiresAt > now) {
+          counts.set(entry.profileId, (counts.get(entry.profileId) ?? 0) + 1);
+        }
+      }
+    }
+    return counts;
+  }
+
   captureOwners(context: Required<PrimaryRouteRequestContext>): StickyOwners {
     return {
       session: context.sessionKey ? this.sessionStickiness.get(context.sessionKey) : undefined,

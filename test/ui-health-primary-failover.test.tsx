@@ -1,0 +1,176 @@
+// @vitest-environment jsdom
+import { act } from "react";
+import { createRoot } from "react-dom/client";
+import { renderToStaticMarkup } from "react-dom/server";
+import { describe, expect, it, vi } from "vitest";
+import type {
+  HealthResponse,
+  PrimaryFailoverCandidateHealth,
+  PrimaryFailoverHealth
+} from "../src/shared/types.js";
+import { HealthPrimaryFailoverSection } from "../src/ui/health/HealthPrimaryFailoverSection.js";
+
+function candidate(overrides: Partial<PrimaryFailoverCandidateHealth> = {}): PrimaryFailoverCandidateHealth {
+  return {
+    candidate_id: "codex-a",
+    profile_id: "codex-a",
+    profile_name: "Codex A",
+    name: "Codex A",
+    key_id: null,
+    key_label: null,
+    active: true,
+    rotation_opt_out: false,
+    key_priority: 0,
+    order: 0,
+    state: "healthy",
+    in_flight: 0,
+    sticky_sessions: 0,
+    successes: 3,
+    failures: 0,
+    auth_failures: 0,
+    quota_failures: 0,
+    transient_failures: 0,
+    rate_limit_failures: 0,
+    empty_stream_failures: 0,
+    cooldown_until: null,
+    quarantine_until: null,
+    rate_limit_until: null,
+    sticky_only_until: null,
+    last_result_at: null,
+    last_first_token_ms: null,
+    model_cooldowns: [],
+    ...overrides
+  };
+}
+
+function failoverHealth(overrides: Partial<PrimaryFailoverHealth> = {}): HealthResponse {
+  return {
+    primary_failover: {
+      mode: "auto",
+      auto_schedule: true,
+      forced_profile_id: null,
+      forced_profile_name: null,
+      candidates: [],
+      ...overrides
+    }
+  } as unknown as HealthResponse;
+}
+
+describe("HealthPrimaryFailoverSection", () => {
+  it("waits for the first health sample", () => {
+    const markup = renderToStaticMarkup(<HealthPrimaryFailoverSection health={null} />);
+    expect(markup).toContain("Primary 调度");
+    expect(markup).toContain("等待健康采样");
+  });
+
+  it("renders an empty candidate list with the auto scheduling default", () => {
+    const markup = renderToStaticMarkup(
+      <HealthPrimaryFailoverSection health={failoverHealth()} onConfigure={() => undefined} />
+    );
+    expect(markup).toContain("自动调度");
+    expect(markup).toContain("候选");
+    expect(markup).toContain("0 个");
+    expect(markup).toContain("当前没有可调度的 Codex Primary 候选");
+    expect(markup).toContain("配置档案与路由");
+    expect(markup).not.toContain("下一次 Primary 请求将强制选择");
+  });
+
+  it("shows candidate health, load, deadlines, model cooldowns and failure breakdown", () => {
+    const markup = renderToStaticMarkup(<HealthPrimaryFailoverSection health={failoverHealth({
+      candidates: [
+        candidate({
+          candidate_id: "pool#k1",
+          profile_id: "pool",
+          profile_name: "Pool",
+          name: "Pool · 主键",
+          key_id: "k1",
+          key_label: "主键",
+          key_priority: 2,
+          in_flight: 2,
+          sticky_sessions: 4,
+          successes: 5,
+          failures: 3,
+          rate_limit_failures: 1,
+          transient_failures: 2,
+          empty_stream_failures: 1,
+          state: "rate_limited",
+          rate_limit_until: "2026-12-28T12:00:00.000Z",
+          sticky_only_until: "2026-12-28T12:01:00.000Z",
+          last_result_at: "2026-12-28T11:55:00.000Z",
+          last_first_token_ms: 321
+        }),
+        candidate({
+          candidate_id: "codex-b",
+          profile_id: "codex-b",
+          profile_name: "Codex B",
+          name: "Codex B",
+          active: false,
+          rotation_opt_out: true,
+          state: "quarantined",
+          failures: 1,
+          auth_failures: 1,
+          quarantine_until: "2026-12-28T12:30:00.000Z",
+          model_cooldowns: [{
+            model: "gpt-x",
+            until: "2026-12-29T00:00:00.000Z",
+            reason: "Upstream returned HTTP 404: model gpt-x not found."
+          }]
+        })
+      ]
+    })} />);
+    expect(markup).toContain("2 个");
+    expect(markup).toContain("可接新流量");
+    expect(markup).toContain("冷却或隔离");
+    expect(markup).toContain("Pool · 主键");
+    expect(markup).toContain("当前档案");
+    expect(markup).toContain("限流冷却");
+    expect(markup).toContain("进行中 2");
+    expect(markup).toContain("粘性会话 4");
+    expect(markup).toContain("优先级 2");
+    expect(markup).toContain("首字 321 ms");
+    expect(markup).toContain("成功 5 · 失败 3");
+    expect(markup).toContain("限流至");
+    expect(markup).toContain("仅粘性会话至");
+    expect(markup).toContain("失败构成");
+    expect(markup).toContain("限流 1 · 临时 2 · 含空流 1");
+    expect(markup).toContain("不轮换");
+    expect(markup).toContain("已隔离");
+    expect(markup).toContain("隔离至");
+    expect(markup).toContain("模型冷却");
+    expect(markup).toContain("gpt-x");
+    expect(markup).toContain("model gpt-x not found");
+  });
+
+  it("announces a pending forced profile in pinned mode", () => {
+    const markup = renderToStaticMarkup(<HealthPrimaryFailoverSection health={failoverHealth({
+      mode: "pinned",
+      forced_profile_id: "codex-b",
+      forced_profile_name: "Codex B",
+      candidates: [candidate({ candidate_id: "codex-b", profile_id: "codex-b", profile_name: "Codex B", name: "Codex B" })]
+    })} />);
+    expect(markup).toContain("下一次请求强制指定");
+    expect(markup).toContain("下一次 Primary 请求将强制选择");
+    expect(markup).toContain("<strong>Codex B</strong>");
+  });
+
+  it("opens profile and route configuration from the header action", async () => {
+    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+    const onConfigure = vi.fn();
+    const host = document.createElement("div");
+    document.body.append(host);
+    const root = createRoot(host);
+    try {
+      await act(async () => root.render(<HealthPrimaryFailoverSection
+        health={failoverHealth()}
+        onConfigure={onConfigure}
+      />));
+      await act(async () => [...host.querySelectorAll("button")]
+        .find((button) => button.textContent === "配置档案与路由")!.click());
+      expect(onConfigure).toHaveBeenCalledOnce();
+    } finally {
+      await act(async () => root.unmount());
+      host.remove();
+      vi.unstubAllGlobals();
+    }
+  });
+});

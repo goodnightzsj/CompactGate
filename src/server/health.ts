@@ -13,6 +13,7 @@ import type { RequestLogger } from "./logger.js";
 import { CODEX_PROTOCOL_LOG_LIMIT } from "./codex-version.js";
 import type { CodexVersionMonitor } from "./codex-version.js";
 import type { ClientIdentityStore } from "./client-identity-store.js";
+import type { PrimaryFailoverState } from "./primary-failover.js";
 import { isValidBaseUrl } from "./config-internals.js";
 import type { OAuthStore } from "./oauth-store.js";
 import { publicRouteUrl } from "../shared/route-url.js";
@@ -30,6 +31,7 @@ export function healthForConfig(
   logger: RequestLogger,
   codexVersionMonitor: CodexVersionMonitor,
   clientIdentity: ClientIdentityStore,
+  primaryFailover: PrimaryFailoverState,
   oauth?: OAuthStore
 ): HealthResponse {
   const routeState = (
@@ -66,6 +68,7 @@ export function healthForConfig(
       logger.recentLogs({ route: "compact", limit: CODEX_PROTOCOL_LOG_LIMIT })
     ),
     client_identity: clientIdentity.status(),
+    primary_failover: primaryFailover.snapshot(config),
     search_fallback: searchFallbackHealth(config, logger),
     primary: routeState("primary", config.primary),
     compact: {

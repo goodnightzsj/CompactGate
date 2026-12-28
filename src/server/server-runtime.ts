@@ -37,7 +37,8 @@ export function runtimeStudioSnapshot(runtime: ServerRuntime): StudioSnapshotEve
     runtime.studioEvents.listen,
     runtime.logger,
     runtime.codexVersionMonitor,
-    runtime.clientIdentity
+    runtime.clientIdentity,
+    runtime.primaryFailover
   );
 }
 

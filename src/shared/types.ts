@@ -1143,6 +1143,60 @@ export interface ClientIdentityStatus extends ClientIdentityState {
   };
 }
 
+export type PrimaryFailoverMode = "auto" | "fixed" | "pinned";
+
+export type PrimaryFailoverCandidateState =
+  | "healthy"
+  | "sticky_only"
+  | "rate_limited"
+  | "cooling"
+  | "quarantined";
+
+export interface PrimaryFailoverModelCooldown {
+  model: string;
+  until: string;
+  reason: string;
+}
+
+export interface PrimaryFailoverCandidateHealth {
+  candidate_id: string;
+  profile_id: string;
+  profile_name: string;
+  name: string;
+  key_id: string | null;
+  key_label: string | null;
+  active: boolean;
+  rotation_opt_out: boolean;
+  key_priority: number;
+  order: number;
+  state: PrimaryFailoverCandidateState;
+  in_flight: number;
+  sticky_sessions: number;
+  successes: number;
+  failures: number;
+  auth_failures: number;
+  quota_failures: number;
+  transient_failures: number;
+  rate_limit_failures: number;
+  empty_stream_failures: number;
+  /** ISO wall-clock deadlines; null once expired or never set. */
+  cooldown_until: string | null;
+  quarantine_until: string | null;
+  rate_limit_until: string | null;
+  sticky_only_until: string | null;
+  last_result_at: string | null;
+  last_first_token_ms: number | null;
+  model_cooldowns: PrimaryFailoverModelCooldown[];
+}
+
+export interface PrimaryFailoverHealth {
+  mode: PrimaryFailoverMode;
+  auto_schedule: boolean;
+  forced_profile_id: string | null;
+  forced_profile_name: string | null;
+  candidates: PrimaryFailoverCandidateHealth[];
+}
+
 export interface HealthSearchFallbackEndpoint {
   provider: "mysearch" | "tavily";
   url: string;
@@ -1182,6 +1236,7 @@ export interface HealthResponse {
   logger: LogPersistenceHealth;
   codex: CodexVersionStatus;
   client_identity: ClientIdentityStatus;
+  primary_failover: PrimaryFailoverHealth;
   search_fallback: HealthSearchFallback;
   primary: {
     status: "configured" | "invalid";

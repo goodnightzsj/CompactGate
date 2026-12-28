@@ -135,7 +135,9 @@ export async function handleRuntimeApi(
   }
 
   if (req.method === "GET" && url.pathname === "/api/health") {
-    sendJson(res, 200, healthForConfig(configStore.get(), studioEvents.listen, logger, codexVersionMonitor, clientIdentity, configStore.oauth));
+    sendJson(res, 200, healthForConfig(
+      configStore.get(), studioEvents.listen, logger, codexVersionMonitor, clientIdentity, primaryFailover, configStore.oauth
+    ));
     return true;
   }
 

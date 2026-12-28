@@ -944,6 +944,135 @@ describe("PrimaryFailoverState", () => {
   });
 });
 
+describe("PrimaryFailoverState.snapshot", () => {
+  it("reports healthy pooled candidates without creating or mutating state", () => {
+    const config = configWithCodexProfiles([pooledProfile("pool", "Pool", ["k1", "k2"])]);
+    const { state } = createState(1_000);
+    const snapshot = state.snapshot(config);
+
+    expect(snapshot.mode).toBe("auto");
+    expect(snapshot.auto_schedule).toBe(true);
+    expect(snapshot.forced_profile_id).toBeNull();
+    expect(snapshot.forced_profile_name).toBeNull();
+    expect(snapshot.candidates).toHaveLength(2);
+    expect(snapshot.candidates[0]).toMatchObject({
+      candidate_id: "pool#k1",
+      profile_id: "pool",
+      profile_name: "Pool",
+      key_id: "k1",
+      active: true,
+      rotation_opt_out: false,
+      state: "healthy",
+      in_flight: 0,
+      sticky_sessions: 0,
+      successes: 0,
+      failures: 0,
+      auth_failures: 0,
+      quota_failures: 0,
+      transient_failures: 0,
+      rate_limit_failures: 0,
+      empty_stream_failures: 0,
+      cooldown_until: null,
+      quarantine_until: null,
+      rate_limit_until: null,
+      sticky_only_until: null,
+      last_result_at: null,
+      last_first_token_ms: null,
+      model_cooldowns: []
+    });
+    expect(state.snapshot(config)).toEqual(snapshot);
+  });
+
+  it("reports auth quarantine deadlines and clears them once elapsed", () => {
+    const config = configWithCodexProfiles([
+      codexProfile("codex-a", "Codex A", "http://127.0.0.1:9101/v1"),
+      codexProfile("codex-b", "Codex B", "http://127.0.0.1:9102/v1")
+    ]);
+    const { state, advance } = createState(1_000);
+    const first = selectAndReserve(state, config, { model: "gpt-5.5" });
+    expect(first.profileId).toBe("codex-a");
+    state.recordResult(first, 401, "Upstream returned HTTP 401: invalid token.");
+
+    let candidate = state.snapshot(config).candidates.find((item) => item.profile_id === "codex-a")!;
+    expect(candidate.state).toBe("quarantined");
+    expect(candidate.failures).toBe(1);
+    expect(candidate.auth_failures).toBe(1);
+    expect(candidate.last_result_at).toBe(new Date(1_000).toISOString());
+    expect(candidate.quarantine_until).toBe(new Date(1_000 + 30 * 60 * 1000).toISOString());
+
+    advance(30 * 60 * 1000);
+    candidate = state.snapshot(config).candidates.find((item) => item.profile_id === "codex-a")!;
+    expect(candidate.state).toBe("healthy");
+    expect(candidate.quarantine_until).toBeNull();
+  });
+
+  it("tracks rate-limit cooldowns, the sticky-only zone and live sticky sessions", () => {
+    const profile = codexProfile("codex-a", "Codex A", "http://127.0.0.1:9101/v1");
+    if (!("primary" in profile.config)) throw new Error("Expected Codex profile primary config.");
+    profile.config.primary.sticky_reserve_seconds = 60;
+    const config = configWithCodexProfiles([profile]);
+    const { state, advance } = createState(1_000);
+    const selection = selectAndReserve(state, config, { model: "gpt-5.5", sessionKey: "session-1" });
+    state.recordResult(selection, {
+      status: 429,
+      errorSummary: "Upstream returned HTTP 429: rate limit exceeded.",
+      responseHeaders: { "retry-after": "2" }
+    });
+
+    let candidate = state.snapshot(config).candidates[0];
+    expect(candidate.state).toBe("rate_limited");
+    expect(candidate.sticky_sessions).toBe(1);
+    expect(candidate.rate_limit_failures).toBe(1);
+    expect(candidate.rate_limit_until).toBe(new Date(1_000 + 2_000).toISOString());
+    expect(candidate.sticky_only_until).toBe(new Date(1_000 + 2_000 + 60_000).toISOString());
+
+    advance(2_000);
+    candidate = state.snapshot(config).candidates[0];
+    expect(candidate.state).toBe("sticky_only");
+    expect(candidate.rate_limit_until).toBeNull();
+    expect(candidate.sticky_only_until).not.toBeNull();
+
+    advance(60_000);
+    candidate = state.snapshot(config).candidates[0];
+    expect(candidate.state).toBe("healthy");
+    expect(candidate.sticky_only_until).toBeNull();
+    expect(candidate.sticky_sessions).toBe(1);
+  });
+
+  it("reports model cooldowns and fixed, forced, or rotation-opt-out modes", () => {
+    const profile = codexProfile("codex-a", "Codex A", "http://127.0.0.1:9101/v1");
+    const config = configWithCodexProfiles([profile]);
+    const { state } = createState(1_000);
+    recordModelRequests(state, config, "gone-model", 11, 404, "Upstream returned HTTP 404: model gone-model not found.");
+
+    const snapshot = state.snapshot(config);
+    expect(snapshot.candidates[0].model_cooldowns).toEqual([{
+      model: "gone-model",
+      until: new Date(1_000 + 12 * 60 * 60 * 1000).toISOString(),
+      reason: "Upstream returned HTTP 404: model gone-model not found."
+    }]);
+
+    const fixed = cloneConfig(config);
+    fixed.primary_failover.auto_schedule = false;
+    expect(state.snapshot(fixed).mode).toBe("fixed");
+
+    const optedOut = codexProfile("codex-b", "Codex B", "http://127.0.0.1:9102/v1");
+    if (!("primary" in optedOut.config)) throw new Error("Expected Codex profile primary config.");
+    optedOut.config.primary.rotation_opt_out = true;
+    const twoProfiles = configWithCodexProfiles([profile, optedOut], "codex-b");
+    expect(state.snapshot(twoProfiles).mode).toBe("fixed");
+
+    state.forceNextProfileSelection(twoProfiles, "codex-b");
+    const pinned = state.snapshot(twoProfiles);
+    expect(pinned.mode).toBe("pinned");
+    expect(pinned.forced_profile_id).toBe("codex-b");
+    expect(pinned.forced_profile_name).toBe("Codex B");
+    // Reading the snapshot twice must not consume the one-shot force.
+    expect(state.snapshot(twoProfiles).forced_profile_id).toBe("codex-b");
+    expect(state.preview(twoProfiles, { model: "gpt-5.5" }).profileId).toBe("codex-b");
+  });
+});
+
 describe("primary route result classification", () => {
   it.each([
     [401, "invalid token", "auth"],

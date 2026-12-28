@@ -1,5 +1,14 @@
 # 变更与验证记录
 
+## 2026-12-29 · Primary 调度状态（健康页区块、只读健康快照）
+
+把 Primary 故障转移的调度状态暴露到健康快照与健康页，便于判断当前模式、候选健康、冷却与粘性负载。详见本地报告 `docs/2026-12-29-primary-failover-health.md`。
+
+- 快照：`PrimaryFailoverState.snapshot(config)`（只读，不对账候选、不递增代次、不清理强制选择；把 elapsed 时钟的截止时间换算为 wall-clock ISO）返回 `PrimaryFailoverHealth`（`mode` auto/fixed/pinned、`auto_schedule`、`forced_profile_id` / `forced_profile_name`、候选列表含 `profile_id` / `profile_name` / `name` / `key_id` / `key_label` / `active` / `rotation_opt_out` / `key_priority` / `order` / 派生 `state` / `in_flight` / `sticky_sessions` / 分类失败计数 / 截止时间 / `last_result_at` / `last_first_token_ms` / `model_cooldowns`）；`PrimaryStickinessStore.activeCounts(now)` 统计未过期绑定（不清理）。
+- 类型与健康接口：`src/shared/types.ts` 新增 `PrimaryFailoverMode` / `PrimaryFailoverCandidateState` / `PrimaryFailoverModelCooldown` / `PrimaryFailoverCandidateHealth` / `PrimaryFailoverHealth` 与 `HealthResponse.primary_failover`；`healthForConfig` 增加 `primaryFailover` 参数并输出 `primary_failover`；`createStudioSnapshot`、`server-runtime.ts`、`api-runtime-routes.ts`、`server-lifecycle.ts` 透传（`PrimaryFailoverState` 在生命周期中提前创建，供日志裁剪与抓包清理快照复用）。
+- 健康页：新增 `HealthPrimaryFailoverSection.tsx`（摘要 4 格：调度模式/候选/可接新流量/冷却或隔离；强制选择提示；候选列表含当前档案/不轮换标签、状态徽标（正常/仅粘性会话/限流冷却/临时冷却/已隔离）、成功失败/进行中/粘性会话/优先级/首字/最近结果、冷却截止时间、模型冷却、失败构成；空候选提示；“配置档案与路由”跳到配置页 routes 页签）；`HealthPage` 在“存储与客户端”与“搜索回退”之间渲染并接线；`health.css` 新增 `.health-primary-failover*`、`.health-runtime-badge.is-warn` 及窄屏折叠。
+- 测试：`test/primary-failover.test.ts` 新增 snapshot 用例（健康默认/隔离与截止时间/限流与仅粘性区/模型冷却与 fixed/rotation_opt_out/强制模式只读）；新增 `test/server-health-primary-failover.scenarios.ts`（空候选、保存/应用档案后的 pinned→auto 与成功计数）与 `test/ui-health-primary-failover.test.tsx`。
+
 ## 2026-12-28 · 搜索回退运行态（健康页卡片、环境变量就绪检查、能力记忆管理）
 
 把搜索回退的运行态补齐到可观测、可操作：健康快照新增 `search_fallback`，能力记忆保存可读元数据并可在健康页查看与清除，配置页为端点显示环境变量就绪徽标。详见本地报告 `docs/2026-12-28-search-fallback-runtime.md`。

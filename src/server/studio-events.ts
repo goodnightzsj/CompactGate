@@ -2,6 +2,7 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import type { ConfigProfileScope, LiveRequestSnapshotEntry, RequestLogEntry, StudioKeyActivityEvent, StudioLiveEvent, StudioLogEvent, StudioSnapshotEvent } from "../shared/types.js";
 import type { ConfigStore } from "./config.js";
 import { healthForConfig } from "./health.js";
+import type { PrimaryFailoverState } from "./primary-failover.js";
 import type { RequestLogger } from "./logger.js";
 import { stripLogEntryBodies } from "./logger-helpers.js";
 import type { CodexVersionMonitor } from "./codex-version.js";
@@ -209,7 +210,8 @@ export function createStudioSnapshot(
   listen: string | null,
   logger: RequestLogger,
   codexVersionMonitor: CodexVersionMonitor,
-  clientIdentity: ClientIdentityStore
+  clientIdentity: ClientIdentityStore,
+  primaryFailover: PrimaryFailoverState
 ): StudioSnapshotEvent {
   const logPage = logger.page({
     limit: configStore.get().logging.keep_recent,
@@ -218,7 +220,9 @@ export function createStudioSnapshot(
 
   return {
     config: configStore.toPublicConfig(),
-    health: healthForConfig(configStore.get(), listen, logger, codexVersionMonitor, clientIdentity, configStore.oauth),
+    health: healthForConfig(
+      configStore.get(), listen, logger, codexVersionMonitor, clientIdentity, primaryFailover, configStore.oauth
+    ),
     logs: logPage.logs,
     log_page: logPage
   };

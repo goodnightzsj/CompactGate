@@ -56,7 +56,8 @@ function createDebugCaptureWriter(
   logger: RequestLogger,
   studioEvents: StudioEventBroadcaster,
   codexVersionMonitor: CodexVersionMonitor,
-  clientIdentity: ClientIdentityStore
+  clientIdentity: ClientIdentityStore,
+  primaryFailover: PrimaryFailoverState
 ): DebugCaptureWriter {
   const config = configStore.get();
   return DebugCaptureWriter.fromConfig(
@@ -67,7 +68,9 @@ function createDebugCaptureWriter(
       const entries = logger.markCapturesPurged(capturePaths, CAPTURE_PURGE_SNAPSHOT_THRESHOLD);
       if (capturePaths.length > CAPTURE_PURGE_SNAPSHOT_THRESHOLD) {
         studioEvents.broadcastSnapshot({
-          ...createStudioSnapshot(configStore, studioEvents.listen, logger, codexVersionMonitor, clientIdentity),
+          ...createStudioSnapshot(
+            configStore, studioEvents.listen, logger, codexVersionMonitor, clientIdentity, primaryFailover
+          ),
           logs_invalidated: true
         });
         return;
@@ -94,8 +97,11 @@ export async function createCompactGateServer(
 ): Promise<CompactGateServer> {
   await clientIdentity.load();
   const actualLogger = logger ?? createRequestLogger(configStore);
+  const primaryFailover = new PrimaryFailoverState();
   const notifyLogPrune = () => studioEvents.broadcastSnapshot({
-    ...createStudioSnapshot(configStore, studioEvents.listen, actualLogger, codexVersionMonitor, clientIdentity),
+    ...createStudioSnapshot(
+      configStore, studioEvents.listen, actualLogger, codexVersionMonitor, clientIdentity, primaryFailover
+    ),
     logs_invalidated: true
   });
   actualLogger.addEventListener("storage-pruned", notifyLogPrune);
@@ -103,7 +109,7 @@ export async function createCompactGateServer(
   try {
     actualLogger.providerStateRecovery.configureRetention(configStore.get().primary_failover.state_recovery_retention_hours ?? 0);
     pendingCaptureWriter = captureWriter ?? createDebugCaptureWriter(
-      configStore, actualLogger, studioEvents, codexVersionMonitor, clientIdentity
+      configStore, actualLogger, studioEvents, codexVersionMonitor, clientIdentity, primaryFailover
     );
     codexVersionMonitor.start();
   } catch (error) {
@@ -124,7 +130,6 @@ export async function createCompactGateServer(
   }
   const actualCaptureWriter = pendingCaptureWriter;
   const releaseUpstreamAgents = retainUpstreamProxyAgents();
-  const primaryFailover = new PrimaryFailoverState();
   const claudeKeyPool = new ClaudeKeyPoolState();
   const liveRequests = new LiveRequestTracker();
   const runtime: ServerRuntime = {

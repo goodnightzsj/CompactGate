@@ -532,6 +532,12 @@ V2 检查点以客户端提交的前缀建立匹配指纹，以实际成功请�
 
 Primary 健康分类与通用恢复排除共用账号失败证据：明确的错误码、无效凭据或余额不足等错误短语才作为依据，`authentication`/`billing` 等裸词及边缘诊断标签不触发账号隔离。恢复只检查错误 message/code/type，不扫描 metadata 或请求回显；真实鉴权、配额、限流和资源不可用仍排除，既有 HTTP 状态优先级与恢复预算不变。
 
+### Primary 调度状态
+
+`GET /api/health` 与 Studio 实时快照包含只读的 `primary_failover`：当前调度模式（`auto` 自动调度、`fixed` 固定档案或活动档案 `rotation_opt_out`、`pinned` 下一次请求强制指定）、`auto_schedule`、待生效的 `forced_profile_id` / `forced_profile_name`，以及每个候选的 `profile_id`、`profile_name`、`name`、`key_id`、`key_label`、`active`、`rotation_opt_out`、`key_priority`、`order`、派生状态（`healthy` / `sticky_only` / `rate_limited` / `cooling` / `quarantined`）、`in_flight`、`sticky_sessions`、成功/失败与分类失败计数、wall-clock ISO 截止时间（`cooldown_until`、`quarantine_until`、`rate_limit_until`、`sticky_only_until`，过期或未设置为 `null`）、`last_result_at`、`last_first_token_ms` 与未过期的 `model_cooldowns`（`model`、`until`、`reason`）。快照不触发候选对账、代次递增或强制选择清理，也不包含上游凭据。
+
+Studio 健康页在“存储与客户端”与“搜索回退”之间渲染“Primary 调度”区块：调度模式、候选数、可接新流量数、冷却或隔离数摘要，待生效强制选择的提示，以及每个候选的状态徽标、成功/失败、进行中、粘性会话、优先级、首字耗时、最近结果、冷却截止时间、模型冷却与失败构成；“配置档案与路由”按钮跳到配置页的路由页签。没有候选时提示先保存 Codex 档案并设置当前档案。
+
 ### `web_search_fallback`
 
 Codex Responses 与 Claude Messages 的原生搜索可共用自动回退，不按 host 白名单区分。默认策略（`on_error: "unsupported"`）下，客户端与上游协议一致时第一次仍发送原生搜索；只有明确的“不支持 web_search”错误才记忆该档案，并在本次请求内改用 MCP、由同一模型继续回答。以后同一连接与模型直接使用 MCP，切换档案再切回来或重启服务都保留记忆。认证、限流、配额、模糊 400 或仅拒绝 `external_web_access` 等工具参数时，后续请求仍可使用原生搜索。升级后，曾按旧规则记为不支持的连接会在下次同协议搜索时重新探测。

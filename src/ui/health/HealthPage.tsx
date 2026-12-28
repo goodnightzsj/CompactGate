@@ -2,6 +2,7 @@ import type { ConfigProfileScope, HealthResponse } from "../../shared/types.js";
 import { HealthDetailGrid } from "./HealthDetailGrid.js";
 import { HealthEndpointCard } from "./HealthEndpointCard.js";
 import { HealthHeroSection } from "./HealthHeroSection.js";
+import { HealthPrimaryFailoverSection } from "./HealthPrimaryFailoverSection.js";
 import { HealthRuntimeSection } from "./HealthRuntimeSection.js";
 import { HealthSearchFallbackSection } from "./HealthSearchFallbackSection.js";
 import {
@@ -115,6 +116,8 @@ export function HealthPage({
       </section>
 
       <HealthRuntimeSection health={health} />
+
+      <HealthPrimaryFailoverSection health={health} onConfigure={() => onConfigure("codex")} />
 
       <HealthSearchFallbackSection health={health} onRefresh={onRefresh} onConfigure={onConfigureSearchFallback} />
 

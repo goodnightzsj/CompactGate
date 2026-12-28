@@ -1,4 +1,9 @@
-import type { CompactGateConfig } from "../shared/types.js";
+import type {
+  CompactGateConfig,
+  PrimaryFailoverCandidateState,
+  PrimaryFailoverHealth,
+  PrimaryFailoverMode
+} from "../shared/types.js";
 import {
   candidateSignatures,
   codexPrimaryCandidates
@@ -298,6 +303,81 @@ export class PrimaryFailoverState {
     this.forcedProfileId = profileId;
   }
 
+  /**
+   * Read-only scheduling view for the health page. Unlike `preview`, it never
+   * reconciles candidates, bumps the generation, or clears a stale forced
+   * profile; elapsed-clock deadlines are translated to wall-clock ISO at the
+   * snapshot instant.
+   */
+  snapshot(config: CompactGateConfig): PrimaryFailoverHealth {
+    const candidates = codexPrimaryCandidates(config);
+    const elapsed = this.elapsedNow();
+    const wall = this.now();
+    const toWall = (value: number) => new Date(wall + (value - elapsed)).toISOString();
+    const future = (value: number) => value > elapsed ? toWall(value) : null;
+    const stickyCounts = this.stickiness.activeCounts(wall);
+    const profileNames = new Map(
+      (config.profile_scopes?.codex?.profiles ?? []).map((profile) => [profile.id, profile.name])
+    );
+    const forced = this.forcedProfileId
+      ? candidates.find((candidate) => candidate.profileId === this.forcedProfileId) ?? null
+      : null;
+    const autoSchedule = config.primary_failover.auto_schedule;
+    const mode: PrimaryFailoverMode = forced
+      ? "pinned"
+      : !autoSchedule || candidates.some((candidate) => candidate.active && candidate.rotationOptOut)
+        ? "fixed"
+        : "auto";
+    return {
+      mode,
+      auto_schedule: autoSchedule,
+      forced_profile_id: forced ? forced.profileId : null,
+      forced_profile_name: forced ? profileNames.get(forced.profileId) ?? forced.name : null,
+      candidates: candidates.map((candidate) => {
+        const health = this.health.get(candidate.id);
+        const modelCooldowns = health
+          ? [...health.modelCooldowns.entries()]
+              .filter(([, cooldown]) => cooldown.until > elapsed)
+              .sort((left, right) => left[1].until - right[1].until)
+              .map(([model, cooldown]) => ({
+                model,
+                until: toWall(cooldown.until),
+                reason: cooldown.reason
+              }))
+          : [];
+        return {
+          candidate_id: candidate.id,
+          profile_id: candidate.profileId,
+          profile_name: profileNames.get(candidate.profileId) ?? candidate.name,
+          name: candidate.name,
+          key_id: candidate.keyId,
+          key_label: candidate.keyLabel,
+          active: candidate.active,
+          rotation_opt_out: candidate.rotationOptOut,
+          key_priority: candidate.keyPriority,
+          order: candidate.order,
+          state: candidateHealthState(health, elapsed),
+          in_flight: health?.inFlight ?? 0,
+          sticky_sessions: stickyCounts.get(candidate.id) ?? 0,
+          successes: health?.successes ?? 0,
+          failures: health?.failures ?? 0,
+          auth_failures: health?.authFailures ?? 0,
+          quota_failures: health?.quotaFailures ?? 0,
+          transient_failures: health?.transientFailures ?? 0,
+          rate_limit_failures: health?.rateLimitFailures ?? 0,
+          empty_stream_failures: health?.emptyStreamFailures ?? 0,
+          cooldown_until: future(health?.cooldownUntil ?? 0),
+          quarantine_until: future(health?.quarantineUntil ?? 0),
+          rate_limit_until: future(health?.rateLimitUntil ?? 0),
+          sticky_only_until: future(health?.stickyOnlyUntil ?? 0),
+          last_result_at: health?.lastResultAt != null ? toWall(health.lastResultAt) : null,
+          last_first_token_ms: health?.lastFirstTokenMs ?? null,
+          model_cooldowns: modelCooldowns
+        };
+      })
+    };
+  }
+
   preview(
     config: CompactGateConfig,
     context: PrimaryRouteRequestContext = {},
@@ -526,6 +606,18 @@ export class PrimaryFailoverState {
     this.stickiness.cleanup(this.now());
     this.health.cleanupExpiredModelCooldowns(now);
   }
+}
+
+function candidateHealthState(
+  health: ProfileHealth | null,
+  now: number
+): PrimaryFailoverCandidateState {
+  if (!health) return "healthy";
+  if (health.quarantineUntil > now) return "quarantined";
+  if (health.cooldownUntil > now) return "cooling";
+  if (health.rateLimitUntil > now) return "rate_limited";
+  if (health.stickyOnlyUntil > now) return "sticky_only";
+  return "healthy";
 }
 
 function weightedChoice(
