@@ -54,6 +54,11 @@ export async function handleConfigApi(
     return true;
   }
 
+  if (req.method === "GET" && url.pathname === "/api/config/env-presence") {
+    sendJson(res, 200, { presence: envPresence(url.searchParams.get("names") ?? "") });
+    return true;
+  }
+
   if (req.method === "GET" && url.pathname === "/api/config/profiles") {
     const publicConfig = configStore.toPublicConfig();
     const requestedScope = url.searchParams.get("scope");
@@ -286,4 +291,22 @@ function requireBackupConfirmation(
   }
 
   return { backup_id: body.backup_id };
+}
+
+const MAX_ENV_PRESENCE_NAMES = 16;
+
+/** Presence booleans for named process env vars; values never leave the server. */
+function envPresence(raw: string): Record<string, boolean> {
+  const names = [...new Set(raw.split(",").map((name) => name.trim()).filter(Boolean))];
+  if (names.length > MAX_ENV_PRESENCE_NAMES) {
+    throw new ConfigError(`env-presence accepts at most ${MAX_ENV_PRESENCE_NAMES} names.`);
+  }
+  const presence: Record<string, boolean> = {};
+  for (const name of names) {
+    if (name.length > 128 || !/^[A-Za-z_][A-Za-z0-9_]*$/.test(name)) {
+      throw new ConfigError("env-presence names must be valid environment variable names.");
+    }
+    presence[name] = Boolean(process.env[name]?.trim());
+  }
+  return presence;
 }

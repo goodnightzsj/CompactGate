@@ -122,7 +122,7 @@ export function StudioPageOutlet({
   const content = healthMode ? <HealthPage {...healthPage} onConfigure={(scope) => {
     setConfigScope(scope);
     configPage.onConfigTabChange("routes");
-  }} /> : (
+  }} onConfigureSearchFallback={() => configPage.onConfigTabChange("search")} /> : (
     <div className={`page-appear page-appear-${currentPage}`}>
       {pageError && (
         <div className="error-banner page-error-banner" role="alert">

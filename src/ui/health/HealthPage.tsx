@@ -3,6 +3,7 @@ import { HealthDetailGrid } from "./HealthDetailGrid.js";
 import { HealthEndpointCard } from "./HealthEndpointCard.js";
 import { HealthHeroSection } from "./HealthHeroSection.js";
 import { HealthRuntimeSection } from "./HealthRuntimeSection.js";
+import { HealthSearchFallbackSection } from "./HealthSearchFallbackSection.js";
 import {
   overallHealthBadge,
   upstreamHealthBadge
@@ -13,13 +14,15 @@ export function HealthPage({
   error,
   isRefreshing,
   onRefresh,
-  onConfigure
+  onConfigure,
+  onConfigureSearchFallback
 }: {
   health: HealthResponse | null;
   error: string | null;
   isRefreshing: boolean;
   onRefresh: () => void;
   onConfigure: (scope: ConfigProfileScope) => void;
+  onConfigureSearchFallback?: () => void;
 }) {
   const primaryStatus = upstreamHealthBadge(health?.primary);
   const compactStatus = upstreamHealthBadge(health?.compact);
@@ -112,6 +115,8 @@ export function HealthPage({
       </section>
 
       <HealthRuntimeSection health={health} />
+
+      <HealthSearchFallbackSection health={health} onRefresh={onRefresh} onConfigure={onConfigureSearchFallback} />
 
       <HealthDetailGrid
         health={health}

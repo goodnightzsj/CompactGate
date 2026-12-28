@@ -1143,6 +1143,37 @@ export interface ClientIdentityStatus extends ClientIdentityState {
   };
 }
 
+export interface HealthSearchFallbackEndpoint {
+  provider: "mysearch" | "tavily";
+  url: string;
+  tool_name: string;
+  authorization_env: string;
+  /** null when the endpoint needs no bearer token; otherwise whether the process env sets a nonempty value. */
+  authorization_configured: boolean | null;
+}
+
+export interface HealthSearchFallbackMemoryEntry {
+  route: string | null;
+  protocol: string | null;
+  tool_type: string | null;
+  model: string | null;
+  host: string | null;
+  observed_at: string;
+}
+
+export interface HealthSearchFallback {
+  configured: boolean;
+  on_error: WebSearchFallbackTrigger;
+  max_searches: number;
+  endpoints: HealthSearchFallbackEndpoint[];
+  remembered_unsupported: {
+    count: number;
+    latest_observed_at: string | null;
+    /** Most recent remembered scopes, newest first (bounded). */
+    entries: HealthSearchFallbackMemoryEntry[];
+  };
+}
+
 export interface HealthResponse {
   status: "ok";
   time: string;
@@ -1151,6 +1182,7 @@ export interface HealthResponse {
   logger: LogPersistenceHealth;
   codex: CodexVersionStatus;
   client_identity: ClientIdentityStatus;
+  search_fallback: HealthSearchFallback;
   primary: {
     status: "configured" | "invalid";
     base_url: string;

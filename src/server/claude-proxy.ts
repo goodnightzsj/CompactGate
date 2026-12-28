@@ -338,6 +338,8 @@ export async function proxyClaudeRequest(
             upstream.toString(), transaction.targetModel, config.claude.primary.proxy_url,
             config.claude.primary.oauth_account_id ?? "",
             upstreamResourceHeaderIdentity(transaction.requestHeaders, transaction.sensitiveHeaderNames, Boolean(oauthProvider))]),
+          scope: { route: "claude", protocol: upstreamProtocol, tool_type: searchRequest.tool.type,
+            model: transaction.targetModel ?? null, host: upstream.host },
           capabilities: logger.webSearchCapabilities, codexOAuth: oauthProvider === "openai-codex",
           onRecovery: value => { transaction.webSearchRecovery = value; },
           onModelResult: value => { searchHealthResult = value; },

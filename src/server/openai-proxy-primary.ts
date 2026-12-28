@@ -281,6 +281,8 @@ export async function proxyPrimaryRequest(
     if (searchRequest && webSearchConfigured(config.web_search_fallback)) {
       searchContext = { request: searchRequest, config: config.web_search_fallback, protocol: plan.upstreamProtocol,
         scopeHash: webSearchScopeHash(["codex", primarySelection?.profileId ?? "", plan.upstreamProtocol, searchRequest.tool.type, ...resourceIdentity]),
+        scope: { route: "codex", protocol: plan.upstreamProtocol, tool_type: searchRequest.tool.type,
+          model: transaction.targetModel ?? null, host: upstream.host },
         capabilities: logger.webSearchCapabilities, codexOAuth: oauthProvider === "openai-codex",
         onRecovery: value => { transaction.webSearchRecovery = value; },
         onModelResult: value => { searchHealthResult = value; },

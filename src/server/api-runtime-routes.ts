@@ -49,6 +49,15 @@ export async function handleRuntimeApi(
     return true;
   }
 
+  if (req.method === "POST" && url.pathname === "/api/search-fallback/memory/clear") {
+    const body = requireRecord(await readJsonBody(req), "search fallback memory clear body must be a JSON object.");
+    if (body.confirm !== true) throw new ConfigError("Search fallback memory clear requires confirm: true.");
+    const cleared = logger.webSearchCapabilities.clearRemembered();
+    broadcastRuntimeSnapshot(runtime);
+    sendJson(res, 200, { cleared });
+    return true;
+  }
+
   if (req.method === "POST" && url.pathname === "/api/test-route") {
     const body = await readJsonBody(req);
 

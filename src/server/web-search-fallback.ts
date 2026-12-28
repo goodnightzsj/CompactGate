@@ -9,7 +9,7 @@ import { decodeResponseText } from "./usage-utils.js";
 import { createAnthropicStreamObserver, createOpenAiStreamObserver } from "./upstream-openai-stream.js";
 import { applyBufferedResponseTransform, type BufferedUpstreamResult, type OpenAiUpstreamOptions, summarizeAnthropicStreamFailure, summarizeOpenAiStreamFailure,
   UpstreamRequestError, writeBufferedUpstreamResult } from "./upstream-client.js";
-import { isUnsupportedWebSearchError, type WebSearchCapabilityStore } from "./web-search-capabilities.js";
+import { isUnsupportedWebSearchError, type WebSearchCapabilityStore, type WebSearchScopeDescriptor } from "./web-search-capabilities.js";
 import { searchMcp, type SearchQuery } from "./web-search-mcp.js";
 import { encodeSearchResponse, readRetriedSearchUsage, readSearchResponse } from "./web-search-wire.js";
 import type { TokenUsageMetrics } from "./usage.js";
@@ -19,7 +19,7 @@ export const SEARCH_FUNCTION = "compactgate_web_search";
 type JsonObject = Record<string, unknown>;
 
 export interface WebSearchRequest {
-  tool: JsonObject;
+  tool: JsonObject & { type: string };
   clientProtocol: "openai_responses" | "anthropic_messages";
   stream: boolean;
 }
@@ -32,7 +32,7 @@ export function webSearchRequest(body: Buffer, clientProtocol: WebSearchRequest[
   const tools = parsed.tools.filter(tool => isRecord(tool) && typeof tool.type === "string" &&
     /^(web_search|web_search_preview)(?:_\d{8}|_\d{4}_\d{2}_\d{2})?$/.test(tool.type));
   if (tools.length !== 1 || !isRecord(tools[0])) return null;
-  return { tool: tools[0], clientProtocol, stream: parsed.stream === true };
+  return { tool: tools[0] as JsonObject & { type: string }, clientProtocol, stream: parsed.stream === true };
 }
 
 export function webSearchConfigured(config: WebSearchFallbackConfig | undefined): config is WebSearchFallbackConfig {
@@ -51,6 +51,8 @@ export async function sendWithWebSearch(options: OpenAiUpstreamOptions, context:
   config: WebSearchFallbackConfig;
   protocol: UpstreamProtocol;
   scopeHash: string;
+  /** Readable metadata stored alongside the opaque scope hash for the health page. */
+  scope: WebSearchScopeDescriptor;
   capabilities: WebSearchCapabilityStore;
   codexOAuth?: boolean;
   prepareModelRequest?: (options: OpenAiUpstreamOptions) => Promise<void>;
@@ -97,7 +99,7 @@ export async function sendWithWebSearch(options: OpenAiUpstreamOptions, context:
         }
         const error = parseJsonRecord(Buffer.from(decodeResponseText(original.responseBody, original.responseHeaders) ?? ""));
         if (original.deferredSearchFailure || isUnsupportedWebSearchError(original.status, error)) {
-          context.capabilities.rememberUnsupported(context.scopeHash);
+          context.capabilities.rememberUnsupported(context.scopeHash, context.scope);
           nativeFailure = "unsupported";
         } else if (policy === "search_failure" && (original.deferredSearchError || nativeFailureEligible(original))) {
           nativeFailure = "native_error";

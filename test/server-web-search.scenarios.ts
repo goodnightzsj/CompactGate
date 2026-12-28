@@ -439,6 +439,19 @@ describe("native search MCP fallback HTTP contract", () => {
         { query: "current synthetic evidence" }, { query: "current synthetic evidence" }
       ]);
       expect(mcp.second.methods).toEqual([]);
+      const { body: health } = await fetchJson<{ search_fallback: {
+        remembered_unsupported: { count: number; entries: Array<Record<string, unknown>> };
+      } }>(`${app.url}/api/health`, "GET");
+      expect(health.search_fallback.remembered_unsupported).toMatchObject({
+        count: 1,
+        entries: [{
+          route: client === "openai_responses" ? "codex" : "claude",
+          protocol: client,
+          tool_type: client === "openai_responses" ? "web_search" : "web_search_20250305",
+          model: "synthetic-search-model"
+        }]
+      });
+      expect(health.search_fallback.remembered_unsupported.entries[0].host).toContain("127.0.0.1");
     });
 
     it(`${client} probes unsupported native search once for concurrent first requests`, async () => {

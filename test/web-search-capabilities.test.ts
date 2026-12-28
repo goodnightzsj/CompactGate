@@ -47,6 +47,86 @@ describe("web search capability evidence", () => {
     }
   });
 
+  it("stores readable scope metadata without exposing the scope hash", () => {
+    const db = new DatabaseSync(":memory:");
+    try {
+      const store = new WebSearchCapabilityStore(db);
+      const key = webSearchScopeHash(["codex", "profile-a", "openai_responses", "web_search", "synthetic-token"]);
+      store.rememberUnsupported(key, {
+        route: "codex", protocol: "openai_responses", tool_type: "web_search",
+        model: "gpt-5", host: "upstream.invalid"
+      });
+      const summary = store.remembered(10);
+      expect(summary.count).toBe(1);
+      expect(summary.latest_observed_at).toMatch(/^\d{4}-\d{2}-\d{2}T/);
+      expect(summary.entries).toEqual([{
+        route: "codex", protocol: "openai_responses", tool_type: "web_search",
+        model: "gpt-5", host: "upstream.invalid", observed_at: summary.latest_observed_at
+      }]);
+      expect(JSON.stringify(summary)).not.toContain(key);
+      expect(JSON.stringify(summary)).not.toContain("synthetic-token");
+
+      // A later probe without metadata keeps the stored descriptor.
+      store.rememberUnsupported(key);
+      expect(store.remembered(10).entries[0]).toMatchObject({ route: "codex", model: "gpt-5" });
+    } finally { db.close(); }
+  });
+
+  it("adds metadata columns to an existing table and keeps legacy rows readable", () => {
+    const db = new DatabaseSync(":memory:");
+    try {
+      db.exec(`CREATE TABLE web_search_capabilities (scope_hash TEXT PRIMARY KEY, observed_at INTEGER NOT NULL) WITHOUT ROWID;`);
+      const key = webSearchScopeHash(["claude", "legacy"]);
+      db.prepare("INSERT INTO web_search_capabilities (scope_hash, observed_at) VALUES (?, ?)").run(key, 1767000000000);
+      const store = new WebSearchCapabilityStore(db);
+      expect(store.unsupported(key)).toBe(true);
+      expect(store.remembered(10)).toEqual({
+        count: 1,
+        latest_observed_at: new Date(1767000000000).toISOString(),
+        entries: [{
+          route: null, protocol: null, tool_type: null, model: null, host: null,
+          observed_at: new Date(1767000000000).toISOString()
+        }]
+      });
+      store.rememberUnsupported(key, {
+        route: "claude", protocol: "anthropic_messages", tool_type: "web_search",
+        model: "claude-x", host: "api.invalid"
+      });
+      expect(store.remembered(10).entries[0]).toMatchObject({ route: "claude", model: "claude-x", host: "api.invalid" });
+    } finally { db.close(); }
+  });
+
+  it("bounds remembered entries and clears persisted and in-process evidence", async () => {
+    const db = new DatabaseSync(":memory:");
+    try {
+      const store = new WebSearchCapabilityStore(db);
+      for (const suffix of ["a", "b", "c"]) {
+        store.rememberUnsupported(webSearchScopeHash([suffix]), {
+          route: "codex", protocol: "openai_responses", tool_type: "web_search", model: suffix, host: "upstream.invalid"
+        });
+      }
+      const summary = store.remembered(2);
+      expect(summary.count).toBe(3);
+      expect(summary.entries).toHaveLength(2);
+      expect(store.clearRemembered()).toBe(3);
+      expect(store.remembered(10)).toEqual({ count: 0, latest_observed_at: null, entries: [] });
+      expect(store.clearRemembered()).toBe(0);
+
+      const signal = new AbortController().signal;
+      const release = await store.acquireProbe("supported-scope", signal);
+      release(true);
+      store.clearRemembered();
+      const reopened = store.acquireProbe("supported-scope", signal);
+      let secondResolved = false;
+      const second = store.acquireProbe("supported-scope", signal).then(() => { secondResolved = true; });
+      await Promise.resolve();
+      expect(secondResolved).toBe(false);
+      (await reopened)(true);
+      await second;
+      expect(secondResolved).toBe(true);
+    } finally { db.close(); }
+  });
+
   it.each([
     'unsupported for this wire format: server tool "web_search" (type "web_search_20250305") cannot run on this upstream',
     "Tool type web_search_preview is not supported with this model.",

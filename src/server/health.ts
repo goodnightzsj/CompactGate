@@ -2,6 +2,8 @@ import type {
   CompactGateConfig,
   CredentialScope,
   HealthResponse,
+  HealthSearchFallback,
+  HealthSearchFallbackEndpoint,
   PublicCredentialState,
   UpstreamConfig
 } from "../shared/types.js";
@@ -64,6 +66,7 @@ export function healthForConfig(
       logger.recentLogs({ route: "compact", limit: CODEX_PROTOCOL_LOG_LIMIT })
     ),
     client_identity: clientIdentity.status(),
+    search_fallback: searchFallbackHealth(config, logger),
     primary: routeState("primary", config.primary),
     compact: {
       ...routeState("compact", config.compact, compactBaseUrl),
@@ -79,4 +82,28 @@ export function healthForConfig(
 
 export function hostOrNull(value: string): string | null {
   return URL.parse(value)?.host ?? null;
+}
+
+/** Runtime readiness for the optional search fallback: names and booleans only, never tokens. */
+function searchFallbackHealth(config: CompactGateConfig, logger: RequestLogger): HealthSearchFallback {
+  const fallback = config.web_search_fallback;
+  const endpoint = (provider: HealthSearchFallbackEndpoint["provider"]): HealthSearchFallbackEndpoint => {
+    const saved = fallback?.[provider];
+    const authorizationEnv = saved?.authorization_env ?? "";
+    return {
+      provider,
+      url: saved?.url ?? "",
+      tool_name: saved?.tool_name ?? (provider === "mysearch" ? "search" : "tavily_search"),
+      authorization_env: authorizationEnv,
+      // Empty env name means the endpoint expects no bearer token.
+      authorization_configured: authorizationEnv ? Boolean(process.env[authorizationEnv]?.trim()) : null
+    };
+  };
+  return {
+    configured: Boolean(fallback && (fallback.mysearch.url || fallback.tavily.url)),
+    on_error: fallback?.on_error ?? "unsupported",
+    max_searches: fallback?.max_searches ?? 4,
+    endpoints: [endpoint("mysearch"), endpoint("tavily")],
+    remembered_unsupported: logger.webSearchCapabilities.remembered(10)
+  };
 }

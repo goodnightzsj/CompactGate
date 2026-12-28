@@ -2457,6 +2457,40 @@
   min-width: 0;
 }
 
+.search-fallback-field-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+}
+
+.search-fallback-env-badge {
+  display: inline-flex;
+  min-height: 20px;
+  align-items: center;
+  padding: 0 7px;
+  border-radius: 999px;
+  font-size: 0.64rem;
+  font-weight: 800;
+  white-space: nowrap;
+}
+
+.search-fallback-env-badge.is-set {
+  background: var(--forest-soft);
+  color: var(--forest);
+}
+
+.search-fallback-env-badge.is-missing {
+  background: var(--brick-soft);
+  color: var(--brick);
+}
+
+.search-fallback-env-badge.is-invalid {
+  background: var(--amber-soft);
+  color: var(--amber);
+}
+
 .search-fallback-endpoint {
   display: grid;
   min-width: 0;

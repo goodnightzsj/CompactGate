@@ -1,33 +1,33 @@
-import type { Dispatch, SetStateAction } from "react";
+import { useEffect, useState, type Dispatch, type SetStateAction } from "react";
 import type { WebSearchFallbackTrigger } from "../../shared/types.js";
+import { webSearchFallbackTriggerLabel } from "../../shared/web-search-fallback.js";
+import { api } from "../shared/api.js";
 import type {
   ConfigFormState,
   WebSearchFallbackEndpointFormState,
   WebSearchFallbackFormState
 } from "./types.js";
 
+const ENV_NAME_PATTERN = /^[A-Za-z_][A-Za-z0-9_]*$/;
+
 const TRIGGER_OPTIONS: ReadonlyArray<{
   value: WebSearchFallbackTrigger;
   label: string;
-  short: string;
   hint: string;
 }> = [
   {
     value: "unsupported",
     label: "仅原生不支持时回退（默认）",
-    short: "仅原生不支持",
     hint: "上游明确返回不支持 web_search 时才改用 MCP，并在本档案内记住该连接。"
   },
   {
     value: "search_failure",
     label: "原生搜索失败也回退",
-    short: "原生失败也回退",
     hint: "除 401 / 402 / 403 / 429 外的原生失败都会改用 MCP；这类失败不写入不支持记忆。"
   },
   {
     value: "always",
     label: "始终使用 MCP 搜索",
-    short: "始终 MCP",
     hint: "跳过原生搜索探测，每次搜索都直接走 MCP。"
   }
 ];
@@ -73,6 +73,27 @@ export function SearchFallbackPanel({
   const fallback = form.webSearchFallback;
   const activeTrigger = TRIGGER_OPTIONS.find((option) => option.value === fallback.onError) ?? TRIGGER_OPTIONS[0];
   const configured = Boolean(fallback.mysearch.url.trim() || fallback.tavily.url.trim());
+  const [presence, setPresence] = useState<Record<string, boolean> | null>(null);
+  const envKey = fallback.enabled
+    ? [...new Set([fallback.mysearch.authorizationEnv.trim(), fallback.tavily.authorizationEnv.trim()]
+        .filter((name) => ENV_NAME_PATTERN.test(name)))].sort().join(",")
+    : "";
+  // Readiness only: the server answers whether each named env var is set, never its value.
+  useEffect(() => {
+    if (!envKey) {
+      setPresence(null);
+      return;
+    }
+    const controller = new AbortController();
+    api<{ presence: Record<string, boolean> }>(`/api/config/env-presence?names=${encodeURIComponent(envKey)}`, {
+      signal: controller.signal
+    }).then((result) => {
+      if (!controller.signal.aborted) setPresence(result.presence);
+    }).catch(() => {
+      if (!controller.signal.aborted) setPresence(null);
+    });
+    return () => controller.abort();
+  }, [envKey]);
   const update = (patch: Partial<WebSearchFallbackFormState>) => {
     onFormChange((previous) => ({ ...previous, webSearchFallback: { ...previous.webSearchFallback, ...patch } }));
   };
@@ -94,7 +115,7 @@ export function SearchFallbackPanel({
   // A disabled draft saves `null`; keep its stashed fields out of the summary.
   const summary = fallback.enabled
     ? {
-        trigger: activeTrigger.short,
+        trigger: webSearchFallbackTriggerLabel(fallback.onError),
         endpoints: endpointSummary(fallback),
         limit: fallback.maxSearches === "" ? "默认 4" : `每请求 ${fallback.maxSearches}`
       }
@@ -195,7 +216,12 @@ export function SearchFallbackPanel({
                   />
                 </label>
                 <label className="field" htmlFor={`web-search-fallback-${endpoint.provider}-env`}>
-                  <span>授权环境变量</span>
+                  <span className="search-fallback-field-head">
+                    <span>授权环境变量</span>
+                    <EnvStatusBadge
+                      status={envStatus(fallback[endpoint.provider].authorizationEnv, fallback.enabled, presence)}
+                    />
+                  </span>
                   <input
                     id={`web-search-fallback-${endpoint.provider}-env`}
                     type="text"
@@ -225,7 +251,7 @@ export function SearchFallbackPanel({
         </div>
         <p className="search-fallback-note">
           请求按 MySearch → Tavily 顺序尝试，握手失败、工具报错或超时都会进入下一家。
-          保存后，日志详情与“搜索回退”统计会记录每次回退的原因与结果。
+          保存后，日志详情与“搜索回退”统计会记录每次回退的原因与结果；健康页显示环境变量是否已设置与已记住的不支持连接。
         </p>
       </section>
 
@@ -249,4 +275,21 @@ function endpointSummary(fallback: WebSearchFallbackFormState): string {
   if (fallback.mysearch.url.trim()) names.push("MySearch");
   if (fallback.tavily.url.trim()) names.push("Tavily");
   return names.length > 0 ? names.join(" → ") : "未配置";
+}
+
+function envStatus(
+  name: string,
+  enabled: boolean,
+  presence: Record<string, boolean> | null
+): { tone: "set" | "missing" | "invalid"; label: string } | null {
+  const trimmed = name.trim();
+  if (!enabled || !trimmed) return null;
+  if (!ENV_NAME_PATTERN.test(trimmed)) return { tone: "invalid", label: "变量名无效" };
+  if (!presence || !(trimmed in presence)) return null;
+  return presence[trimmed] ? { tone: "set", label: "已设置" } : { tone: "missing", label: "未设置" };
+}
+
+function EnvStatusBadge({ status }: { status: { tone: "set" | "missing" | "invalid"; label: string } | null }) {
+  if (!status) return null;
+  return <span className={`search-fallback-env-badge is-${status.tone}`}>{status.label}</span>;
 }

@@ -63,6 +63,7 @@ describe("SearchFallbackPanel", () => {
 
   it("edits the draft through the panel controls and opens the filtered logs", async () => {
     vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+    vi.stubGlobal("fetch", vi.fn(async () => Response.json({ presence: {} })));
     let latest!: ConfigFormState;
     const onOpenLogs = vi.fn();
     function Harness() {
@@ -97,6 +98,51 @@ describe("SearchFallbackPanel", () => {
 
       await act(async () => host.querySelector<HTMLButtonElement>(".search-fallback-links .ghost-button")!.click());
       expect(onOpenLogs).toHaveBeenCalledOnce();
+    } finally {
+      await act(async () => root.unmount());
+      host.remove();
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("shows env readiness badges for valid draft names and flags invalid ones", async () => {
+    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+    const fetchMock = vi.fn(async (url: string) => {
+      if (String(url).startsWith("/api/config/env-presence")) {
+        return Response.json({ presence: { SYNTHETIC_SET_TOKEN: true, SYNTHETIC_UNSET_TOKEN: false } });
+      }
+      throw new Error(`Unexpected: ${url}`);
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    function Harness() {
+      const [form, setForm] = useState<ConfigFormState>(emptyForm);
+      return <SearchFallbackPanel form={form} onFormChange={setForm} />;
+    }
+    const host = document.createElement("div");
+    document.body.append(host);
+    const root = createRoot(host);
+    const flush = () => act(async () => { await Promise.resolve(); await Promise.resolve(); });
+    try {
+      await act(async () => root.render(<Harness />));
+      await act(async () => host.querySelector<HTMLInputElement>("#web-search-fallback-enabled")!.click());
+      const env = host.querySelector<HTMLInputElement>("#web-search-fallback-mysearch-env")!;
+      await act(async () => setInputValue(env, "SYNTHETIC_SET_TOKEN"));
+      await flush();
+      expect(host.querySelector(".search-fallback-env-badge")?.textContent).toBe("已设置");
+      expect(fetchMock).toHaveBeenCalledWith(
+        "/api/config/env-presence?names=SYNTHETIC_SET_TOKEN",
+        expect.objectContaining({ signal: expect.any(AbortSignal) })
+      );
+
+      await act(async () => setInputValue(env, "SYNTHETIC_UNSET_TOKEN"));
+      await flush();
+      expect(host.querySelector(".search-fallback-env-badge")?.textContent).toBe("未设置");
+
+      const callsBefore = fetchMock.mock.calls.length;
+      await act(async () => setInputValue(env, "BAD-NAME"));
+      await flush();
+      expect(host.querySelector(".search-fallback-env-badge")?.textContent).toBe("变量名无效");
+      expect(fetchMock.mock.calls.length).toBe(callsBefore);
     } finally {
       await act(async () => root.unmount());
       host.remove();

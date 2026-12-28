@@ -611,6 +611,237 @@
   overflow-wrap: anywhere;
 }
 
+/* ---- Search fallback runtime ---- */
+
+.health-search-fallback {
+  display: grid;
+  gap: 12px;
+}
+
+.health-search-fallback-summary {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.health-search-fallback-summary span {
+  display: grid;
+  gap: 3px;
+  min-width: 0;
+  padding: 9px 11px;
+  border-left: 2px solid var(--hairline);
+  color: var(--muted);
+  font-size: 0.70rem;
+}
+
+.health-search-fallback-summary strong {
+  color: var(--ink);
+  font-size: 0.78rem;
+}
+
+.health-search-fallback-summary strong.is-good { color: var(--forest); }
+
+.health-search-fallback-endpoints {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.health-search-fallback-card {
+  display: grid;
+  align-content: start;
+  gap: 10px;
+  min-width: 0;
+  padding: 14px 16px;
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+  box-shadow: var(--shadow-md);
+}
+
+.health-search-fallback-card .health-runtime-card-head h3 {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: 0.95rem;
+  font-weight: 700;
+  color: var(--ink);
+}
+
+.health-search-fallback-role {
+  display: inline-flex;
+  min-height: 20px;
+  align-items: center;
+  padding: 0 7px;
+  border-radius: 999px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-family: var(--font-mono);
+  font-size: 0.62rem;
+  font-weight: 800;
+}
+
+.health-search-fallback-card dl {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+}
+
+.health-search-fallback-card dl > div {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+
+.health-search-fallback-card dt {
+  color: var(--muted);
+  font-family: var(--font-mono);
+  font-size: 0.6rem;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.health-search-fallback-card dd {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+  margin: 0;
+  color: var(--ink-soft);
+  font-size: 0.76rem;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.health-search-fallback-card dd code {
+  font-family: var(--font-mono);
+  font-size: 0.72rem;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+
+.health-search-fallback-env {
+  display: inline-flex;
+  min-height: 20px;
+  align-items: center;
+  padding: 0 7px;
+  border-radius: 999px;
+  font-size: 0.64rem;
+  font-weight: 800;
+}
+
+.health-search-fallback-env.is-good {
+  background: var(--forest-soft);
+  color: var(--forest);
+}
+
+.health-search-fallback-env.is-bad {
+  background: var(--brick-soft);
+  color: var(--brick);
+}
+
+.health-search-fallback-memory {
+  display: grid;
+  gap: 10px;
+  padding: 14px 16px;
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+  box-shadow: var(--shadow-md);
+}
+
+.health-search-fallback-memory-head {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  align-items: start;
+  justify-content: space-between;
+}
+
+.health-search-fallback-memory-head h3 {
+  margin: 0 0 4px;
+  font-family: var(--font-display);
+  font-size: 0.95rem;
+  font-weight: 700;
+  color: var(--ink);
+}
+
+.health-search-fallback-memory-head p {
+  max-width: 72ch;
+  margin: 0;
+  color: var(--muted);
+  font-size: 0.74rem;
+  line-height: 1.5;
+}
+
+.health-search-fallback-empty,
+.health-search-fallback-more,
+.health-search-fallback-feedback {
+  margin: 0;
+  color: var(--muted);
+  font-size: 0.74rem;
+  line-height: 1.5;
+}
+
+.health-search-fallback-feedback.is-success { color: var(--forest); }
+.health-search-fallback-feedback.is-error { color: var(--brick); }
+
+.health-search-fallback-entries {
+  display: grid;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  border-top: 1px solid var(--hairline);
+}
+
+.health-search-fallback-entries li {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  align-items: baseline;
+  justify-content: space-between;
+  padding: 8px 0;
+  border-bottom: 1px solid var(--hairline);
+}
+
+.health-search-fallback-entry-main {
+  color: var(--ink);
+  font-size: 0.76rem;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.health-search-fallback-entry-meta {
+  color: var(--muted);
+  font-family: var(--font-mono);
+  font-size: 0.68rem;
+  overflow-wrap: anywhere;
+}
+
+.health-search-fallback-confirm {
+  display: grid;
+  gap: 8px;
+  padding: 10px 12px;
+  border: 1px solid color-mix(in srgb, var(--brick) 30%, var(--hairline));
+  border-radius: var(--radius-sm);
+  background: var(--brick-soft);
+}
+
+.health-search-fallback-confirm p {
+  margin: 0;
+  color: var(--brick);
+  font-size: 0.76rem;
+  line-height: 1.5;
+}
+
+.health-search-fallback-confirm > div {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
 @media (max-width: 1280px) {
   .health-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -620,8 +851,13 @@
 @media (max-width: 920px) {
   .health-hero,
   .health-detail-grid,
-  .health-runtime-grid {
+  .health-runtime-grid,
+  .health-search-fallback-endpoints {
     grid-template-columns: minmax(0, 1fr);
+  }
+
+  .health-search-fallback-summary {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 
   .health-status-board {
@@ -646,7 +882,8 @@
   }
 
   .health-entry-grid,
-  .health-grid {
+  .health-grid,
+  .health-search-fallback-summary {
     grid-template-columns: minmax(0, 1fr);
   }
 
