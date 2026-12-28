@@ -1,12 +1,14 @@
-import { useMemo, type RefObject } from "react";
+import { useMemo, useState, type RefObject } from "react";
 import type { StudioPage } from "../app-types.js";
 import type { LogDrilldownFilter, StreamOutcome } from "../../shared/types.js";
 import { streamOutcomeLabel } from "../../shared/stream-outcome.js";
+import { DAY_MS } from "../../shared/log-range.js";
 import {
   formatCompactMetricNumber,
   formatDurationMs,
   formatMetricNumber
 } from "../shared/format.js";
+import { DateRangePicker } from "./DateRangePicker.js";
 import {
   AnalyticsDistribution,
   AnalyticsDurationHistogram,
@@ -24,11 +26,17 @@ import {
   RetainedRange
 } from "./AnalyticsShared.js";
 import {
+  dateInputsToRange,
+  defaultUsageDates,
   groupTrend,
   hourlyProfile,
+  parseInputDate,
+  percentChangeLabel,
   periodDeltaLabel,
   platformBreakdown,
+  type AnalyticsGranularity,
   type AnalyticsPreset,
+  type AnalyticsRange,
   type AnalyticsSnapshotCache,
   useLogStats
 } from "./analytics-data.js";
@@ -56,7 +64,13 @@ export interface AnalyticsPreferences {
   sourceDimension: SourceDimension;
   sourceMeasure: DistributionMeasure;
   modelMeasure: DistributionMeasure;
+  /** Local calendar days (YYYY-MM-DD) that take over the window while set. */
+  customRange: { from: string; to: string } | null;
 }
+
+const DEFAULT_PREFERENCES: AnalyticsPreferences = {
+  preset: "24h", sourceDimension: "platform", sourceMeasure: "requests", modelMeasure: "requests", customRange: null
+};
 
 export function AnalyticsDashboardPage({ preferences, onPreferencesChange, onNavigate, onOpenLogs, onOpenLog, snapshot }: {
   preferences: AnalyticsPreferences | null;
@@ -66,13 +80,27 @@ export function AnalyticsDashboardPage({ preferences, onPreferencesChange, onNav
   onOpenLog?: (requestId: string) => void;
   snapshot?: RefObject<AnalyticsSnapshotCache | null>;
 }) {
-  const current: AnalyticsPreferences = preferences ?? {
-    preset: "24h", sourceDimension: "platform", sourceMeasure: "requests", modelMeasure: "requests"
-  };
+  const current: AnalyticsPreferences = preferences ?? DEFAULT_PREFERENCES;
   const { preset, sourceDimension, sourceMeasure, modelMeasure } = current;
-  const stats = useLogStats(preset, { includeOverview: true, transitionUpdates: true, snapshot, compare: "previous" });
-  const displayedPreset = stats.preset ?? preset;
-  const granularity = displayedPreset === "24h" ? "hour" : "day";
+  const defaultDates = useMemo(() => defaultUsageDates(), []);
+  const [rangeError, setRangeError] = useState<string | null>(null);
+  const customFrom = current.customRange?.from ?? null;
+  const customTo = current.customRange?.to ?? null;
+  const customRange = useMemo(() => {
+    if (customFrom === null || customTo === null) return null;
+    try {
+      return { from: customFrom, to: customTo, range: dateInputsToRange(customFrom, customTo) };
+    } catch {
+      return null;
+    }
+  }, [customFrom, customTo]);
+  const stats = useLogStats(customRange?.range ?? preset, { includeOverview: true, transitionUpdates: true, snapshot, compare: "previous" });
+  const displayedPreset = stats.preset ?? (customRange ? null : preset);
+  const granularity: AnalyticsGranularity = displayedPreset === "24h"
+    ? "hour"
+    : displayedPreset === null && customRange
+      ? customRangeGranularity(customRange.range)
+      : "day";
   const trend = useMemo(
     () => stats.data ? groupTrend(stats.data, granularity) : [],
     [granularity, stats.data]
@@ -85,15 +113,40 @@ export function AnalyticsDashboardPage({ preferences, onPreferencesChange, onNav
     () => stats.data ? hourlyProfile(stats.data.trend) : [],
     [stats.data]
   );
-  const rangeLabel = PRESETS.find((item) => item.value === displayedPreset)?.label ?? "所选范围";
+  const rangeLabel = displayedPreset !== null
+    ? PRESETS.find((item) => item.value === displayedPreset)?.label ?? "所选范围"
+    : customRange ? customRangeLabel(customRange.from, customRange.to) : "所选范围";
   const previous = stats.data?.previous?.summary ?? null;
+  const summary = stats.data?.summary ?? null;
   const requestsDelta = periodDeltaLabel(stats.data?.summary.requests ?? 0, previous?.requests);
   const errorsDelta = periodDeltaLabel(stats.data?.summary.error_requests ?? 0, previous?.error_requests);
   const tokensDelta = periodDeltaLabel(stats.data?.summary.total_tokens ?? 0, previous?.total_tokens);
+  const firstTokenDelta = latencyDeltaLabel(
+    summary?.first_token_p50_ms, summary?.first_token_p95_ms,
+    previous?.first_token_p50_ms, previous?.first_token_p95_ms
+  );
+  const durationDelta = latencyDeltaLabel(
+    summary?.duration_p50_ms, summary?.duration_p95_ms,
+    previous?.duration_p50_ms, previous?.duration_p95_ms
+  );
+  const postFirstTokenDelta = latencyDeltaLabel(
+    summary?.post_first_token_p50_ms, summary?.post_first_token_p95_ms,
+    previous?.post_first_token_p50_ms, previous?.post_first_token_p95_ms
+  );
   const oneMinute = stats.data?.overview?.recent.one_minute;
   const fiveMinutes = stats.data?.overview?.recent.five_minutes;
   // A failed refresh may leave yesterday's sample visible after midnight.
   const dayLabel = overviewDayLabel(stats.data?.overview?.today.from ?? null);
+
+  function applyCustomRange(from: string, to: string) {
+    try {
+      dateInputsToRange(from, to);
+      onPreferencesChange({ ...current, customRange: { from, to } });
+      setRangeError(null);
+    } catch (cause) {
+      setRangeError(cause instanceof Error ? cause.message : "日期范围无效。");
+    }
+  }
 
   return (
     <>
@@ -104,23 +157,37 @@ export function AnalyticsDashboardPage({ preferences, onPreferencesChange, onNav
         </div>
         <div className="analytics-header-actions">
           <div className="analytics-segmented" role="group" aria-label="历史统计范围">
-            {PRESETS.map((item) => (
-              <button
-                type="button"
-                className={preset === item.value ? "is-active" : ""}
-                aria-pressed={preset === item.value}
-                onClick={() => onPreferencesChange({ ...current, preset: item.value })}
-                key={item.value}
-              >
-                {item.label}
-              </button>
-            ))}
+            {PRESETS.map((item) => {
+              const active = !customRange && preset === item.value;
+              return (
+                <button
+                  type="button"
+                  className={active ? "is-active" : ""}
+                  aria-pressed={active}
+                  onClick={() => {
+                    setRangeError(null);
+                    onPreferencesChange({ ...current, preset: item.value, customRange: null });
+                  }}
+                  key={item.value}
+                >
+                  {item.label}
+                </button>
+              );
+            })}
           </div>
+          <DateRangePicker
+            from={customRange?.from ?? defaultDates.from}
+            to={customRange?.to ?? defaultDates.to}
+            triggerLabel={customRange ? undefined : "自定义日期"}
+            active={Boolean(customRange)}
+            onApply={applyCustomRange}
+          />
           <button type="button" className="btn btn-sm analytics-refresh" disabled={stats.loading} onClick={stats.refresh}>{stats.loading ? "刷新中..." : "刷新"}</button>
           <button type="button" className="btn btn-sm" disabled={!stats.data}
             onClick={() => stats.data && onOpenLogs(stats.data.range)}>查看该统计范围日志</button>
         </div>
       </div>
+      {rangeError && <div className="error-banner" role="alert">{rangeError}</div>}
 
       <AnalyticsLoadState loading={stats.loading && !stats.data} error={stats.error} />
       <AnalyticsRefreshStatus loading={stats.loading} error={stats.error} generatedAt={stats.data?.generated_at ?? null} />
@@ -212,7 +279,7 @@ export function AnalyticsDashboardPage({ preferences, onPreferencesChange, onNav
             <section className="analytics-metric-section analytics-latency-metrics" aria-labelledby="analytics-latency-heading">
               <div className="analytics-metric-section-header">
                 <h3 id="analytics-latency-heading">响应耗时</h3>
-                <span>近 5 分钟与所选范围 · P50 / P95 与平均值</span>
+                <span>近 5 分钟与所选范围 · P50 / P95、平均值与上期变化</span>
               </div>
               <AnalyticsMetricGrid items={[
                 {
@@ -245,7 +312,12 @@ export function AnalyticsDashboardPage({ preferences, onPreferencesChange, onNav
                     stats.data.summary.first_token_p50_ms,
                     stats.data.summary.first_token_p95_ms
                   ),
-                  meta: `平均 ${formatDurationMs(roundMetric(stats.data.summary.average_first_token_ms))} · 首个响应数据块，非首个生成 Token`
+                  meta: (
+                    <>
+                      <span>{`平均 ${formatDurationMs(roundMetric(stats.data.summary.average_first_token_ms))} · 首个响应数据块，非首个生成 Token`}</span>
+                      {firstTokenDelta !== null && <span className="analytics-metric-delta">{firstTokenDelta}</span>}
+                    </>
+                  )
                 },
                 {
                   label: `${rangeLabel}总耗时 P50 / P95`,
@@ -253,7 +325,12 @@ export function AnalyticsDashboardPage({ preferences, onPreferencesChange, onNav
                     stats.data.summary.duration_p50_ms,
                     stats.data.summary.duration_p95_ms
                   ),
-                  meta: `平均 ${formatDurationMs(roundMetric(stats.data.summary.average_duration_ms))}`
+                  meta: (
+                    <>
+                      <span>{`平均 ${formatDurationMs(roundMetric(stats.data.summary.average_duration_ms))}`}</span>
+                      {durationDelta !== null && <span className="analytics-metric-delta">{durationDelta}</span>}
+                    </>
+                  )
                 },
                 {
                   label: `${rangeLabel}首响应后 P50 / P95`,
@@ -261,7 +338,12 @@ export function AnalyticsDashboardPage({ preferences, onPreferencesChange, onNav
                     stats.data.summary.post_first_token_p50_ms,
                     stats.data.summary.post_first_token_p95_ms
                   ),
-                  meta: `平均 ${formatDurationMs(roundMetric(stats.data.summary.average_post_first_token_ms))} · 总耗时 − 首响应`
+                  meta: (
+                    <>
+                      <span>{`平均 ${formatDurationMs(roundMetric(stats.data.summary.average_post_first_token_ms))} · 总耗时 − 首响应`}</span>
+                      {postFirstTokenDelta !== null && <span className="analytics-metric-delta">{postFirstTokenDelta}</span>}
+                    </>
+                  )
                 }
               ]} />
             </section>
@@ -589,6 +671,40 @@ function roundMetric(value: number | null): number | null {
 
 function averageDurationMeta(average: number | null): string | null {
   return average === null ? null : `平均 ${formatDurationMs(Math.round(average))}`;
+}
+
+function customRangeLabel(from: string, to: string): string {
+  const start = parseInputDate(from);
+  const end = parseInputDate(to);
+  const day = (date: Date) => `${String(date.getMonth() + 1).padStart(2, "0")}/${String(date.getDate()).padStart(2, "0")}`;
+  const sameYear = start.getFullYear() === end.getFullYear();
+  const startLabel = sameYear ? day(start) : `${start.getFullYear()}/${day(start)}`;
+  const endLabel = sameYear ? day(end) : `${end.getFullYear()}/${day(end)}`;
+  return from === to ? startLabel : `${startLabel}–${endLabel}`;
+}
+
+/** Short calendar ranges stay readable as hours; longer ones roll up to days. */
+function customRangeGranularity(range: AnalyticsRange): AnalyticsGranularity {
+  return Date.parse(range.to) - Date.parse(range.from) <= 2 * DAY_MS ? "hour" : "day";
+}
+
+function latencyDeltaLabel(
+  currentP50: number | null | undefined,
+  currentP95: number | null | undefined,
+  previousP50: number | null | undefined,
+  previousP95: number | null | undefined
+): string | null {
+  const p50 = currentP50 !== null && currentP50 !== undefined && previousP50 !== null && previousP50 !== undefined
+    ? percentChangeLabel(currentP50, previousP50)
+    : null;
+  const p95 = currentP95 !== null && currentP95 !== undefined && previousP95 !== null && previousP95 !== undefined
+    ? percentChangeLabel(currentP95, previousP95)
+    : null;
+  const parts = [
+    p50 === null ? null : `P50 ${p50}`,
+    p95 === null ? null : `P95 ${p95}`
+  ].filter((part): part is string => part !== null);
+  return parts.length === 0 ? null : `较上一周期 ${parts.join(" · ")}`;
 }
 
 /**

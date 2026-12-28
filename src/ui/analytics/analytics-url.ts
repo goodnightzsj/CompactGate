@@ -13,7 +13,8 @@ const DEFAULT_ANALYTICS_PREFERENCES: AnalyticsPreferences = {
   preset: "24h",
   sourceDimension: "platform",
   sourceMeasure: "requests",
-  modelMeasure: "requests"
+  modelMeasure: "requests",
+  customRange: null
 };
 
 const PRESETS: readonly AnalyticsPreset[] = ["24h", "7d", "30d"];
@@ -34,15 +35,34 @@ function pick<T extends string>(value: string | null, allowed: readonly T[]): T 
   return value !== null && (allowed as readonly string[]).includes(value) ? value as T : undefined;
 }
 
-/** Reads dashboard preferences from `#analytics?preset=7d&source=host&…`. */
+function readCustomRange(params: URLSearchParams): { from: string; to: string } | null {
+  const from = params.get("from");
+  const to = params.get("to");
+  if (!from || !to) return null;
+  try {
+    dateInputsToRange(from, to);
+  } catch {
+    return null;
+  }
+  return { from, to };
+}
+
+/** Reads dashboard preferences from `#analytics?preset=7d&source=host&…` or `#analytics?from=…&to=…`. */
 export function readAnalyticsPreferencesFromHash(hash: string): AnalyticsPreferences | null {
   if (hashPage(hash) !== "analytics") return null;
   const params = hashQuery(hash);
   if (!params) return null;
   const preferences: AnalyticsPreferences = { ...DEFAULT_ANALYTICS_PREFERENCES };
   let found = false;
-  const preset = pick(params.get("preset"), PRESETS);
-  if (preset) { preferences.preset = preset; found = true; }
+  // A valid calendar range owns the window; the preset only matters without one.
+  const customRange = readCustomRange(params);
+  if (customRange) {
+    preferences.customRange = customRange;
+    found = true;
+  } else {
+    const preset = pick(params.get("preset"), PRESETS);
+    if (preset) { preferences.preset = preset; found = true; }
+  }
   const source = pick(params.get("source"), DIMENSIONS);
   if (source) { preferences.sourceDimension = source; found = true; }
   const sourceMeasure = pick(params.get("source_measure"), MEASURES);
@@ -55,7 +75,12 @@ export function readAnalyticsPreferencesFromHash(hash: string): AnalyticsPrefere
 /** Serializes non-default dashboard preferences; defaults produce "". */
 export function analyticsPreferencesQuery(preferences: AnalyticsPreferences): string {
   const params = new URLSearchParams();
-  if (preferences.preset !== DEFAULT_ANALYTICS_PREFERENCES.preset) params.set("preset", preferences.preset);
+  if (preferences.customRange) {
+    params.set("from", preferences.customRange.from);
+    params.set("to", preferences.customRange.to);
+  } else if (preferences.preset !== DEFAULT_ANALYTICS_PREFERENCES.preset) {
+    params.set("preset", preferences.preset);
+  }
   if (preferences.sourceDimension !== DEFAULT_ANALYTICS_PREFERENCES.sourceDimension) {
     params.set("source", preferences.sourceDimension);
   }

@@ -12,6 +12,7 @@ import {
   fetchLogStats,
   groupTrend,
   hourlyProfile,
+  percentChangeLabel,
   periodDeltaLabel,
   platformBreakdown,
   rangeForPreset,
@@ -107,6 +108,10 @@ describe("analytics data helpers", () => {
     expect(periodDeltaLabel(100, 100)).toBe("较上一周期持平");
     expect(periodDeltaLabel(112, 100)).toBe("较上一周期 +12.0%");
     expect(periodDeltaLabel(87, 100)).toBe("较上一周期 -13.0%");
+    expect(percentChangeLabel(0, 0)).toBe("持平");
+    expect(percentChangeLabel(5, 0)).toBeNull();
+    expect(percentChangeLabel(112, 100)).toBe("+12.0%");
+    expect(percentChangeLabel(100, 100)).toBe("持平");
     const fetcher = vi.spyOn(globalThis, "fetch").mockImplementation(async () => Response.json(snapshot([])));
     await fetchLogStats("24h", true, undefined, undefined, "previous");
     await fetchLogStats("24h", true);
@@ -516,7 +521,7 @@ describe("analytics data helpers", () => {
     expect(markup).not.toContain("99.00 RPM");
     const latency = markup.match(/<section class="analytics-metric-section analytics-latency-metrics"[^>]*>(.*?)<\/section>/)?.[1] ?? "";
     expect(latency.match(/<article /g)).toHaveLength(6);
-    expect(latency).toContain("近 5 分钟与所选范围 · P50 / P95 与平均值");
+    expect(latency).toContain("近 5 分钟与所选范围 · P50 / P95、平均值与上期变化");
     expect(latency).toContain("30ms / 80ms");
     expect(latency).toContain("200ms / 500ms");
     expect(latency).toContain("50ms / 90ms");
@@ -538,6 +543,89 @@ describe("analytics data helpers", () => {
     expect(markup).toContain("24 小时错误");
     expect(markup).not.toContain("<details");
     expect(markup).not.toContain("<summary");
+  });
+
+  it("applies a custom calendar range with day or hour granularity from its span", () => {
+    const stats = snapshot([]);
+    stats.summary.requests = 5;
+    const spy = vi.spyOn(analyticsData, "useLogStats").mockReturnValue({ data: stats, preset: null, loading: false, error: null, refresh: vi.fn() });
+    const base = {
+      preset: "24h" as const,
+      sourceDimension: "platform" as const,
+      sourceMeasure: "requests" as const,
+      modelMeasure: "requests" as const
+    };
+    const options = { includeOverview: true, transitionUpdates: true, snapshot: undefined, compare: "previous" };
+
+    const defaults = renderToStaticMarkup(createElement(AnalyticsDashboardPage, pageProps));
+    expect(spy).toHaveBeenLastCalledWith("24h", options);
+    expect(defaults).toContain("自定义日期");
+    expect(defaults).not.toContain("usage-date-trigger is-active");
+
+    const week = renderToStaticMarkup(createElement(AnalyticsDashboardPage, {
+      ...pageProps,
+      preferences: { ...base, customRange: { from: "2026-12-01", to: "2026-12-07" } }
+    }));
+    expect(spy).toHaveBeenLastCalledWith(dateInputsToRange("2026-12-01", "2026-12-07"), options);
+    expect(week).toContain("历史范围 · 12/01–12/07");
+    expect(week).toContain("12/01–12/07请求");
+    expect(week).toContain("12/01–12/07首响应后 P50 / P95");
+    expect(week).toContain("按天 · 平均总耗时 / 首响应 / 首响应后");
+    expect(week).toContain("2026/12/01 - 12/07");
+    expect(week).toContain('class="usage-date-trigger is-active"');
+    const presetGroup = week.match(/aria-label="历史统计范围"[^>]*>(.*?)<\/div>/)?.[1] ?? "";
+    expect(presetGroup.match(/aria-pressed="true"/g)).toBeNull();
+    expect(presetGroup.match(/aria-pressed="false"/g)).toHaveLength(3);
+
+    const singleDay = renderToStaticMarkup(createElement(AnalyticsDashboardPage, {
+      ...pageProps,
+      preferences: { ...base, customRange: { from: "2026-12-07", to: "2026-12-07" } }
+    }));
+    expect(spy).toHaveBeenLastCalledWith(dateInputsToRange("2026-12-07", "2026-12-07"), options);
+    expect(singleDay).toContain("历史范围 · 12/07");
+    expect(singleDay).toContain("按小时 · 平均总耗时 / 首响应 / 首响应后");
+  });
+
+  it("compares range latency percentiles with the previous period", () => {
+    const stats = snapshot([]);
+    stats.summary = {
+      ...stats.summary,
+      requests: 4,
+      average_duration_ms: 180,
+      average_first_token_ms: 60,
+      average_post_first_token_ms: 140,
+      duration_p50_ms: 120,
+      duration_p95_ms: 900,
+      first_token_p50_ms: 40,
+      first_token_p95_ms: 200,
+      post_first_token_p50_ms: 90,
+      post_first_token_p95_ms: 300
+    };
+    stats.previous = {
+      from: "2026-08-06T21:00:00.000Z",
+      to: "2026-08-07T00:00:00.000Z",
+      summary: {
+        ...stats.summary,
+        duration_p50_ms: 100,
+        duration_p95_ms: 1_200,
+        first_token_p50_ms: 50,
+        first_token_p95_ms: 200,
+        post_first_token_p50_ms: 0,
+        post_first_token_p95_ms: null
+      }
+    };
+    vi.spyOn(analyticsData, "useLogStats").mockReturnValue({ data: stats, preset: null, loading: false, error: null, refresh: vi.fn() });
+
+    const markup = renderToStaticMarkup(createElement(AnalyticsDashboardPage, pageProps));
+    const latency = markup.match(/<section class="analytics-metric-section analytics-latency-metrics"[^>]*>(.*?)<\/section>/)?.[1] ?? "";
+    expect(latency).toContain("较上一周期 P50 -20.0% · P95 持平");
+    expect(latency).toContain("较上一周期 P50 +20.0% · P95 -25.0%");
+    // The post-first-token baseline is zero and its P95 is missing: no delta line is drawn.
+    expect(latency.match(/较上一周期/g)).toHaveLength(2);
+
+    stats.previous = null;
+    const withoutPrevious = renderToStaticMarkup(createElement(AnalyticsDashboardPage, pageProps));
+    expect(withoutPrevious).not.toContain("较上一周期");
   });
 
   it.each([true, false])("blocks export of a different date range while preserving its labeled sample (loading=%s)", (loading) => {

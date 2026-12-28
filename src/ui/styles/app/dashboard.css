@@ -305,6 +305,26 @@
   gap: 8px;
 }
 
+.analytics-header-actions .usage-date-picker {
+  flex: 0 1 180px;
+  min-width: 180px;
+}
+
+.analytics-header-actions .usage-date-trigger { padding: 0 8px; }
+
+/* The trigger text carries the date; keep the field label for screen readers only. */
+.analytics-header-actions .usage-date-picker-label {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  overflow: hidden;
+  padding: 0;
+  border: 0;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
 .analytics-refresh { min-width: 88px; }
 
 .analytics-refresh-status {

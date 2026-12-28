@@ -29,7 +29,8 @@ const DEFAULT_ANALYTICS = {
   preset: "24h" as const,
   sourceDimension: "platform" as const,
   sourceMeasure: "requests" as const,
-  modelMeasure: "requests" as const
+  modelMeasure: "requests" as const,
+  customRange: null
 };
 
 it("reads dashboard preferences only from the analytics hash", () => {
@@ -44,6 +45,19 @@ it("reads dashboard preferences only from the analytics hash", () => {
   });
 });
 
+it("reads a custom calendar range and lets it own the window over the preset", () => {
+  expect(readAnalyticsPreferencesFromHash("#analytics?from=2026-12-01&to=2026-12-07")).toEqual({
+    ...DEFAULT_ANALYTICS, customRange: { from: "2026-12-01", to: "2026-12-07" }
+  });
+  expect(readAnalyticsPreferencesFromHash("#analytics?from=2026-12-01&to=2026-12-07&source=host&preset=7d")).toEqual({
+    ...DEFAULT_ANALYTICS, sourceDimension: "host", customRange: { from: "2026-12-01", to: "2026-12-07" }
+  });
+  expect(readAnalyticsPreferencesFromHash("#analytics?from=2026-12-10&to=2026-12-01")).toBeNull();
+  expect(readAnalyticsPreferencesFromHash("#analytics?from=2026-12-01")).toBeNull();
+  expect(readAnalyticsPreferencesFromHash("#analytics?to=2026-12-07")).toBeNull();
+  expect(readAnalyticsPreferencesFromHash("#analytics?from=2026-12-01&to=2027-01-05")).toBeNull();
+});
+
 it("serializes only non-default dashboard preferences", () => {
   expect(analyticsPreferencesQuery(DEFAULT_ANALYTICS)).toBe("");
   const custom = { ...DEFAULT_ANALYTICS, preset: "30d" as const, sourceDimension: "host" as const, modelMeasure: "total_tokens" as const };
@@ -52,6 +66,20 @@ it("serializes only non-default dashboard preferences", () => {
   expect(analyticsPreferencesHash(custom, "#analytics")).toBe("#analytics?preset=30d&source=host&model_measure=total_tokens");
   expect(analyticsPreferencesHash(custom, "#logs")).toBeNull();
   expect(readAnalyticsPreferencesFromHash(analyticsPreferencesHash(custom, "#analytics")!)).toEqual(custom);
+});
+
+it("serializes a custom range in place of the preset and round-trips it", () => {
+  const ranged = {
+    ...DEFAULT_ANALYTICS,
+    preset: "30d" as const,
+    sourceDimension: "host" as const,
+    customRange: { from: "2026-12-01", to: "2026-12-07" }
+  };
+  expect(analyticsPreferencesQuery(ranged)).toBe("from=2026-12-01&to=2026-12-07&source=host");
+  expect(analyticsPreferencesHash(ranged, "#analytics")).toBe("#analytics?from=2026-12-01&to=2026-12-07&source=host");
+  expect(readAnalyticsPreferencesFromHash(analyticsPreferencesHash(ranged, "#analytics")!)).toEqual({
+    ...DEFAULT_ANALYTICS, sourceDimension: "host", customRange: { from: "2026-12-01", to: "2026-12-07" }
+  });
 });
 
 it("reads and serializes usage preferences against the default range", () => {

@@ -115,16 +115,28 @@ export function fetchLogStats<View extends AnalyticsView = "full">(
 }
 
 /**
+ * Signed percent change between two non-negative metrics, e.g. "+12.0%" or
+ * "持平". A zero baseline has no finite percentage, so a move away from it
+ * returns null; callers word that case themselves.
+ */
+export function percentChangeLabel(current: number, previous: number): string | null {
+  if (previous === 0) return current === 0 ? "持平" : null;
+  const change = ((current - previous) / previous) * 100;
+  if (Math.abs(change) < 0.05) return "持平";
+  return `${change > 0 ? "+" : "-"}${Math.abs(change).toFixed(1)}%`;
+}
+
+/**
  * Human-readable change against the equally long previous window, or null when
  * the snapshot carries no previous period. Percentages keep one decimal so a
  * small shift never reads as a flat line.
  */
 export function periodDeltaLabel(current: number, previous: number | null | undefined): string | null {
   if (previous === null || previous === undefined) return null;
-  if (previous === 0) return current === 0 ? "较上一周期持平" : "上一周期无数据";
-  const change = ((current - previous) / previous) * 100;
-  if (Math.abs(change) < 0.05) return "较上一周期持平";
-  return `较上一周期 ${change > 0 ? "+" : "-"}${Math.abs(change).toFixed(1)}%`;
+  if (previous === 0 && current !== 0) return "上一周期无数据";
+  const label = percentChangeLabel(current, previous);
+  if (label === null) return null;
+  return label === "持平" ? "较上一周期持平" : `较上一周期 ${label}`;
 }
 
 export function useLogStats<View extends AnalyticsView = "full">(
