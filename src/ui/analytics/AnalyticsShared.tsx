@@ -899,9 +899,9 @@ function useChartCursor(points: AnalyticsTrendPoint[]) {
   return { setContainer, width, index, selectIndex, pickAt };
 }
 
-function ChartReadout({ label, points, index, onSelect, description }: {
+export function ChartReadout({ label, points, index, onSelect, description }: {
   label: string;
-  points: AnalyticsTrendPoint[];
+  points: ReadonlyArray<{ key: string }>;
   index: number;
   onSelect: (index: number) => void;
   description: string;

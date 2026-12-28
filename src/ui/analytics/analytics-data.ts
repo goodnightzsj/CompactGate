@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, useSyncExternalStore, type RefObject } fro
 import { flushSync } from "react-dom";
 import type { ClaudeScene, LogDurationBucket, LogSpeedBucket, LogStatsMetric, LogStatsSnapshot, LogTrendPercentiles, LogUsageStatsSnapshot, RouteKind } from "../../shared/types.js";
 import { DAY_MS, MAX_LOG_RANGE_DAYS } from "../../shared/log-range.js";
+import { CLAUDE_SCENES } from "../../shared/claude-scheduling.js";
 import { api, errorSummary } from "../shared/api.js";
 import { formatDurationMs } from "../shared/format.js";
 
@@ -416,6 +417,50 @@ export function groupTrend(
   return granularity === "hour"
     ? filledHours(snapshot.range, grouped, formatter)
     : filledDays(snapshot.range, grouped, formatter);
+}
+
+export interface SceneTrendBucket {
+  key: string;
+  label: string;
+  total: number;
+  series: Array<{ scene: ClaudeScene; requests: number; error_requests: number }>;
+}
+
+/**
+ * Folds the hourly UTC scene_trend rows onto the same filled buckets the main
+ * trend chart uses, so both charts share x-axis keys, labels and granularity.
+ */
+export function groupSceneTrend(
+  snapshot: Pick<LogStatsSnapshot, "range" | "trend" | "daily_trend" | "scene_trend">,
+  granularity: AnalyticsGranularity
+): SceneTrendBucket[] {
+  const points = groupTrend(snapshot, granularity);
+  const totals = new Map<string, Map<ClaudeScene, { requests: number; error_requests: number }>>();
+  for (const row of snapshot.scene_trend) {
+    const key = granularity === "hour" ? row.bucket_start : inputDate(new Date(row.bucket_start));
+    let byScene = totals.get(key);
+    if (!byScene) {
+      byScene = new Map();
+      totals.set(key, byScene);
+    }
+    const entry = byScene.get(row.scene) ?? { requests: 0, error_requests: 0 };
+    entry.requests += row.requests;
+    entry.error_requests += row.error_requests;
+    byScene.set(row.scene, entry);
+  }
+  return points.map((point) => {
+    const byScene = totals.get(point.key);
+    const series = CLAUDE_SCENES.flatMap((scene) => {
+      const entry = byScene?.get(scene);
+      return entry ? [{ scene, ...entry }] : [];
+    });
+    return {
+      key: point.key,
+      label: point.label,
+      total: series.reduce((sum, row) => sum + row.requests, 0),
+      series
+    };
+  });
 }
 
 export function usageCsv(points: AnalyticsTrendPoint[]): string {

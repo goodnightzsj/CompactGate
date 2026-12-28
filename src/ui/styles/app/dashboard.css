@@ -715,6 +715,78 @@
   font-size: var(--text-caption);
 }
 
+/* Claude scene trend colors resolve from the fixed six-slot categorical tokens in tokens.css. */
+.analytics-scene-trend .scene-default { --scene-color: var(--scene-default); }
+.analytics-scene-trend .scene-long_context { --scene-color: var(--scene-long_context); }
+.analytics-scene-trend .scene-background { --scene-color: var(--scene-background); }
+.analytics-scene-trend .scene-web_search { --scene-color: var(--scene-web_search); }
+.analytics-scene-trend .scene-thinking { --scene-color: var(--scene-thinking); }
+.analytics-scene-trend .scene-image { --scene-color: var(--scene-image); }
+.analytics-scene-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  min-height: 20px;
+  margin-bottom: 2px;
+  color: var(--muted);
+  font-size: 0.68rem;
+  font-weight: 700;
+}
+.analytics-scene-legend-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+}
+.analytics-scene-legend-item b {
+  color: var(--ink-soft);
+  font-family: var(--font-mono);
+  font-weight: 700;
+}
+.analytics-scene-swatch {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  border-radius: 2px;
+  background: var(--scene-color);
+  flex-shrink: 0;
+}
+.analytics-scene-segment { fill: var(--scene-color); }
+.analytics-scene-chart .analytics-chart-cursor { pointer-events: none; }
+.analytics-scene-trend-table {
+  margin-top: 4px;
+  color: var(--muted);
+  font-size: var(--text-caption);
+}
+.analytics-scene-trend-table summary {
+  cursor: pointer;
+  width: max-content;
+  padding: 4px 0;
+  color: var(--muted);
+  font-family: var(--font-mono);
+  font-size: var(--text-caption);
+}
+.analytics-scene-trend-table summary:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+  border-radius: 3px;
+}
+.analytics-scene-trend-table .analytics-table-scroll {
+  max-height: 220px;
+  overflow: auto;
+}
+.analytics-scene-trend-table .analytics-table { min-width: 420px; }
+.analytics-scene-trend-table th:not(:first-child),
+.analytics-scene-trend-table td:not(:first-child) { text-align: right; }
+.analytics-scene-trend-table th[scope="row"] {
+  color: var(--ink-soft);
+  font-family: var(--font-mono);
+  font-size: var(--text-small);
+  font-weight: 600;
+  letter-spacing: 0;
+  text-transform: none;
+}
+
 .analytics-duration-histogram .analytics-hour-bars {
   grid-template-columns: repeat(7, minmax(0, 1fr));
   gap: 10px;

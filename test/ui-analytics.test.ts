@@ -12,6 +12,7 @@ import {
   endpointLatencyCsv,
   fetchLogStats,
   formatGenerationSpeed,
+  groupSceneTrend,
   groupTrend,
   hourlyProfile,
   hourProfileCsv,
@@ -454,6 +455,42 @@ describe("analytics data helpers", () => {
     expect(daily).toHaveLength(1);
     expect(daily[0].average_duration_ms).toBeCloseTo(1_100);
     expect(daily[0].average_post_first_token_ms).toBeCloseTo(500);
+  });
+
+  it("folds Claude scene trend rows onto the shared hourly and daily buckets", () => {
+    const stats = snapshot([
+      { bucket_start: "2026-08-07T00:00:00.000Z", ...metric({ requests: 3 }) },
+      { bucket_start: "2026-08-07T01:00:00.000Z", ...metric({ requests: 2 }) }
+    ]);
+    stats.scene_trend = [
+      { bucket_start: "2026-08-07T00:00:00.000Z", scene: "default", requests: 2, error_requests: 1 },
+      { bucket_start: "2026-08-07T00:00:00.000Z", scene: "background", requests: 1, error_requests: 0 },
+      { bucket_start: "2026-08-07T01:00:00.000Z", scene: "background", requests: 2, error_requests: 0 }
+    ];
+    expect(groupSceneTrend(stats, "hour").map((bucket) => [bucket.key, bucket.total, bucket.series])).toEqual([
+      ["2026-08-07T00:00:00.000Z", 3, [
+        { scene: "default", requests: 2, error_requests: 1 },
+        { scene: "background", requests: 1, error_requests: 0 }
+      ]],
+      ["2026-08-07T01:00:00.000Z", 2, [
+        { scene: "background", requests: 2, error_requests: 0 }
+      ]],
+      ["2026-08-07T02:00:00.000Z", 0, []]
+    ]);
+    const daily = groupSceneTrend({
+      ...stats,
+      daily_trend: [{ date: "2026-08-07", ...metric({ requests: 5 }) }]
+    }, "day");
+    expect(daily).toHaveLength(1);
+    expect(daily[0].total).toBe(5);
+    expect(daily[0].series).toEqual([
+      { scene: "default", requests: 2, error_requests: 1 },
+      { scene: "background", requests: 3, error_requests: 0 }
+    ]);
+    const folded = groupSceneTrend({ range: stats.range, trend: stats.trend, scene_trend: stats.scene_trend }, "day");
+    expect(folded).toHaveLength(1);
+    expect(folded[0].total).toBe(5);
+    expect(folded[0].series).toEqual(daily[0].series);
   });
 
   it("carries hourly and daily trend percentiles into grouped points", () => {
@@ -1212,7 +1249,7 @@ function snapshot(trend: LogStatsSnapshot["trend"]): LogStatsSnapshot {
     by_endpoint: [],
     by_status: [],
     by_credential: [],
-    by_outcome: [], by_scene: [],
+    by_outcome: [], by_scene: [], scene_trend: [],
     by_error: [],
     search_recovery: { requests: 0, success_requests: 0, failed_requests: 0, running_requests: 0, searches: 0, reasons: [], providers: [] },
     duration_histogram: [],

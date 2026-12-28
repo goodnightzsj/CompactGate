@@ -34,6 +34,14 @@
   --on-brick: #ffffff;
   --forest: #2d6a3f;
   --forest-soft: #edf7ef;
+  /* Claude scene trend categorical slots, fixed CLAUDE_SCENES order; validated
+     against the light (#fefdfb) and dark (#1f2125) chart surfaces. */
+  --scene-default: #257de0;
+  --scene-long_context: #f47230;
+  --scene-background: #00b894;
+  --scene-web_search: #f2a600;
+  --scene-thinking: #ee7fac;
+  --scene-image: #008a17;
   --live-profile-selected-border: color-mix(in srgb, var(--accent) 40%, var(--hairline));
   --live-profile-selected-bg: var(--accent-soft);
   --live-profile-selected-shadow: inset 3px 0 0 var(--accent), 0 4px 12px color-mix(in srgb, var(--accent) 12%, transparent);
@@ -98,6 +106,12 @@
   --on-brick: #16181b;
   --forest: #5aa870;
   --forest-soft: #26312e;
+  --scene-default: #338ced;
+  --scene-long_context: #e76624;
+  --scene-background: #00a888;
+  --scene-web_search: #d28e05;
+  --scene-thinking: #e24d8b;
+  --scene-image: #0aac23;
   --shadow-sm: 0 1px 2px rgba(0,0,0,0.18);
   --shadow-md: 0 2px 8px rgba(0,0,0,0.24);
   --shadow-lg: 0 4px 16px rgba(0,0,0,0.3);
@@ -133,6 +147,12 @@
     --on-brick: #16181b;
     --forest: #5aa870;
     --forest-soft: #26312e;
+  --scene-default: #338ced;
+  --scene-long_context: #e76624;
+  --scene-background: #00a888;
+  --scene-web_search: #d28e05;
+  --scene-thinking: #e24d8b;
+  --scene-image: #0aac23;
     --shadow-sm: 0 1px 2px rgba(0,0,0,0.18);
     --shadow-md: 0 2px 8px rgba(0,0,0,0.24);
     --shadow-lg: 0 4px 16px rgba(0,0,0,0.3);

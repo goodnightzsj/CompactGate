@@ -89,6 +89,7 @@ describe("log stats API", () => {
       view: "usage", range: expect.objectContaining({ from, to, route: "claude" }), summary: { requests: 1 }
     });
     expect(usageBody).not.toHaveProperty("by_scene");
+    expect(usageBody).not.toHaveProperty("scene_trend");
     for (const invalid of ["route=unknown", "route=", "route=all"]) {
       const response = await fetch(`${base}&${invalid}`);
       expect(response.status).toBe(400);
@@ -116,6 +117,9 @@ describe("log stats API", () => {
     expect(full.range).toMatchObject({ from, to, scene: "background" });
     expect(full.summary.requests).toBe(2);
     expect(full.by_scene).toEqual([expect.objectContaining({ scene: "background", requests: 2 })]);
+    expect(full.scene_trend).toEqual([
+      expect.objectContaining({ bucket_start: "2026-08-07T00:00:00.000Z", scene: "background", requests: 2, error_requests: 0 })
+    ]);
     expect((await (await fetch(`${base}&scene=background&route=claude`)).json()).summary.requests).toBe(2);
     expect((await (await fetch(`${base}&scene=background&route=primary`)).json()).summary.requests).toBe(0);
     const usage = await fetch(`${base}&view=usage&scene=background&compare=previous`);
@@ -125,6 +129,7 @@ describe("log stats API", () => {
       view: "usage", range: expect.objectContaining({ from, to, scene: "background" }), summary: { requests: 2 }
     });
     expect(usageBody).not.toHaveProperty("by_scene");
+    expect(usageBody).not.toHaveProperty("scene_trend");
     for (const invalid of ["scene=unknown", "scene="]) {
       const response = await fetch(`${base}&${invalid}`);
       expect(response.status).toBe(400);

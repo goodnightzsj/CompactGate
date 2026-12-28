@@ -56,7 +56,7 @@ function snapshot(): LogStatsSnapshot {
       { credential: "primary-a", requests: 2, error_requests: 1, total_tokens: 10, average_duration_ms: 1_500 },
       { credential: null, requests: 1, error_requests: 1, total_tokens: 0, average_duration_ms: null }
     ],
-    by_outcome: [], by_scene: [],
+    by_outcome: [], by_scene: [], scene_trend: [],
     by_error: [],
     search_recovery: { requests: 0, success_requests: 0, failed_requests: 0, running_requests: 0, searches: 0, reasons: [], providers: [] },
     duration_histogram: [],
@@ -310,6 +310,11 @@ describe("dashboard secondary breakdowns", () => {
       { scene: "default", requests: 3, error_requests: 0, total_tokens: 30, average_duration_ms: 450 },
       { scene: "background", requests: 1, error_requests: 1, total_tokens: 0, average_duration_ms: 800 }
     ];
+    data.scene_trend = [
+      { bucket_start: "2026-08-07T00:00:00.000Z", scene: "default", requests: 2, error_requests: 0 },
+      { bucket_start: "2026-08-07T00:00:00.000Z", scene: "background", requests: 1, error_requests: 1 },
+      { bucket_start: "2026-08-07T01:00:00.000Z", scene: "default", requests: 1, error_requests: 0 }
+    ];
     vi.spyOn(analyticsData, "useLogStats").mockReturnValue({ data, preset: null, loading: false, error: null, refresh: vi.fn() });
     const onOpenLogs = vi.fn();
     const container = document.createElement("div");
@@ -327,6 +332,17 @@ describe("dashboard secondary breakdowns", () => {
       const panel = [...container.querySelectorAll(".analytics-panel")]
         .find((element) => element.querySelector("h3")?.textContent === "Claude 场景")!;
       expect(panel).not.toBeUndefined();
+      const sceneGrid = container.querySelector(".analytics-scene-grid")!;
+      expect([...sceneGrid.querySelectorAll(".analytics-panel h3")].map((heading) => heading.textContent))
+        .toEqual(["Claude 场景", "Claude 场景趋势"]);
+      const trendPanel = [...sceneGrid.querySelectorAll(".analytics-panel")]
+        .find((element) => element.querySelector("h3")?.textContent === "Claude 场景趋势")!;
+      expect(trendPanel.querySelector(".analytics-panel-meta")?.textContent).toBe("按小时 · 请求数堆叠 · 悬停查看错误");
+      expect(trendPanel.querySelector("svg")?.getAttribute("aria-label"))
+        .toBe("Claude 场景趋势（按小时）：共 4 请求，1 错误；默认对话 3、后台任务 1");
+      expect([...trendPanel.querySelectorAll(".analytics-scene-legend-item")].map((item) => item.textContent))
+        .toEqual(["默认对话3", "后台任务1"]);
+      expect(trendPanel.querySelectorAll(".analytics-scene-segment").length).toBeGreaterThan(0);
       expect(panel.querySelector(".analytics-panel-meta")?.textContent).toBe("Claude 请求按场景分布 · 点击查看该场景日志");
       const rows = [...panel.querySelectorAll(".analytics-distribution-row")];
       expect(rows.map((row) => row.querySelector(".analytics-distribution-label button")?.textContent))

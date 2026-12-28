@@ -149,6 +149,29 @@ describe("log statistics reader", () => {
     expect(readLogStats(writer, { ...range, route: "claude" }).by_scene).toEqual(full.by_scene);
     expect(readLogStats(writer, { ...range, route: "primary" }).by_scene).toEqual([]);
     expect(readLogStats(writer, { ...range, view: "usage" })).not.toHaveProperty("by_scene");
+    expect(readLogStats(writer, { ...range, view: "usage" })).not.toHaveProperty("scene_trend");
+  });
+
+  it("buckets Claude scene trend by UTC hour and scopes it like the rest of the stats", async () => {
+    const { writer } = await fixture();
+    writer.exec(`
+      INSERT INTO request_logs(time, route, method, path, status, duration_ms, upstream_host, request_id, claude_scene)
+      VALUES ('2026-08-07T00:10:00.000Z', 'claude', 'POST', '/v1/messages', 200, 5, 'fixture.invalid', 'st-1', 'default'),
+             ('2026-08-07T00:50:00.000Z', 'claude', 'POST', '/v1/messages', 502, 5, 'fixture.invalid', 'st-2', 'default'),
+             ('2026-08-07T01:05:00.000Z', 'claude', 'POST', '/v1/messages', 200, 5, 'fixture.invalid', 'st-3', 'background'),
+             ('2026-08-07T01:20:00.000Z', 'claude', 'POST', '/v1/messages', 200, 5, 'fixture.invalid', 'st-4', 'background'),
+             ('2026-08-07T01:30:00.000Z', 'primary', 'POST', '/v1/responses', 200, 5, 'fixture.invalid', 'st-5', NULL)
+    `);
+    const full = readLogStats(writer, range);
+    expect(full.scene_trend).toEqual([
+      { bucket_start: "2026-08-07T00:00:00.000Z", scene: "default", requests: 2, error_requests: 1 },
+      { bucket_start: "2026-08-07T01:00:00.000Z", scene: "background", requests: 2, error_requests: 0 }
+    ]);
+    expect(readLogStats(writer, { ...range, scene: "background" }).scene_trend).toEqual([
+      { bucket_start: "2026-08-07T01:00:00.000Z", scene: "background", requests: 2, error_requests: 0 }
+    ]);
+    expect(readLogStats(writer, { ...range, route: "primary" }).scene_trend).toEqual([]);
+    expect(readLogStats(writer, { ...range, view: "usage" })).not.toHaveProperty("scene_trend");
   });
 
   it("scopes the full and usage stats snapshots by Claude scene", async () => {
@@ -168,6 +191,9 @@ describe("log statistics reader", () => {
     expect(full.by_scene).toEqual([
       { scene: "background", requests: 2, error_requests: 1, total_tokens: 15, average_duration_ms: 25 }
     ]);
+    expect(full.scene_trend).toEqual([
+      { bucket_start: "2026-08-07T00:00:00.000Z", scene: "background", requests: 2, error_requests: 1 }
+    ]);
     expect(full.by_model).toEqual([expect.objectContaining({ requests: 2 })]);
     expect(full.by_credential).toEqual([
       { credential: "claude-a", requests: 2, error_requests: 1, total_tokens: 15, average_duration_ms: 25 }
@@ -184,6 +210,7 @@ describe("log statistics reader", () => {
     expect(usage.range).toMatchObject(scoped);
     expect(usage.summary).toMatchObject({ requests: 2, total_tokens: 15 });
     expect(usage).not.toHaveProperty("by_scene");
+    expect(usage).not.toHaveProperty("scene_trend");
   });
 
   it("buckets total duration and returns the slowest requests in the full view only", async () => {

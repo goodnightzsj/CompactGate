@@ -873,6 +873,14 @@ export interface LogSceneBucket {
   average_duration_ms: number | null;
 }
 
+/** One UTC-hour Claude scene request bucket from the stats snapshot (full view only). */
+export interface LogSceneTrendPoint {
+  bucket_start: string;
+  scene: ClaudeScene;
+  requests: number;
+  error_requests: number;
+}
+
 /** One trimmed, non-empty error summary bucket from the stats snapshot (full view only). */
 export interface LogErrorBucket {
   error_summary: string;
@@ -1020,6 +1028,8 @@ export interface LogStatsSnapshot {
   by_outcome: LogOutcomeBucket[];
   /** Claude scene buckets over rows with a recorded scene (full view only). */
   by_scene: LogSceneBucket[];
+  /** Hourly UTC Claude scene request buckets over rows with a recorded scene (full view only). */
+  scene_trend: LogSceneTrendPoint[];
   /** Top non-empty error summaries by request count (full view only). */
   by_error: LogErrorBucket[];
   /** Native-search MCP fallback activity over rows with a valid web_search_recovery record (full view only). */
@@ -1081,7 +1091,7 @@ export interface LogSearchRecoveryStats {
 }
 
 export type LogUsageStatsSnapshot = Omit<LogStatsSnapshot,
-  "summary" | "by_route" | "by_host" | "by_status" | "by_credential" | "by_outcome" | "by_scene" | "by_error" | "search_recovery" | "duration_histogram" | "first_token_histogram" | "post_first_token_histogram" | "generation_tps_histogram" | "slowest_requests" | "slowest_first_token_requests" | "slowest_post_first_token_requests" | "slowest_generation_requests" | "model_mappings" | "overview" | "previous"
+  "summary" | "by_route" | "by_host" | "by_status" | "by_credential" | "by_outcome" | "by_scene" | "scene_trend" | "by_error" | "search_recovery" | "duration_histogram" | "first_token_histogram" | "post_first_token_histogram" | "generation_tps_histogram" | "slowest_requests" | "slowest_first_token_requests" | "slowest_post_first_token_requests" | "slowest_generation_requests" | "model_mappings" | "overview" | "previous"
 > & {
   view: "usage";
   summary: LogUsageSummary;

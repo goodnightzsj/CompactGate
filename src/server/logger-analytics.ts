@@ -270,6 +270,11 @@ function readStatsSnapshot(db: DatabaseSync, options: LogStatsOptions): LogAnaly
       FROM analytics_rows WHERE claude_scene IN (${CLAUDE_SCENE_SQL})
       GROUP BY key1 ORDER BY requests DESC, key1 LIMIT 12
     )
+    UNION ALL SELECT 'scene_trend', * FROM (
+      SELECT substr(time, 1, 13) || ':00:00.000Z' AS key1, claude_scene AS key2, NULL, NULL, ${METRIC_SQL}
+      FROM analytics_rows WHERE claude_scene IN (${CLAUDE_SCENE_SQL})
+      GROUP BY key1, key2 ORDER BY key1, key2
+    )
     UNION ALL SELECT 'error', * FROM (
       SELECT ${LOG_ERROR_SUMMARY_SQL} AS key1, NULL, NULL, NULL, ${METRIC_SQL}
       FROM analytics_rows WHERE ${LOG_ERROR_SUMMARY_SQL} IS NOT NULL
@@ -316,6 +321,7 @@ function readStatsSnapshot(db: DatabaseSync, options: LogStatsOptions): LogAnaly
   const credentials = rows.filter(row => row.dimension === "credential");
   const outcomes = rows.filter(row => row.dimension === "outcome");
   const scenes = rows.filter(row => row.dimension === "scene");
+  const sceneTrend = rows.filter(row => row.dimension === "scene_trend");
   const errors = rows.filter(row => row.dimension === "error");
   const durations = rows.filter(row => row.dimension === "duration");
   const firstTokens = rows.filter(row => row.dimension === "first_token");
@@ -477,6 +483,12 @@ function readStatsSnapshot(db: DatabaseSync, options: LogStatsOptions): LogAnaly
       error_requests: readNumber(row.error_requests),
       total_tokens: readNumber(row.total_tokens),
       average_duration_ms: readFiniteNumber(row.average_duration_ms)
+    }] : []),
+    scene_trend: sceneTrend.flatMap((row) => isClaudeScene(row.key2) ? [{
+      bucket_start: String(row.key1),
+      scene: row.key2,
+      requests: readNumber(row.requests),
+      error_requests: readNumber(row.error_requests)
     }] : []),
     by_error: errors.map((row) => ({
       error_summary: readString(row.key1) ?? "",

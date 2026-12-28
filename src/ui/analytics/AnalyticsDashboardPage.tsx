@@ -13,6 +13,7 @@ import {
 import { DateRangePicker } from "./DateRangePicker.js";
 import { CopyActionButton } from "../shared/CopyActionButton.js";
 import { CustomSelect } from "../shared/CustomSelect.js";
+import { AnalyticsSceneTrendChart } from "./AnalyticsSceneTrend.js";
 import {
   AnalyticsDistribution,
   AnalyticsDurationHistogram,
@@ -47,6 +48,7 @@ import {
   downloadModelLatencyCsv,
   downloadModelPathCsv,
   formatGenerationSpeed,
+  groupSceneTrend,
   groupTrend,
   hourlyProfile,
   nextSort,
@@ -191,6 +193,10 @@ export function AnalyticsDashboardPage({ preferences, onPreferencesChange, onNav
   const hourProfile = useMemo(
     () => stats.data ? hourlyProfile(stats.data.trend) : [],
     [stats.data]
+  );
+  const sceneTrend = useMemo(
+    () => stats.data ? groupSceneTrend(stats.data, granularity) : [],
+    [granularity, stats.data]
   );
   const sortedModels = useMemo(() => {
     if (!stats.data) return [];
@@ -824,21 +830,29 @@ export function AnalyticsDashboardPage({ preferences, onPreferencesChange, onNav
             )}
 
             {stats.data.by_scene.length > 0 && (
-              <AnalyticsPanel title="Claude 场景" meta="Claude 请求按场景分布 · 点击查看该场景日志">
-                <AnalyticsDistribution
-                  total={stats.data.by_scene.reduce((sum, row) => sum + row.requests, 0)}
-                  rows={stats.data.by_scene.map((row) => ({
-                    label: CLAUDE_SCENE_LABELS[row.scene],
-                    value: row.requests,
-                    meta: [
-                      `${formatCompactMetricNumber(row.error_requests)} 错误 · ${formatCompactMetricNumber(row.total_tokens)} Token`,
-                      averageDurationMeta(row.average_duration_ms)
-                    ].filter(Boolean).join(" · "),
-                    tone: row.error_requests > 0 ? "is-error" : undefined,
-                    onOpenLogs: () => onOpenLogs({ ...stats.data!.range, scene: row.scene })
-                  }))}
-                />
-              </AnalyticsPanel>
+              <div className="analytics-chart-grid analytics-scene-grid">
+                <AnalyticsPanel title="Claude 场景" meta="Claude 请求按场景分布 · 点击查看该场景日志">
+                  <AnalyticsDistribution
+                    total={stats.data.by_scene.reduce((sum, row) => sum + row.requests, 0)}
+                    rows={stats.data.by_scene.map((row) => ({
+                      label: CLAUDE_SCENE_LABELS[row.scene],
+                      value: row.requests,
+                      meta: [
+                        `${formatCompactMetricNumber(row.error_requests)} 错误 · ${formatCompactMetricNumber(row.total_tokens)} Token`,
+                        averageDurationMeta(row.average_duration_ms)
+                      ].filter(Boolean).join(" · "),
+                      tone: row.error_requests > 0 ? "is-error" : undefined,
+                      onOpenLogs: () => onOpenLogs({ ...stats.data!.range, scene: row.scene })
+                    }))}
+                  />
+                </AnalyticsPanel>
+                <AnalyticsPanel
+                  title="Claude 场景趋势"
+                  meta={granularity === "hour" ? "按小时 · 请求数堆叠 · 悬停查看错误" : "按天 · 请求数堆叠 · 悬停查看错误"}
+                >
+                  <AnalyticsSceneTrendChart buckets={sceneTrend} granularity={granularity} />
+                </AnalyticsPanel>
+              </div>
             )}
 
             {stats.data.summary.requests > 0 && (

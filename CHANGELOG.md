@@ -1,5 +1,14 @@
 # 变更与验证记录
 
+## 2026-12-29 · Claude 场景趋势图（`scene_trend` API 与仪表盘堆叠柱状图）
+
+为仪表盘补齐 Claude 场景随时间变化的堆叠柱状图，并复用既有统计范围筛选。详见本地报告 `docs/2026-12-29-claude-scene-trend.md`。
+
+- 共享类型/统计：`LogSceneTrendPoint` 与 `LogStatsSnapshot.scene_trend`（完整视图，按 UTC 小时与场景聚合 `requests` / `error_requests`，仅六种已知场景，遵守时间范围与 `route`/`scene` 筛选）；`LogUsageStatsSnapshot` 排除 `scene_trend`。
+- 前端数据与组件：`groupSceneTrend` 复用 `groupTrend` 填充桶折叠小时/天；新增 `AnalyticsSceneTrend.tsx` 堆叠柱状图（固定 `CLAUDE_SCENES` 顺序配色、2px 段间间隙、图例合计、SVG `aria-label`、命中 `title` 与 `ChartReadout` 滑块读数、可展开数据表与空态）；`AnalyticsShared.tsx` 导出泛化 `ChartReadout`。
+- 仪表盘与样式：`AnalyticsDashboardPage` 在存在场景数据时以 `.analytics-scene-grid` 并排渲染“Claude 场景”分布与“Claude 场景趋势”面板；`tokens.css` 新增 `--scene-*` 明/暗分类色 token（经 dataviz 校验器验证），`dashboard.css` 增加图例/柱段/数据表样式。
+- 测试：`test/log-stats-reader.test.ts`、`test/server-log-analytics.scenarios.ts`、`test/ui-analytics.test.ts`、新增 `test/ui-analytics-scene-trend.test.tsx`、`test/ui-analytics-breakdowns.test.tsx`。
+
 ## 2026-12-29 · 统计按 Claude 场景筛选（API、仪表盘、用量页、URL 与下钻）
 
 让 `/api/logs/stats` 与仪表盘/用量页支持按 Claude 场景限定统计，并复用日志页既有场景筛选下钻。详见本地报告 `docs/2026-12-29-claude-scene-stats-filter.md`。
