@@ -892,6 +892,8 @@ export interface LogStatsSnapshot {
   generated_at: string;
   range: Pick<LogDrilldownFilter, "from" | "to" | "calendar_tz"> & {
     includeOverview?: boolean;
+    /** Route scope echoed back when the stats request filtered by route. */
+    route?: RouteKind;
   };
   retained_range: {
     oldest_at: string | null;

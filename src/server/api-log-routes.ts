@@ -464,11 +464,17 @@ function readLogStatsQuery(url: URL): LogStatsOptions {
   if (compare !== null && compare !== "previous") {
     throw new ConfigError("logs stats compare must be previous when supplied.");
   }
+  const routeParam = url.searchParams.get("route");
+  const route = parseRouteFilter(routeParam);
+  if (routeParam !== null && route === undefined) {
+    throw new ConfigError("logs stats route must be primary, compact or claude.");
+  }
   return {
     ...range,
     includeOverview: url.searchParams.get("overview") === "1",
     ...(view === "usage" ? { view } : {}),
-    ...(compare === "previous" ? { compare } : {})
+    ...(compare === "previous" ? { compare } : {}),
+    ...(route !== undefined ? { route } : {})
   };
 }
 

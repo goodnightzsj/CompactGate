@@ -439,6 +439,61 @@ describe("log statistics reader", () => {
     }
   });
 
+  it("scopes every aggregate to one route when the stats request filters by route", async () => {
+    const { writer } = await fixture();
+    writer.exec("DELETE FROM request_logs");
+    const now = new Date().toISOString();
+    writer.exec(`
+      INSERT INTO request_logs(time, route, method, path, status, duration_ms, first_token_ms, upstream_host, request_id, response_model, response_model_source, input_tokens, total_tokens, error_summary, generation_sample)
+      VALUES
+        ('2026-08-07T00:10:00.000Z', 'claude', 'POST', '/v1/messages', 200, 1000, 100, 'fixture.invalid', 'c-1', 'claude-a', 'upstream', 10, 10, NULL, '{"first_output_ms":50,"duration_ms":500,"output_tokens":100}'),
+        ('2026-08-07T00:20:00.000Z', 'claude', 'POST', '/v1/messages', 502, 300, NULL, 'fixture.invalid', 'c-2', 'claude-a', 'upstream', 0, 0, 'boom', NULL),
+        ('2026-08-07T00:30:00.000Z', 'primary', 'POST', '/v1/responses', 200, 5000, 200, 'fixture.invalid', 'p-1', 'gpt-a', 'upstream', 10, 10, NULL, NULL),
+        ('2026-08-07T00:40:00.000Z', 'primary', 'POST', '/v1/responses', 200, 100, NULL, 'fixture.invalid', 'p-2', 'gpt-a', 'upstream', 10, 10, NULL, NULL),
+        ('2026-08-07T00:50:00.000Z', 'compact', 'POST', '/v1/responses/compact', 200, 200, NULL, 'fixture.invalid', 'k-1', 'gpt-a', 'upstream', 10, 10, NULL, NULL),
+        ('2026-08-06T12:00:00.000Z', 'claude', 'POST', '/v1/messages', 200, 600, NULL, 'fixture.invalid', 'prev-c', 'claude-a', 'upstream', 10, 10, NULL, NULL),
+        ('2026-08-06T13:00:00.000Z', 'primary', 'POST', '/v1/responses', 200, 50, NULL, 'fixture.invalid', 'prev-p', 'gpt-a', 'upstream', 10, 10, NULL, NULL),
+        ('${now}', 'claude', 'POST', '/v1/messages', 200, 10, NULL, 'fixture.invalid', 'now-c', 'claude-a', 'upstream', 1, 1, NULL, NULL),
+        ('${now}', 'primary', 'POST', '/v1/responses', 200, 10, NULL, 'fixture.invalid', 'now-p', 'gpt-a', 'upstream', 1, 1, NULL, NULL)
+    `);
+    const options = { ...range, includeOverview: true, compare: "previous" } as const;
+    const all = readLogStats(writer, options);
+    expect(all.summary.requests).toBe(5);
+    expect(all.range).toMatchObject(range);
+    expect(all.range).not.toHaveProperty("route");
+    const scoped = readLogStats(writer, { ...options, route: "claude" });
+    expect(scoped.range).toMatchObject({ ...range, route: "claude" });
+    expect(scoped.summary).toMatchObject({ requests: 2, error_requests: 1, total_tokens: 10 });
+    expect(scoped.by_route).toEqual([expect.objectContaining({ route: "claude", requests: 2 })]);
+    expect(scoped.trend.reduce((sum, row) => sum + row.requests, 0)).toBe(2);
+    expect(scoped.by_model.map((row) => [row.model, row.requests])).toEqual([["claude-a", 2]]);
+    expect(scoped.by_endpoint.map((row) => [row.endpoint, row.requests])).toEqual([["/v1/messages", 2]]);
+    expect(scoped.by_status.map((row) => row.status).sort()).toEqual([200, 502]);
+    expect(scoped.summary.duration_p50_ms).toBe(300);
+    expect(scoped.summary.duration_p95_ms).toBe(1000);
+    expect(scoped.summary.duration_samples).toBe(2);
+    expect(scoped.summary.generation_p50_tps).toBe(200);
+    expect(scoped.summary.generation_samples).toBe(1);
+    expect(scoped.by_model[0]).toMatchObject({
+      generation_p50_tps: 200, generation_p95_tps: 200, generation_samples: 1
+    });
+    expect(scoped.slowest_requests.map((row) => row.request_id)).toEqual(["c-1", "c-2"]);
+    expect(scoped.slowest_generation_requests.map((row) => row.request_id)).toEqual(["c-1"]);
+    expect(scoped.previous?.summary).toMatchObject({ requests: 1, average_duration_ms: 600 });
+    expect(scoped.overview?.retained.summary.requests).toBe(4);
+    expect(scoped.overview?.recent.five_minutes.requests).toBe(1);
+    expect(scoped.retained_range.oldest_at).toBe("2026-08-06T12:00:00.000Z");
+    expect(all.overview?.retained.summary.requests).toBe(9);
+    expect(all.overview?.recent.five_minutes.requests).toBe(2);
+    expect(readLogStats(writer, { ...range, route: "compact" }).summary.requests).toBe(1);
+    const usage = readLogStats(writer, { ...range, view: "usage", route: "claude" });
+    expect(usage.range).toMatchObject({ ...range, route: "claude" });
+    expect(usage.summary.requests).toBe(2);
+    expect(usage.summary.error_requests).toBe(1);
+    expect(usage.by_model.map((row) => [row.model, row.requests])).toEqual([["claude-a", 2]]);
+    expect(usage).not.toHaveProperty("slowest_requests");
+  });
+
   it("returns the per-model token composition in both views", async () => {
     const { writer } = await fixture();
     writer.exec("DELETE FROM request_logs");

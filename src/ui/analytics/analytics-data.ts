@@ -1,11 +1,13 @@
 import { useEffect, useRef, useState, useSyncExternalStore, type RefObject } from "react";
 import { flushSync } from "react-dom";
-import type { LogDurationBucket, LogSpeedBucket, LogStatsMetric, LogStatsSnapshot, LogTrendPercentiles, LogUsageStatsSnapshot } from "../../shared/types.js";
+import type { LogDurationBucket, LogSpeedBucket, LogStatsMetric, LogStatsSnapshot, LogTrendPercentiles, LogUsageStatsSnapshot, RouteKind } from "../../shared/types.js";
 import { DAY_MS, MAX_LOG_RANGE_DAYS } from "../../shared/log-range.js";
 import { api, errorSummary } from "../shared/api.js";
 import { formatDurationMs } from "../shared/format.js";
 
 export type AnalyticsGranularity = "hour" | "day";
+/** Stats route scope: "all" sends no `route` param, the rest narrow every query. */
+export type AnalyticsRouteFilter = "all" | RouteKind;
 export type AnalyticsRange = LogStatsSnapshot["range"];
 export type AnalyticsPreset = "24h" | "7d" | "30d";
 export type SortDirection = "ascending" | "descending";
@@ -122,7 +124,8 @@ export function fetchLogStats<View extends AnalyticsView = "full">(
   includeOverview = false,
   signal?: AbortSignal,
   view?: View,
-  compare?: "previous"
+  compare?: "previous",
+  route?: RouteKind
 ): Promise<AnalyticsSnapshot<View>> {
   // Resolve relative ranges at request time, including timer/visibility refreshes.
   const { from, to, calendar_tz } = typeof range === "string" ? rangeForPreset(range) : range;
@@ -132,6 +135,7 @@ export function fetchLogStats<View extends AnalyticsView = "full">(
   if (includeOverview) query.set("overview", "1");
   if (view === "usage") query.set("view", view);
   if (compare === "previous") query.set("compare", "previous");
+  if (route) query.set("route", route);
   return api<AnalyticsSnapshot<View>>(`/api/logs/stats?${query.toString()}`, { signal });
 }
 
@@ -168,10 +172,11 @@ export function useLogStats<View extends AnalyticsView = "full">(
     view?: View;
     snapshot?: RefObject<AnalyticsSnapshotCache<View> | null>;
     compare?: "previous";
+    route?: RouteKind;
   } = {}
 ) {
-  const { includeOverview = false, transitionUpdates = false, view, snapshot, compare } = options;
-  const key = JSON.stringify([view ?? "full", includeOverview, typeof range === "string" ? range : [range.from, range.to, range.calendar_tz], compare ?? null]);
+  const { includeOverview = false, transitionUpdates = false, view, snapshot, compare, route } = options;
+  const key = JSON.stringify([view ?? "full", includeOverview, typeof range === "string" ? range : [range.from, range.to, range.calendar_tz], compare ?? null, route ?? null]);
   const [initial] = useState(() => snapshot?.current?.key === key ? snapshot.current : null);
   const [result, setResult] = useState<AnalyticsSnapshotCache<View> | null>(initial);
   const data = result?.data ?? null;
@@ -214,7 +219,7 @@ export function useLogStats<View extends AnalyticsView = "full">(
     };
     setError(null);
     setLoading(true);
-    void fetchLogStats(range, includeOverview, controller.signal, view, compare).then(async (nextData) => {
+    void fetchLogStats(range, includeOverview, controller.signal, view, compare, route).then(async (nextData) => {
       if (controller.signal.aborted) return;
       const commit = () => {
         if (controller.signal.aborted) return;
@@ -254,7 +259,7 @@ export function useLogStats<View extends AnalyticsView = "full">(
       controller.abort();
       transition?.skipTransition();
     };
-  }, [compare, documentVisible, includeOverview, key, range, revision, snapshot, transitionUpdates, view]);
+  }, [compare, documentVisible, includeOverview, key, range, revision, route, snapshot, transitionUpdates, view]);
 
   // Poll only while the tab is visible: a hidden tab re-reading a large log
   // query every minute is pure cost, and its numbers would be stale the moment

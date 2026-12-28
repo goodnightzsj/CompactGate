@@ -10,6 +10,7 @@ import type {
   LogTrendPercentiles,
   LogUsageStatsSnapshot,
   LogAnalyticsSnapshot,
+  RouteKind,
   StreamOutcome
 } from "../shared/types.js";
 import {
@@ -28,6 +29,23 @@ export type LogStatsOptions = LogStatsSnapshot["range"] & {
   /** Adds the equally long window immediately before `from` as `previous`. */
   compare?: "previous";
 };
+
+/**
+ * Route scoping shared by every stats query: an empty suffix when no route
+ * filter is set, otherwise one bound parameter appended after the range
+ * placeholders. Keeping it in one helper keeps the filter identical across
+ * the aggregate, percentile, trend and slowest statements.
+ */
+interface StatsRouteFilter {
+  sql: string;
+  params: RouteKind[];
+}
+
+const NO_ROUTE_FILTER: StatsRouteFilter = { sql: "", params: [] };
+
+function statsRouteFilter(route?: RouteKind): StatsRouteFilter {
+  return route ? { sql: " AND route = ?", params: [route] } : NO_ROUTE_FILTER;
+}
 
 const validToken = (column: string) =>
   `(CASE WHEN typeof(${column}) = 'integer' AND ${column} >= 0 THEN ${column} ELSE NULL END)`;
@@ -76,7 +94,9 @@ END`;
 // The generation rate projection lives in logger-helpers so the log speed
 // filter and the stats aggregation share one definition (LOG_GENERATION_TPS_SQL).
 
-const ANALYTICS_ROWS_SQL = `
+// The row projection every stats query shares; `filterSql` appends the route
+// scope right after the two range placeholders (see statsRouteFilter).
+const analyticsRowsSql = (filterSql: string) => `
     SELECT
       request_id,
       time,
@@ -104,7 +124,7 @@ const ANALYTICS_ROWS_SQL = `
       ${EFFECTIVE_TOTAL} AS total_tokens,
       ${LOG_GENERATION_TPS_SQL} AS generation_tps
     FROM request_logs
-    WHERE time >= ? AND time < ?
+    WHERE time >= ? AND time < ?${filterSql}
 `;
 
 const METRIC_SQL = `
@@ -180,7 +200,7 @@ export function readLogStats(db: DatabaseSync, options: LogStatsOptions): LogAna
 }
 
 function readStatsSnapshot(db: DatabaseSync, options: LogStatsOptions): LogAnalyticsSnapshot {
-  const params = [options.from, options.to];
+  const filter = statsRouteFilter(options.route);
   const calendar = options.calendar_tz ? calendarGroups(options.from, options.to, options.calendar_tz) : null;
   const generatedAt = new Date().toISOString();
   const retained = db.prepare(
@@ -190,7 +210,7 @@ function readStatsSnapshot(db: DatabaseSync, options: LogStatsOptions): LogAnaly
 
   // One ephemeral projection per query, not a cache shared across snapshots.
   const statement = db.prepare(`
-    WITH analytics_rows AS MATERIALIZED (${ANALYTICS_ROWS_SQL})
+    WITH analytics_rows AS MATERIALIZED (${analyticsRowsSql(filter.sql)})
     SELECT 'summary' AS dimension, NULL AS key1, NULL AS key2, NULL AS key3, NULL AS key4, ${METRIC_SQL} FROM analytics_rows
     UNION ALL SELECT 'trend', * FROM (
       SELECT substr(time, 1, 13) || ':00:00.000Z' AS key1, NULL, NULL, NULL, ${METRIC_SQL}
@@ -258,7 +278,7 @@ function readStatsSnapshot(db: DatabaseSync, options: LogStatsOptions): LogAnaly
     )`}
   `);
   statement.setReadBigInts(true);
-  const rows = statement.all(...params, ...(calendar ? calendar.params : [])) as Array<Record<string, unknown>>;
+  const rows = statement.all(options.from, options.to, ...filter.params, ...(calendar ? calendar.params : [])) as Array<Record<string, unknown>>;
   const trend = rows.filter(row => row.dimension === "trend");
   const routes = rows.filter(row => row.dimension === "route");
   const hosts = rows.filter(row => row.dimension === "host");
@@ -292,7 +312,12 @@ function readStatsSnapshot(db: DatabaseSync, options: LogStatsOptions): LogAnaly
 
   const common = {
     generated_at: generatedAt,
-    range: { from: options.from, to: options.to, ...(options.calendar_tz ? { calendar_tz: options.calendar_tz } : {}) },
+    range: {
+      from: options.from,
+      to: options.to,
+      ...(options.calendar_tz ? { calendar_tz: options.calendar_tz } : {}),
+      ...(options.route ? { route: options.route } : {})
+    },
     retained_range: {
       oldest_at: readString(retained.oldest_at),
       newest_at: readString(retained.newest_at)
@@ -438,7 +463,7 @@ function readStatsSnapshot(db: DatabaseSync, options: LogStatsOptions): LogAnaly
       response_model: readString(row.key4),
       ...readMetric(row)
     })),
-    overview: options.includeOverview ? readOverview(db, options.to, generatedAt, options.calendar_tz) : null
+    overview: options.includeOverview ? readOverview(db, options.to, generatedAt, options.calendar_tz, options.route) : null
   };
 }
 
@@ -492,7 +517,8 @@ function readOverview(
   db: DatabaseSync,
   to: string,
   generatedAt: string,
-  timeZone?: string
+  timeZone?: string,
+  route?: RouteKind
 ): NonNullable<LogStatsSnapshot["overview"]> {
   const end = new Date(to);
   const today = new Date(end);
@@ -510,28 +536,32 @@ function readOverview(
     }
   } else today.setHours(0, 0, 0, 0);
   const generatedAtMs = Date.parse(generatedAt);
+  const filter = statsRouteFilter(route);
   return {
     recent: {
       one_minute: readSummaryMetric(
         db,
         new Date(generatedAtMs - 60_000).toISOString(),
-        generatedAt
+        generatedAt,
+        filter
       ),
       five_minutes: readSummary(db, {
         from: new Date(generatedAtMs - 5 * 60_000).toISOString(),
-        to: generatedAt
+        to: generatedAt,
+        ...(route ? { route } : {})
       })
     },
     today: {
       from: today.toISOString(),
       to,
-      summary: readSummaryMetric(db, today.toISOString(), to)
+      summary: readSummaryMetric(db, today.toISOString(), to, filter)
     },
     retained: {
       summary: readSummaryMetric(
         db,
         "0000-01-01T00:00:00.000Z",
-        "9999-12-31T23:59:59.999Z"
+        "9999-12-31T23:59:59.999Z",
+        filter
       )
     }
   };
@@ -549,7 +579,14 @@ function readPreviousPeriod(
   options: LogStatsOptions
 ): NonNullable<LogStatsSnapshot["previous"]> {
   const range = previousRange(options);
-  return { ...range, summary: readSummary(db, range, readSummaryMetric(db, range.from, range.to)) };
+  return {
+    ...range,
+    summary: readSummary(
+      db,
+      { ...range, ...(options.route ? { route: options.route } : {}) },
+      readSummaryMetric(db, range.from, range.to, statsRouteFilter(options.route))
+    )
+  };
 }
 
 function readPreviousUsagePeriod(
@@ -557,7 +594,14 @@ function readPreviousUsagePeriod(
   options: LogStatsOptions
 ): NonNullable<LogUsageStatsSnapshot["previous"]> {
   const range = previousRange(options);
-  return { ...range, summary: readUsageSummary(db, range, readSummaryMetric(db, range.from, range.to)) };
+  return {
+    ...range,
+    summary: readUsageSummary(
+      db,
+      { ...range, ...(options.route ? { route: options.route } : {}) },
+      readSummaryMetric(db, range.from, range.to, statsRouteFilter(options.route))
+    )
+  };
 }
 
 function readSummary(db: DatabaseSync, options: LogStatsOptions, metric?: LogStatsMetric): LogStatsSummary {
@@ -583,7 +627,7 @@ function readSummary(db: DatabaseSync, options: LogStatsOptions, metric?: LogSta
 }
 
 function readUsageSummary(db: DatabaseSync, options: LogStatsOptions,
-  summaryMetric = readSummaryMetric(db, options.from, options.to)
+  summaryMetric = readSummaryMetric(db, options.from, options.to, statsRouteFilter(options.route))
 ): LogUsageStatsSnapshot["summary"] {
   const rangeMinutes = (Date.parse(options.to) - Date.parse(options.from)) / 60_000;
   return {
@@ -593,12 +637,17 @@ function readUsageSummary(db: DatabaseSync, options: LogStatsOptions,
   };
 }
 
-function readSummaryMetric(db: DatabaseSync, from: string, to: string): LogStatsMetric {
+function readSummaryMetric(
+  db: DatabaseSync,
+  from: string,
+  to: string,
+  filter: StatsRouteFilter = NO_ROUTE_FILTER
+): LogStatsMetric {
   const statement = db.prepare(
-    `WITH analytics_rows AS (${ANALYTICS_ROWS_SQL}) SELECT ${METRIC_SQL} FROM analytics_rows`
+    `WITH analytics_rows AS (${analyticsRowsSql(filter.sql)}) SELECT ${METRIC_SQL} FROM analytics_rows`
   );
   statement.setReadBigInts(true);
-  const row = statement.get(from, to) as Record<string, unknown>;
+  const row = statement.get(from, to, ...filter.params) as Record<string, unknown>;
   return readMetric(row);
 }
 
@@ -666,6 +715,7 @@ function readPercentiles(
   options: LogStatsOptions
 ): { p50: number | null; p95: number | null; samples: number } {
   const source = PERCENTILE_SOURCE_SQL[column];
+  const filter = statsRouteFilter(options.route);
   const row = db.prepare(`
     WITH ranked AS (
       SELECT
@@ -673,7 +723,7 @@ function readPercentiles(
         ROW_NUMBER() OVER (ORDER BY ${source.value}) AS row_number,
         COUNT(*) OVER () AS row_count
       FROM request_logs
-      WHERE time >= ? AND time < ?
+      WHERE time >= ? AND time < ?${filter.sql}
         AND ${source.valid}
     )
     SELECT
@@ -681,7 +731,7 @@ function readPercentiles(
       MAX(CASE WHEN row_number = CAST(row_count * 0.95 + 0.999999 AS INTEGER) THEN value END) AS p95,
       MAX(row_count) AS samples
     FROM ranked
-  `).get(options.from, options.to) as Record<string, unknown>;
+  `).get(options.from, options.to, ...filter.params) as Record<string, unknown>;
 
   return {
     p50: readNullableNumber(row.p50),
@@ -702,6 +752,7 @@ function readPartitionedPercentiles(
   partitionSql: string
 ): Map<string | null, { p50: number | null; p95: number | null; samples: number }> {
   const source = PERCENTILE_SOURCE_SQL[column];
+  const filter = statsRouteFilter(options.route);
   const rows = db.prepare(`
     WITH ranked AS (
       SELECT
@@ -710,7 +761,7 @@ function readPartitionedPercentiles(
         ROW_NUMBER() OVER (PARTITION BY (${partitionSql}) ORDER BY ${source.value}) AS row_number,
         COUNT(*) OVER (PARTITION BY (${partitionSql})) AS row_count
       FROM request_logs
-      WHERE time >= ? AND time < ?
+      WHERE time >= ? AND time < ?${filter.sql}
         AND ${source.valid}
     )
     SELECT
@@ -720,7 +771,7 @@ function readPartitionedPercentiles(
       MAX(row_count) AS samples
     FROM ranked
     GROUP BY partition_key
-  `).all(options.from, options.to) as Array<Record<string, unknown>>;
+  `).all(options.from, options.to, ...filter.params) as Array<Record<string, unknown>>;
 
   return new Map(rows.map((row) => [readString(row.partition_key), {
     p50: readNullableNumber(row.p50),
@@ -763,8 +814,10 @@ function readTrendPercentiles(
   daily: Map<string, { p50: number | null; p95: number | null }>;
 } {
   const source = PERCENTILE_SOURCE_SQL[column];
+  const filter = statsRouteFilter(options.route);
   // calendar.offsetSql placeholders appear in the SELECT list before the
-  // WHERE placeholders, so its params are bound first.
+  // WHERE placeholders, so its params are bound first; the route scope binds
+  // after the range placeholders.
   const rows = db.prepare(`
     WITH base AS MATERIALIZED (
       SELECT
@@ -772,7 +825,7 @@ function readTrendPercentiles(
         ${calendar ? `date(time, ${calendar.offsetSql})` : "NULL"} AS day,
         ${source.value} AS value
       FROM request_logs
-      WHERE time >= ? AND time < ?
+      WHERE time >= ? AND time < ?${filter.sql}
         AND ${source.valid}
     ),
     hour_ranked AS (
@@ -794,7 +847,7 @@ function readTrendPercentiles(
       ? "SELECT * FROM hour_ranked UNION ALL SELECT * FROM day_ranked"
       : "SELECT * FROM hour_ranked"})
     GROUP BY kind, key
-  `).all(...(calendar ? calendar.params : []), options.from, options.to) as Array<Record<string, unknown>>;
+  `).all(...(calendar ? calendar.params : []), options.from, options.to, ...filter.params) as Array<Record<string, unknown>>;
 
   const hourly = new Map<string, { p50: number | null; p95: number | null }>();
   const daily = new Map<string, { p50: number | null; p95: number | null }>();
@@ -848,15 +901,16 @@ function readSpeedHistogram(rows: Array<Record<string, unknown>>): LogSpeedBucke
 }
 
 function readSlowestRequests(db: DatabaseSync, options: LogStatsOptions): LogStatsSnapshot["slowest_requests"] {
+  const filter = statsRouteFilter(options.route);
   const statement = db.prepare(`
-    WITH analytics_rows AS MATERIALIZED (${ANALYTICS_ROWS_SQL})
+    WITH analytics_rows AS MATERIALIZED (${analyticsRowsSql(filter.sql)})
     SELECT request_id, time, status, route, endpoint, response_model, is_error, duration_ms, first_token_ms
     FROM analytics_rows
     WHERE duration_ms IS NOT NULL
     ORDER BY duration_ms DESC, time DESC, request_id
     LIMIT ${SLOWEST_REQUEST_LIMIT}
   `);
-  const rows = statement.all(options.from, options.to) as Array<Record<string, unknown>>;
+  const rows = statement.all(options.from, options.to, ...filter.params) as Array<Record<string, unknown>>;
   return rows.map(readSlowestRow);
 }
 
@@ -864,15 +918,16 @@ function readSlowestFirstTokenRequests(
   db: DatabaseSync,
   options: LogStatsOptions
 ): LogStatsSnapshot["slowest_first_token_requests"] {
+  const filter = statsRouteFilter(options.route);
   const statement = db.prepare(`
-    WITH analytics_rows AS MATERIALIZED (${ANALYTICS_ROWS_SQL})
+    WITH analytics_rows AS MATERIALIZED (${analyticsRowsSql(filter.sql)})
     SELECT request_id, time, status, route, endpoint, response_model, is_error, duration_ms, first_token_ms
     FROM analytics_rows
     WHERE first_token_ms IS NOT NULL AND duration_ms IS NOT NULL
     ORDER BY first_token_ms DESC, time DESC, request_id
     LIMIT ${SLOWEST_REQUEST_LIMIT}
   `);
-  const rows = statement.all(options.from, options.to) as Array<Record<string, unknown>>;
+  const rows = statement.all(options.from, options.to, ...filter.params) as Array<Record<string, unknown>>;
   return rows.map(readSlowestRow);
 }
 
@@ -880,15 +935,16 @@ function readSlowestPostFirstTokenRequests(
   db: DatabaseSync,
   options: LogStatsOptions
 ): LogStatsSnapshot["slowest_post_first_token_requests"] {
+  const filter = statsRouteFilter(options.route);
   const statement = db.prepare(`
-    WITH analytics_rows AS MATERIALIZED (${ANALYTICS_ROWS_SQL})
+    WITH analytics_rows AS MATERIALIZED (${analyticsRowsSql(filter.sql)})
     SELECT request_id, time, status, route, endpoint, response_model, is_error, duration_ms, first_token_ms
     FROM analytics_rows
     WHERE post_first_token_ms IS NOT NULL
     ORDER BY post_first_token_ms DESC, time DESC, request_id
     LIMIT ${SLOWEST_REQUEST_LIMIT}
   `);
-  const rows = statement.all(options.from, options.to) as Array<Record<string, unknown>>;
+  const rows = statement.all(options.from, options.to, ...filter.params) as Array<Record<string, unknown>>;
   return rows.map(readSlowestRow);
 }
 
@@ -896,15 +952,16 @@ function readSlowestGenerationRequests(
   db: DatabaseSync,
   options: LogStatsOptions
 ): LogStatsSnapshot["slowest_generation_requests"] {
+  const filter = statsRouteFilter(options.route);
   const statement = db.prepare(`
-    WITH analytics_rows AS MATERIALIZED (${ANALYTICS_ROWS_SQL})
+    WITH analytics_rows AS MATERIALIZED (${analyticsRowsSql(filter.sql)})
     SELECT request_id, time, status, route, endpoint, response_model, is_error, duration_ms, first_token_ms, generation_tps
     FROM analytics_rows
     WHERE generation_tps IS NOT NULL
     ORDER BY generation_tps ASC, time DESC, request_id
     LIMIT ${SLOWEST_REQUEST_LIMIT}
   `);
-  const rows = statement.all(options.from, options.to) as Array<Record<string, unknown>>;
+  const rows = statement.all(options.from, options.to, ...filter.params) as Array<Record<string, unknown>>;
   return rows.map((row) => ({
     ...readSlowestRow(row),
     generation_tps: readFiniteNumber(row.generation_tps) ?? 0

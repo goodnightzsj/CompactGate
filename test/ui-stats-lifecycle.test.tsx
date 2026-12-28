@@ -4,7 +4,7 @@ import { act, StrictMode, useRef, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ConfigStore } from "../src/server/config.js";
-import type { HealthResponse, PublicConfig } from "../src/shared/types.js";
+import type { HealthResponse, PublicConfig, RouteKind } from "../src/shared/types.js";
 import {
   useLogStats, type AnalyticsPreset, type AnalyticsRange, type AnalyticsSnapshotCache
 } from "../src/ui/analytics/analytics-data.js";
@@ -228,6 +228,32 @@ describe("analytics snapshot lifecycle", () => {
     expect(pending).toHaveLength(count + 1);
     await act(async () => pending.at(-1)!.response.json({ generated_at: "current" }));
     expect(state(view.container)).toEqual({ sample: "current", loading: false, error: null });
+  });
+
+  it("sends the route scope in the request and keys snapshots by route", async () => {
+    const fetcher = vi.fn().mockImplementation((url: string) => Promise.resolve(Response.json({
+      generated_at: new URL(url, "http://synthetic.invalid").searchParams.get("route") ?? "all"
+    })));
+    vi.stubGlobal("fetch", fetcher);
+    const snapshot: React.RefObject<AnalyticsSnapshotCache | null> = { current: null };
+    function RouteHarness({ route }: { route?: RouteKind }) {
+      const stats = useLogStats("24h", { snapshot, route });
+      return <output>{JSON.stringify({ sample: stats.data?.generated_at, loading: stats.loading })}</output>;
+    }
+    const view = await mount(<RouteHarness />);
+    expect(state(view.container)).toEqual({ sample: "all", loading: false });
+    expect(new URL(fetcher.mock.calls.at(-1)![0] as string, "http://synthetic.invalid").searchParams.has("route")).toBe(false);
+    const initialCalls = fetcher.mock.calls.length;
+    await view.render(<RouteHarness route="claude" />);
+    expect(fetcher.mock.calls.length).toBe(initialCalls + 1);
+    expect(new URL(fetcher.mock.calls.at(-1)![0] as string, "http://synthetic.invalid").searchParams.get("route")).toBe("claude");
+    expect(state(view.container)).toEqual({ sample: "claude", loading: false });
+    await view.render(<RouteHarness route="claude" />);
+    expect(fetcher.mock.calls.length).toBe(initialCalls + 1);
+    await view.render(<RouteHarness />);
+    expect(fetcher.mock.calls.length).toBe(initialCalls + 2);
+    expect(new URL(fetcher.mock.calls.at(-1)![0] as string, "http://synthetic.invalid").searchParams.has("route")).toBe(false);
+    expect(state(view.container)).toEqual({ sample: "all", loading: false });
   });
 
   it("clears an unrelated range error when returning to a fresh snapshot, without retaining more histories", async () => {

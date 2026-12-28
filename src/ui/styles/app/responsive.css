@@ -29,6 +29,7 @@
 
   .page-appear:not(.page-appear-config) > .page-header,
   .page-appear > .analytics-refresh-status,
+  .page-appear > .analytics-filter-bar,
   .page-appear > .usage-filter-bar,
   .page-appear > .log-load-more,
   .page-appear > .logs-toolbar,
@@ -412,7 +413,8 @@
   .usage-metric-grid .analytics-metric:nth-child(-n+3) { grid-column: span 2; }
   .usage-metric-grid .analytics-metric:nth-child(n+4) { border-top: 1px solid var(--hairline); }
   .usage-metric-grid .analytics-metric:nth-child(n+4) > strong { font-size: 1.25rem; }
-  .usage-granularity-field { grid-template-columns: auto minmax(0, 1fr); align-items: center; }
+  .usage-granularity-field,
+  .usage-route-field { grid-template-columns: auto minmax(0, 1fr); align-items: center; }
 
   .analytics-chart-grid,
   .analytics-breakdown-grid,
@@ -428,9 +430,12 @@
   .analytics-panel,
   .analytics-chart-grid,
   .analytics-breakdown-grid,
+  .analytics-filter-bar,
   .usage-filter-bar {
     margin-bottom: 12px;
   }
+
+  .analytics-filter-hint { margin-left: 0; }
 
   .analytics-chart-empty {
     min-height: 160px;

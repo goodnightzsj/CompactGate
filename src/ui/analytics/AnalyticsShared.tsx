@@ -10,7 +10,15 @@ import {
   formatMetricNumber,
   formatShortDateTime
 } from "../shared/format.js";
-import { cacheHitRate, durationBucketLabel, formatGenerationSpeed, speedBucketLabel, type AnalyticsTrendPoint, type HourlyProfileBucket, type SortPreference } from "./analytics-data.js";
+import { cacheHitRate, durationBucketLabel, formatGenerationSpeed, speedBucketLabel, type AnalyticsRouteFilter, type AnalyticsTrendPoint, type HourlyProfileBucket, type SortPreference } from "./analytics-data.js";
+
+/** Route scope choices shared by the dashboard and usage filter bars. */
+export const ROUTE_FILTER_OPTIONS: ReadonlyArray<{ value: AnalyticsRouteFilter; label: string }> = [
+  { value: "all", label: "全部通道" },
+  { value: "primary", label: routeLabel("primary") },
+  { value: "compact", label: routeLabel("compact") },
+  { value: "claude", label: routeLabel("claude") }
+];
 
 export function AnalyticsMetricGrid({
   items

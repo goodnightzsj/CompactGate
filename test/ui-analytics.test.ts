@@ -67,7 +67,7 @@ describe("analytics data helpers", () => {
     data.summary.requests = 1;
     vi.spyOn(analyticsData, "useLogStats").mockReturnValue({ data, preset: null, loading: false, error: null, refresh: vi.fn() });
     const markup = renderToStaticMarkup(createElement(UsageAnalyticsPage, { ...pageProps,
-      preferences: { from: "2026-08-01", to: "2026-08-07", granularity: "hour", endpointMeasure: "requests", modelSort: { key: "requests", direction: "descending" } }
+      preferences: { from: "2026-08-01", to: "2026-08-07", granularity: "hour", endpointMeasure: "requests", modelSort: { key: "requests", direction: "descending" }, routeFilter: "all" }
     }));
     const table = markup.split('analytics-usage-table')[1].split('</table>')[0];
     expect(table.match(/<tr>/g)).toHaveLength(25);
@@ -110,6 +110,17 @@ describe("analytics data helpers", () => {
     expect(query.has("overview")).toBe(false);
     vi.spyOn(analyticsData, "useLogStats").mockReturnValue({ data: usage, preset: null, loading: false, error: null, refresh: vi.fn() });
     expect(renderToStaticMarkup(createElement(UsageAnalyticsPage, pageProps))).toContain("保留日志用量");
+  });
+
+  it("adds the route scope only when the filter is set", async () => {
+    const fetcher = vi.spyOn(globalThis, "fetch").mockImplementation(async () => Response.json(snapshot([])));
+    await fetchLogStats("24h", false, undefined, "usage", "previous", "claude");
+    await fetchLogStats("24h", false);
+    const queries = fetcher.mock.calls.map(([url]) => new URL(String(url), "https://synthetic.example").searchParams);
+    expect(queries[0].get("route")).toBe("claude");
+    expect(queries[0].get("view")).toBe("usage");
+    expect(queries[0].get("compare")).toBe("previous");
+    expect(queries[1].has("route")).toBe(false);
   });
 
   it("labels the previous-period delta and requests it only when asked", async () => {
@@ -629,7 +640,7 @@ describe("analytics data helpers", () => {
   it("keeps existing statistics visible and announces a refresh", () => {
     const stats = vi.spyOn(analyticsData, "useLogStats").mockReturnValue({ data: snapshot([]), preset: null, loading: true, error: null, refresh: vi.fn() });
     const markup = renderToStaticMarkup(createElement(AnalyticsDashboardPage, pageProps));
-    expect(stats).toHaveBeenCalledWith("24h", { includeOverview: true, transitionUpdates: true, snapshot: undefined, compare: "previous" });
+    expect(stats).toHaveBeenCalledWith("24h", { includeOverview: true, transitionUpdates: true, snapshot: undefined, compare: "previous", route: undefined });
     expect(markup).toContain("正在更新，当前显示上次统计");
     expect(markup).toMatch(/analytics-refresh[^>]*disabled/);
     expect(markup).toContain('aria-busy="true"');
@@ -806,9 +817,10 @@ describe("analytics data helpers", () => {
       speedTrend: "average" as const,
       modelSort: { key: "requests" as const, direction: "descending" as const },
       modelPathSort: { key: "requests" as const, direction: "descending" as const },
-      endpointSort: { key: "requests" as const, direction: "descending" as const }
+      endpointSort: { key: "requests" as const, direction: "descending" as const },
+      routeFilter: "all" as const
     };
-    const options = { includeOverview: true, transitionUpdates: true, snapshot: undefined, compare: "previous" };
+    const options = { includeOverview: true, transitionUpdates: true, snapshot: undefined, compare: "previous", route: undefined };
 
     const defaults = renderToStaticMarkup(createElement(AnalyticsDashboardPage, pageProps));
     expect(spy).toHaveBeenLastCalledWith("24h", options);
@@ -852,7 +864,8 @@ describe("analytics data helpers", () => {
       speedTrend: "average" as const,
       modelSort: { key: "requests" as const, direction: "descending" as const },
       modelPathSort: { key: "requests" as const, direction: "descending" as const },
-      endpointSort: { key: "requests" as const, direction: "descending" as const }
+      endpointSort: { key: "requests" as const, direction: "descending" as const },
+      routeFilter: "all" as const
     };
     const markup = renderToStaticMarkup(createElement(AnalyticsDashboardPage, {
       ...pageProps,
@@ -900,7 +913,8 @@ describe("analytics data helpers", () => {
       speedTrend: "average" as const,
       modelSort: { key: "requests" as const, direction: "descending" as const },
       modelPathSort: { key: "requests" as const, direction: "descending" as const },
-      endpointSort: { key: "requests" as const, direction: "descending" as const }
+      endpointSort: { key: "requests" as const, direction: "descending" as const },
+      routeFilter: "all" as const
     };
     const markup = renderToStaticMarkup(createElement(AnalyticsDashboardPage, {
       ...pageProps,
@@ -970,7 +984,7 @@ describe("analytics data helpers", () => {
     stats.range = dateInputsToRange("2026-08-01", "2026-08-07");
     vi.spyOn(analyticsData, "useLogStats").mockReturnValue({ data: stats, preset: null, loading, error: loading ? null : "fixture failed", refresh: vi.fn() });
     const markup = renderToStaticMarkup(createElement(UsageAnalyticsPage, { ...pageProps,
-      preferences: { from: "2026-08-08", to: "2026-08-14", granularity: "day", endpointMeasure: "requests", modelSort: { key: "requests", direction: "descending" } }
+      preferences: { from: "2026-08-08", to: "2026-08-14", granularity: "day", endpointMeasure: "requests", modelSort: { key: "requests", direction: "descending" }, routeFilter: "all" }
     }));
     expect(markup).toMatch(/<button[^>]*disabled[^>]*>导出 CSV<\/button>/);
     expect(markup).toContain("当前显示 2026-08-01 — 2026-08-07 的上次统计");
@@ -981,7 +995,7 @@ describe("analytics data helpers", () => {
     stats.range = dateInputsToRange("2026-08-01", "2026-08-07");
     vi.spyOn(analyticsData, "useLogStats").mockReturnValue({ data: stats, preset: null, loading: true, error: null, refresh: vi.fn() });
     const markup = renderToStaticMarkup(createElement(UsageAnalyticsPage, { ...pageProps,
-      preferences: { from: "2026-08-01", to: "2026-08-07", granularity: "day", endpointMeasure: "requests", modelSort: { key: "requests", direction: "descending" } }
+      preferences: { from: "2026-08-01", to: "2026-08-07", granularity: "day", endpointMeasure: "requests", modelSort: { key: "requests", direction: "descending" }, routeFilter: "all" }
     }));
     expect(markup).toMatch(/<button(?:(?!disabled)[^>])*>导出 CSV<\/button>/);
     expect(markup).not.toContain("usage-range-notice");

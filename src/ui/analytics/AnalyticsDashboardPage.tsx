@@ -1,7 +1,8 @@
 import { useMemo, useState, type RefObject } from "react";
 import type { StudioPage } from "../app-types.js";
-import type { LogDrilldownFilter, LogStatsSnapshot, StreamOutcome } from "../../shared/types.js";
+import type { LogDrilldownFilter, LogStatsSnapshot, RouteKind, StreamOutcome } from "../../shared/types.js";
 import { streamOutcomeLabel } from "../../shared/stream-outcome.js";
+import { routeLabel } from "../../shared/route-meta.js";
 import { DAY_MS } from "../../shared/log-range.js";
 import {
   formatCompactMetricNumber,
@@ -28,7 +29,8 @@ import {
   cacheHitRate,
   durationPair,
   speedPair,
-  RetainedRange
+  RetainedRange,
+  ROUTE_FILTER_OPTIONS
 } from "./AnalyticsShared.js";
 import {
   averageDurationMeta,
@@ -52,6 +54,7 @@ import {
   type AnalyticsGranularity,
   type AnalyticsPreset,
   type AnalyticsRange,
+  type AnalyticsRouteFilter,
   type AnalyticsSnapshotCache,
   type SortPreference,
   useLogStats
@@ -113,6 +116,8 @@ export interface AnalyticsPreferences {
   modelPathSort: SortPreference<ModelPathSortKey>;
   /** Sort state of the endpoint latency table; mirrored into `#analytics?endpoint_sort=&endpoint_dir=`. */
   endpointSort: SortPreference<EndpointSortKey>;
+  /** Route scope applied to every statistics query; mirrored into `#analytics?route=`. */
+  routeFilter: AnalyticsRouteFilter;
 }
 
 const DEFAULT_PREFERENCES: AnalyticsPreferences = {
@@ -125,19 +130,21 @@ const DEFAULT_PREFERENCES: AnalyticsPreferences = {
   speedTrend: "average",
   modelSort: { key: "requests", direction: "descending" },
   modelPathSort: { key: "requests", direction: "descending" },
-  endpointSort: { key: "requests", direction: "descending" }
+  endpointSort: { key: "requests", direction: "descending" },
+  routeFilter: "all"
 };
 
 export function AnalyticsDashboardPage({ preferences, onPreferencesChange, onNavigate, onOpenLogs, onOpenLog, snapshot }: {
   preferences: AnalyticsPreferences | null;
   onPreferencesChange: (preferences: AnalyticsPreferences) => void;
   onNavigate: (page: StudioPage) => void;
-  onOpenLogs: (filter: LogDrilldownFilter & { host?: string; search?: string; keyName?: string | null; outcome?: StreamOutcome | null; endpoint?: string; statusCode?: number; errorSummary?: string; minDurationMs?: number; maxDurationMs?: number; minFirstTokenMs?: number; maxFirstTokenMs?: number; minPostFirstTokenMs?: number; maxPostFirstTokenMs?: number; minGenerationTps?: number; maxGenerationTps?: number }) => void;
+  onOpenLogs: (filter: LogDrilldownFilter & { host?: string; search?: string; keyName?: string | null; outcome?: StreamOutcome | null; endpoint?: string; statusCode?: number; errorSummary?: string; minDurationMs?: number; maxDurationMs?: number; minFirstTokenMs?: number; maxFirstTokenMs?: number; minPostFirstTokenMs?: number; maxPostFirstTokenMs?: number; minGenerationTps?: number; maxGenerationTps?: number; route?: RouteKind }) => void;
   onOpenLog?: (requestId: string) => void;
   snapshot?: RefObject<AnalyticsSnapshotCache | null>;
 }) {
   const current: AnalyticsPreferences = preferences ? { ...DEFAULT_PREFERENCES, ...preferences } : DEFAULT_PREFERENCES;
-  const { preset, sourceDimension, sourceMeasure, modelMeasure, latencyTrend, speedTrend, modelSort, modelPathSort, endpointSort } = current;
+  const { preset, sourceDimension, sourceMeasure, modelMeasure, latencyTrend, speedTrend, modelSort, modelPathSort, endpointSort, routeFilter } = current;
+  const statsRoute = routeFilter === "all" ? undefined : routeFilter;
   const defaultDates = useMemo(() => defaultUsageDates(), []);
   const [rangeError, setRangeError] = useState<string | null>(null);
   const customFrom = current.customRange?.from ?? null;
@@ -150,7 +157,7 @@ export function AnalyticsDashboardPage({ preferences, onPreferencesChange, onNav
       return null;
     }
   }, [customFrom, customTo]);
-  const stats = useLogStats(customRange?.range ?? preset, { includeOverview: true, transitionUpdates: true, snapshot, compare: "previous" });
+  const stats = useLogStats(customRange?.range ?? preset, { includeOverview: true, transitionUpdates: true, snapshot, compare: "previous", route: statsRoute });
   const displayedPreset = stats.preset ?? (customRange ? null : preset);
   const granularity: AnalyticsGranularity = displayedPreset === "24h"
     ? "hour"
@@ -306,6 +313,22 @@ export function AnalyticsDashboardPage({ preferences, onPreferencesChange, onNav
             onClick={() => stats.data && onOpenLogs(stats.data.range)}>查看该统计范围日志</button>
         </div>
       </div>
+      <div className="analytics-filter-bar">
+        <div className="analytics-filter-field">
+          <span>通道</span>
+          <AnalyticsSegmented
+            label="通道筛选"
+            value={routeFilter}
+            options={ROUTE_FILTER_OPTIONS}
+            onChange={(routeFilter) => onPreferencesChange({ ...current, routeFilter })}
+          />
+        </div>
+        {statsRoute && (
+          <p className="analytics-filter-hint" role="status">
+            仅统计 {routeLabel(statsRoute)} 通道 · 下钻日志自动带上通道筛选
+          </p>
+        )}
+      </div>
       {rangeError && <div className="error-banner" role="alert">{rangeError}</div>}
 
       <AnalyticsLoadState loading={stats.loading && !stats.data} error={stats.error} />
@@ -319,7 +342,7 @@ export function AnalyticsDashboardPage({ preferences, onPreferencesChange, onNav
           >
             <div className="analytics-overview-metrics">
               <section className="analytics-history-metrics" aria-label="历史范围统计">
-                <h3 className="analytics-metric-group-label">历史范围 · {rangeLabel}</h3>
+                <h3 className="analytics-metric-group-label">历史范围 · {rangeLabel}{statsRoute ? ` · ${routeLabel(statsRoute)} 通道` : ""}</h3>
                 <AnalyticsMetricGrid items={[
                   {
                     label: `${rangeLabel}请求`,
@@ -362,7 +385,7 @@ export function AnalyticsDashboardPage({ preferences, onPreferencesChange, onNav
                 ]} />
               </section>
               <section className="analytics-recent-metrics" aria-label="近五分钟运行指标">
-                <h3 className="analytics-metric-group-label">近 5 分钟 · 采样快照</h3>
+                <h3 className="analytics-metric-group-label">近 5 分钟 · 采样快照{statsRoute ? ` · ${routeLabel(statsRoute)} 通道` : ""}</h3>
                 <AnalyticsMetricGrid items={[
                   {
                     label: "近 5 分钟缓存命中",

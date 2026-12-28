@@ -1,6 +1,6 @@
 import { useMemo, useState, type RefObject } from "react";
 import type { StudioPage } from "../app-types.js";
-import type { LogDrilldownFilter, LogStatsSnapshot } from "../../shared/types.js";
+import type { LogDrilldownFilter, LogStatsSnapshot, RouteKind } from "../../shared/types.js";
 import { formatCompactMetricNumber, formatDurationMs, formatMetricNumber } from "../shared/format.js";
 import {
   AnalyticsDistribution,
@@ -14,7 +14,8 @@ import {
   RetainedRange,
   SortableHeader,
   cacheHitRate,
-  cacheRate
+  cacheRate,
+  ROUTE_FILTER_OPTIONS
 } from "./AnalyticsShared.js";
 import {
   averageDurationMeta,
@@ -31,6 +32,7 @@ import {
   periodDeltaLabel,
   roundMetric,
   type AnalyticsGranularity,
+  type AnalyticsRouteFilter,
   type AnalyticsSnapshotCache,
   type SortPreference,
   useLogStats
@@ -59,13 +61,15 @@ export interface UsagePreferences {
   endpointMeasure: "requests" | "total_tokens";
   /** Sort state of the model usage table; mirrored into `#usage?model_sort=&model_dir=`. */
   modelSort: SortPreference<UsageModelSortKey>;
+  /** Route scope applied to every statistics query; mirrored into `#usage?route=`. */
+  routeFilter: AnalyticsRouteFilter;
 }
 
 export function UsageAnalyticsPage({ preferences, onPreferencesChange, onNavigate, onOpenLogs, snapshot }: {
   preferences: UsagePreferences | null;
   onPreferencesChange: (preferences: UsagePreferences) => void;
   onNavigate: (page: StudioPage) => void;
-  onOpenLogs: (filter: LogDrilldownFilter & { host?: string; endpoint?: string }) => void;
+  onOpenLogs: (filter: LogDrilldownFilter & { host?: string; endpoint?: string; route?: RouteKind }) => void;
   snapshot?: RefObject<AnalyticsSnapshotCache<"usage"> | null>;
 }) {
   const defaults = useMemo(() => defaultUsageDates(), []);
@@ -73,15 +77,17 @@ export function UsageAnalyticsPage({ preferences, onPreferencesChange, onNavigat
     ...defaults,
     granularity: "day",
     endpointMeasure: "requests",
-    modelSort: { key: "requests", direction: "descending" }
+    modelSort: { key: "requests", direction: "descending" },
+    routeFilter: "all"
   };
   const current: UsagePreferences = preferences ? { ...fallback, ...preferences } : fallback;
-  const { from: fromDate, to: toDate, granularity, endpointMeasure, modelSort } = current;
+  const { from: fromDate, to: toDate, granularity, endpointMeasure, modelSort, routeFilter } = current;
+  const statsRoute = routeFilter === "all" ? undefined : routeFilter;
   const range = useMemo(() => dateInputsToRange(fromDate, toDate), [fromDate, toDate]);
   const [formError, setFormError] = useState<string | null>(null);
-  const stats = useLogStats(range, { view: "usage", snapshot, compare: "previous" });
+  const stats = useLogStats(range, { view: "usage", snapshot, compare: "previous", route: statsRoute });
   const matchesSelectedRange = stats.data?.range.from === range.from && stats.data.range.to === range.to &&
-    stats.data.range.calendar_tz === range.calendar_tz;
+    stats.data.range.calendar_tz === range.calendar_tz && stats.data.range.route === statsRoute;
   const trend = useMemo(
     () => stats.data ? groupTrend(stats.data, granularity) : [],
     [granularity, stats.data]
@@ -99,7 +105,7 @@ export function UsageAnalyticsPage({ preferences, onPreferencesChange, onNavigat
       ))
       .map(({ row }) => row);
   }, [modelSort, stats.data]);
-  const tableKey = `${stats.data?.range.from}/${stats.data?.range.to}/${stats.data?.range.calendar_tz}/${granularity}`;
+  const tableKey = `${stats.data?.range.from}/${stats.data?.range.to}/${stats.data?.range.calendar_tz}/${granularity}/${statsRoute ?? "all"}`;
   const previous = stats.data?.previous?.summary ?? null;
   const tokenDelta = periodDeltaLabel(stats.data?.summary.total_tokens ?? 0, previous?.total_tokens);
   const requestDelta = periodDeltaLabel(stats.data?.summary.requests ?? 0, previous?.requests);
@@ -174,6 +180,15 @@ export function UsageAnalyticsPage({ preferences, onPreferencesChange, onNavigat
               天
             </button>
           </div>
+        </div>
+        <div className="usage-route-field">
+          <span>通道</span>
+          <AnalyticsSegmented
+            label="通道筛选"
+            value={routeFilter}
+            options={ROUTE_FILTER_OPTIONS}
+            onChange={(routeFilter) => onPreferencesChange({ ...current, routeFilter })}
+          />
         </div>
       </div>
 

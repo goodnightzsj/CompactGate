@@ -50,6 +50,47 @@ describe("log stats API", () => {
     } finally { redirect.mockRestore(); db.close(); }
   });
 
+  it("scopes statistics to one route and rejects unknown route values", async () => {
+    const app = await startApp();
+    const from = "2026-08-07T00:00:00.000Z";
+    const to = "2026-08-08T00:00:00.000Z";
+    const db = new DatabaseSync(path.join(app.dir, "compactgate-logs.sqlite"));
+    try {
+      const insert = db.prepare(`INSERT INTO request_logs (time, route, method, path, status, duration_ms, upstream_host, request_id, total_tokens)
+        VALUES (?, ?, 'POST', '/v1/responses', 200, 10, 'synthetic.invalid', ?, 10)`);
+      insert.run(from, "primary", "r-primary-1");
+      insert.run(from, "primary", "r-primary-2");
+      insert.run(from, "claude", "r-claude-1");
+      insert.run(from, "compact", "r-compact-1");
+    } finally { db.close(); }
+    const base = `${app.url}/api/logs/stats?${new URLSearchParams({ from, to })}`;
+    const all = await (await fetch(base)).json();
+    expect(all.summary.requests).toBe(4);
+    expect(all.range).toMatchObject({ from, to });
+    expect(all.range).not.toHaveProperty("route");
+    for (const [route, requests] of [["primary", 2], ["claude", 1], ["compact", 1]] as const) {
+      const response = await fetch(`${base}&route=${route}`);
+      expect(response.status).toBe(200);
+      const body = await response.json();
+      expect(body.range).toMatchObject({ from, to, route });
+      expect(body.summary.requests).toBe(requests);
+      expect(body.by_route).toEqual([expect.objectContaining({ route, requests })]);
+      expect(body.trend.reduce((sum: number, row: { requests: number }) => sum + row.requests, 0)).toBe(requests);
+    }
+    const usage = await fetch(`${base}&view=usage&route=claude`);
+    expect(usage.status).toBe(200);
+    await expect(usage.json()).resolves.toMatchObject({
+      view: "usage", range: expect.objectContaining({ from, to, route: "claude" }), summary: { requests: 1 }
+    });
+    for (const invalid of ["route=unknown", "route=", "route=all"]) {
+      const response = await fetch(`${base}&${invalid}`);
+      expect(response.status).toBe(400);
+      await expect(response.json()).resolves.toMatchObject({
+        error: "logs stats route must be primary, compact or claude."
+      });
+    }
+  });
+
   it("uses the selected window's actual duration for per-minute rates", async () => {
     const app = await startApp();
     const from = "2026-08-07T00:00:00.000Z";

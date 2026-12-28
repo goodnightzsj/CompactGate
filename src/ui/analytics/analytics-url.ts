@@ -12,6 +12,7 @@ import {
   defaultUsageDates,
   type AnalyticsGranularity,
   type AnalyticsPreset,
+  type AnalyticsRouteFilter,
   type SortDirection,
   type SortPreference
 } from "./analytics-data.js";
@@ -26,7 +27,8 @@ const DEFAULT_ANALYTICS_PREFERENCES: AnalyticsPreferences = {
   speedTrend: "average",
   modelSort: { key: "requests", direction: "descending" },
   modelPathSort: { key: "requests", direction: "descending" },
-  endpointSort: { key: "requests", direction: "descending" }
+  endpointSort: { key: "requests", direction: "descending" },
+  routeFilter: "all"
 };
 
 const PRESETS: readonly AnalyticsPreset[] = ["24h", "7d", "30d"];
@@ -48,6 +50,7 @@ const USAGE_MODEL_SORT_KEYS: readonly UsageModelSortKey[] = [
 ];
 const DEFAULT_USAGE_MODEL_SORT: SortPreference<UsageModelSortKey> = { key: "requests", direction: "descending" };
 const GRANULARITIES: readonly AnalyticsGranularity[] = ["hour", "day"];
+const ROUTE_FILTERS: readonly AnalyticsRouteFilter[] = ["all", "primary", "compact", "claude"];
 
 function hashPage(hash: string): string {
   return hash.replace(/^#/, "").split("?")[0];
@@ -136,6 +139,8 @@ export function readAnalyticsPreferencesFromHash(hash: string): AnalyticsPrefere
   if (latencyTrend) { preferences.latencyTrend = latencyTrend; found = true; }
   const speedTrend = pick(params.get("speed_trend"), LATENCY_TRENDS);
   if (speedTrend) { preferences.speedTrend = speedTrend; found = true; }
+  const routeFilter = pick(params.get("route"), ROUTE_FILTERS);
+  if (routeFilter) { preferences.routeFilter = routeFilter; found = true; }
   const modelSort = readSortPreference(params, "sort", "dir", MODEL_SORT_KEYS, DEFAULT_ANALYTICS_PREFERENCES.modelSort);
   if (modelSort) { preferences.modelSort = modelSort; found = true; }
   const modelPathSort = readSortPreference(params, "path_sort", "path_dir", MODEL_PATH_SORT_KEYS, DEFAULT_ANALYTICS_PREFERENCES.modelPathSort);
@@ -169,6 +174,9 @@ export function analyticsPreferencesQuery(preferences: AnalyticsPreferences): st
   if (preferences.speedTrend !== DEFAULT_ANALYTICS_PREFERENCES.speedTrend) {
     params.set("speed_trend", preferences.speedTrend);
   }
+  if (preferences.routeFilter !== DEFAULT_ANALYTICS_PREFERENCES.routeFilter) {
+    params.set("route", preferences.routeFilter);
+  }
   writeSortPreference(params, "sort", "dir", preferences.modelSort, DEFAULT_ANALYTICS_PREFERENCES.modelSort);
   writeSortPreference(params, "path_sort", "path_dir", preferences.modelPathSort, DEFAULT_ANALYTICS_PREFERENCES.modelPathSort);
   writeSortPreference(params, "endpoint_sort", "endpoint_dir", preferences.endpointSort, DEFAULT_ANALYTICS_PREFERENCES.endpointSort);
@@ -181,8 +189,9 @@ export function readUsagePreferencesFromHash(hash: string): UsagePreferences | n
   const params = hashQuery(hash);
   if (!params) return null;
   const modelSort = readSortPreference(params, "model_sort", "model_dir", USAGE_MODEL_SORT_KEYS, DEFAULT_USAGE_MODEL_SORT);
+  const routeFilter = pick(params.get("route"), ROUTE_FILTERS);
   const hasAny = params.has("from") || params.has("to") || params.has("granularity") ||
-    params.has("endpoint") || modelSort !== null;
+    params.has("endpoint") || modelSort !== null || routeFilter !== undefined;
   if (!hasAny) return null;
   const defaults = defaultUsageDates();
   const from = params.get("from") ?? defaults.from;
@@ -197,7 +206,8 @@ export function readUsagePreferencesFromHash(hash: string): UsagePreferences | n
     to,
     granularity: pick(params.get("granularity"), GRANULARITIES) ?? "day",
     endpointMeasure: pick(params.get("endpoint"), MEASURES) ?? "requests",
-    modelSort: modelSort ?? DEFAULT_USAGE_MODEL_SORT
+    modelSort: modelSort ?? DEFAULT_USAGE_MODEL_SORT,
+    routeFilter: routeFilter ?? "all"
   };
 }
 
@@ -209,6 +219,7 @@ export function usagePreferencesQuery(preferences: UsagePreferences): string {
   if (preferences.to !== defaults.to) params.set("to", preferences.to);
   if (preferences.granularity !== "day") params.set("granularity", preferences.granularity);
   if (preferences.endpointMeasure !== "requests") params.set("endpoint", preferences.endpointMeasure);
+  if (preferences.routeFilter !== "all") params.set("route", preferences.routeFilter);
   writeSortPreference(params, "model_sort", "model_dir", preferences.modelSort, DEFAULT_USAGE_MODEL_SORT);
   return params.toString();
 }

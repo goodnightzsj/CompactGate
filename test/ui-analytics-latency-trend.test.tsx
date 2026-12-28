@@ -64,7 +64,8 @@ const BASE: AnalyticsPreferences = {
   customRange: null, latencyTrend: "average", speedTrend: "average",
   modelSort: { key: "requests", direction: "descending" },
   modelPathSort: { key: "requests", direction: "descending" },
-  endpointSort: { key: "requests", direction: "descending" }
+  endpointSort: { key: "requests", direction: "descending" },
+  routeFilter: "all"
 };
 
 describe("dashboard duration trend statistic switch", () => {
