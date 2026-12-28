@@ -538,6 +538,8 @@ Primary 健康分类与通用恢复排除共用账号失败证据：明确的错
 
 Studio 健康页在“存储与客户端”与“搜索回退”之间渲染“Primary 调度”区块：调度模式、候选数、可接新流量数、冷却或隔离数摘要，待生效强制选择的提示，以及每个候选的状态徽标、成功/失败、进行中、粘性会话、优先级、首字耗时、最近结果、冷却截止时间、模型冷却与失败构成；“配置档案与路由”按钮跳到配置页的路由页签。没有候选时提示先保存 Codex 档案并设置当前档案。
 
+候选有失败、冷却/隔离或模型冷却时显示“重置健康”，有粘性会话时显示“清除粘性会话”，均需行内二次确认。`POST /api/primary-failover/reset` 接受 `{ "candidate_id": "…", "scope": "health" | "stickiness", "confirm": true }`：`health` 原地清除该候选的成功/失败计数、冷却/隔离、模型冷却与最近结果并保留在途计数（进行中的旧预留随后完成时按新状态结算）；`stickiness` 只删除该候选的 session/continuation/compaction 绑定并返回清除条数。未知候选返回 404，缺少 `candidate_id`、非法 `scope` 或未带 `confirm: true` 返回 400；成功后广播 Studio 快照并刷新健康。
+
 ### `web_search_fallback`
 
 Codex Responses 与 Claude Messages 的原生搜索可共用自动回退，不按 host 白名单区分。默认策略（`on_error: "unsupported"`）下，客户端与上游协议一致时第一次仍发送原生搜索；只有明确的“不支持 web_search”错误才记忆该档案，并在本次请求内改用 MCP、由同一模型继续回答。以后同一连接与模型直接使用 MCP，切换档案再切回来或重启服务都保留记忆。认证、限流、配额、模糊 400 或仅拒绝 `external_web_access` 等工具参数时，后续请求仍可使用原生搜索。升级后，曾按旧规则记为不支持的连接会在下次同协议搜索时重新探测。

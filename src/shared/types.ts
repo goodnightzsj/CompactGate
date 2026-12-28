@@ -1197,6 +1197,15 @@ export interface PrimaryFailoverHealth {
   candidates: PrimaryFailoverCandidateHealth[];
 }
 
+export type PrimaryFailoverResetScope = "health" | "stickiness";
+
+export interface PrimaryFailoverResetResult {
+  candidate_id: string;
+  scope: PrimaryFailoverResetScope;
+  health_reset: boolean;
+  stickiness_cleared: number;
+}
+
 export interface HealthSearchFallbackEndpoint {
   provider: "mysearch" | "tavily";
   url: string;

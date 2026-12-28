@@ -2,7 +2,8 @@ import type {
   CompactGateConfig,
   PrimaryFailoverCandidateState,
   PrimaryFailoverHealth,
-  PrimaryFailoverMode
+  PrimaryFailoverMode,
+  PrimaryFailoverResetScope
 } from "../shared/types.js";
 import {
   candidateSignatures,
@@ -301,6 +302,30 @@ export class PrimaryFailoverState {
     this.generation += 1;
     this.stickiness.clear();
     this.forcedProfileId = profileId;
+  }
+
+  /**
+   * Operator reset for one current candidate: `health` clears its failure
+   * counters, cooldowns and model cooldowns in place (in-flight stays intact),
+   * while `stickiness` drops its session/continuation/compaction pins. Returns
+   * null when the candidate is not part of the current scheduling set.
+   */
+  resetCandidate(
+    config: CompactGateConfig,
+    candidateId: string,
+    scope: PrimaryFailoverResetScope
+  ): { health_reset: boolean; stickiness_cleared: number } | null {
+    const candidate = codexPrimaryCandidates(config).find((item) => item.id === candidateId);
+    if (!candidate) {
+      return null;
+    }
+    if (scope === "health") {
+      return { health_reset: this.health.reset(candidate.id), stickiness_cleared: 0 };
+    }
+    return {
+      health_reset: false,
+      stickiness_cleared: this.stickiness.forgetProfiles(new Set([candidate.id]))
+    };
   }
 
   /**

@@ -746,6 +746,43 @@
   overflow-wrap: anywhere;
 }
 
+.health-primary-failover-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.health-primary-failover-confirm {
+  display: grid;
+  gap: 8px;
+  padding: 10px 12px;
+  border: 1px solid color-mix(in srgb, var(--brick) 30%, var(--hairline));
+  border-radius: var(--radius-sm);
+  background: var(--brick-soft);
+}
+
+.health-primary-failover-confirm p {
+  margin: 0;
+  color: var(--brick);
+  font-size: 0.76rem;
+  line-height: 1.5;
+}
+
+.health-primary-failover-confirm > div {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.health-primary-failover-feedback {
+  margin: 0;
+  font-size: 0.74rem;
+  line-height: 1.5;
+}
+
+.health-primary-failover-feedback.is-success { color: var(--forest); }
+.health-primary-failover-feedback.is-error { color: var(--brick); }
+
 /* ---- Search fallback runtime ---- */
 
 .health-search-fallback {

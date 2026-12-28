@@ -1073,6 +1073,103 @@ describe("PrimaryFailoverState.snapshot", () => {
   });
 });
 
+describe("PrimaryFailoverState.resetCandidate", () => {
+  it("clears health evidence in place while keeping sticky pins and in-flight load", () => {
+    const config = configWithCodexProfiles([codexProfile("codex-a", "Codex A", "http://127.0.0.1:9101/v1")]);
+    const { state } = createState(1_000);
+    recordModelRequests(state, config, "gone-model", 11, 404, "Upstream returned HTTP 404: model gone-model not found.");
+    const failed = selectAndReserve(state, config, { model: "gpt-5.5", sessionKey: "session-1" });
+    state.recordResult(failed, 401, "Upstream returned HTTP 401: invalid token.");
+
+    let snapshot = state.snapshot(config);
+    expect(snapshot.candidates[0]).toMatchObject({
+      state: "quarantined",
+      failures: 12,
+      auth_failures: 1,
+      sticky_sessions: 1
+    });
+    expect(snapshot.candidates[0].model_cooldowns).toHaveLength(1);
+
+    const pending = selectAndReserve(state, config, { model: "gpt-5.5" });
+    expect(state.snapshot(config).candidates[0].in_flight).toBe(1);
+
+    expect(state.resetCandidate(config, "codex-a", "health")).toEqual({
+      health_reset: true,
+      stickiness_cleared: 0
+    });
+    snapshot = state.snapshot(config);
+    expect(snapshot.candidates[0]).toMatchObject({
+      state: "healthy",
+      successes: 0,
+      failures: 0,
+      auth_failures: 0,
+      quota_failures: 0,
+      transient_failures: 0,
+      rate_limit_failures: 0,
+      empty_stream_failures: 0,
+      quarantine_until: null,
+      cooldown_until: null,
+      rate_limit_until: null,
+      sticky_only_until: null,
+      last_result_at: null,
+      last_first_token_ms: null,
+      sticky_sessions: 1,
+      in_flight: 1,
+      model_cooldowns: []
+    });
+
+    state.recordResult(pending, 200, null);
+    snapshot = state.snapshot(config);
+    expect(snapshot.candidates[0]).toMatchObject({
+      state: "healthy",
+      successes: 1,
+      failures: 0,
+      in_flight: 0
+    });
+  });
+
+  it("clears only the selected candidate's sticky pins and reports the count", () => {
+    const config = configWithCodexProfiles([
+      codexProfile("codex-a", "Codex A", "http://127.0.0.1:9101/v1"),
+      codexProfile("codex-b", "Codex B", "http://127.0.0.1:9102/v1")
+    ]);
+    const { state } = createState(1_000);
+    state.forceNextProfileSelection(config, "codex-b");
+    const b = selectAndReserve(state, config, { model: "gpt-5.5", sessionKey: "session-b" });
+    expect(b.profileId).toBe("codex-b");
+    state.recordResult(b, 200, null);
+    state.recordResult(selectAndReserve(state, config, { model: "gpt-5.5", sessionKey: "session-a1" }), 200, null);
+    state.recordResult(selectAndReserve(state, config, { model: "gpt-5.5", sessionKey: "session-a2" }), 200, null);
+
+    let snapshot = state.snapshot(config);
+    expect(snapshot.candidates.find((item) => item.profile_id === "codex-a")?.sticky_sessions).toBe(2);
+    expect(snapshot.candidates.find((item) => item.profile_id === "codex-b")?.sticky_sessions).toBe(1);
+
+    expect(state.resetCandidate(config, "codex-a", "stickiness")).toEqual({
+      health_reset: false,
+      stickiness_cleared: 2
+    });
+    snapshot = state.snapshot(config);
+    expect(snapshot.candidates.find((item) => item.profile_id === "codex-a")).toMatchObject({
+      sticky_sessions: 0,
+      successes: 2,
+      state: "healthy"
+    });
+    expect(snapshot.candidates.find((item) => item.profile_id === "codex-b")?.sticky_sessions).toBe(1);
+  });
+
+  it("returns null for candidates outside the current scheduling set", () => {
+    const config = configWithCodexProfiles([codexProfile("codex-a", "Codex A", "http://127.0.0.1:9101/v1")]);
+    const { state } = createState(1_000);
+    expect(state.resetCandidate(config, "missing", "health")).toBeNull();
+    expect(state.resetCandidate(config, "missing", "stickiness")).toBeNull();
+    expect(state.resetCandidate(config, "codex-a", "health")).toEqual({
+      health_reset: false,
+      stickiness_cleared: 0
+    });
+  });
+});
+
 describe("primary route result classification", () => {
   it.each([
     [401, "invalid token", "auth"],

@@ -1,10 +1,14 @@
+import { useState } from "react";
 import type {
   HealthResponse,
   PrimaryFailoverCandidateHealth,
   PrimaryFailoverCandidateState,
   PrimaryFailoverHealth,
-  PrimaryFailoverMode
+  PrimaryFailoverMode,
+  PrimaryFailoverResetResult,
+  PrimaryFailoverResetScope
 } from "../../shared/types.js";
+import { api, errorSummary } from "../shared/api.js";
 import { formatShortDateTime } from "../shared/format.js";
 
 const STATE_LABELS: Record<PrimaryFailoverCandidateState, string> = {
@@ -22,6 +26,18 @@ const STATE_TONES: Record<PrimaryFailoverCandidateState, string> = {
   cooling: "is-warn",
   quarantined: "is-bad"
 };
+
+interface PendingReset {
+  candidateId: string;
+  candidateName: string;
+  scope: PrimaryFailoverResetScope;
+  stickyCount: number;
+}
+
+interface Feedback {
+  kind: "success" | "error";
+  text: string;
+}
 
 function modeLabel(mode: PrimaryFailoverMode): string {
   if (mode === "pinned") return "下一次请求强制指定";
@@ -49,17 +65,54 @@ function failureBreakdown(candidate: PrimaryFailoverCandidateHealth): string[] {
 }
 
 /**
- * Read-only view of Primary failover scheduling: mode, candidate health,
- * cooldown deadlines, in-flight and sticky load, and model cooldowns.
+ * Primary failover scheduling view with explicit operator controls: reset one
+ * candidate's health evidence or clear its sticky pins after inline confirmation.
  */
 export function HealthPrimaryFailoverSection({
   health,
+  onRefresh,
   onConfigure
 }: {
   health: HealthResponse | null;
+  onRefresh: () => void;
   onConfigure?: () => void;
 }) {
+  const [pending, setPending] = useState<PendingReset | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [feedback, setFeedback] = useState<Feedback | null>(null);
   const failover = health?.primary_failover ?? null;
+
+  async function confirmReset() {
+    if (!pending) return;
+    setBusy(true);
+    setFeedback(null);
+    try {
+      const result = await api<PrimaryFailoverResetResult>("/api/primary-failover/reset", {
+        method: "POST",
+        body: JSON.stringify({ candidate_id: pending.candidateId, scope: pending.scope, confirm: true })
+      });
+      const name = pending.candidateName;
+      setPending(null);
+      setFeedback({
+        kind: "success",
+        text: pending.scope === "health"
+          ? result.health_reset
+            ? `已重置 ${name} 的健康状态，下一次请求会重新探测。`
+            : `${name} 的健康状态已是干净状态。`
+          : `已清除 ${name} 的 ${result.stickiness_cleared} 个粘性会话。`
+      });
+      onRefresh();
+    } catch (error) {
+      setFeedback({ kind: "error", text: errorSummary(error) });
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function askReset(next: PendingReset) {
+    setFeedback(null);
+    setPending(next);
+  }
 
   return (
     <section className="health-primary-failover" aria-labelledby="health-primary-failover-title">
@@ -75,13 +128,37 @@ export function HealthPrimaryFailoverSection({
       {!failover ? (
         <p className="health-runtime-empty" role="status">等待健康采样以显示 Primary 调度状态。</p>
       ) : (
-        <FailoverBody failover={failover} />
+        <FailoverBody
+          failover={failover}
+          pending={pending}
+          busy={busy}
+          feedback={feedback}
+          onAsk={askReset}
+          onCancel={() => setPending(null)}
+          onConfirm={() => void confirmReset()}
+        />
       )}
     </section>
   );
 }
 
-function FailoverBody({ failover }: { failover: PrimaryFailoverHealth }) {
+function FailoverBody({
+  failover,
+  pending,
+  busy,
+  feedback,
+  onAsk,
+  onCancel,
+  onConfirm
+}: {
+  failover: PrimaryFailoverHealth;
+  pending: PendingReset | null;
+  busy: boolean;
+  feedback: Feedback | null;
+  onAsk: (next: PendingReset) => void;
+  onCancel: () => void;
+  onConfirm: () => void;
+}) {
   const ready = failover.candidates.filter((candidate) => candidate.state === "healthy").length;
   const blocked = failover.candidates.length - ready;
 
@@ -115,17 +192,51 @@ function FailoverBody({ failover }: { failover: PrimaryFailoverHealth }) {
       ) : (
         <ul className="health-primary-failover-list">
           {failover.candidates.map((candidate) => (
-            <CandidateRow key={candidate.candidate_id} candidate={candidate} />
+            <CandidateRow
+              key={candidate.candidate_id}
+              candidate={candidate}
+              pending={pending}
+              busy={busy}
+              onAsk={onAsk}
+              onCancel={onCancel}
+              onConfirm={onConfirm}
+            />
           ))}
         </ul>
+      )}
+      {feedback && (
+        <p
+          className={`health-primary-failover-feedback is-${feedback.kind}`}
+          role={feedback.kind === "error" ? "alert" : "status"}
+          aria-live="polite"
+        >
+          {feedback.text}
+        </p>
       )}
     </>
   );
 }
 
-function CandidateRow({ candidate }: { candidate: PrimaryFailoverCandidateHealth }) {
+function CandidateRow({
+  candidate,
+  pending,
+  busy,
+  onAsk,
+  onCancel,
+  onConfirm
+}: {
+  candidate: PrimaryFailoverCandidateHealth;
+  pending: PendingReset | null;
+  busy: boolean;
+  onAsk: (next: PendingReset) => void;
+  onCancel: () => void;
+  onConfirm: () => void;
+}) {
   const due = deadlines(candidate);
   const breakdown = failureBreakdown(candidate);
+  const canResetHealth = candidate.state !== "healthy" || candidate.failures > 0 || candidate.model_cooldowns.length > 0;
+  const canClearSticky = candidate.sticky_sessions > 0;
+  const confirming = pending?.candidateId === candidate.candidate_id ? pending : null;
 
   return (
     <li className="health-primary-failover-candidate">
@@ -166,6 +277,55 @@ function CandidateRow({ candidate }: { candidate: PrimaryFailoverCandidateHealth
         <div className="health-primary-failover-breakdown">
           <span>失败构成</span>
           <span>{breakdown.join(" · ")}</span>
+        </div>
+      )}
+      {(canResetHealth || canClearSticky) && !confirming && (
+        <div className="health-primary-failover-actions">
+          {canResetHealth && (
+            <button
+              type="button"
+              className="ghost-button btn-sm"
+              disabled={busy}
+              onClick={() => onAsk({
+                candidateId: candidate.candidate_id,
+                candidateName: candidate.name,
+                scope: "health",
+                stickyCount: candidate.sticky_sessions
+              })}
+            >
+              重置健康
+            </button>
+          )}
+          {canClearSticky && (
+            <button
+              type="button"
+              className="ghost-button btn-sm"
+              disabled={busy}
+              onClick={() => onAsk({
+                candidateId: candidate.candidate_id,
+                candidateName: candidate.name,
+                scope: "stickiness",
+                stickyCount: candidate.sticky_sessions
+              })}
+            >
+              清除粘性会话
+            </button>
+          )}
+        </div>
+      )}
+      {confirming && (
+        <div className="health-primary-failover-confirm" role="alert">
+          <p>
+            {confirming.scope === "health"
+              ? `确认重置 ${candidate.name} 的健康状态？将清除成功/失败计数、冷却/隔离与模型冷却，下一次请求会重新探测。`
+              : `确认清除 ${candidate.name} 的 ${confirming.stickyCount} 个粘性会话？已绑定的会话将重新参与调度。`}
+          </p>
+          <div>
+            <button type="button" className="solid-button danger-solid-button" onClick={onConfirm} disabled={busy}>
+              {busy ? "正在处理…" : confirming.scope === "health" ? "确认重置" : "确认清除"}
+            </button>
+            <button type="button" className="ghost-button" onClick={onCancel} disabled={busy}>取消</button>
+          </div>
         </div>
       )}
     </li>

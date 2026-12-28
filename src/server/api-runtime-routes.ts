@@ -49,6 +49,28 @@ export async function handleRuntimeApi(
     return true;
   }
 
+  if (req.method === "POST" && url.pathname === "/api/primary-failover/reset") {
+    const body = requireRecord(await readJsonBody(req), "primary failover reset body must be a JSON object.");
+    const candidateId = body.candidate_id;
+    if (typeof candidateId !== "string" || candidateId.length === 0) {
+      throw new ConfigError("Primary failover reset requires candidate_id.");
+    }
+    const scope = body.scope;
+    if (scope !== "health" && scope !== "stickiness") {
+      throw new ConfigError("Primary failover reset scope must be health or stickiness.");
+    }
+    if (body.confirm !== true) {
+      throw new ConfigError("Primary failover reset requires confirm: true.");
+    }
+    const result = primaryFailover.resetCandidate(configStore.get(), candidateId, scope);
+    if (!result) {
+      throw new ConfigError("Primary candidate not found.", 404);
+    }
+    broadcastRuntimeSnapshot(runtime);
+    sendJson(res, 200, { candidate_id: candidateId, scope, ...result });
+    return true;
+  }
+
   if (req.method === "POST" && url.pathname === "/api/search-fallback/memory/clear") {
     const body = requireRecord(await readJsonBody(req), "search fallback memory clear body must be a JSON object.");
     if (body.confirm !== true) throw new ConfigError("Search fallback memory clear requires confirm: true.");

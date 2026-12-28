@@ -47,8 +47,9 @@ export class PrimaryStickinessStore {
     this.compactionStateStickiness.clear();
   }
 
-  /** Drop only the pins that point at the given profiles. */
-  forgetProfiles(profileIds: Set<string>): void {
+  /** Drop only the pins that point at the given candidates; returns how many were removed. */
+  forgetProfiles(profileIds: Set<string>): number {
+    let removed = 0;
     for (const map of [
       this.sessionStickiness,
       this.continuationStickiness,
@@ -58,9 +59,11 @@ export class PrimaryStickinessStore {
       for (const [key, entry] of map.entries()) {
         if (profileIds.has(entry.profileId)) {
           map.delete(key);
+          removed += 1;
         }
       }
     }
+    return removed;
   }
 
   selectProfileId(

@@ -73,4 +73,112 @@ describe("health primary failover snapshot", () => {
     expect(after.primary_failover.candidates.find((candidate) => candidate.profile_id === second))
       .toMatchObject({ state: "healthy", successes: 1, failures: 0, last_result_at: expect.any(String) });
   });
+
+  it("resets one candidate's health or sticky pins only after confirmation", async () => {
+    const badUpstream = await startCapturedOpenAiUpstream([], (res) => {
+      res.writeHead(401, { "content-type": "application/json" });
+      res.end(JSON.stringify({ error: { message: "invalid token" } }));
+    });
+    const goodUpstream = await startCapturedOpenAiUpstream([], (res) => writeJson(res, { ok: "reset" }));
+    const app = await startApp(badUpstream.url, badUpstream.url);
+    const idA = await saveCodexProfile(app.url, badUpstream.url, "reset-primary-a", badUpstream.url);
+    const idB = await saveCodexProfile(app.url, goodUpstream.url, "reset-primary-b", goodUpstream.url);
+    const apply = await fetch(`${app.url}/api/config/profiles/apply`, {
+      method: "POST",
+      headers: JSON_HEADERS,
+      body: JSON.stringify({ scope: "codex", profile_id: idA })
+    });
+    expect(apply.status).toBe(200);
+
+    const failed = await fetch(`${app.url}/v1/responses`, {
+      method: "POST",
+      headers: { ...JSON_HEADERS, "x-compactgate-session": "reset-session-a" },
+      body: JSON.stringify({ model: "gpt-5.5", input: "fail on a" })
+    });
+    expect(failed.status).toBe(401);
+    await failed.text();
+    const succeeded = await fetch(`${app.url}/v1/responses`, {
+      method: "POST",
+      headers: { ...JSON_HEADERS, "x-compactgate-session": "reset-session-b" },
+      body: JSON.stringify({ model: "gpt-5.5", input: "succeed on b" })
+    });
+    expect(succeeded.status).toBe(200);
+    await succeeded.text();
+
+    const { body: before } = await fetchJson<HealthResponse>(`${app.url}/api/health`, "GET");
+    expect(before.primary_failover.candidates.find((candidate) => candidate.profile_id === idA)).toMatchObject({
+      state: "quarantined",
+      failures: 1,
+      auth_failures: 1,
+      sticky_sessions: 1
+    });
+    expect(before.primary_failover.candidates.find((candidate) => candidate.profile_id === idB)).toMatchObject({
+      state: "healthy",
+      successes: 1,
+      sticky_sessions: 1
+    });
+
+    const post = (body: unknown) => fetch(`${app.url}/api/primary-failover/reset`, {
+      method: "POST",
+      headers: JSON_HEADERS,
+      body: JSON.stringify(body)
+    });
+
+    const missingCandidate = await post({ scope: "health", confirm: true });
+    expect(missingCandidate.status).toBe(400);
+    expect((await missingCandidate.json()).error).toBe("Primary failover reset requires candidate_id.");
+    const badScope = await post({ candidate_id: idA, scope: "other", confirm: true });
+    expect(badScope.status).toBe(400);
+    expect((await badScope.json()).error).toBe("Primary failover reset scope must be health or stickiness.");
+    const missingConfirm = await post({ candidate_id: idA, scope: "health" });
+    expect(missingConfirm.status).toBe(400);
+    expect((await missingConfirm.json()).error).toBe("Primary failover reset requires confirm: true.");
+    const unknown = await post({ candidate_id: "missing", scope: "health", confirm: true });
+    expect(unknown.status).toBe(404);
+    expect((await unknown.json()).error).toBe("Primary candidate not found.");
+    const nonObject = await fetch(`${app.url}/api/primary-failover/reset`, {
+      method: "POST",
+      headers: JSON_HEADERS,
+      body: JSON.stringify(["not", "an", "object"])
+    });
+    expect(nonObject.status).toBe(400);
+    expect((await nonObject.json()).error).toBe("primary failover reset body must be a JSON object.");
+
+    const healthReset = await post({ candidate_id: idA, scope: "health", confirm: true });
+    expect(healthReset.status).toBe(200);
+    expect(await healthReset.json()).toEqual({
+      candidate_id: idA,
+      scope: "health",
+      health_reset: true,
+      stickiness_cleared: 0
+    });
+    const { body: afterHealth } = await fetchJson<HealthResponse>(`${app.url}/api/health`, "GET");
+    expect(afterHealth.primary_failover.candidates.find((candidate) => candidate.profile_id === idA)).toMatchObject({
+      state: "healthy",
+      successes: 0,
+      failures: 0,
+      auth_failures: 0,
+      quarantine_until: null,
+      last_result_at: null,
+      model_cooldowns: [],
+      sticky_sessions: 1
+    });
+    expect(afterHealth.primary_failover.candidates.find((candidate) => candidate.profile_id === idB)).toMatchObject({
+      state: "healthy",
+      successes: 1,
+      sticky_sessions: 1
+    });
+
+    const stickyReset = await post({ candidate_id: idA, scope: "stickiness", confirm: true });
+    expect(stickyReset.status).toBe(200);
+    expect(await stickyReset.json()).toEqual({
+      candidate_id: idA,
+      scope: "stickiness",
+      health_reset: false,
+      stickiness_cleared: 1
+    });
+    const { body: afterSticky } = await fetchJson<HealthResponse>(`${app.url}/api/health`, "GET");
+    expect(afterSticky.primary_failover.candidates.find((candidate) => candidate.profile_id === idA)?.sticky_sessions).toBe(0);
+    expect(afterSticky.primary_failover.candidates.find((candidate) => candidate.profile_id === idB)?.sticky_sessions).toBe(1);
+  });
 });

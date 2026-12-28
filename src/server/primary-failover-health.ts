@@ -73,6 +73,31 @@ export class PrimaryProfileHealthStore {
     return this.health.get(profileId) ?? null;
   }
 
+  /** Clear failure evidence and blocks in place, keeping the record and in-flight count. */
+  reset(candidateId: string): boolean {
+    const health = this.health.get(candidateId);
+    if (!health) {
+      return false;
+    }
+    health.successes = 0;
+    health.failures = 0;
+    health.authFailures = 0;
+    health.quotaFailures = 0;
+    health.transientFailures = 0;
+    health.emptyStreamFailures = 0;
+    health.rateLimitFailures = 0;
+    health.modelIncompatibleFailuresByModel.clear();
+    health.cooldownUntil = 0;
+    health.quarantineUntil = 0;
+    health.rateLimitUntil = 0;
+    health.stickyOnlyUntil = 0;
+    health.lastFirstTokenMs = null;
+    health.lastResultAt = null;
+    health.modelCooldowns.clear();
+    health.version += 1;
+    return true;
+  }
+
   forProfile(profileId: string): ProfileHealth {
     const existing = this.health.get(profileId);
     if (existing) {

@@ -58,14 +58,14 @@ function failoverHealth(overrides: Partial<PrimaryFailoverHealth> = {}): HealthR
 
 describe("HealthPrimaryFailoverSection", () => {
   it("waits for the first health sample", () => {
-    const markup = renderToStaticMarkup(<HealthPrimaryFailoverSection health={null} />);
+    const markup = renderToStaticMarkup(<HealthPrimaryFailoverSection health={null} onRefresh={() => undefined} />);
     expect(markup).toContain("Primary 调度");
     expect(markup).toContain("等待健康采样");
   });
 
   it("renders an empty candidate list with the auto scheduling default", () => {
     const markup = renderToStaticMarkup(
-      <HealthPrimaryFailoverSection health={failoverHealth()} onConfigure={() => undefined} />
+      <HealthPrimaryFailoverSection health={failoverHealth()} onRefresh={() => undefined} onConfigure={() => undefined} />
     );
     expect(markup).toContain("自动调度");
     expect(markup).toContain("候选");
@@ -117,7 +117,7 @@ describe("HealthPrimaryFailoverSection", () => {
           }]
         })
       ]
-    })} />);
+    })} onRefresh={() => undefined} />);
     expect(markup).toContain("2 个");
     expect(markup).toContain("可接新流量");
     expect(markup).toContain("冷却或隔离");
@@ -139,6 +139,8 @@ describe("HealthPrimaryFailoverSection", () => {
     expect(markup).toContain("模型冷却");
     expect(markup).toContain("gpt-x");
     expect(markup).toContain("model gpt-x not found");
+    expect(markup).toContain("重置健康");
+    expect(markup).toContain("清除粘性会话");
   });
 
   it("announces a pending forced profile in pinned mode", () => {
@@ -147,7 +149,7 @@ describe("HealthPrimaryFailoverSection", () => {
       forced_profile_id: "codex-b",
       forced_profile_name: "Codex B",
       candidates: [candidate({ candidate_id: "codex-b", profile_id: "codex-b", profile_name: "Codex B", name: "Codex B" })]
-    })} />);
+    })} onRefresh={() => undefined} />);
     expect(markup).toContain("下一次请求强制指定");
     expect(markup).toContain("下一次 Primary 请求将强制选择");
     expect(markup).toContain("<strong>Codex B</strong>");
@@ -162,11 +164,183 @@ describe("HealthPrimaryFailoverSection", () => {
     try {
       await act(async () => root.render(<HealthPrimaryFailoverSection
         health={failoverHealth()}
+        onRefresh={() => undefined}
         onConfigure={onConfigure}
       />));
       await act(async () => [...host.querySelectorAll("button")]
         .find((button) => button.textContent === "配置档案与路由")!.click());
       expect(onConfigure).toHaveBeenCalledOnce();
+    } finally {
+      await act(async () => root.unmount());
+      host.remove();
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("shows reset actions only when a candidate has evidence or sticky sessions", () => {
+    const clean = renderToStaticMarkup(<HealthPrimaryFailoverSection
+      health={failoverHealth({ candidates: [candidate()] })}
+      onRefresh={() => undefined}
+    />);
+    expect(clean).not.toContain("重置健康");
+    expect(clean).not.toContain("清除粘性会话");
+
+    const unhealthy = renderToStaticMarkup(<HealthPrimaryFailoverSection
+      health={failoverHealth({ candidates: [candidate({ state: "quarantined", failures: 1, auth_failures: 1 })] })}
+      onRefresh={() => undefined}
+    />);
+    expect(unhealthy).toContain("重置健康");
+    expect(unhealthy).not.toContain("清除粘性会话");
+
+    const sticky = renderToStaticMarkup(<HealthPrimaryFailoverSection
+      health={failoverHealth({ candidates: [candidate({ sticky_sessions: 2 })] })}
+      onRefresh={() => undefined}
+    />);
+    expect(sticky).not.toContain("重置健康");
+    expect(sticky).toContain("清除粘性会话");
+  });
+
+  it("resets candidate health only after inline confirmation and refreshes", async () => {
+    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+    const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
+      if (url === "/api/primary-failover/reset" && init?.method === "POST") {
+        expect(JSON.parse(String(init.body))).toEqual({
+          candidate_id: "codex-a",
+          scope: "health",
+          confirm: true
+        });
+        return Response.json({
+          candidate_id: "codex-a",
+          scope: "health",
+          health_reset: true,
+          stickiness_cleared: 0
+        });
+      }
+      throw new Error(`Unexpected: ${url}`);
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    const onRefresh = vi.fn();
+    const host = document.createElement("div");
+    document.body.append(host);
+    const root = createRoot(host);
+    try {
+      await act(async () => root.render(<HealthPrimaryFailoverSection
+        health={failoverHealth({ candidates: [candidate({ state: "quarantined", failures: 1, auth_failures: 1 })] })}
+        onRefresh={onRefresh}
+      />));
+      await act(async () => [...host.querySelectorAll("button")]
+        .find((button) => button.textContent === "重置健康")!.click());
+      expect(host.textContent).toContain("确认重置 Codex A 的健康状态");
+      expect(fetchMock).not.toHaveBeenCalled();
+
+      await act(async () => [...host.querySelectorAll("button")]
+        .find((button) => button.textContent === "确认重置")!.click());
+      expect(fetchMock).toHaveBeenCalledOnce();
+      expect(host.textContent).toContain("已重置 Codex A 的健康状态，下一次请求会重新探测。");
+      expect(onRefresh).toHaveBeenCalledOnce();
+    } finally {
+      await act(async () => root.unmount());
+      host.remove();
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("clears sticky sessions after confirmation and reports the cleared count", async () => {
+    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+    const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
+      if (url === "/api/primary-failover/reset" && init?.method === "POST") {
+        expect(JSON.parse(String(init.body))).toEqual({
+          candidate_id: "codex-a",
+          scope: "stickiness",
+          confirm: true
+        });
+        return Response.json({
+          candidate_id: "codex-a",
+          scope: "stickiness",
+          health_reset: false,
+          stickiness_cleared: 2
+        });
+      }
+      throw new Error(`Unexpected: ${url}`);
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    const onRefresh = vi.fn();
+    const host = document.createElement("div");
+    document.body.append(host);
+    const root = createRoot(host);
+    try {
+      await act(async () => root.render(<HealthPrimaryFailoverSection
+        health={failoverHealth({ candidates: [candidate({ sticky_sessions: 2 })] })}
+        onRefresh={onRefresh}
+      />));
+      await act(async () => [...host.querySelectorAll("button")]
+        .find((button) => button.textContent === "清除粘性会话")!.click());
+      expect(host.textContent).toContain("确认清除 Codex A 的 2 个粘性会话");
+
+      await act(async () => [...host.querySelectorAll("button")]
+        .find((button) => button.textContent === "确认清除")!.click());
+      expect(fetchMock).toHaveBeenCalledOnce();
+      expect(host.textContent).toContain("已清除 Codex A 的 2 个粘性会话。");
+      expect(onRefresh).toHaveBeenCalledOnce();
+    } finally {
+      await act(async () => root.unmount());
+      host.remove();
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("cancels a pending reset without calling the API", async () => {
+    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+    const fetchMock = vi.fn();
+    vi.stubGlobal("fetch", fetchMock);
+    const host = document.createElement("div");
+    document.body.append(host);
+    const root = createRoot(host);
+    try {
+      await act(async () => root.render(<HealthPrimaryFailoverSection
+        health={failoverHealth({ candidates: [candidate({ sticky_sessions: 1 })] })}
+        onRefresh={() => undefined}
+      />));
+      await act(async () => [...host.querySelectorAll("button")]
+        .find((button) => button.textContent === "清除粘性会话")!.click());
+      expect(host.textContent).toContain("确认清除 Codex A 的 1 个粘性会话");
+      await act(async () => [...host.querySelectorAll("button")]
+        .find((button) => button.textContent === "取消")!.click());
+      expect(host.textContent).not.toContain("确认清除 Codex A");
+      expect(fetchMock).not.toHaveBeenCalled();
+    } finally {
+      await act(async () => root.unmount());
+      host.remove();
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("surfaces reset errors without refreshing", async () => {
+    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+    const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
+      if (url === "/api/primary-failover/reset" && init?.method === "POST") {
+        return Response.json({ error: "Primary candidate not found." }, { status: 404 });
+      }
+      throw new Error(`Unexpected: ${url}`);
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    const onRefresh = vi.fn();
+    const host = document.createElement("div");
+    document.body.append(host);
+    const root = createRoot(host);
+    try {
+      await act(async () => root.render(<HealthPrimaryFailoverSection
+        health={failoverHealth({ candidates: [candidate({ state: "cooling", failures: 11 })] })}
+        onRefresh={onRefresh}
+      />));
+      await act(async () => [...host.querySelectorAll("button")]
+        .find((button) => button.textContent === "重置健康")!.click());
+      await act(async () => [...host.querySelectorAll("button")]
+        .find((button) => button.textContent === "确认重置")!.click());
+      expect(host.textContent).toContain("Primary candidate not found.");
+      expect(host.querySelector(".health-primary-failover-feedback[role='alert']")?.textContent)
+        .toContain("Primary candidate not found.");
+      expect(onRefresh).not.toHaveBeenCalled();
     } finally {
       await act(async () => root.unmount());
       host.remove();

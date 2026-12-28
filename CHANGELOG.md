@@ -1,5 +1,14 @@
 # 变更与验证记录
 
+## 2026-12-29 · Primary 调度操作面（重置候选健康、清除粘性会话）
+
+在健康页“Primary 调度”区块为候选提供显式操作，并新增 `POST /api/primary-failover/reset`。详见本地报告 `docs/2026-12-29-primary-failover-controls.md`。
+
+- 状态操作：`PrimaryProfileHealthStore.reset(candidateId)` 原地清理成功/失败计数、分类失败、冷却/隔离/仅粘性截止时间、`lastResultAt`、`lastFirstTokenMs`、模型不兼容计数与 `modelCooldowns`，递增 `version` 并保留 `inFlight`（返回是否存在记录）；`PrimaryStickinessStore.forgetProfiles` 返回删除条数；`PrimaryFailoverState.resetCandidate(config, candidateId, scope)` 校验候选属于当前 `codexPrimaryCandidates` 并返回 `{ health_reset, stickiness_cleared }`（未知候选返回 null）。
+- API：`POST /api/primary-failover/reset` 校验 body 为对象、`candidate_id` 非空字符串、`scope` 为 `health` 或 `stickiness`、`confirm === true`；未知候选 `ConfigError(..., 404)`；成功后 `broadcastRuntimeSnapshot` 并返回 `{ candidate_id, scope, health_reset, stickiness_cleared }`；共享类型新增 `PrimaryFailoverResetScope` / `PrimaryFailoverResetResult`。
+- 健康页：`HealthPrimaryFailoverSection` 在候选有失败/冷却/模型冷却时显示“重置健康”，有粘性会话时显示“清除粘性会话”；点击进入行内二次确认（说明将清除的内容与粘性数量），确认后调用 API、显示成功/错误反馈并调用 `onRefresh`，错误保留确认块；`HealthPage` 传入 `onRefresh`；`health.css` 新增 `.health-primary-failover-actions` / `-confirm` / `-feedback` 样式。
+- 测试：`test/primary-failover.test.ts` 新增 `resetCandidate` 用例（原地清理保留粘性与在途、仅清除指定候选粘性并计数、未知候选 null）；`test/server-health-primary-failover.scenarios.ts` 新增 API 校验、健康重置与粘性清除场景；`test/ui-health-primary-failover.test.tsx` 新增操作可见性、确认重置/清除、取消与错误反馈用例。
+
 ## 2026-12-29 · Primary 调度状态（健康页区块、只读健康快照）
 
 把 Primary 故障转移的调度状态暴露到健康快照与健康页，便于判断当前模式、候选健康、冷却与粘性负载。详见本地报告 `docs/2026-12-29-primary-failover-health.md`。
