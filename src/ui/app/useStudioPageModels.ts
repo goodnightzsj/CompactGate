@@ -135,6 +135,29 @@ export function useStudioPageModels({
       : config.compact.model_override || "手动模型";
   }, [config, effectiveCompactModel]);
 
+  const resetLogFilters = () => {
+    logFeed.setRouteFilter("all");
+    logFeed.setStatusFilter("all");
+    logFeed.setHostFilter(ALL_HOSTS_FILTER);
+    logFeed.setSearchFilter("");
+    logFeed.setResponseModelFilter(undefined);
+    logFeed.setKeyNameFilter(undefined);
+    logFeed.setOutcomeFilter(undefined);
+    logFeed.setEndpointFilter(undefined);
+    logFeed.setStatusCodeFilter(undefined);
+    logFeed.setErrorSummaryFilter(undefined);
+    logFeed.setMinDurationMs(undefined);
+    logFeed.setMaxDurationMs(undefined);
+    logFeed.setMinFirstTokenMs(undefined);
+    logFeed.setMaxFirstTokenMs(undefined);
+    logFeed.setMinPostFirstTokenMs(undefined);
+    logFeed.setMaxPostFirstTokenMs(undefined);
+    logFeed.setMinGenerationTps(undefined);
+    logFeed.setMaxGenerationTps(undefined);
+    logFeed.setSearchRecoveryFilter(undefined);
+    logFeed.setDrilldown(undefined);
+  };
+
   return {
     pageOutlet: {
       currentPage,
@@ -165,70 +188,15 @@ export function useStudioPageModels({
         logFeed.setDrilldown(filter);
       },
       onLogErrorFilter: () => {
-        logFeed.setRouteFilter("all");
+        resetLogFilters();
         logFeed.setStatusFilter("error");
-        logFeed.setHostFilter(ALL_HOSTS_FILTER);
-        logFeed.setSearchFilter("");
-        logFeed.setResponseModelFilter(undefined);
-        logFeed.setKeyNameFilter(undefined);
-        logFeed.setOutcomeFilter(undefined);
-        logFeed.setEndpointFilter(undefined);
-        logFeed.setStatusCodeFilter(undefined);
-        logFeed.setErrorSummaryFilter(undefined);
-        logFeed.setMinDurationMs(undefined);
-        logFeed.setMaxDurationMs(undefined);
-        logFeed.setMinFirstTokenMs(undefined);
-        logFeed.setMaxFirstTokenMs(undefined);
-        logFeed.setMinPostFirstTokenMs(undefined);
-        logFeed.setMaxPostFirstTokenMs(undefined);
-        logFeed.setMinGenerationTps(undefined);
-        logFeed.setMaxGenerationTps(undefined);
-        logFeed.setSearchRecoveryFilter(undefined);
-        logFeed.setDrilldown(undefined);
       },
       onLogSearch: (search: string) => {
-        logFeed.setRouteFilter("all");
-        logFeed.setStatusFilter("all");
-        logFeed.setHostFilter(ALL_HOSTS_FILTER);
+        resetLogFilters();
         logFeed.setSearchFilter(search);
-        logFeed.setResponseModelFilter(undefined);
-        logFeed.setKeyNameFilter(undefined);
-        logFeed.setOutcomeFilter(undefined);
-        logFeed.setEndpointFilter(undefined);
-        logFeed.setStatusCodeFilter(undefined);
-        logFeed.setErrorSummaryFilter(undefined);
-        logFeed.setMinDurationMs(undefined);
-        logFeed.setMaxDurationMs(undefined);
-        logFeed.setMinFirstTokenMs(undefined);
-        logFeed.setMaxFirstTokenMs(undefined);
-        logFeed.setMinPostFirstTokenMs(undefined);
-        logFeed.setMaxPostFirstTokenMs(undefined);
-        logFeed.setMinGenerationTps(undefined);
-        logFeed.setMaxGenerationTps(undefined);
-        logFeed.setSearchRecoveryFilter(undefined);
-        logFeed.setDrilldown(undefined);
       },
       onLogOpen: (requestId: string) => {
-        logFeed.setRouteFilter("all");
-        logFeed.setStatusFilter("all");
-        logFeed.setHostFilter(ALL_HOSTS_FILTER);
-        logFeed.setSearchFilter("");
-        logFeed.setResponseModelFilter(undefined);
-        logFeed.setKeyNameFilter(undefined);
-        logFeed.setOutcomeFilter(undefined);
-        logFeed.setEndpointFilter(undefined);
-        logFeed.setStatusCodeFilter(undefined);
-        logFeed.setErrorSummaryFilter(undefined);
-        logFeed.setMinDurationMs(undefined);
-        logFeed.setMaxDurationMs(undefined);
-        logFeed.setMinFirstTokenMs(undefined);
-        logFeed.setMaxFirstTokenMs(undefined);
-        logFeed.setMinPostFirstTokenMs(undefined);
-        logFeed.setMaxPostFirstTokenMs(undefined);
-        logFeed.setMinGenerationTps(undefined);
-        logFeed.setMaxGenerationTps(undefined);
-        logFeed.setSearchRecoveryFilter(undefined);
-        logFeed.setDrilldown(undefined);
+        resetLogFilters();
         writeOpenLogIdToHash(requestId);
       },
       onLogPreview: (entry: RequestLogEntry) => {
@@ -240,26 +208,14 @@ export function useStudioPageModels({
         configActions.setPreviewHeaders(input.headers);
       },
       onLogSampleFilter: (target: LogSampleGroupTarget) => {
+        resetLogFilters();
         logFeed.setRouteFilter(target.route);
-        logFeed.setStatusFilter("all");
         logFeed.setHostFilter(target.host);
         logFeed.setSearchFilter(target.model ?? "");
-        logFeed.setResponseModelFilter(undefined);
-        logFeed.setKeyNameFilter(undefined);
-        logFeed.setOutcomeFilter(undefined);
-        logFeed.setEndpointFilter(undefined);
-        logFeed.setStatusCodeFilter(undefined);
-        logFeed.setErrorSummaryFilter(undefined);
-        logFeed.setMinDurationMs(undefined);
-        logFeed.setMaxDurationMs(undefined);
-        logFeed.setMinFirstTokenMs(undefined);
-        logFeed.setMaxFirstTokenMs(undefined);
-        logFeed.setMinPostFirstTokenMs(undefined);
-        logFeed.setMaxPostFirstTokenMs(undefined);
-        logFeed.setMinGenerationTps(undefined);
-        logFeed.setMaxGenerationTps(undefined);
-        logFeed.setSearchRecoveryFilter(undefined);
-        logFeed.setDrilldown(undefined);
+      },
+      onSearchRecoveryLogs: () => {
+        resetLogFilters();
+        logFeed.setSearchRecoveryFilter("any");
       },
       // An export error does not change whether the loaded data is stale.
       hasStaleData: hasConfig && bootstrapFailed,

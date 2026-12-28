@@ -38,8 +38,32 @@ describe("web search fallback configuration", () => {
     expect(reloaded.toPublicConfig().web_search_fallback).toMatchObject({ on_error: "always", max_searches: 8 });
   });
 
+  it("removes the block when a patch sends null and keeps it absent across reload", async () => {
+    const file = path.join(await makeConfigDir(), "compactgate.json");
+    const store = await ConfigStore.load(file);
+    await store.patch({ web_search_fallback: {
+      mysearch: { url: "http://127.0.0.1:8765/mcp", authorization_env: "MYSEARCH_TOKEN" },
+      on_error: "search_failure", max_searches: 8
+    } });
+    expect(store.get().web_search_fallback?.on_error).toBe("search_failure");
+
+    await store.patch({ web_search_fallback: null });
+    expect(store.get().web_search_fallback).toBeUndefined();
+    expect(store.toPublicConfig().web_search_fallback).toBeUndefined();
+    expect(Object.hasOwn(store.get(), "web_search_fallback")).toBe(false);
+    const reloaded = await ConfigStore.load(file);
+    expect(reloaded.get().web_search_fallback).toBeUndefined();
+
+    await store.patch({ web_search_fallback: { tavily: { url: "https://mcp.example/mcp" } } });
+    expect(store.get().web_search_fallback).toMatchObject({
+      mysearch: { url: "", authorization_env: "", tool_name: "search" },
+      tavily: { url: "https://mcp.example/mcp", authorization_env: "", tool_name: "tavily_search" },
+      on_error: "unsupported", max_searches: 4
+    });
+  });
+
   it.each([
-    null, [], { mysearch: null }, { mysearch: { url: 1 } },
+    [], { mysearch: null }, { mysearch: { url: 1 } },
     { mysearch: { url: "file:///etc/passwd" } },
     { mysearch: { url: "https://user:secret@example.org/mcp" } },
     { tavily: { url: "https://mcp.example/mcp?api_key=secret" } },

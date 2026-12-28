@@ -538,7 +538,7 @@ Codex Responses 与 Claude Messages 的原生搜索可共用自动回退，不�
 
 `on_error` 控制原生搜索失败后的替换范围：`unsupported`（默认，仅明确的“不支持 web_search”错误）、`search_failure`（任何原生失败都改走 MCP，但 401/402/403/429 仍原样返回客户端且不调用 MCP；非“不支持”类失败不写入记忆，下次仍先探测原生）或 `always`（不发送原生搜索，直接使用 MCP）。触发回退时，日志的 `native_error` 记录截断后的原生失败摘要（最多 240 字符）。
 
-在配置文件或 `PATCH /api/config` 中设置以下全局字段；档案切换不会覆盖它。示例中的 MySearch 地址须替换为实际 Streamable HTTP MCP 地址，令牌由运行 CompactGate 的进程环境提供：
+在配置文件或 `PATCH /api/config` 中设置以下全局字段；档案切换不会覆盖它。也可以在 Studio 的“配置 → 搜索回退”页签中编辑同样的字段（开关、触发策略、搜索上限与 MySearch / Tavily 端点），页签同样只保存环境变量名，令牌由运行 CompactGate 的进程环境提供。示例中的 MySearch 地址须替换为实际 Streamable HTTP MCP 地址：
 
 ```json
 {
@@ -559,7 +559,7 @@ Codex Responses 与 Claude Messages 的原生搜索可共用自动回退，不�
 }
 ```
 
-`on_error` 仅接受 `unsupported` / `search_failure` / `always`；`max_searches` 为 1–16 的整数（默认 4），限制单次请求内实际执行的 MCP 搜索次数，且仍服从工具自身的更小 `max_uses`。非法值在保存配置时被拒绝；局部 PATCH 省略这两个字段时保留原值。
+`on_error` 仅接受 `unsupported` / `search_failure` / `always`；`max_searches` 为 1–16 的整数（默认 4），限制单次请求内实际执行的 MCP 搜索次数，且仍服从工具自身的更小 `max_uses`。非法值在保存配置时被拒绝；局部 PATCH 省略这两个字段时保留原值。`PATCH /api/config` 传 `web_search_fallback: null` 会移除整块配置（Studio 关闭开关并保存时发送 `null`，配置文件不残留空对象）；导入文件中的 `null` 同样视为关闭。
 
 每次实际搜索依次尝试 MySearch、Tavily。握手失败、工具不存在、参数 schema 不兼容、工具报错或超时均进入下一家；空搜索结果是合法成功，不会无意义地再搜一次。MCP 工具必须声明 `query` 参数；配置的工具名须与该服务器 `tools/list` 一致。域名限制必须能映射到工具的 `include_domains` / `exclude_domains`，不支持时不会静默丢弃限制。每家最多 15 秒，整个请求仍受原有 deadline 与取消控制。
 
@@ -567,7 +567,7 @@ Codex Responses 与 Claude Messages 的原生搜索可共用自动回退，不�
 
 调用 MCP 前会校验工具选择与调用 ID。客户端显式选择其他工具，或模型返回空调用 ID 时，拒绝内部搜索并返回明确错误。原生搜索错误超过 8 MiB 缓冲上限时，返回完整的有界 502 错误。
 
-至少一个 URL 非空才启用；两个 URL 都清空即关闭。URL 仅接受 HTTP(S)，不能内嵌用户名、密码、query 或 fragment；鉴权使用 `authorization_env` 指定的 Bearer token，公开配置只返回环境变量名。此入口连接 HTTP MCP 服务，不自动读取 Codex/Claude 的私有 MCP 配置，也不启动 stdio MCP 子进程。
+至少一个 URL 非空才启用；两个 URL 都清空即关闭（Studio 关闭开关并保存会发送 `null` 移除整块配置）。URL 仅接受 HTTP(S)，不能内嵌用户名、密码、query 或 fragment；鉴权使用 `authorization_env` 指定的 Bearer token，公开配置只返回环境变量名。此入口连接 HTTP MCP 服务，不自动读取 Codex/Claude 的私有 MCP 配置，也不启动 stdio MCP 子进程。
 
 记忆按客户端、档案、上游协议、工具版本、模型及实际 URL/凭据/资源头/代理隔离，仅在日志 SQLite 中保存 SHA-256 指纹和时间。两端使用同一份账号头定义，透传 API Key、Cookie 或项目身份变化会重新探测；OAuth 正常刷新令牌保留同账号结论。升级后不复用缺少这些账号头的旧记忆。同进程并发首次请求协调探测；最多保留 8192 项，淘汰旧项后会重新学习。
 
@@ -781,9 +781,9 @@ Codex 与 Claude 请求都可携带 `x-compactgate-profile: PROFILE_ID` 做单�
 
 Claude 每次成功拉取模型目录后，首次选择只修改当前槽位，并就地展示模型名称、六槽位范围与覆盖提醒。点击“应用到全部 6 个槽位”才会统一填写；选择“仅此槽位”或在确认区域按 Escape 不会覆盖其他槽位，重新拉取前不重复提示。批量操作仍只更新草稿，保存配置后生效，之后可继续逐项调整；不会修改 Codex 模型设置。
 
-配置页五个 Tab 分别使用 `/config/profiles`、`/config/routes`、`/config/model`、`/config/logging` 和 `/config/portable`，可通过浏览器前进、后退回顾切换历史。旧 `/config/preview` 入口进入路由工作区。
+配置页六个 Tab 分别使用 `/config/profiles`、`/config/routes`、`/config/model`、`/config/search`、`/config/logging` 和 `/config/portable`，可通过浏览器前进、后退回顾切换历史。旧 `/config/preview` 入口进入路由工作区。
 
-配置页不要求一屏放下全部内容：主内容区统一纵向滚动，表单最大宽度为 1080px。连接页依次展示基础连接、密钥池、压缩策略与高级策略；短模型表单按内容高度展示。未修改时保存状态跟随内容，有草稿或错误时突出粘性保存栏，低高度窗口改回文档流以免遮挡字段；保存仍作用于全部配置。备份页先选择文件，再展开摘要和覆盖确认。
+配置页不要求一屏放下全部内容：主内容区统一纵向滚动，表单最大宽度为 1080px。连接页依次展示基础连接、密钥池、压缩策略与高级策略；短模型表单按内容高度展示。搜索回退页签是全局设置，不显示客户端切换：开关、触发策略、搜索上限与两个 MCP 端点进入同一草稿，关闭开关保存即移除 `web_search_fallback`；面板提供“查看搜索回退日志”入口（清空其他日志筛选并按 `search_recovery=any` 打开日志页）。未修改时保存状态跟随内容，有草稿或错误时突出粘性保存栏，低高度窗口改回文档流以免遮挡字段；保存仍作用于全部配置。备份页先选择文件，再展开摘要和覆盖确认。
 
 预览或重新部署必须使用新的空闲端口，并隔离构建产物、配置和数据库；不得覆盖当前服务使用的 `dist/`，也不得停止、重启或替换现有服务。预览使用合成数据，不复制生产凭据。详见项目 `AGENTS.md`。
 

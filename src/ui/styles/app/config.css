@@ -44,6 +44,7 @@
 .model-config-workspace > *,
 .profile-scope-grid > :not([hidden]),
 .config-section > [role="tabpanel"] > .logging-storage-panel,
+.config-section > [role="tabpanel"] > .search-fallback-panel,
 .config-section > [role="tabpanel"] > .config-portable-panel {
   animation: panel-fade-in 120ms var(--ease-out);
 }
@@ -2339,6 +2340,203 @@
   border-color: color-mix(in srgb, var(--brick) 38%, var(--hairline));
   background: var(--brick-soft);
   color: var(--brick);
+}
+
+/* ---- Search fallback (web_search_fallback) ---- */
+
+.search-fallback-panel {
+  display: grid;
+  max-width: 1120px;
+  gap: 16px;
+}
+
+.search-fallback-intro {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 12px;
+  align-items: end;
+  padding: 0 0 14px;
+  border-bottom: 1px solid var(--hairline);
+}
+
+.search-fallback-intro h3 {
+  margin: 7px 0 0;
+  font-size: 1.2rem;
+}
+
+.search-fallback-intro p {
+  max-width: 72ch;
+  margin: 7px 0 0;
+  color: var(--muted);
+  font-size: 0.78rem;
+  line-height: 1.6;
+}
+
+.search-fallback-summary {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(112px, 1fr));
+  gap: 8px;
+}
+
+.search-fallback-summary span {
+  display: grid;
+  gap: 3px;
+  min-width: 112px;
+  padding: 9px 11px;
+  border-left: 2px solid var(--hairline);
+  color: var(--muted);
+  font-size: 0.70rem;
+}
+
+.search-fallback-summary strong {
+  color: var(--ink);
+  font-size: 0.78rem;
+  overflow-wrap: anywhere;
+}
+
+.search-fallback-section {
+  display: grid;
+  gap: 14px;
+  padding: 16px 0;
+  border-top: 1px solid var(--hairline);
+}
+
+.search-fallback-toggle {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+  cursor: pointer;
+}
+
+.search-fallback-toggle input {
+  flex: 0 0 auto;
+  width: 18px;
+  height: 18px;
+  min-height: 0;
+  margin: 2px 0 0;
+  padding: 0;
+  accent-color: var(--jade);
+}
+
+.search-fallback-toggle span {
+  display: grid;
+  gap: 3px;
+}
+
+.search-fallback-toggle strong {
+  color: var(--ink);
+  font-size: 0.86rem;
+}
+
+.search-fallback-toggle small {
+  color: var(--muted);
+  font-size: 0.74rem;
+  line-height: 1.5;
+}
+
+.search-fallback-warning {
+  margin: 0;
+  padding: 9px 12px;
+  border: 1px solid color-mix(in srgb, var(--amber) 40%, var(--hairline));
+  border-radius: var(--radius-sm);
+  background: var(--amber-soft);
+  color: var(--amber);
+  font-size: 0.74rem;
+  line-height: 1.5;
+}
+
+.search-fallback-policy,
+.search-fallback-endpoints {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.search-fallback-policy .field,
+.search-fallback-endpoint .field {
+  min-width: 0;
+}
+
+.search-fallback-endpoint {
+  display: grid;
+  min-width: 0;
+  gap: 10px;
+  margin: 0;
+  padding: 14px;
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-md);
+  background: var(--surface-raised);
+}
+
+.search-fallback-endpoint legend {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 6px;
+  color: var(--ink);
+  font-size: 0.84rem;
+  font-weight: 800;
+}
+
+.search-fallback-role {
+  display: inline-flex;
+  min-height: 20px;
+  align-items: center;
+  padding: 0 7px;
+  border-radius: 999px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-size: 0.64rem;
+  font-weight: 800;
+}
+
+.search-fallback-endpoint-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.search-fallback-url-field {
+  grid-column: 1 / -1;
+}
+
+.search-fallback-endpoint p {
+  margin: 0;
+  color: var(--muted);
+  font-size: 0.72rem;
+  line-height: 1.5;
+}
+
+.search-fallback-note {
+  margin: 0;
+  color: var(--muted);
+  font-size: 0.74rem;
+  line-height: 1.55;
+}
+
+.search-fallback-panel input:disabled,
+.search-fallback-panel select:disabled {
+  cursor: not-allowed;
+  opacity: 0.58;
+}
+
+.search-fallback-links {
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 12px;
+}
+
+.search-fallback-links strong {
+  display: block;
+  color: var(--ink);
+  font-size: 0.82rem;
+}
+
+.search-fallback-links p {
+  margin: 4px 0 0;
+  color: var(--muted);
+  font-size: 0.74rem;
+  line-height: 1.5;
 }
 
 /* ---- Key pools: unified priority order and observed activity ---- */

@@ -16,6 +16,7 @@ import { ConfigSaveBar } from "./ConfigSaveBar.js";
 import { ConfigSaveAsNewProfileDialog } from "./ConfigSaveAsNewProfileDialog.js";
 import { LoggingStoragePanel } from "./LoggingStoragePanel.js";
 import { RouteConfigPanel } from "./RouteConfigPanel.js";
+import { SearchFallbackPanel } from "./SearchFallbackPanel.js";
 import {
   compactModeLabel,
   nextUniqueProfileName,
@@ -38,7 +39,8 @@ export function ConfigPage({
   displayScope,
   onDisplayScopeChange: setDisplayScope,
   onFormChange,
-  onConfigTabChange
+  onConfigTabChange,
+  onOpenSearchRecoveryLogs
 }: {
   actions: ConfigActions;
   config: PublicConfig | null;
@@ -51,12 +53,14 @@ export function ConfigPage({
   onDisplayScopeChange: (scope: ConfigDisplayScope) => void;
   onFormChange: Dispatch<SetStateAction<ConfigFormState>>;
   onConfigTabChange: (tab: ConfigTab) => void;
+  /** Opens the logs page narrowed to requests that used search fallback. */
+  onOpenSearchRecoveryLogs?: () => void;
 }) {
   const [crossScopeDraft, setCrossScopeDraft] = useState<CrossScopeProfileDraft | null>(null);
   const [profileToLocate, setProfileToLocate] = useState<{ scope: ConfigProfileScope; id: string } | null>(null);
   const [oauthExpanded, setOAuthExpanded] = useState(false);
   const visibleScope = configTab === "profiles" || displayScope !== "all" ? displayScope : "codex";
-  const hasClientScope = configTab !== "logging" && configTab !== "portable";
+  const hasClientScope = configTab !== "logging" && configTab !== "portable" && configTab !== "search";
   const tab = CONFIG_TABS.find((item) => item.id === configTab)!;
   const changedAreas = config ? changedConfigAreas(config, form) : [];
   const scopeState = config && visibleScope !== "all" ? profileScopeState(config, visibleScope) : null;
@@ -177,7 +181,7 @@ export function ConfigPage({
             role="tabpanel"
             aria-labelledby={`config-tab-${configTab}`}
           >
-            {!config && (configTab === "routes" || configTab === "model" || configTab === "logging") && (
+            {!config && configTab !== "profiles" && configTab !== "portable" && (
               <p className="page-description" role="status">正在等待配置数据，加载成功后即可编辑。</p>
             )}
             {configTab === "profiles" && (
@@ -251,6 +255,10 @@ export function ConfigPage({
                 onRestoreLinkedMode={actions.restoreLinkedMode}
                 scope={displayScope === "all" ? "codex" : displayScope}
               />
+            )}
+
+            {configTab === "search" && config && (
+              <SearchFallbackPanel form={form} onFormChange={onFormChange} onOpenLogs={onOpenSearchRecoveryLogs} />
             )}
 
             {configTab === "logging" && config && (

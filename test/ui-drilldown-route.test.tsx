@@ -55,6 +55,9 @@ it("carries a drilldown route into the log route filter and resets it when absen
     }));
     expect(models.pageOutlet.logsPage.searchRecoveryFilter).toBeUndefined();
     expect(models.pageOutlet.logsPage.routeFilter).toBe("claude");
+    await act(async () => models.pageOutlet.onSearchRecoveryLogs());
+    expect(models.pageOutlet.logsPage.searchRecoveryFilter).toBe("any");
+    expect(models.pageOutlet.logsPage.routeFilter).toBe("all");
   } finally {
     await act(async () => root.unmount());
     host.remove();

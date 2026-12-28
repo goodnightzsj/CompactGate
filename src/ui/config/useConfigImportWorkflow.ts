@@ -135,7 +135,8 @@ export function validateImportCandidateShape(config: Record<string, unknown>): v
   validateOptionalRecord(config, "timeouts");
   validateOptionalRecord(config, "logging");
   validateOptionalRecord(config, "primary_failover");
-  validateOptionalRecord(config, "web_search_fallback");
+  // null is the explicit "disabled" value PATCH also accepts; the field is optional.
+  if (config.web_search_fallback !== null) validateOptionalRecord(config, "web_search_fallback");
   validateOptionalRecord(config, "profile_scopes");
   validateOptionalArray(config, "profiles");
   validateOptionalArray(config, "route_url_presets");

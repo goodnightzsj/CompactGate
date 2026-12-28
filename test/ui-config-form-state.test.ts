@@ -5,6 +5,7 @@ import { applyDraftToConfigExport } from "./helpers/draft-config-export.js";
 import {
   changedConfigAreas,
   emptyForm,
+  formAfterConfigImport,
   formFromConfig,
   formToPatch,
   isFormDirty
@@ -212,6 +213,112 @@ describe("UI config form state", () => {
     expect(applyDraftToConfigExport(store.get(), form).logging.redact_body).toBe(false);
     expect(isFormDirty(config, form)).toBe(false);
     expect(isFormDirty(config, { ...form, loggingKeepRecent: 322 })).toBe(true);
+  });
+});
+
+describe("UI web search fallback form state", () => {
+  it("round-trips the fallback block, reports its area and removes it when disabled", async () => {
+    const dir = await makeConfigDir();
+    const store = await ConfigStore.load(path.join(dir, "compactgate.json"));
+    const pristine = formFromConfig(store.toPublicConfig());
+    expect(pristine.webSearchFallback).toEqual({
+      enabled: false,
+      onError: "unsupported",
+      maxSearches: 4,
+      mysearch: { url: "", authorizationEnv: "", toolName: "search" },
+      tavily: { url: "", authorizationEnv: "", toolName: "tavily_search" }
+    });
+    expect(isFormDirty(store.toPublicConfig(), pristine)).toBe(false);
+    expect(formToPatch(pristine).web_search_fallback).toBeNull();
+
+    const draft = {
+      ...pristine,
+      webSearchFallback: {
+        enabled: true,
+        onError: "search_failure" as const,
+        maxSearches: 8,
+        mysearch: { url: " http://127.0.0.1:8765/mcp ", authorizationEnv: " MYSEARCH_TOKEN ", toolName: "" },
+        tavily: { url: "https://mcp.example/mcp", authorizationEnv: "TAVILY_API_KEY", toolName: "tavily_search" }
+      }
+    };
+    expect(changedConfigAreas(store.toPublicConfig(), draft)).toEqual(["搜索回退"]);
+    const patch = formToPatch(draft);
+    expect(patch.web_search_fallback).toEqual({
+      mysearch: { url: "http://127.0.0.1:8765/mcp", authorization_env: "MYSEARCH_TOKEN", tool_name: "search" },
+      tavily: { url: "https://mcp.example/mcp", authorization_env: "TAVILY_API_KEY", tool_name: "tavily_search" },
+      on_error: "search_failure",
+      max_searches: 8
+    });
+    expect(applyDraftToConfigExport(store.get(), draft).web_search_fallback).toEqual(patch.web_search_fallback);
+
+    await store.patch(patch);
+    const config = store.toPublicConfig();
+    const form = formFromConfig(config);
+    expect(form.webSearchFallback).toEqual({
+      enabled: true,
+      onError: "search_failure",
+      maxSearches: 8,
+      mysearch: { url: "http://127.0.0.1:8765/mcp", authorizationEnv: "MYSEARCH_TOKEN", toolName: "search" },
+      tavily: { url: "https://mcp.example/mcp", authorizationEnv: "TAVILY_API_KEY", toolName: "tavily_search" }
+    });
+    expect(isFormDirty(config, form)).toBe(false);
+
+    const disabled = { ...form, webSearchFallback: { ...form.webSearchFallback, enabled: false } };
+    expect(isFormDirty(config, disabled)).toBe(true);
+    expect(changedConfigAreas(config, disabled)).toEqual(["搜索回退"]);
+    expect(formToPatch(disabled).web_search_fallback).toBeNull();
+    expect(applyDraftToConfigExport(store.get(), disabled)).not.toHaveProperty("web_search_fallback");
+    await store.patch(formToPatch(disabled));
+    expect(store.toPublicConfig().web_search_fallback).toBeUndefined();
+    expect(isFormDirty(store.toPublicConfig(), formFromConfig(store.toPublicConfig()))).toBe(false);
+  });
+
+  it("requires an endpoint URL when enabled and clamps or omits the search limit", () => {
+    const base = emptyForm();
+    const enabled = {
+      ...base,
+      webSearchFallback: { ...base.webSearchFallback, enabled: true, maxSearches: 99 }
+    };
+    expect(() => formToPatch(enabled)).toThrow("至少填写 MySearch 或 Tavily 的 MCP 端点 URL");
+    const withUrl = {
+      ...enabled,
+      webSearchFallback: {
+        ...enabled.webSearchFallback,
+        mysearch: { url: "https://search.invalid/mcp", authorizationEnv: "", toolName: "" }
+      }
+    };
+    expect(formToPatch(withUrl).web_search_fallback).toEqual({
+      mysearch: { url: "https://search.invalid/mcp", authorization_env: "", tool_name: "search" },
+      tavily: { url: "", authorization_env: "", tool_name: "tavily_search" },
+      on_error: "unsupported",
+      max_searches: 16
+    });
+    const blankLimit = {
+      ...withUrl,
+      webSearchFallback: { ...withUrl.webSearchFallback, maxSearches: "" as const }
+    };
+    expect(formToPatch(blankLimit).web_search_fallback).toEqual({
+      mysearch: { url: "https://search.invalid/mcp", authorization_env: "", tool_name: "search" },
+      tavily: { url: "", authorization_env: "", tool_name: "tavily_search" },
+      on_error: "unsupported"
+    });
+  });
+
+  it("keeps search fallback edits independent from connection import conflicts", async () => {
+    const store = await ConfigStore.load(path.join(await makeConfigDir(), "compactgate.json"));
+    const before = store.toPublicConfig();
+    const pristine = formFromConfig(before);
+    const draft = {
+      ...pristine,
+      webSearchFallback: {
+        ...pristine.webSearchFallback,
+        enabled: true,
+        mysearch: { url: "https://search.invalid/mcp", authorizationEnv: "", toolName: "search" }
+      }
+    };
+    const next = formAfterConfigImport(draft, pristine, before);
+    expect(next.importConnectionConflict).toBe(false);
+    expect(next.webSearchFallback.enabled).toBe(true);
   });
 });
 

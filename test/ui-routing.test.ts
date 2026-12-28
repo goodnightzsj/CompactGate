@@ -117,6 +117,7 @@ describe("UI routing helpers", () => {
     ["profiles", "/config/profiles"],
     ["routes", "/config/routes"],
     ["model", "/config/model"],
+    ["search", "/config/search"],
     ["logging", "/config/logging"],
     ["portable", "/config/portable"]
   ] satisfies Array<[ConfigTab, string]>) (
@@ -131,9 +132,9 @@ describe("UI routing helpers", () => {
     }
   );
 
-  it("keeps five config tabs and resolves old preview bookmarks to the routes workspace", () => {
+  it("keeps six config tabs and resolves old preview bookmarks to the routes workspace", () => {
     expect(CONFIG_TABS.map((tab) => tab.label)).toEqual([
-      "档案", "连接与路由", "模型", "日志存储", "备份与迁移"
+      "档案", "连接与路由", "模型", "搜索回退", "日志存储", "备份与迁移"
     ]);
     const location = detectStudioLocationFromLocation({ pathname: "/config/preview", hash: "" });
     expect(location).toEqual({ pageMode: "routes", configTab: "profiles" });

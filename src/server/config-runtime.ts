@@ -182,11 +182,11 @@ export function mergeRuntimeConfig(
 ): CompactGateRuntimeConfig {
   const patchRecord = isRecord(patch) ? patch : {};
   const compactPatch = readChild(patchRecord.compact);
+  const webSearchFallback = mergeWebSearchFallbackPatch(base.web_search_fallback, patchRecord.web_search_fallback);
 
   return {
     listen: readString(patchRecord.listen, base.listen),
-    ...(patchRecord.web_search_fallback !== undefined || base.web_search_fallback !== undefined
-      ? { web_search_fallback: mergeWebSearchFallback(base.web_search_fallback, patchRecord.web_search_fallback) } : {}),
+    ...(webSearchFallback ? { web_search_fallback: webSearchFallback } : {}),
     primary: mergePrimaryConfig(base.primary, readChild(patchRecord.primary)),
     compact: {
       ...mergeUpstreamConfig(base.compact, compactPatch),
@@ -249,6 +249,20 @@ export function mergeRuntimeConfig(
       )
     }
   };
+}
+
+/**
+ * JSON patches cannot express deletion, so `null` removes the optional block.
+ * Studio's disable switch sends it to keep the file free of an empty fallback
+ * object; omitting the field still means "keep the stored value".
+ */
+function mergeWebSearchFallbackPatch(
+  base: WebSearchFallbackConfig | undefined,
+  patch: unknown
+): WebSearchFallbackConfig | undefined {
+  if (patch === null) return undefined;
+  if (patch === undefined && base === undefined) return undefined;
+  return mergeWebSearchFallback(base, patch);
 }
 
 function mergeWebSearchFallback(base: WebSearchFallbackConfig | undefined, patch: unknown): WebSearchFallbackConfig {

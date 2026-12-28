@@ -5,7 +5,8 @@ import type {
   PrimaryReasoningEffort,
   PrimaryStatePortabilityMode,
   PublicConfig,
-  UpstreamProtocol
+  UpstreamProtocol,
+  WebSearchFallbackTrigger
 } from "../../shared/types.js";
 
 export type SaveState = "idle" | "saving" | "saved" | "error";
@@ -38,6 +39,22 @@ export interface FormKeyPoolEntry {
   priority: number | "";
   /** Four trailing characters of the stored secret, for telling keys apart. */
   tail: string;
+}
+
+export interface WebSearchFallbackEndpointFormState {
+  url: string;
+  authorizationEnv: string;
+  toolName: string;
+}
+
+export interface WebSearchFallbackFormState {
+  /** Off saves `web_search_fallback: null`, removing the stored block. */
+  enabled: boolean;
+  onError: WebSearchFallbackTrigger;
+  /** Empty while the box is cleared; omitted from the patch like logging limits. */
+  maxSearches: number | "";
+  mysearch: WebSearchFallbackEndpointFormState;
+  tavily: WebSearchFallbackEndpointFormState;
 }
 
 export type ConfigFormState = {
@@ -95,12 +112,14 @@ export type ConfigFormState = {
   loggingCaptureBodyMaxMiB: number;
   loggingCaptureDirMaxGiB: number;
   loggingMaxDatabaseMiB: number;
+  webSearchFallback: WebSearchFallbackFormState;
 };
 
 export type ConfigTab =
   | "profiles"
   | "routes"
   | "model"
+  | "search"
   | "logging"
   | "portable";
 export type PublicConfigProfile = PublicConfig["profiles"][number];

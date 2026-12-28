@@ -5,6 +5,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, expect, it, vi } from "vitest";
 import { ConfigStore } from "../src/server/config.js";
 import { ConfigPage } from "../src/ui/config/ConfigPage.js";
+import { CONFIG_TABS } from "../src/ui/config/config-tabs.js";
 import type { ConfigTab } from "../src/ui/config/types.js";
 import { useConfigActions } from "../src/ui/hooks/useConfigActions.js";
 import { useStudioBootstrap } from "../src/ui/hooks/useStudioBootstrap.js";
@@ -80,7 +81,7 @@ for (const editor of editors) {
       } else {
         expect(panel.querySelector("input, select, textarea, button")).toBeNull();
         expect(panel.querySelector('[role="status"]')?.textContent).toContain("加载成功后即可编辑");
-        expect(host.querySelectorAll('[role="tab"]')).toHaveLength(5);
+        expect(host.querySelectorAll('[role="tab"]')).toHaveLength(CONFIG_TABS.length);
       }
       await act(async () => resolve(Response.json(saved)));
       expect(state.config?.primary.model_override).toBe("saved-model");

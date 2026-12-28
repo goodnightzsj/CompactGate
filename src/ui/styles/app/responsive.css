@@ -550,8 +550,25 @@
   .config-row,
   .logging-storage-intro,
   .logging-mode-grid,
-  .logging-settings-grid {
+  .logging-settings-grid,
+  .search-fallback-intro,
+  .search-fallback-policy,
+  .search-fallback-endpoints,
+  .search-fallback-endpoint-grid,
+  .search-fallback-links {
     grid-template-columns: minmax(0, 1fr);
+  }
+
+  .search-fallback-url-field {
+    grid-column: auto;
+  }
+
+  .search-fallback-summary {
+    width: 100%;
+  }
+
+  .search-fallback-links .ghost-button {
+    width: 100%;
   }
 
   .dashboard-request-table {

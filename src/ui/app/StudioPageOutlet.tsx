@@ -65,6 +65,8 @@ export type StudioPageOutletProps = {
   onLogPreview: (entry: RequestLogEntry) => void;
   /** Narrows the log filters to one sample group (host, route, model search). */
   onLogSampleFilter: (target: LogSampleGroupTarget) => void;
+  /** Clears log filters and selects requests that used search fallback. */
+  onSearchRecoveryLogs: () => void;
   routesPage: ComponentProps<typeof RoutesPage>;
 };
 
@@ -85,6 +87,7 @@ export function StudioPageOutlet({
   onLogOpen,
   onLogPreview,
   onLogSampleFilter,
+  onSearchRecoveryLogs,
   routesPage
 }: StudioPageOutletProps & { onNavigate: (page: StudioPage) => void }) {
   // Keep preferences and one successful snapshot per analytics page outside the keyed boundary, without
@@ -141,7 +144,10 @@ export function StudioPageOutlet({
 
       {currentPage === "routes" && <RoutesPage {...routesPage} />}
 
-      {currentPage === "config" && <ConfigPage {...configPage} displayScope={configScope} onDisplayScopeChange={setConfigScope} />}
+      {currentPage === "config" && <ConfigPage {...configPage} displayScope={configScope} onDisplayScopeChange={setConfigScope} onOpenSearchRecoveryLogs={() => {
+        onSearchRecoveryLogs();
+        onNavigate("logs");
+      }} />}
 
       {(currentPage === "logs" || currentPage === "samples") && historyPollingPaused && (
         <div className="panel" role="status">

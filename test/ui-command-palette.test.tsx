@@ -137,7 +137,7 @@ it("builds navigation, config tabs, refresh, theme, export and endpoint commands
   const labels = commands.map((command) => command.label);
   expect(labels).toEqual(expect.arrayContaining([
     "前往总览", "前往日志", "前往配置", "前往健康",
-    "前往配置·档案", "前往配置·连接与路由", "前往配置·模型", "前往配置·日志存储", "前往配置·备份与迁移",
+    "前往配置·档案", "前往配置·连接与路由", "前往配置·模型", "前往配置·搜索回退", "前往配置·日志存储", "前往配置·备份与迁移",
     "主题：浅色", "主题：深色", "主题：自动", "导出配置", "刷新健康状态", "刷新日志",
     "复制 OpenAI 端点", "复制 Claude 端点"
   ]));

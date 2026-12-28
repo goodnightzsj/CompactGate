@@ -43,10 +43,10 @@ describe("configuration page context", () => {
     const markup = renderToStaticMarkup(<Page tab={id} />);
     const header = markup.split('class="config-layout"')[0];
     expect(header).toContain(`<h2>${title}</h2>`);
-    expect(markup.match(/role="tab"/g)).toHaveLength(5);
+    expect(markup.match(/role="tab"/g)).toHaveLength(CONFIG_TABS.length);
     expect(markup).toContain(`id="config-panel-${id}" role="tabpanel" aria-labelledby="config-tab-${id}"`);
     expect(markup).not.toContain("config-scope-heading");
-    if (id === "logging" || id === "portable") {
+    if (id === "logging" || id === "portable" || id === "search") {
       expect(header).not.toContain('aria-label="配置展示客户端"');
     } else {
       expect(header).toContain('aria-label="配置展示客户端"');

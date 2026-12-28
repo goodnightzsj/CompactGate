@@ -51,7 +51,18 @@ describe("config import web search fallback validation", () => {
     } finally { store.oauth.close(); }
   });
 
-  it.each([[null], [false], [[]], ["invalid"]])("rejects malformed web_search_fallback (%j) during preview", value => {
+  it("accepts null as the explicit disabled value and removes a stored fallback on import", async () => {
+    expect(() => validateImportCandidateShape({ logging: {}, web_search_fallback: null })).not.toThrow();
+    const store = await ConfigStore.load(path.join(await makeConfigDir(), "synthetic.json"));
+    try {
+      await store.importConfig({ web_search_fallback: { mysearch: { url: "https://search.invalid/mcp" } } });
+      expect(store.toPublicConfig().web_search_fallback).toBeDefined();
+      await store.importConfig({ logging: {}, web_search_fallback: null });
+      expect(store.toPublicConfig().web_search_fallback).toBeUndefined();
+    } finally { store.oauth.close(); }
+  });
+
+  it.each([[false], [[]], ["invalid"]])("rejects malformed web_search_fallback (%j) during preview", value => {
     expect(() => validateImportCandidateShape({ logging: {}, web_search_fallback: value }))
       .toThrow("导入字段 web_search_fallback 必须是 JSON 对象。");
   });

@@ -4,7 +4,7 @@ import type {
   RouteUrlPresetKind
 } from "../../shared/types.js";
 import { emptyClaudeModelMap, normalizeClaudeModelMap } from "./model-map.js";
-import type { ConfigFormState, FormKeyPoolEntry } from "./types.js";
+import type { ConfigFormState, FormKeyPoolEntry, WebSearchFallbackEndpointFormState, WebSearchFallbackFormState } from "./types.js";
 import type { OAuthAccountView } from "../../shared/oauth.js";
 import { isApiKeyPriority, MAX_API_KEY_PRIORITY } from "../../shared/api-key-priority.js";
 
@@ -17,7 +17,7 @@ const IMPORT_INDEPENDENT_FIELDS: ReadonlyArray<keyof ConfigFormState> = [
   "upstreamMode", "modelMode", "modelTemplate", "modelOverride", "claudeModelMap",
   "claudeCompactModelOverride", "claudeCompactUpstreamMode", "autoSchedulePrimaryFailover",
   "loggingPersistBody", "loggingKeepRecent", "loggingCaptureDir", "loggingCaptureBodyMaxMiB",
-  "loggingCaptureDirMaxGiB", "loggingMaxDatabaseMiB"
+  "loggingCaptureDirMaxGiB", "loggingMaxDatabaseMiB", "webSearchFallback"
 ];
 
 export const IMPORT_CONNECTION_CONFLICT_MESSAGE = "配置已更新，但连接编辑仍基于旧凭据。输入已保留；请先采用已保存连接，再重新编辑连接。模型和日志编辑会保留。";
@@ -266,7 +266,8 @@ export function emptyForm(): ConfigFormState {
     loggingCaptureDir: "",
     loggingCaptureBodyMaxMiB: 1,
     loggingCaptureDirMaxGiB: 20,
-    loggingMaxDatabaseMiB: 1024
+    loggingMaxDatabaseMiB: 1024,
+    webSearchFallback: emptyWebSearchFallback()
   };
 }
 
@@ -340,7 +341,8 @@ export function formFromConfig(config: PublicConfig): ConfigFormState {
     loggingCaptureDir: config.logging.capture_dir ?? "",
     loggingCaptureBodyMaxMiB: config.logging.capture_body_max_bytes / MEBIBYTE,
     loggingCaptureDirMaxGiB: config.logging.capture_dir_max_bytes / GIBIBYTE,
-    loggingMaxDatabaseMiB: config.logging.max_database_bytes / MEBIBYTE
+    loggingMaxDatabaseMiB: config.logging.max_database_bytes / MEBIBYTE,
+    webSearchFallback: webSearchFallbackFromConfig(config.web_search_fallback)
   };
 }
 
@@ -360,7 +362,8 @@ export function formToPatch(form: ConfigFormState) {
       capture_body_max_bytes: bytesFromUnit(form.loggingCaptureBodyMaxMiB, MEBIBYTE),
       capture_dir_max_bytes: bytesFromUnit(form.loggingCaptureDirMaxGiB, GIBIBYTE),
       max_database_bytes: bytesFromUnit(form.loggingMaxDatabaseMiB, MEBIBYTE)
-    }
+    },
+    web_search_fallback: webSearchFallbackPatch(form.webSearchFallback)
   };
 }
 
@@ -461,6 +464,7 @@ export function changedConfigAreas(config: PublicConfig, form: ConfigFormState):
     areas.push("路由策略");
   }
   if (changed.some((key) => key.startsWith("logging"))) areas.push("日志存储");
+  if (changed.some((key) => key === "webSearchFallback")) areas.push("搜索回退");
   return areas;
 }
 
@@ -498,7 +502,8 @@ function draftComparisonState(form: ConfigFormState) {
     ]),
     claudeModelMap: normalizeClaudeModelMap(form.claudeModelMap),
     claudeCompactApiKey: normalizedApiKey(form.claudeCompactApiKey),
-    loggingCaptureDir: normalizedCaptureDir(form.loggingCaptureDir)
+    loggingCaptureDir: normalizedCaptureDir(form.loggingCaptureDir),
+    webSearchFallback: normalizedWebSearchFallback(form.webSearchFallback)
   };
 }
 
@@ -606,5 +611,59 @@ function boundedKeepRecent(value: number): number | undefined {
 function boundedStickyReserve(value: number): number | undefined {
   return Number.isFinite(value) && value >= 0
     ? Math.min(86_400, Math.round(value))
+    : undefined;
+}
+
+function emptyWebSearchFallback(): WebSearchFallbackFormState {
+  return {
+    enabled: false,
+    onError: "unsupported",
+    maxSearches: 4,
+    mysearch: { url: "", authorizationEnv: "", toolName: "search" },
+    tavily: { url: "", authorizationEnv: "", toolName: "tavily_search" }
+  };
+}
+
+function webSearchFallbackFromConfig(config: PublicConfig["web_search_fallback"]): WebSearchFallbackFormState {
+  const defaults = emptyWebSearchFallback();
+  if (!config) return defaults;
+  return {
+    // A stored block with both URLs empty is already inactive.
+    enabled: Boolean(config.mysearch.url || config.tavily.url),
+    onError: config.on_error ?? defaults.onError,
+    maxSearches: config.max_searches ?? defaults.maxSearches,
+    mysearch: { url: config.mysearch.url, authorizationEnv: config.mysearch.authorization_env, toolName: config.mysearch.tool_name },
+    tavily: { url: config.tavily.url, authorizationEnv: config.tavily.authorization_env, toolName: config.tavily.tool_name }
+  };
+}
+
+function normalizeWebSearchEndpoint(endpoint: WebSearchFallbackEndpointFormState): WebSearchFallbackEndpointFormState {
+  return { url: endpoint.url.trim(), authorizationEnv: endpoint.authorizationEnv.trim(), toolName: endpoint.toolName.trim() };
+}
+
+function normalizedWebSearchFallback(fallback: WebSearchFallbackFormState): WebSearchFallbackFormState {
+  return { ...fallback, mysearch: normalizeWebSearchEndpoint(fallback.mysearch), tavily: normalizeWebSearchEndpoint(fallback.tavily) };
+}
+
+function webSearchFallbackPatch(fallback: WebSearchFallbackFormState) {
+  if (!fallback.enabled) return null;
+  const { mysearch, tavily } = normalizedWebSearchFallback(fallback);
+  // The server treats both-empty as inactive; refusing here keeps the switch honest.
+  if (!mysearch.url && !tavily.url) {
+    throw new Error("启用搜索回退前，请至少填写 MySearch 或 Tavily 的 MCP 端点 URL。");
+  }
+  const maxSearches = boundedMaxSearches(fallback.maxSearches);
+  return {
+    mysearch: { url: mysearch.url, authorization_env: mysearch.authorizationEnv, tool_name: mysearch.toolName || "search" },
+    tavily: { url: tavily.url, authorization_env: tavily.authorizationEnv, tool_name: tavily.toolName || "tavily_search" },
+    on_error: fallback.onError,
+    ...(maxSearches === undefined ? {} : { max_searches: maxSearches })
+  };
+}
+
+/** Clamped like `boundedKeepRecent`: the box advertises 1–16 but nothing enforces it. */
+function boundedMaxSearches(value: number | ""): number | undefined {
+  return typeof value === "number" && Number.isFinite(value) && value >= 1
+    ? Math.min(16, Math.round(value))
     : undefined;
 }
