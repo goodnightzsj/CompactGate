@@ -49,6 +49,34 @@ export async function handleRuntimeApi(
     return true;
   }
 
+  if (req.method === "POST" && url.pathname === "/api/claude-scheduling/reset") {
+    const body = requireRecord(await readJsonBody(req), "claude scheduling reset body must be a JSON object.");
+    const rawProfileId = body.profile_id;
+    if (rawProfileId !== undefined && rawProfileId !== null &&
+      (typeof rawProfileId !== "string" || rawProfileId.length === 0)) {
+      throw new ConfigError("Claude scheduling reset requires profile_id as a string or null.");
+    }
+    const profileId = typeof rawProfileId === "string" ? rawProfileId : null;
+    const keyId = body.key_id;
+    if (typeof keyId !== "string" || keyId.length === 0) {
+      throw new ConfigError("Claude scheduling reset requires key_id.");
+    }
+    const scope = body.scope;
+    if (scope !== "health" && scope !== "stickiness") {
+      throw new ConfigError("Claude scheduling reset scope must be health or stickiness.");
+    }
+    if (body.confirm !== true) {
+      throw new ConfigError("Claude scheduling reset requires confirm: true.");
+    }
+    const result = claudeKeyPool.resetKey(configStore.get(), profileId, keyId, scope);
+    if (!result) {
+      throw new ConfigError("Claude key not found.", 404);
+    }
+    broadcastRuntimeSnapshot(runtime);
+    sendJson(res, 200, { profile_id: profileId, key_id: keyId, scope, ...result });
+    return true;
+  }
+
   if (req.method === "POST" && url.pathname === "/api/primary-failover/reset") {
     const body = requireRecord(await readJsonBody(req), "primary failover reset body must be a JSON object.");
     const candidateId = body.candidate_id;

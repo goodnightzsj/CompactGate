@@ -1,6 +1,8 @@
 import type { IncomingHttpHeaders } from "node:http";
 import { createHash } from "node:crypto";
 import type {
+  ClaudePrimaryConfig,
+  ClaudeSchedulingResetScope,
   CompactGateConfig,
   HealthClaudeKey,
   HealthClaudeKeyState,
@@ -310,6 +312,76 @@ export class ClaudeKeyPoolState {
       }
     }
     this.signatures.set(profileId, next);
+  }
+
+  /**
+   * Operator reset for one current key of a Claude profile (or the default
+   * route when no profile is active): `health` clears its counters, blocks and
+   * model-less health evidence in place while keeping `inFlight`; `stickiness`
+   * drops only that key's session pins. Returns null when the profile/key is
+   * not part of the current scheduling configuration.
+   */
+  resetKey(
+    config: CompactGateConfig,
+    profileId: string | null,
+    keyId: string,
+    scope: ClaudeSchedulingResetScope
+  ): { health_reset: boolean; stickiness_cleared: number } | null {
+    const primary = this.primaryForProfile(config, profileId);
+    if (!primary || !enabledApiKeyPool(primary).some((entry) => entry.id === keyId)) {
+      return null;
+    }
+    const composite = credentialCandidateId(profileId, keyId);
+    if (scope === "health") {
+      return { health_reset: this.resetKeyHealth(composite), stickiness_cleared: 0 };
+    }
+    return { health_reset: false, stickiness_cleared: this.forgetSessionPins(composite) };
+  }
+
+  private primaryForProfile(
+    config: CompactGateConfig,
+    profileId: string | null
+  ): ClaudePrimaryConfig | null {
+    if (profileId === null) {
+      return (config.profile_scopes?.claude?.active_profile_id ?? null) === null
+        ? config.claude.primary
+        : null;
+    }
+    const profile = (config.profile_scopes?.claude?.profiles ?? [])
+      .find((item) => item.id === profileId);
+    return profile ? profileConfigToRuntime(profile.config).claude.primary : null;
+  }
+
+  private resetKeyHealth(composite: string): boolean {
+    const health = this.health.get(composite);
+    if (!health) {
+      return false;
+    }
+    health.transientFailures = 0;
+    health.quarantineUntil = 0;
+    health.rateLimitUntil = 0;
+    health.cooldownUntil = 0;
+    health.stickyOnlyUntil = 0;
+    health.lastResultAt = null;
+    health.lastFirstTokenMs = null;
+    health.successes = 0;
+    health.failures = 0;
+    health.authFailures = 0;
+    health.quotaFailures = 0;
+    health.rateLimitFailures = 0;
+    health.version += 1;
+    return true;
+  }
+
+  private forgetSessionPins(composite: string): number {
+    let removed = 0;
+    for (const [session, pin] of this.sessionStickiness) {
+      if (pin.keyId === composite) {
+        this.sessionStickiness.delete(session);
+        removed += 1;
+      }
+    }
+    return removed;
   }
 
   /**

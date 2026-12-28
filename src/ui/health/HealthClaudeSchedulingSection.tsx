@@ -1,4 +1,7 @@
+import { useState } from "react";
 import type {
+  ClaudeSchedulingResetResult,
+  ClaudeSchedulingResetScope,
   HealthClaudeKey,
   HealthClaudeScheduling,
   HealthClaudeScene,
@@ -6,6 +9,7 @@ import type {
   PrimaryKeyStrategy
 } from "../../shared/types.js";
 import { CLAUDE_SCENE_LABELS } from "../../shared/claude-scheduling.js";
+import { api, errorSummary } from "../shared/api.js";
 import { formatShortDateTime } from "../shared/format.js";
 import {
   SCHEDULING_STATE_LABELS,
@@ -28,17 +32,74 @@ function sceneTarget(scene: HealthClaudeScene): string {
   return scene.effective_profile_name ?? scene.effective_profile_id ?? "默认路由";
 }
 
+interface PendingReset {
+  profileId: string | null;
+  keyId: string;
+  keyLabel: string;
+  scope: ClaudeSchedulingResetScope;
+  stickyCount: number;
+}
+
+interface Feedback {
+  kind: "success" | "error";
+  text: string;
+}
+
 /**
- * Read-only view of Claude scene routing and per-profile key pool health.
+ * Claude scene routing and per-profile key pool health with explicit operator
+ * controls: reset one key's health evidence or clear its sticky pins after
+ * inline confirmation.
  */
 export function HealthClaudeSchedulingSection({
   health,
+  onRefresh,
   onConfigure
 }: {
   health: HealthResponse | null;
+  onRefresh: () => void;
   onConfigure?: () => void;
 }) {
+  const [pending, setPending] = useState<PendingReset | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [feedback, setFeedback] = useState<Feedback | null>(null);
   const scheduling = health?.claude_scheduling ?? null;
+
+  async function confirmReset() {
+    if (!pending) return;
+    setBusy(true);
+    setFeedback(null);
+    try {
+      const result = await api<ClaudeSchedulingResetResult>("/api/claude-scheduling/reset", {
+        method: "POST",
+        body: JSON.stringify({
+          profile_id: pending.profileId,
+          key_id: pending.keyId,
+          scope: pending.scope,
+          confirm: true
+        })
+      });
+      const label = pending.keyLabel;
+      setPending(null);
+      setFeedback({
+        kind: "success",
+        text: pending.scope === "health"
+          ? result.health_reset
+            ? `已重置 ${label} 的健康状态，下一次请求会重新探测。`
+            : `${label} 的健康状态已是干净状态。`
+          : `已清除 ${label} 的 ${result.stickiness_cleared} 个粘性会话。`
+      });
+      onRefresh();
+    } catch (error) {
+      setFeedback({ kind: "error", text: errorSummary(error) });
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function askReset(next: PendingReset) {
+    setFeedback(null);
+    setPending(next);
+  }
 
   return (
     <section className="health-claude-scheduling" aria-labelledby="health-claude-scheduling-title">
@@ -54,13 +115,37 @@ export function HealthClaudeSchedulingSection({
       {!scheduling ? (
         <p className="health-runtime-empty" role="status">等待健康采样以显示 Claude 调度状态。</p>
       ) : (
-        <SchedulingBody scheduling={scheduling} />
+        <SchedulingBody
+          scheduling={scheduling}
+          pending={pending}
+          busy={busy}
+          feedback={feedback}
+          onAsk={askReset}
+          onCancel={() => setPending(null)}
+          onConfirm={() => void confirmReset()}
+        />
       )}
     </section>
   );
 }
 
-function SchedulingBody({ scheduling }: { scheduling: HealthClaudeScheduling }) {
+function SchedulingBody({
+  scheduling,
+  pending,
+  busy,
+  feedback,
+  onAsk,
+  onCancel,
+  onConfirm
+}: {
+  scheduling: HealthClaudeScheduling;
+  pending: PendingReset | null;
+  busy: boolean;
+  feedback: Feedback | null;
+  onAsk: (next: PendingReset) => void;
+  onCancel: () => void;
+  onConfirm: () => void;
+}) {
   const keys = scheduling.profiles.flatMap((profile) => profile.keys);
   const blocked = keys.filter((key) => key.state !== "healthy").length;
   const boundScenes = scheduling.scenes.filter((scene) => scene.profile_id || scene.model).length;
@@ -125,7 +210,18 @@ function SchedulingBody({ scheduling }: { scheduling: HealthClaudeScheduling }) 
                   <p className="health-claude-scheduling-empty">此档案没有启用的密钥。</p>
                 ) : (
                   <ul className="health-claude-scheduling-keys">
-                    {profile.keys.map((item) => <KeyRow key={item.key_id} item={item} />)}
+                    {profile.keys.map((item) => (
+                      <KeyRow
+                        key={item.key_id}
+                        profileId={profile.profile_id}
+                        item={item}
+                        pending={pending}
+                        busy={busy}
+                        onAsk={onAsk}
+                        onCancel={onCancel}
+                        onConfirm={onConfirm}
+                      />
+                    ))}
                   </ul>
                 )}
               </article>
@@ -133,14 +229,42 @@ function SchedulingBody({ scheduling }: { scheduling: HealthClaudeScheduling }) 
           </div>
         )}
       </div>
+      {feedback && (
+        <p
+          className={`health-claude-scheduling-feedback is-${feedback.kind}`}
+          role={feedback.kind === "error" ? "alert" : "status"}
+          aria-live="polite"
+        >
+          {feedback.text}
+        </p>
+      )}
     </>
   );
 }
 
-function KeyRow({ item }: { item: HealthClaudeKey }) {
+function KeyRow({
+  profileId,
+  item,
+  pending,
+  busy,
+  onAsk,
+  onCancel,
+  onConfirm
+}: {
+  profileId: string | null;
+  item: HealthClaudeKey;
+  pending: PendingReset | null;
+  busy: boolean;
+  onAsk: (next: PendingReset) => void;
+  onCancel: () => void;
+  onConfirm: () => void;
+}) {
   const due = schedulingDeadlines(item);
   const breakdown = schedulingFailureBreakdown(item);
   const label = item.key_label || (item.is_direct ? "直连密钥" : "未命名密钥");
+  const canResetHealth = item.state !== "healthy" || item.failures > 0;
+  const canClearSticky = item.sticky_sessions > 0;
+  const confirming = pending?.profileId === profileId && pending?.keyId === item.key_id ? pending : null;
 
   return (
     <li className="health-claude-scheduling-key">
@@ -169,6 +293,57 @@ function KeyRow({ item }: { item: HealthClaudeKey }) {
         <div className="health-claude-scheduling-breakdown">
           <span>失败构成</span>
           <span>{breakdown.join(" · ")}</span>
+        </div>
+      )}
+      {(canResetHealth || canClearSticky) && !confirming && (
+        <div className="health-claude-scheduling-actions">
+          {canResetHealth && (
+            <button
+              type="button"
+              className="ghost-button btn-sm"
+              disabled={busy}
+              onClick={() => onAsk({
+                profileId,
+                keyId: item.key_id,
+                keyLabel: label,
+                scope: "health",
+                stickyCount: item.sticky_sessions
+              })}
+            >
+              重置健康
+            </button>
+          )}
+          {canClearSticky && (
+            <button
+              type="button"
+              className="ghost-button btn-sm"
+              disabled={busy}
+              onClick={() => onAsk({
+                profileId,
+                keyId: item.key_id,
+                keyLabel: label,
+                scope: "stickiness",
+                stickyCount: item.sticky_sessions
+              })}
+            >
+              清除粘性会话
+            </button>
+          )}
+        </div>
+      )}
+      {confirming && (
+        <div className="health-claude-scheduling-confirm" role="alert">
+          <p>
+            {confirming.scope === "health"
+              ? `确认重置 ${label} 的健康状态？将清除成功/失败计数、冷却/隔离与最近结果，下一次请求会重新探测。`
+              : `确认清除 ${label} 的 ${confirming.stickyCount} 个粘性会话？已绑定的会话将重新参与调度。`}
+          </p>
+          <div>
+            <button type="button" className="solid-button danger-solid-button" onClick={onConfirm} disabled={busy}>
+              {busy ? "正在处理…" : confirming.scope === "health" ? "确认重置" : "确认清除"}
+            </button>
+            <button type="button" className="ghost-button" onClick={onCancel} disabled={busy}>取消</button>
+          </div>
         </div>
       )}
     </li>

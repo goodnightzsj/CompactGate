@@ -546,6 +546,8 @@ Studio 健康页在“存储与客户端”与“搜索回退”之间渲染“P
 
 Studio 健康页在“Primary 调度”与“搜索回退”之间渲染“Claude 调度”区块：当前档案、场景绑定数、密钥池总数与冷却/隔离数摘要；六个场景的实际生效档案与模型覆盖；各档案的密钥池状态、优先级、在途/粘性会话、首字耗时、最近结果、冷却截止时间与失败构成；“配置 Claude 路由”按钮跳到配置页路由页签（Claude 作用域）。
 
+密钥有失败、冷却/隔离时显示“重置健康”，有粘性会话时显示“清除粘性会话”，均需行内二次确认。`POST /api/claude-scheduling/reset` 接受 `{ "profile_id": "…" | null, "key_id": "…", "scope": "health" | "stickiness", "confirm": true }`（`profile_id: null` 仅在无活动 Claude 档案时代表默认路由）：`health` 原地清除该密钥的成功/失败与分类计数、冷却/隔离/仅粘性截止时间、最近结果与首字并保留在途计数；`stickiness` 只删除该密钥的 session pin 并返回清除条数。未知档案/密钥返回 404，缺少 `key_id`、非法 `profile_id`/`scope` 或未带 `confirm: true` 返回 400；成功后广播 Studio 快照并刷新健康。
+
 ### `web_search_fallback`
 
 Codex Responses 与 Claude Messages 的原生搜索可共用自动回退，不按 host 白名单区分。默认策略（`on_error: "unsupported"`）下，客户端与上游协议一致时第一次仍发送原生搜索；只有明确的“不支持 web_search”错误才记忆该档案，并在本次请求内改用 MCP、由同一模型继续回答。以后同一连接与模型直接使用 MCP，切换档案再切回来或重启服务都保留记忆。认证、限流、配额、模糊 400 或仅拒绝 `external_web_access` 等工具参数时，后续请求仍可使用原生搜索。升级后，曾按旧规则记为不支持的连接会在下次同协议搜索时重新探测。

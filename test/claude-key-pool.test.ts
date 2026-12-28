@@ -356,6 +356,134 @@ describe("Claude key pool selection", () => {
   });
 });
 
+describe("ClaudeKeyPoolState.resetKey", () => {
+  it("resets one key's health in place while keeping sticky pins and in-flight load", () => {
+    const { state, config } = setup([key("k1", "sk-1"), key("k2", "sk-2")], 1_000);
+    const failed = state.select(config, null, HEADERS)!;
+    expect(failed.keyId).toBe("k1");
+    state.recordResult(failed, { status: 401, responseHeaders: {} });
+    const succeeded = state.select(config, null, HEADERS)!;
+    expect(succeeded.keyId).toBe("k2");
+    state.recordResult(succeeded, { status: 200, responseHeaders: {}, firstTokenMs: 42 });
+    const pending = state.select(config, null, { "x-claude-code-session-id": "session-2" })!;
+    expect(pending.keyId).toBe("k2");
+
+    let snapshot = state.snapshot(config);
+    expect(snapshot.profiles[0].keys[0]).toMatchObject({
+      state: "quarantined", failures: 1, auth_failures: 1
+    });
+    expect(snapshot.profiles[0].keys[1]).toMatchObject({
+      state: "healthy", successes: 1, sticky_sessions: 1, in_flight: 1, last_first_token_ms: 42
+    });
+
+    expect(state.resetKey(config, null, "k1", "health")).toEqual({
+      health_reset: true,
+      stickiness_cleared: 0
+    });
+    snapshot = state.snapshot(config);
+    expect(snapshot.profiles[0].keys[0]).toMatchObject({
+      state: "healthy",
+      successes: 0,
+      failures: 0,
+      auth_failures: 0,
+      quota_failures: 0,
+      rate_limit_failures: 0,
+      transient_failures: 0,
+      cooldown_until: null,
+      quarantine_until: null,
+      rate_limit_until: null,
+      sticky_only_until: null,
+      last_result_at: null,
+      last_first_token_ms: null
+    });
+    expect(snapshot.profiles[0].keys[1]).toMatchObject({
+      successes: 1,
+      sticky_sessions: 1,
+      in_flight: 1
+    });
+    state.recordResult(pending, null);
+    expect(state.snapshot(config).profiles[0].keys[1].in_flight).toBe(0);
+  });
+
+  it("clears rate-limit and sticky-only blocks with health reset", () => {
+    const { state, config } = setup([key("k1", "sk-1"), key("k2", "sk-2")], 1_000);
+    config.claude.primary.sticky_reserve_seconds = 60;
+    state.recordResult(state.select(config, null, HEADERS), {
+      status: 429,
+      responseHeaders: { "retry-after": "2" }
+    });
+    expect(state.snapshot(config).profiles[0].keys[0]).toMatchObject({
+      state: "rate_limited",
+      rate_limit_failures: 1
+    });
+    expect(state.resetKey(config, null, "k1", "health")).toEqual({
+      health_reset: true,
+      stickiness_cleared: 0
+    });
+    expect(state.snapshot(config).profiles[0].keys[0]).toMatchObject({
+      state: "healthy",
+      failures: 0,
+      rate_limit_failures: 0,
+      rate_limit_until: null,
+      sticky_only_until: null
+    });
+  });
+
+  it("clears only the selected key's sticky pins and reports the count", () => {
+    const config = structuredClone(DEFAULT_CONFIG);
+    const profileA = claudeProfile("claude-a", "Claude A", [key("a1", "sk-a1")]);
+    const profileB = claudeProfile("claude-b", "Claude B", [key("b1", "sk-b1")]);
+    config.profile_scopes = {
+      codex: { profiles: [], active_profile_id: null },
+      claude: { profiles: [profileA, profileB], active_profile_id: "claude-a" }
+    };
+    const runtimeA = profileConfigToRuntime(profileA.config);
+    const runtimeB = profileConfigToRuntime(profileB.config);
+    const state = new ClaudeKeyPoolState({ now: () => 1_000, random: () => 0.5 });
+    for (const session of ["session-a1", "session-a2"]) {
+      const selected = state.select(runtimeA, "claude-a", { "x-claude-code-session-id": session })!;
+      state.recordResult(selected, { status: 200, responseHeaders: {} });
+    }
+    const selectedB = state.select(runtimeB, "claude-b", { "x-claude-code-session-id": "session-b" })!;
+    state.recordResult(selectedB, { status: 200, responseHeaders: {} });
+
+    let snapshot = state.snapshot(config);
+    expect(snapshot.profiles[0].keys[0].sticky_sessions).toBe(2);
+    expect(snapshot.profiles[1].keys[0].sticky_sessions).toBe(1);
+
+    expect(state.resetKey(config, "claude-a", "a1", "stickiness")).toEqual({
+      health_reset: false,
+      stickiness_cleared: 2
+    });
+    snapshot = state.snapshot(config);
+    expect(snapshot.profiles[0].keys[0]).toMatchObject({ sticky_sessions: 0, successes: 2, state: "healthy" });
+    expect(snapshot.profiles[1].keys[0].sticky_sessions).toBe(1);
+  });
+
+  it("returns null for unknown profiles or keys and for the default route under an active profile", () => {
+    const { state, config } = setup([key("k1", "sk-1")]);
+    expect(state.resetKey(config, "missing", "k1", "health")).toBeNull();
+    expect(state.resetKey(config, null, "missing", "stickiness")).toBeNull();
+    expect(state.resetKey(config, null, "k1", "health")).toEqual({
+      health_reset: false,
+      stickiness_cleared: 0
+    });
+
+    const profileConfig = structuredClone(DEFAULT_CONFIG);
+    const profileA = claudeProfile("claude-a", "Claude A", [key("a1", "sk-a1")]);
+    profileConfig.profile_scopes = {
+      codex: { profiles: [], active_profile_id: null },
+      claude: { profiles: [profileA], active_profile_id: "claude-a" }
+    };
+    expect(state.resetKey(profileConfig, null, "a1", "health")).toBeNull();
+    expect(state.resetKey(profileConfig, "claude-a", "missing", "health")).toBeNull();
+    expect(state.resetKey(profileConfig, "claude-a", "a1", "health")).toEqual({
+      health_reset: false,
+      stickiness_cleared: 0
+    });
+  });
+});
+
 describe("ClaudeKeyPoolState.snapshot", () => {
   it("reports the default route and healthy keys without creating state", () => {
     const { state, config } = setup([key("k1", "sk-1"), key("k2", "sk-2")], 1_000);

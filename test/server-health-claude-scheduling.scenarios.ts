@@ -146,4 +146,129 @@ describe("health Claude scheduling snapshot", () => {
     });
     expect(JSON.stringify(body.claude_scheduling)).not.toContain("sk-synthetic");
   });
+
+  it("resets one key's health or sticky pins only after confirmation", async () => {
+    const upstream = await startCapturedClaudeUpstream([], (req, res) => {
+      const key = req.headers["anthropic-api-key"] ?? req.headers["x-api-key"];
+      if (key === "sk-synthetic-1") {
+        res.writeHead(401, { "content-type": "application/json" });
+        res.end(JSON.stringify({ type: "error", error: { type: "authentication_error", message: "invalid x-api-key" } }));
+        return;
+      }
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(JSON.stringify({
+        id: "msg_synthetic", type: "message", role: "assistant", model: "claude-synthetic",
+        content: [{ type: "text", text: "ok" }], stop_reason: "end_turn", stop_sequence: null,
+        usage: { input_tokens: 3, output_tokens: 2 }
+      }));
+    });
+    const app = await startApp(undefined, undefined, {
+      claude: {
+        primary: {
+          base_url: upstream.url,
+          api_key: "",
+          api_key_env: "",
+          api_keys: [
+            { id: "k1", label: "主密钥", api_key: "sk-synthetic-1", enabled: true, priority: 10 },
+            { id: "k2", label: "备用", api_key: "sk-synthetic-2", enabled: true, priority: 0 }
+          ]
+        }
+      }
+    });
+    const send = (session: string) => postClaudeMessage(app.url, "/anthropic/v1/messages", {
+      model: "claude-synthetic",
+      max_tokens: 16,
+      messages: [{ role: "user", content: "hi" }]
+    }, { ...CLAUDE_HEADERS, "x-claude-code-session-id": session });
+    const failed = await send("reset-session-1");
+    expect(failed.status).toBe(401);
+    await failed.text();
+    const succeeded = await send("reset-session-1");
+    expect(succeeded.status).toBe(200);
+    await succeeded.text();
+
+    const { body: before } = await fetchJson<HealthResponse>(`${app.url}/api/health`, "GET");
+    expect(before.claude_scheduling.profiles[0].keys[0]).toMatchObject({
+      key_id: "k1",
+      state: "quarantined",
+      failures: 1,
+      auth_failures: 1,
+      sticky_sessions: 0
+    });
+    expect(before.claude_scheduling.profiles[0].keys[1]).toMatchObject({
+      key_id: "k2",
+      state: "healthy",
+      successes: 1,
+      sticky_sessions: 1
+    });
+
+    const post = (body: unknown) => fetch(`${app.url}/api/claude-scheduling/reset`, {
+      method: "POST",
+      headers: JSON_HEADERS,
+      body: JSON.stringify(body)
+    });
+    const badProfile = await post({ profile_id: 42, key_id: "k1", scope: "health", confirm: true });
+    expect(badProfile.status).toBe(400);
+    expect((await badProfile.json()).error).toBe("Claude scheduling reset requires profile_id as a string or null.");
+    const missingKey = await post({ profile_id: null, scope: "health", confirm: true });
+    expect(missingKey.status).toBe(400);
+    expect((await missingKey.json()).error).toBe("Claude scheduling reset requires key_id.");
+    const badScope = await post({ profile_id: null, key_id: "k1", scope: "other", confirm: true });
+    expect(badScope.status).toBe(400);
+    expect((await badScope.json()).error).toBe("Claude scheduling reset scope must be health or stickiness.");
+    const missingConfirm = await post({ profile_id: null, key_id: "k1", scope: "health" });
+    expect(missingConfirm.status).toBe(400);
+    expect((await missingConfirm.json()).error).toBe("Claude scheduling reset requires confirm: true.");
+    const unknown = await post({ profile_id: null, key_id: "missing", scope: "health", confirm: true });
+    expect(unknown.status).toBe(404);
+    expect((await unknown.json()).error).toBe("Claude key not found.");
+    const nonObject = await fetch(`${app.url}/api/claude-scheduling/reset`, {
+      method: "POST",
+      headers: JSON_HEADERS,
+      body: JSON.stringify(["not", "an", "object"])
+    });
+    expect(nonObject.status).toBe(400);
+    expect((await nonObject.json()).error).toBe("claude scheduling reset body must be a JSON object.");
+
+    const healthReset = await post({ profile_id: null, key_id: "k1", scope: "health", confirm: true });
+    expect(healthReset.status).toBe(200);
+    expect(await healthReset.json()).toEqual({
+      profile_id: null,
+      key_id: "k1",
+      scope: "health",
+      health_reset: true,
+      stickiness_cleared: 0
+    });
+    const { body: afterHealth } = await fetchJson<HealthResponse>(`${app.url}/api/health`, "GET");
+    expect(afterHealth.claude_scheduling.profiles[0].keys[0]).toMatchObject({
+      state: "healthy",
+      successes: 0,
+      failures: 0,
+      auth_failures: 0,
+      quarantine_until: null,
+      last_result_at: null
+    });
+    expect(afterHealth.claude_scheduling.profiles[0].keys[1]).toMatchObject({
+      state: "healthy",
+      successes: 1,
+      sticky_sessions: 1
+    });
+
+    const stickyReset = await post({ profile_id: null, key_id: "k2", scope: "stickiness", confirm: true });
+    expect(stickyReset.status).toBe(200);
+    expect(await stickyReset.json()).toEqual({
+      profile_id: null,
+      key_id: "k2",
+      scope: "stickiness",
+      health_reset: false,
+      stickiness_cleared: 1
+    });
+    const { body: afterSticky } = await fetchJson<HealthResponse>(`${app.url}/api/health`, "GET");
+    expect(afterSticky.claude_scheduling.profiles[0].keys[1]).toMatchObject({
+      state: "healthy",
+      successes: 1,
+      sticky_sessions: 0
+    });
+    expect(JSON.stringify(afterSticky.claude_scheduling)).not.toContain("sk-synthetic");
+  });
 });

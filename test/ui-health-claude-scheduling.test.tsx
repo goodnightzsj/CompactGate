@@ -66,7 +66,7 @@ function schedulingHealth(overrides: Partial<HealthClaudeScheduling> = {}): Heal
 
 describe("HealthClaudeSchedulingSection", () => {
   it("waits for the first health sample", () => {
-    const markup = renderToStaticMarkup(<HealthClaudeSchedulingSection health={null} />);
+    const markup = renderToStaticMarkup(<HealthClaudeSchedulingSection health={null} onRefresh={() => undefined} />);
     expect(markup).toContain("Claude 调度");
     expect(markup).toContain("等待健康采样");
   });
@@ -84,6 +84,7 @@ describe("HealthClaudeSchedulingSection", () => {
           keys: []
         }]
       })}
+      onRefresh={() => undefined}
       onConfigure={() => undefined}
     />);
     expect(markup).toContain("默认路由");
@@ -165,7 +166,7 @@ describe("HealthClaudeSchedulingSection", () => {
           })]
         }
       ]
-    })} />);
+    })} onRefresh={() => undefined} />);
 
     expect(markup).toContain("Claude Main");
     expect(markup).toContain("2 / 6");
@@ -209,6 +210,7 @@ describe("HealthClaudeSchedulingSection", () => {
     try {
       await act(async () => root.render(<HealthClaudeSchedulingSection
         health={schedulingHealth()}
+        onRefresh={() => undefined}
         onConfigure={onConfigure}
       />));
       await act(async () => [...host.querySelectorAll("button")]
@@ -220,4 +222,211 @@ describe("HealthClaudeSchedulingSection", () => {
       vi.unstubAllGlobals();
     }
   });
+
+  it("shows reset actions only when a key has evidence or sticky sessions", () => {
+    const clean = renderToStaticMarkup(<HealthClaudeSchedulingSection
+      health={schedulingHealth({ profiles: [profile([claudeKey({ successes: 3 })])] })}
+      onRefresh={() => undefined}
+    />);
+    expect(clean).not.toContain("重置健康");
+    expect(clean).not.toContain("清除粘性会话");
+
+    const unhealthy = renderToStaticMarkup(<HealthClaudeSchedulingSection
+      health={schedulingHealth({
+        profiles: [profile([claudeKey({ state: "quarantined", failures: 1, auth_failures: 1 })])]
+      })}
+      onRefresh={() => undefined}
+    />);
+    expect(unhealthy).toContain("重置健康");
+    expect(unhealthy).not.toContain("清除粘性会话");
+
+    const sticky = renderToStaticMarkup(<HealthClaudeSchedulingSection
+      health={schedulingHealth({ profiles: [profile([claudeKey({ sticky_sessions: 2 })])] })}
+      onRefresh={() => undefined}
+    />);
+    expect(sticky).not.toContain("重置健康");
+    expect(sticky).toContain("清除粘性会话");
+  });
+
+  it("resets key health only after inline confirmation and refreshes", async () => {
+    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+    const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
+      if (url === "/api/claude-scheduling/reset" && init?.method === "POST") {
+        expect(JSON.parse(String(init.body))).toEqual({
+          profile_id: "claude-main",
+          key_id: "main-1",
+          scope: "health",
+          confirm: true
+        });
+        return Response.json({
+          profile_id: "claude-main",
+          key_id: "main-1",
+          scope: "health",
+          health_reset: true,
+          stickiness_cleared: 0
+        });
+      }
+      throw new Error(`Unexpected: ${url}`);
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    const onRefresh = vi.fn();
+    const host = document.createElement("div");
+    document.body.append(host);
+    const root = createRoot(host);
+    try {
+      await act(async () => root.render(<HealthClaudeSchedulingSection
+        health={schedulingHealth({
+          profiles: [profile([claudeKey({
+            key_id: "main-1",
+            key_label: "主密钥",
+            state: "quarantined",
+            failures: 1,
+            auth_failures: 1
+          })], { profile_id: "claude-main", profile_name: "Claude Main" })]
+        })}
+        onRefresh={onRefresh}
+      />));
+      await act(async () => [...host.querySelectorAll("button")]
+        .find((button) => button.textContent === "重置健康")!.click());
+      expect(host.textContent).toContain("确认重置 主密钥 的健康状态");
+      expect(fetchMock).not.toHaveBeenCalled();
+
+      await act(async () => [...host.querySelectorAll("button")]
+        .find((button) => button.textContent === "确认重置")!.click());
+      expect(fetchMock).toHaveBeenCalledOnce();
+      expect(host.textContent).toContain("已重置 主密钥 的健康状态，下一次请求会重新探测。");
+      expect(onRefresh).toHaveBeenCalledOnce();
+    } finally {
+      await act(async () => root.unmount());
+      host.remove();
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("clears key sticky sessions after confirmation and reports the cleared count", async () => {
+    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+    const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
+      if (url === "/api/claude-scheduling/reset" && init?.method === "POST") {
+        expect(JSON.parse(String(init.body))).toEqual({
+          profile_id: null,
+          key_id: "k1",
+          scope: "stickiness",
+          confirm: true
+        });
+        return Response.json({
+          profile_id: null,
+          key_id: "k1",
+          scope: "stickiness",
+          health_reset: false,
+          stickiness_cleared: 2
+        });
+      }
+      throw new Error(`Unexpected: ${url}`);
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    const onRefresh = vi.fn();
+    const host = document.createElement("div");
+    document.body.append(host);
+    const root = createRoot(host);
+    try {
+      await act(async () => root.render(<HealthClaudeSchedulingSection
+        health={schedulingHealth({
+          profiles: [profile([claudeKey({ key_id: "k1", sticky_sessions: 2 })], {
+            profile_id: null,
+            profile_name: null
+          })]
+        })}
+        onRefresh={onRefresh}
+      />));
+      await act(async () => [...host.querySelectorAll("button")]
+        .find((button) => button.textContent === "清除粘性会话")!.click());
+      expect(host.textContent).toContain("确认清除 未命名密钥 的 2 个粘性会话");
+
+      await act(async () => [...host.querySelectorAll("button")]
+        .find((button) => button.textContent === "确认清除")!.click());
+      expect(fetchMock).toHaveBeenCalledOnce();
+      expect(host.textContent).toContain("已清除 未命名密钥 的 2 个粘性会话。");
+      expect(onRefresh).toHaveBeenCalledOnce();
+    } finally {
+      await act(async () => root.unmount());
+      host.remove();
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("cancels a pending key reset without calling the API", async () => {
+    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+    const fetchMock = vi.fn();
+    vi.stubGlobal("fetch", fetchMock);
+    const host = document.createElement("div");
+    document.body.append(host);
+    const root = createRoot(host);
+    try {
+      await act(async () => root.render(<HealthClaudeSchedulingSection
+        health={schedulingHealth({ profiles: [profile([claudeKey({ sticky_sessions: 1 })])] })}
+        onRefresh={() => undefined}
+      />));
+      await act(async () => [...host.querySelectorAll("button")]
+        .find((button) => button.textContent === "清除粘性会话")!.click());
+      expect(host.textContent).toContain("确认清除 未命名密钥 的 1 个粘性会话");
+      await act(async () => [...host.querySelectorAll("button")]
+        .find((button) => button.textContent === "取消")!.click());
+      expect(host.textContent).not.toContain("确认清除 未命名密钥");
+      expect(fetchMock).not.toHaveBeenCalled();
+    } finally {
+      await act(async () => root.unmount());
+      host.remove();
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("surfaces key reset errors without refreshing", async () => {
+    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+    const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
+      if (url === "/api/claude-scheduling/reset" && init?.method === "POST") {
+        return Response.json({ error: "Claude key not found." }, { status: 404 });
+      }
+      throw new Error(`Unexpected: ${url}`);
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    const onRefresh = vi.fn();
+    const host = document.createElement("div");
+    document.body.append(host);
+    const root = createRoot(host);
+    try {
+      await act(async () => root.render(<HealthClaudeSchedulingSection
+        health={schedulingHealth({
+          profiles: [profile([claudeKey({ state: "cooling", failures: 3 })])]
+        })}
+        onRefresh={onRefresh}
+      />));
+      await act(async () => [...host.querySelectorAll("button")]
+        .find((button) => button.textContent === "重置健康")!.click());
+      await act(async () => [...host.querySelectorAll("button")]
+        .find((button) => button.textContent === "确认重置")!.click());
+      expect(host.querySelector(".health-claude-scheduling-feedback[role='alert']")?.textContent)
+        .toContain("Claude key not found.");
+      expect(onRefresh).not.toHaveBeenCalled();
+    } finally {
+      await act(async () => root.unmount());
+      host.remove();
+      vi.unstubAllGlobals();
+    }
+  });
 });
+
+function profile(
+  keys: HealthClaudeKey[],
+  overrides: Partial<HealthClaudeScheduling["profiles"][number]> = {}
+): HealthClaudeScheduling["profiles"][number] {
+  return {
+    profile_id: "claude-main",
+    profile_name: "Claude Main",
+    active: true,
+    key_strategy: "fill_first",
+    rotation_opt_out: false,
+    sticky_reserve_seconds: 0,
+    keys,
+    ...overrides
+  };
+}

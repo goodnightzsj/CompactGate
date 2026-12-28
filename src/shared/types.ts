@@ -1199,7 +1199,11 @@ export interface PrimaryFailoverHealth {
   candidates: PrimaryFailoverCandidateHealth[];
 }
 
-export type PrimaryFailoverResetScope = "health" | "stickiness";
+export type SchedulingResetScope = "health" | "stickiness";
+
+export type PrimaryFailoverResetScope = SchedulingResetScope;
+
+export type ClaudeSchedulingResetScope = SchedulingResetScope;
 
 export type HealthClaudeKeyState = HealthSchedulingState;
 
@@ -1253,6 +1257,14 @@ export interface HealthClaudeScheduling {
   long_context_bytes: number;
   scenes: HealthClaudeScene[];
   profiles: HealthClaudeProfile[];
+}
+
+export interface ClaudeSchedulingResetResult {
+  profile_id: string | null;
+  key_id: string;
+  scope: ClaudeSchedulingResetScope;
+  health_reset: boolean;
+  stickiness_cleared: number;
 }
 
 export interface PrimaryFailoverResetResult {

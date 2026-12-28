@@ -120,7 +120,7 @@ export function HealthPage({
 
       <HealthPrimaryFailoverSection health={health} onRefresh={onRefresh} onConfigure={() => onConfigure("codex")} />
 
-      <HealthClaudeSchedulingSection health={health} onConfigure={() => onConfigure("claude")} />
+      <HealthClaudeSchedulingSection health={health} onRefresh={onRefresh} onConfigure={() => onConfigure("claude")} />
 
       <HealthSearchFallbackSection health={health} onRefresh={onRefresh} onConfigure={onConfigureSearchFallback} />
 

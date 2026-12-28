@@ -1,5 +1,14 @@
 # 变更与验证记录
 
+## 2026-12-29 · Claude 密钥池操作面（重置密钥健康、清除粘性会话）
+
+在健康页“Claude 调度”区块为每把密钥提供显式操作，并新增 `POST /api/claude-scheduling/reset`。详见本地报告 `docs/2026-12-29-claude-key-pool-controls.md`。
+
+- 状态操作：共享类型新增 `SchedulingResetScope`（`PrimaryFailoverResetScope` 与 `ClaudeSchedulingResetScope` 共用）与 `ClaudeSchedulingResetResult`；`ClaudeKeyPoolState.resetKey(config, profileId, keyId, scope)` 校验档案（`profile_id: null` 仅在无活动 Claude 档案时代表默认路由）与启用密钥存在，未知返回 null；`health` 原地清除 `transientFailures`、四个冷却/隔离截止时间、`lastResultAt`、`lastFirstTokenMs`、成功/失败与分类计数并递增 `version`、保留 `inFlight` 与粘性 pin；`stickiness` 只删除该复合键的 session pin 并返回条数。
+- API：`POST /api/claude-scheduling/reset` 校验 body 对象、`profile_id` 为字符串或 null、`key_id` 非空字符串、`scope` 为 `health`/`stickiness`、`confirm === true`；未知档案/密钥返回 404 `Claude key not found.`；成功后 `broadcastRuntimeSnapshot(runtime)` 并返回 `{ profile_id, key_id, scope, health_reset, stickiness_cleared }`。
+- 健康页：`HealthClaudeSchedulingSection` 在密钥有失败/冷却时显示“重置健康”、有粘性会话时显示“清除粘性会话”，行内二次确认后调用 API、显示成功/错误反馈并调用 `onRefresh`；`HealthPage` 传入 `onRefresh`；`health.css` 新增 `.health-claude-scheduling-actions` / `-confirm` / `-feedback` 样式。
+- 测试：`test/claude-key-pool.test.ts` 新增 4 个 `resetKey` 用例（原地重置保留粘性与在途、清除限流/仅粘性、按密钥清除粘性计数、未知档案/密钥/默认路由边界）；`test/server-health-claude-scheduling.scenarios.ts` 新增 API 校验与操作场景；`test/ui-health-claude-scheduling.test.tsx` 新增操作可见性、确认重置/清除、取消与错误反馈用例。
+
 ## 2026-12-29 · Claude 场景路由编辑（Studio 配置页 Claude 路由）
 
 在 Studio 配置页 Claude 作用域的“路由”页签新增“Claude 场景路由”编辑面板，把此前只能通过 PATCH/导入配置的 `claude.scene_map` 与 `long_context_bytes` 纳入草稿保存流程。详见本地报告 `docs/2026-12-29-claude-scene-editor.md`。

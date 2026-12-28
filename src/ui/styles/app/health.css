@@ -1003,6 +1003,43 @@
   line-height: 1.5;
 }
 
+.health-claude-scheduling-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.health-claude-scheduling-confirm {
+  display: grid;
+  gap: 8px;
+  padding: 10px 12px;
+  border: 1px solid color-mix(in srgb, var(--brick) 30%, var(--hairline));
+  border-radius: var(--radius-sm);
+  background: var(--brick-soft);
+}
+
+.health-claude-scheduling-confirm p {
+  margin: 0;
+  color: var(--brick);
+  font-size: 0.76rem;
+  line-height: 1.5;
+}
+
+.health-claude-scheduling-confirm > div {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.health-claude-scheduling-feedback {
+  margin: 0;
+  font-size: 0.74rem;
+  line-height: 1.5;
+}
+
+.health-claude-scheduling-feedback.is-success { color: var(--forest); }
+.health-claude-scheduling-feedback.is-error { color: var(--brick); }
+
 /* ---- Search fallback runtime ---- */
 
 .health-search-fallback {
