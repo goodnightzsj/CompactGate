@@ -18,6 +18,7 @@ import type { ClaudeKeyPoolState } from "./claude-key-pool.js";
 import { isValidBaseUrl } from "./config-internals.js";
 import type { OAuthStore } from "./oauth-store.js";
 import { publicRouteUrl } from "../shared/route-url.js";
+import { mergeSchedulingEvents } from "./scheduling-events.js";
 import type { Server } from "node:net";
 
 export function tcpListenAddress(server: Server): string | null {
@@ -72,6 +73,10 @@ export function healthForConfig(
     client_identity: clientIdentity.status(),
     primary_failover: primaryFailover.snapshot(config),
     claude_scheduling: claudeKeyPool.snapshot(config),
+    scheduling_events: mergeSchedulingEvents(
+      primaryFailover.schedulingEvents(config),
+      claudeKeyPool.schedulingEvents(config)
+    ),
     search_fallback: searchFallbackHealth(config, logger),
     primary: routeState("primary", config.primary),
     compact: {

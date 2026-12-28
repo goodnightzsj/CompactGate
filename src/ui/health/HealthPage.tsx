@@ -5,6 +5,7 @@ import { HealthEndpointCard } from "./HealthEndpointCard.js";
 import { HealthHeroSection } from "./HealthHeroSection.js";
 import { HealthPrimaryFailoverSection } from "./HealthPrimaryFailoverSection.js";
 import { HealthRuntimeSection } from "./HealthRuntimeSection.js";
+import { HealthSchedulingEventsSection } from "./HealthSchedulingEventsSection.js";
 import { HealthSearchFallbackSection } from "./HealthSearchFallbackSection.js";
 import {
   overallHealthBadge,
@@ -121,6 +122,8 @@ export function HealthPage({
       <HealthPrimaryFailoverSection health={health} onRefresh={onRefresh} onConfigure={() => onConfigure("codex")} />
 
       <HealthClaudeSchedulingSection health={health} onRefresh={onRefresh} onConfigure={() => onConfigure("claude")} />
+
+      <HealthSchedulingEventsSection health={health} />
 
       <HealthSearchFallbackSection health={health} onRefresh={onRefresh} onConfigure={onConfigureSearchFallback} />
 

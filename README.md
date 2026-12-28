@@ -550,6 +550,12 @@ Studio 健康页在“Primary 调度”与“搜索回退”之间渲染“Claud
 
 密钥有失败、冷却/隔离时显示“重置健康”，有粘性会话时显示“清除粘性会话”，均需行内二次确认。`POST /api/claude-scheduling/reset` 接受 `{ "profile_id": "…" | null, "key_id": "…", "scope": "health" | "stickiness", "confirm": true }`（`profile_id: null` 仅在无活动 Claude 档案时代表默认路由）：`health` 原地清除该密钥的成功/失败与分类计数、冷却/隔离/仅粘性截止时间、最近结果与首字并保留在途计数；`stickiness` 只删除该密钥的 session pin 并返回清除条数。未知档案/密钥返回 404，缺少 `key_id`、非法 `profile_id`/`scope` 或未带 `confirm: true` 返回 400；成功后广播 Studio 快照并刷新健康。
 
+### 调度事件
+
+`GET /api/health` 与 Studio 实时快照包含有界只读的 `scheduling_events`（最新在前，合并 Primary 与 Claude 两个作用域，最多 40 条；每个作用域进程内保留最近 25 条，重启清空）：记录强制选择设置/取消/消费（`force_set` / `force_cancelled` / `force_consumed`）、候选与密钥重置（`candidate_reset` / `key_reset`，含 `reset_scope`、`health_reset`、`stickiness_cleared`）以及候选/密钥派生状态迁移（`state_changed`，含 `from_state` / `to_state` 与结果类别 `reason`）。事件包含 `profile_id` / `profile_name`、`target_id` / `target_label` 与 wall-clock ISO 时间 `at`，名称按当前配置解析；不包含密钥值、请求正文或请求头。普通请求不改变派生状态时不产生事件；读取快照不会追加或消费事件。
+
+Studio 健康页在“Claude 调度”与“搜索回退”之间渲染“最近调度事件”区块：按时间倒序列出事件的作用域徽标（Primary / Claude）、中文描述与时间，空态提示暂无记录。
+
 ### `web_search_fallback`
 
 Codex Responses 与 Claude Messages 的原生搜索可共用自动回退，不按 host 白名单区分。默认策略（`on_error: "unsupported"`）下，客户端与上游协议一致时第一次仍发送原生搜索；只有明确的“不支持 web_search”错误才记忆该档案，并在本次请求内改用 MCP、由同一模型继续回答。以后同一连接与模型直接使用 MCP，切换档案再切回来或重启服务都保留记忆。认证、限流、配额、模糊 400 或仅拒绝 `external_web_access` 等工具参数时，后续请求仍可使用原生搜索。升级后，曾按旧规则记为不支持的连接会在下次同协议搜索时重新探测。

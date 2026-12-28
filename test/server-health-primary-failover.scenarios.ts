@@ -180,6 +180,17 @@ describe("health primary failover snapshot", () => {
     const { body: afterSticky } = await fetchJson<HealthResponse>(`${app.url}/api/health`, "GET");
     expect(afterSticky.primary_failover.candidates.find((candidate) => candidate.profile_id === idA)?.sticky_sessions).toBe(0);
     expect(afterSticky.primary_failover.candidates.find((candidate) => candidate.profile_id === idB)?.sticky_sessions).toBe(1);
+    expect(afterSticky.scheduling_events.filter((event) => event.kind === "candidate_reset").map((event) => ({
+      scope: event.scope,
+      target: event.target_label,
+      reset: event.reset_scope,
+      health: event.health_reset,
+      sticky: event.stickiness_cleared
+    }))).toEqual([
+      { scope: "primary", target: "reset-primary-a", reset: "stickiness", health: false, sticky: 1 },
+      { scope: "primary", target: "reset-primary-a", reset: "health", health: true, sticky: 0 }
+    ]);
+    expect(JSON.stringify(afterSticky.scheduling_events)).not.toContain("-token");
   });
 
   it("forces the next request onto one profile and cancels a pending force only after confirmation", async () => {
@@ -288,5 +299,18 @@ describe("health primary failover snapshot", () => {
     });
     expect(afterRequest.primary_failover.candidates.find((candidate) => candidate.profile_id === idB))
       .toMatchObject({ state: "healthy", successes: 1, failures: 0, sticky_sessions: 1 });
+    expect(afterRequest.scheduling_events.filter((event) => event.scope === "primary").map((event) => ({
+      kind: event.kind,
+      profile: event.profile_name,
+      target: event.target_label
+    }))).toEqual([
+      { kind: "force_consumed", profile: "force-primary-b", target: "force-primary-b" },
+      { kind: "force_set", profile: "force-primary-b", target: null },
+      { kind: "force_cancelled", profile: "force-primary-b", target: null },
+      { kind: "force_set", profile: "force-primary-b", target: null },
+      { kind: "force_cancelled", profile: "force-primary-a", target: null },
+      { kind: "force_set", profile: "force-primary-a", target: null }
+    ]);
+    expect(JSON.stringify(afterRequest.scheduling_events)).not.toContain("-token");
   });
 });

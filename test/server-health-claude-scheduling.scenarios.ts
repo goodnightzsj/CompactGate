@@ -270,5 +270,18 @@ describe("health Claude scheduling snapshot", () => {
       sticky_sessions: 0
     });
     expect(JSON.stringify(afterSticky.claude_scheduling)).not.toContain("sk-synthetic");
+    expect(afterSticky.scheduling_events.filter((event) => event.scope === "claude").map((event) => ({
+      kind: event.kind,
+      target: event.target_label,
+      reset: event.reset_scope,
+      from: event.from_state,
+      to: event.to_state,
+      reason: event.reason
+    }))).toEqual([
+      { kind: "key_reset", target: "备用", reset: "stickiness", from: null, to: null, reason: null },
+      { kind: "key_reset", target: "主密钥", reset: "health", from: null, to: null, reason: null },
+      { kind: "state_changed", target: "主密钥", reset: null, from: "healthy", to: "quarantined", reason: "auth" }
+    ]);
+    expect(JSON.stringify(afterSticky.scheduling_events)).not.toContain("sk-synthetic");
   });
 });

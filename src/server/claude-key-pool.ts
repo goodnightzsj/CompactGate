@@ -10,6 +10,7 @@ import type {
   HealthClaudeScheduling,
   HealthClaudeScene,
   PrimaryKeyStrategy,
+  SchedulingEvent,
   StreamOutcome
 } from "../shared/types.js";
 import { CLAUDE_SCENES } from "../shared/claude-scheduling.js";
@@ -19,6 +20,7 @@ import { readTrimmedString } from "./http-utils.js";
 import { enforceMaxEntries, rememberMapEntry } from "./primary-failover-limits.js";
 import { firstRecoveringCandidate } from "./primary-failover-health.js";
 import { rateLimitCooldownMs } from "./primary-failover-result.js";
+import { SchedulingEventBuffer } from "./scheduling-events.js";
 
 /**
  * Claude-scope key pool selection. Codex gets its rotation from
@@ -93,6 +95,8 @@ export class ClaudeKeyPoolState {
     health: ClaudeKeyHealth;
     version: number;
     composite: string;
+    profileId: string | null;
+    keyId: string;
     sessionKey: string | null;
     sessionPin: ClaudeSessionPin | undefined;
     reserveMs: number;
@@ -101,6 +105,7 @@ export class ClaudeKeyPoolState {
   /** profile/session -> profile/key composite, the prompt-cache affinity. */
   private readonly sessionStickiness = new Map<string, ClaudeSessionPin>();
 
+  private readonly eventBuffer = new SchedulingEventBuffer();
   private readonly now: () => number;
   private readonly elapsedNow: () => number;
   private readonly random: () => number;
@@ -191,7 +196,7 @@ export class ClaudeKeyPoolState {
     // The reservation WeakMap is keyed by this exact object; never copy it.
     const selection: ClaudeKeySelection = { keyId: key.id, apiKey: key.api_key, reason };
     this.reservations.set(selection, {
-      health, version: health.version, composite, sessionKey,
+      health, version: health.version, composite, profileId, keyId: key.id, sessionKey,
       sessionPin: sessionKey ? this.sessionStickiness.get(sessionKey) : undefined,
       reserveMs: (config.claude.primary.sticky_reserve_seconds ?? 0) * 1000
     });
@@ -207,12 +212,28 @@ export class ClaudeKeyPoolState {
     const reservation = this.reservations.get(selection);
     if (!reservation) return;
     this.reservations.delete(selection);
-    const { health, composite, sessionKey, reserveMs, version } = reservation;
+    const { health, composite, profileId, keyId, sessionKey, reserveMs, version } = reservation;
     health.inFlight = Math.max(0, health.inFlight - 1);
     // Even A -> B -> A creates a different health instance. Settle the original
     // reservation exactly once, never a newly enabled instance with the same ID.
     if (!result || this.health.get(composite) !== health) return;
     const now = this.elapsedNow();
+    const previousState = claudeKeyState(health, now);
+    const recordTransition = (reason: string | null) => {
+      const nextState = claudeKeyState(health, now);
+      if (reason && nextState !== previousState) {
+        this.eventBuffer.record({
+          at: this.now(),
+          scope: "claude",
+          kind: "state_changed",
+          profileId,
+          targetId: keyId,
+          fromState: previousState,
+          toState: nextState,
+          reason
+        });
+      }
+    };
     const status = result.status;
     if (result.streamOutcome === "client_cancel" || result.streamOutcome === "client_cancel_after_terminal") return;
     const streamFailed = Boolean(result.errorSummary || result.accountFailure) ||
@@ -240,6 +261,7 @@ export class ClaudeKeyPoolState {
           this.rememberSessionPin(sessionKey, composite, stickyNow);
         }
       }
+      recordTransition("success");
       return;
     }
 
@@ -259,6 +281,7 @@ export class ClaudeKeyPoolState {
       // many doomed requests per dead key. Never disable permanently; recovery
       // is a timer or a success.
       health.quarantineUntil = Math.max(health.quarantineUntil, now + AUTH_QUARANTINE_MS);
+      recordTransition(status === 401 || accountFailure === "auth" ? "auth" : "quota");
       return;
     }
 
@@ -277,6 +300,7 @@ export class ClaudeKeyPoolState {
       if (reserveMs > 0) {
         health.stickyOnlyUntil = Math.max(health.stickyOnlyUntil, health.rateLimitUntil + reserveMs);
       }
+      recordTransition("rate_limit");
       return;
     }
 
@@ -292,6 +316,7 @@ export class ClaudeKeyPoolState {
           now + Math.min(TRANSIENT_COOLDOWN_MAX_MS, TRANSIENT_COOLDOWN_MS * multiplier)
         );
       }
+      recordTransition("transient");
       return;
     }
 
@@ -332,10 +357,49 @@ export class ClaudeKeyPoolState {
       return null;
     }
     const composite = credentialCandidateId(profileId, keyId);
-    if (scope === "health") {
-      return { health_reset: this.resetKeyHealth(composite), stickiness_cleared: 0 };
+    const result = scope === "health"
+      ? { health_reset: this.resetKeyHealth(composite), stickiness_cleared: 0 }
+      : { health_reset: false, stickiness_cleared: this.forgetSessionPins(composite) };
+    this.eventBuffer.record({
+      at: this.now(),
+      scope: "claude",
+      kind: "key_reset",
+      profileId,
+      targetId: keyId,
+      resetScope: scope,
+      healthReset: result.health_reset,
+      stickinessCleared: result.stickiness_cleared
+    });
+    return result;
+  }
+
+  /** Newest-first bounded scheduling audit trail for the health snapshot. */
+  schedulingEvents(config: CompactGateConfig): SchedulingEvent[] {
+    const profiles = config.profile_scopes?.claude?.profiles ?? [];
+    const activeProfileId = config.profile_scopes?.claude?.active_profile_id ?? null;
+    const profileNames = new Map(profiles.map((profile) => [profile.id, profile.name]));
+    const keyLabels = new Map<string, string>();
+    const addKeys = (profileId: string | null, primary: ClaudePrimaryConfig) => {
+      for (const entry of enabledApiKeyPool(primary)) {
+        keyLabels.set(`${profileId ?? ""}\u0000${entry.id}`, entry.label.trim() || entry.id);
+      }
+    };
+    if (activeProfileId === null) {
+      addKeys(null, config.claude.primary);
     }
-    return { health_reset: false, stickiness_cleared: this.forgetSessionPins(composite) };
+    for (const profile of profiles) {
+      addKeys(profile.id, profileConfigToRuntime(profile.config).claude.primary);
+    }
+    return this.eventBuffer.snapshot((record) => {
+      const profileName = record.profileId ? profileNames.get(record.profileId) ?? null : null;
+      const keyLabel = record.targetId
+        ? keyLabels.get(`${record.profileId ?? ""}\u0000${record.targetId}`) ?? record.targetId
+        : null;
+      return {
+        profileName,
+        targetLabel: keyLabel === null ? null : profileName ? `${profileName} · ${keyLabel}` : keyLabel
+      };
+    });
   }
 
   private primaryForProfile(

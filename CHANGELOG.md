@@ -1,5 +1,15 @@
 # 变更与验证记录
 
+## 2026-12-29 · 调度事件时间线（健康快照 scheduling_events、健康页“最近调度事件”）
+
+为 Primary 与 Claude 调度增加有界进程内事件记录，并在 `/api/health` 与健康页暴露。详见本地报告 `docs/2026-12-29-scheduling-events.md`。
+
+- 事件模型：`src/server/scheduling-events.ts` 新增 `SchedulingEventBuffer`（每作用域最多 25 条，最新在前）与 `mergeSchedulingEvents`（合并按时间倒序、最多 40 条）；共享类型新增 `SchedulingEventScope`、`SchedulingEventKind`、`SchedulingEvent` 与 `HealthResponse.scheduling_events`。
+- 状态记录：`PrimaryFailoverState` 记录 `force_set` / `force_cancelled` / `force_consumed` / `candidate_reset` / `state_changed`；`ClaudeKeyPoolState` 记录 `key_reset` / `state_changed`；状态迁移只在派生状态实际变化时记录（原因取结果类别：success/auth/quota/rate_limit/transient 等）；名称在读取时按当前配置解析，不含密钥值或正文。
+- 健康接口：`healthForConfig` 合并两个作用域的 `schedulingEvents(config)` 输出 `scheduling_events`（Studio 快照经同一函数自动包含）。
+- 健康页：新增 `src/ui/health/HealthSchedulingEventsSection.tsx`（作用域徽标、中文事件描述、时间、空态/等待态），在“Claude 调度”与“搜索回退”之间渲染；`health.css` 新增 `.health-scheduling-events*` 样式。
+- 测试：新增 `test/scheduling-events.test.ts`（缓冲上限/顺序/名称解析/合并）；`test/primary-failover.test.ts` 与 `test/claude-key-pool.test.ts` 各新增事件记录用例；`test/server-health-primary-failover.scenarios.ts` 与 `test/server-health-claude-scheduling.scenarios.ts` 增加事件断言；新增 `test/ui-health-scheduling-events.test.tsx`。
+
 ## 2026-12-29 · Primary 强制选择操作面（强制下一次选择、取消待生效强制）
 
 在健康页“Primary 调度”区块补齐强制选择操作，并新增 `POST /api/primary-failover/force`。详见本地报告 `docs/2026-12-29-primary-failover-force.md`。

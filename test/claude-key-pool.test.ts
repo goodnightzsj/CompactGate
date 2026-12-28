@@ -484,6 +484,78 @@ describe("ClaudeKeyPoolState.resetKey", () => {
   });
 });
 
+describe("ClaudeKeyPoolState.schedulingEvents", () => {
+  it("records resets newest-first with resolved key labels", () => {
+    const { state, config, advance } = setup([
+      { id: "k1", label: "主密钥", api_key: "sk-synthetic-1", enabled: true, priority: 10 },
+      { id: "k2", label: "备用", api_key: "sk-synthetic-2", enabled: true, priority: 0 }
+    ], 1_000);
+    const ok = { status: 200, responseHeaders: {} };
+    state.recordResult(state.select(config, null, HEADERS), ok);
+    advance(1_000);
+    expect(state.resetKey(config, null, "k1", "health")).toEqual({ health_reset: true, stickiness_cleared: 0 });
+    advance(1_000);
+    state.recordResult(state.select(config, null, HEADERS), ok);
+    advance(1_000);
+    expect(state.resetKey(config, null, "k1", "stickiness")).toEqual({ health_reset: false, stickiness_cleared: 1 });
+
+    expect(state.schedulingEvents(config).map((event) => ({
+      at: event.at,
+      kind: event.kind,
+      profile: event.profile_name,
+      target: event.target_label,
+      scope: event.reset_scope,
+      health: event.health_reset,
+      sticky: event.stickiness_cleared
+    }))).toEqual([
+      {
+        at: new Date(4_000).toISOString(),
+        kind: "key_reset",
+        profile: null,
+        target: "主密钥",
+        scope: "stickiness",
+        health: false,
+        sticky: 1
+      },
+      {
+        at: new Date(2_000).toISOString(),
+        kind: "key_reset",
+        profile: null,
+        target: "主密钥",
+        scope: "health",
+        health: true,
+        sticky: 0
+      }
+    ]);
+  });
+
+  it("records state transitions with reasons and ignores unchanged results", () => {
+    const { state, config } = setup([
+      { id: "k1", label: "主密钥", api_key: "sk-synthetic-1", enabled: true },
+      { id: "k2", label: "备用", api_key: "sk-synthetic-2", enabled: true }
+    ], 1_000);
+    state.recordResult(state.select(config, null, HEADERS), { status: 401, responseHeaders: {} });
+    state.recordResult(state.select(config, null, HEADERS), { status: 429, responseHeaders: {} });
+    config.claude.primary.rotation_opt_out = true;
+    state.recordResult(state.select(config, null, HEADERS), { status: 200, responseHeaders: {} });
+
+    const transitions = state.schedulingEvents(config).filter((event) => event.kind === "state_changed");
+    expect(transitions.map((event) => ({
+      target: event.target_label,
+      from: event.from_state,
+      to: event.to_state,
+      reason: event.reason
+    }))).toEqual([
+      { target: "主密钥", from: "quarantined", to: "healthy", reason: "success" },
+      { target: "备用", from: "healthy", to: "rate_limited", reason: "rate_limit" },
+      { target: "主密钥", from: "healthy", to: "quarantined", reason: "auth" }
+    ]);
+
+    state.recordResult(state.select(config, null, HEADERS), { status: 200, responseHeaders: {} });
+    expect(state.schedulingEvents(config).filter((event) => event.kind === "state_changed")).toHaveLength(3);
+  });
+});
+
 describe("ClaudeKeyPoolState.snapshot", () => {
   it("reports the default route and healthy keys without creating state", () => {
     const { state, config } = setup([key("k1", "sk-1"), key("k2", "sk-2")], 1_000);

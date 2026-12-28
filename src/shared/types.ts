@@ -1279,6 +1279,40 @@ export interface PrimaryFailoverForceResult {
   forced_profile_name: string | null;
 }
 
+export type SchedulingEventScope = "primary" | "claude";
+
+export type SchedulingEventKind =
+  | "force_set"
+  | "force_cancelled"
+  | "force_consumed"
+  | "candidate_reset"
+  | "key_reset"
+  | "state_changed";
+
+/**
+ * One bounded scheduling audit record. Names are resolved from the current
+ * config when the snapshot is read; no credential value or request body is
+ * ever included.
+ */
+export interface SchedulingEvent {
+  /** ISO wall-clock time when the event was recorded. */
+  at: string;
+  scope: SchedulingEventScope;
+  kind: SchedulingEventKind;
+  profile_id: string | null;
+  profile_name: string | null;
+  /** Primary candidate id or Claude key id; null for profile-level force events. */
+  target_id: string | null;
+  target_label: string | null;
+  reset_scope: SchedulingResetScope | null;
+  health_reset: boolean | null;
+  stickiness_cleared: number | null;
+  from_state: HealthSchedulingState | null;
+  to_state: HealthSchedulingState | null;
+  /** Result category or transition cause; null when not applicable. */
+  reason: string | null;
+}
+
 export interface HealthSearchFallbackEndpoint {
   provider: "mysearch" | "tavily";
   url: string;
@@ -1320,6 +1354,7 @@ export interface HealthResponse {
   client_identity: ClientIdentityStatus;
   primary_failover: PrimaryFailoverHealth;
   claude_scheduling: HealthClaudeScheduling;
+  scheduling_events: SchedulingEvent[];
   search_fallback: HealthSearchFallback;
   primary: {
     status: "configured" | "invalid";

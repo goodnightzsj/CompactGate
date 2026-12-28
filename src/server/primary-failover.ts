@@ -3,7 +3,8 @@ import type {
   PrimaryFailoverCandidateState,
   PrimaryFailoverHealth,
   PrimaryFailoverMode,
-  PrimaryFailoverResetScope
+  PrimaryFailoverResetScope,
+  SchedulingEvent
 } from "../shared/types.js";
 import {
   candidateSignatures,
@@ -22,6 +23,7 @@ import {
   type ProfileHealth
 } from "./primary-failover-health.js";
 import { PrimaryStickinessStore } from "./primary-failover-stickiness.js";
+import { SchedulingEventBuffer } from "./scheduling-events.js";
 import type {
   PrimaryCandidate,
   PrimaryRouteRequestContext,
@@ -73,6 +75,7 @@ export class PrimaryFailoverState {
     owners: ReturnType<PrimaryStickinessStore["captureOwners"]>;
   } | null>();
   private readonly stickiness: PrimaryStickinessStore;
+  private readonly eventBuffer = new SchedulingEventBuffer();
   private readonly now: () => number;
   private readonly elapsedNow: () => number;
   private readonly random: () => number;
@@ -103,7 +106,17 @@ export class PrimaryFailoverState {
     }
     if (this.reservations.has(selection)) throw new Error("Primary route selection was already reserved.");
 
-    if (candidateId === this.forcedProfileId || selection.profileId === this.forcedProfileId) {
+    if (
+      this.forcedProfileId !== null &&
+      (candidateId === this.forcedProfileId || selection.profileId === this.forcedProfileId)
+    ) {
+      this.eventBuffer.record({
+        at: this.now(),
+        scope: "primary",
+        kind: "force_consumed",
+        profileId: this.forcedProfileId,
+        targetId: candidateId
+      });
       this.forcedProfileId = null;
     }
     health.inFlight += 1;
@@ -145,6 +158,7 @@ export class PrimaryFailoverState {
     }
 
     const now = this.elapsedNow();
+    const previousState = candidateHealthState(health, now);
     const model = deriveOpenAiModel(selection.context.model, selection.config, selection.context.modelRoute);
     const category = classifyPrimaryRouteResult(result, selection.context, model);
     if (category !== "client_cancel" && category !== "request_shape") health.lastResultAt = now;
@@ -275,6 +289,19 @@ export class PrimaryFailoverState {
       case "client_cancel":
         break;
     }
+    const nextState = candidateHealthState(health, now);
+    if (nextState !== previousState) {
+      this.eventBuffer.record({
+        at: this.now(),
+        scope: "primary",
+        kind: "state_changed",
+        profileId: selection.profileId,
+        targetId: candidateId,
+        fromState: previousState,
+        toState: nextState,
+        reason: category
+      });
+    }
   }
 
   /** The legacy method name returns a candidate ID, not a public profile ID. */
@@ -302,6 +329,12 @@ export class PrimaryFailoverState {
     this.generation += 1;
     this.stickiness.clear();
     this.forcedProfileId = profileId;
+    this.eventBuffer.record({
+      at: this.now(),
+      scope: "primary",
+      kind: "force_set",
+      profileId
+    });
     return true;
   }
 
@@ -310,6 +343,12 @@ export class PrimaryFailoverState {
     if (this.forcedProfileId === null) {
       return false;
     }
+    this.eventBuffer.record({
+      at: this.now(),
+      scope: "primary",
+      kind: "force_cancelled",
+      profileId: this.forcedProfileId
+    });
     this.forcedProfileId = null;
     return true;
   }
@@ -329,13 +368,32 @@ export class PrimaryFailoverState {
     if (!candidate) {
       return null;
     }
-    if (scope === "health") {
-      return { health_reset: this.health.reset(candidate.id), stickiness_cleared: 0 };
-    }
-    return {
-      health_reset: false,
-      stickiness_cleared: this.stickiness.forgetProfiles(new Set([candidate.id]))
-    };
+    const result = scope === "health"
+      ? { health_reset: this.health.reset(candidate.id), stickiness_cleared: 0 }
+      : { health_reset: false, stickiness_cleared: this.stickiness.forgetProfiles(new Set([candidate.id])) };
+    this.eventBuffer.record({
+      at: this.now(),
+      scope: "primary",
+      kind: "candidate_reset",
+      profileId: candidate.profileId,
+      targetId: candidate.id,
+      resetScope: scope,
+      healthReset: result.health_reset,
+      stickinessCleared: result.stickiness_cleared
+    });
+    return result;
+  }
+
+  /** Newest-first bounded scheduling audit trail for the health snapshot. */
+  schedulingEvents(config: CompactGateConfig): SchedulingEvent[] {
+    const profileNames = new Map(
+      (config.profile_scopes?.codex?.profiles ?? []).map((profile) => [profile.id, profile.name])
+    );
+    const candidateNames = new Map(codexPrimaryCandidates(config).map((candidate) => [candidate.id, candidate.name]));
+    return this.eventBuffer.snapshot((record) => ({
+      profileName: record.profileId ? profileNames.get(record.profileId) ?? null : null,
+      targetLabel: record.targetId ? candidateNames.get(record.targetId) ?? record.targetId : null
+    }));
   }
 
   /**
@@ -466,6 +524,12 @@ export class PrimaryFailoverState {
           .sort((left, right) => left.order - right.order)[0] ?? null
       : null;
     if (this.forcedProfileId && !forcedCandidate) {
+      this.eventBuffer.record({
+        at: this.now(),
+        scope: "primary",
+        kind: "force_cancelled",
+        profileId: this.forcedProfileId
+      });
       this.forcedProfileId = null;
     }
     if (candidates.length === 0) {

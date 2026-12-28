@@ -1133,6 +1133,125 @@ describe("PrimaryFailoverState.forceNextProfileSelection", () => {
   });
 });
 
+describe("PrimaryFailoverState.schedulingEvents", () => {
+  it("records force, cancel, consumption and resets newest-first with resolved names", () => {
+    const config = configWithCodexProfiles([
+      codexProfile("codex-a", "Codex A", "http://127.0.0.1:9101/v1"),
+      codexProfile("codex-b", "Codex B", "http://127.0.0.1:9102/v1")
+    ]);
+    const { state, advance } = createState(1_000);
+    state.forceNextProfileSelection(config, "codex-b");
+    advance(1_000);
+    state.clearForcedProfileSelection();
+    advance(1_000);
+    state.forceNextProfileSelection(config, "codex-b");
+    advance(1_000);
+    const forced = selectAndReserve(state, config, { model: "gpt-5.5", sessionKey: "s1" });
+    expect(forced.profileId).toBe("codex-b");
+    advance(1_000);
+    expect(state.resetCandidate(config, "codex-b", "health")).toEqual({
+      health_reset: true,
+      stickiness_cleared: 0
+    });
+    advance(1_000);
+    expect(state.resetCandidate(config, "codex-b", "stickiness")).toEqual({
+      health_reset: false,
+      stickiness_cleared: 1
+    });
+
+    const events = state.schedulingEvents(config);
+    expect(events.map((event) => ({
+      at: event.at,
+      kind: event.kind,
+      profile: event.profile_name,
+      target: event.target_label,
+      scope: event.reset_scope,
+      health: event.health_reset,
+      sticky: event.stickiness_cleared
+    }))).toEqual([
+      {
+        at: new Date(6_000).toISOString(),
+        kind: "candidate_reset",
+        profile: "Codex B",
+        target: "Codex B",
+        scope: "stickiness",
+        health: false,
+        sticky: 1
+      },
+      {
+        at: new Date(5_000).toISOString(),
+        kind: "candidate_reset",
+        profile: "Codex B",
+        target: "Codex B",
+        scope: "health",
+        health: true,
+        sticky: 0
+      },
+      {
+        at: new Date(4_000).toISOString(),
+        kind: "force_consumed",
+        profile: "Codex B",
+        target: "Codex B",
+        scope: null,
+        health: null,
+        sticky: null
+      },
+      {
+        at: new Date(3_000).toISOString(),
+        kind: "force_set",
+        profile: "Codex B",
+        target: null,
+        scope: null,
+        health: null,
+        sticky: null
+      },
+      {
+        at: new Date(2_000).toISOString(),
+        kind: "force_cancelled",
+        profile: "Codex B",
+        target: null,
+        scope: null,
+        health: null,
+        sticky: null
+      },
+      {
+        at: new Date(1_000).toISOString(),
+        kind: "force_set",
+        profile: "Codex B",
+        target: null,
+        scope: null,
+        health: null,
+        sticky: null
+      }
+    ]);
+
+    // Reading snapshots must not append or consume events.
+    state.snapshot(config);
+    expect(state.schedulingEvents(config)).toHaveLength(events.length);
+  });
+
+  it("records state transitions only when the derived state changes", () => {
+    const config = configWithCodexProfiles([codexProfile("codex-a", "Codex A", "http://127.0.0.1:9101/v1")]);
+    const { state } = createState(1_000);
+    recordRequests(state, config, 1, 401, "Upstream returned HTTP 401: invalid token.");
+    recordRequests(state, config, 1, 200, null);
+    const transitions = state.schedulingEvents(config).filter((event) => event.kind === "state_changed");
+    expect(transitions.map((event) => ({
+      profile: event.profile_name,
+      target: event.target_label,
+      from: event.from_state,
+      to: event.to_state,
+      reason: event.reason
+    }))).toEqual([
+      { profile: "Codex A", target: "Codex A", from: "quarantined", to: "healthy", reason: "success" },
+      { profile: "Codex A", target: "Codex A", from: "healthy", to: "quarantined", reason: "auth" }
+    ]);
+
+    recordRequests(state, config, 1, 200, null);
+    expect(state.schedulingEvents(config).filter((event) => event.kind === "state_changed")).toHaveLength(2);
+  });
+});
+
 describe("PrimaryFailoverState.resetCandidate", () => {
   it("clears health evidence in place while keeping sticky pins and in-flight load", () => {
     const config = configWithCodexProfiles([codexProfile("codex-a", "Codex A", "http://127.0.0.1:9101/v1")]);
