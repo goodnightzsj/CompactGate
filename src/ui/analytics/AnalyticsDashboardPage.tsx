@@ -35,7 +35,11 @@ import {
   speedPair,
   RetainedRange,
   ROUTE_FILTER_OPTIONS,
-  SCENE_FILTER_OPTIONS
+  SCENE_FILTER_OPTIONS,
+  profileFilterLabel,
+  profileFilterSelectOptions,
+  profileRowLabel,
+  type AnalyticsProfileOption
 } from "./AnalyticsShared.js";
 import {
   averageDurationMeta,
@@ -129,6 +133,8 @@ export interface AnalyticsPreferences {
   routeFilter: AnalyticsRouteFilter;
   /** Claude scene scope applied to every statistics query; mirrored into `#analytics?scene=`. */
   sceneFilter?: AnalyticsSceneFilter;
+  /** Routing profile scope applied to every statistics query; `undefined` = all, `null` = unrecorded, mirrored into `#analytics?profile_id=`. */
+  profileFilter?: string | null;
 }
 
 const DEFAULT_PREFERENCES: AnalyticsPreferences = {
@@ -145,26 +151,36 @@ const DEFAULT_PREFERENCES: AnalyticsPreferences = {
   routeFilter: "all"
 };
 
-export function AnalyticsDashboardPage({ preferences, onPreferencesChange, onNavigate, onOpenLogs, onOpenLog, snapshot }: {
+export function AnalyticsDashboardPage({ preferences, onPreferencesChange, onNavigate, onOpenLogs, onOpenLog, snapshot, profileOptions }: {
   preferences: AnalyticsPreferences | null;
   onPreferencesChange: (preferences: AnalyticsPreferences) => void;
   onNavigate: (page: StudioPage) => void;
-  onOpenLogs: (filter: LogDrilldownFilter & { host?: string; search?: string; keyName?: string | null; outcome?: StreamOutcome | null; endpoint?: string; statusCode?: number; errorSummary?: string; minDurationMs?: number; maxDurationMs?: number; minFirstTokenMs?: number; maxFirstTokenMs?: number; minPostFirstTokenMs?: number; maxPostFirstTokenMs?: number; minGenerationTps?: number; maxGenerationTps?: number; searchRecovery?: LogSearchRecoveryFilter; scene?: ClaudeScene; route?: RouteKind }) => void;
+  onOpenLogs: (filter: LogDrilldownFilter & { host?: string; search?: string; keyName?: string | null; outcome?: StreamOutcome | null; endpoint?: string; statusCode?: number; errorSummary?: string; minDurationMs?: number; maxDurationMs?: number; minFirstTokenMs?: number; maxFirstTokenMs?: number; minPostFirstTokenMs?: number; maxPostFirstTokenMs?: number; minGenerationTps?: number; maxGenerationTps?: number; searchRecovery?: LogSearchRecoveryFilter; scene?: ClaudeScene; route?: RouteKind; profile_id?: string | null }) => void;
   onOpenLog?: (requestId: string) => void;
   snapshot?: RefObject<AnalyticsSnapshotCache | null>;
+  profileOptions?: readonly AnalyticsProfileOption[];
 }) {
   const current: AnalyticsPreferences = preferences ? { ...DEFAULT_PREFERENCES, ...preferences } : DEFAULT_PREFERENCES;
   const { preset, sourceDimension, sourceMeasure, modelMeasure, latencyTrend, speedTrend, modelSort, modelPathSort, endpointSort, routeFilter } = current;
   const statsRoute = routeFilter === "all" ? undefined : routeFilter;
   const sceneFilter = current.sceneFilter ?? "all";
   const statsScene = sceneFilter === "all" ? undefined : sceneFilter;
-  const scopeHint = statsRoute && statsScene
-    ? `仅统计 ${routeLabel(statsRoute)} 通道 · Claude 场景：${CLAUDE_SCENE_LABELS[statsScene]} · 下钻日志自动带上筛选`
-    : statsRoute
-      ? `仅统计 ${routeLabel(statsRoute)} 通道 · 下钻日志自动带上通道筛选`
-      : statsScene
-        ? `仅统计 Claude 场景：${CLAUDE_SCENE_LABELS[statsScene]} · 下钻日志自动带上场景筛选`
-        : null;
+  const profileFilter = current.profileFilter;
+  const statsProfile = profileFilter;
+  const profileScopeLabel = statsProfile === undefined ? null : profileFilterLabel(profileOptions, statsProfile);
+  const scopeHint = profileScopeLabel !== null
+    ? `仅统计 ${[
+        statsRoute ? `${routeLabel(statsRoute)} 通道` : null,
+        statsScene ? `Claude 场景：${CLAUDE_SCENE_LABELS[statsScene]}` : null,
+        `档案：${profileScopeLabel}`
+      ].filter(Boolean).join(" · ")} · 下钻日志自动带上筛选`
+    : statsRoute && statsScene
+      ? `仅统计 ${routeLabel(statsRoute)} 通道 · Claude 场景：${CLAUDE_SCENE_LABELS[statsScene]} · 下钻日志自动带上筛选`
+      : statsRoute
+        ? `仅统计 ${routeLabel(statsRoute)} 通道 · 下钻日志自动带上通道筛选`
+        : statsScene
+          ? `仅统计 Claude 场景：${CLAUDE_SCENE_LABELS[statsScene]} · 下钻日志自动带上场景筛选`
+          : null;
   const defaultDates = useMemo(() => defaultUsageDates(), []);
   const [rangeError, setRangeError] = useState<string | null>(null);
   const customFrom = current.customRange?.from ?? null;
@@ -177,7 +193,7 @@ export function AnalyticsDashboardPage({ preferences, onPreferencesChange, onNav
       return null;
     }
   }, [customFrom, customTo]);
-  const stats = useLogStats(customRange?.range ?? preset, { includeOverview: true, transitionUpdates: true, snapshot, compare: "previous", route: statsRoute, scene: statsScene });
+  const stats = useLogStats(customRange?.range ?? preset, { includeOverview: true, transitionUpdates: true, snapshot, compare: "previous", route: statsRoute, scene: statsScene, profileId: statsProfile });
   const displayedPreset = stats.preset ?? (customRange ? null : preset);
   const granularity: AnalyticsGranularity = displayedPreset === "24h"
     ? "hour"
@@ -352,6 +368,12 @@ export function AnalyticsDashboardPage({ preferences, onPreferencesChange, onNav
           value={sceneFilter}
           options={[...SCENE_FILTER_OPTIONS]}
           onChange={(value) => onPreferencesChange({ ...current, sceneFilter: isClaudeScene(value) ? value : "all" })}
+        />
+        <CustomSelect
+          label="档案"
+          value={profileFilter === undefined ? "all" : profileFilter ?? ""}
+          options={profileFilterSelectOptions(profileOptions, profileFilter)}
+          onChange={(value) => onPreferencesChange({ ...current, profileFilter: value === "all" ? undefined : value === "" ? null : value })}
         />
         {scopeHint && (
           <p className="analytics-filter-hint" role="status">
@@ -829,6 +851,24 @@ export function AnalyticsDashboardPage({ preferences, onPreferencesChange, onNav
                   }))} />
                 </AnalyticsPanel>
               </div>
+            )}
+
+            {stats.data.by_profile.length > 0 && (
+              <AnalyticsPanel title="档案分布" meta="请求量 Top 12 · 含未记录档案 · 点击查看该档案日志">
+                <AnalyticsDistribution
+                  total={stats.data.by_profile.reduce((sum, row) => sum + row.requests, 0)}
+                  rows={stats.data.by_profile.map((row) => ({
+                    label: profileRowLabel(profileOptions, row.profile_id, row.profile_name),
+                    value: row.requests,
+                    meta: [
+                      `${formatCompactMetricNumber(row.error_requests)} 错误 · ${formatCompactMetricNumber(row.total_tokens)} Token`,
+                      averageDurationMeta(row.average_duration_ms)
+                    ].filter(Boolean).join(" · "),
+                    tone: row.error_requests > 0 ? "is-error" : undefined,
+                    onOpenLogs: () => onOpenLogs({ ...stats.data!.range, profile_id: row.profile_id })
+                  }))}
+                />
+              </AnalyticsPanel>
             )}
 
             {stats.data.by_scene.length > 0 && (

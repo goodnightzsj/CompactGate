@@ -68,6 +68,16 @@ function pick<T extends string>(value: string | null, allowed: readonly T[]): T 
   return value !== null && (allowed as readonly string[]).includes(value) ? value as T : undefined;
 }
 
+function readProfileFilter(params: URLSearchParams): string | null | undefined {
+  if (!params.has("profile_id")) return undefined;
+  const value = params.get("profile_id") ?? "";
+  return value === "" ? null : value;
+}
+
+function writeProfileFilter(params: URLSearchParams, profileFilter: string | null | undefined): void {
+  if (profileFilter !== undefined) params.set("profile_id", profileFilter ?? "");
+}
+
 function readCustomRange(params: URLSearchParams): { from: string; to: string } | null {
   const from = params.get("from");
   const to = params.get("to");
@@ -146,6 +156,8 @@ export function readAnalyticsPreferencesFromHash(hash: string): AnalyticsPrefere
   if (routeFilter) { preferences.routeFilter = routeFilter; found = true; }
   const sceneFilter = pick(params.get("scene"), SCENE_FILTERS);
   if (sceneFilter) { preferences.sceneFilter = sceneFilter; found = true; }
+  const profileFilter = readProfileFilter(params);
+  if (profileFilter !== undefined) { preferences.profileFilter = profileFilter; found = true; }
   const modelSort = readSortPreference(params, "sort", "dir", MODEL_SORT_KEYS, DEFAULT_ANALYTICS_PREFERENCES.modelSort);
   if (modelSort) { preferences.modelSort = modelSort; found = true; }
   const modelPathSort = readSortPreference(params, "path_sort", "path_dir", MODEL_PATH_SORT_KEYS, DEFAULT_ANALYTICS_PREFERENCES.modelPathSort);
@@ -185,6 +197,7 @@ export function analyticsPreferencesQuery(preferences: AnalyticsPreferences): st
   if (preferences.sceneFilter && preferences.sceneFilter !== "all") {
     params.set("scene", preferences.sceneFilter);
   }
+  writeProfileFilter(params, preferences.profileFilter);
   writeSortPreference(params, "sort", "dir", preferences.modelSort, DEFAULT_ANALYTICS_PREFERENCES.modelSort);
   writeSortPreference(params, "path_sort", "path_dir", preferences.modelPathSort, DEFAULT_ANALYTICS_PREFERENCES.modelPathSort);
   writeSortPreference(params, "endpoint_sort", "endpoint_dir", preferences.endpointSort, DEFAULT_ANALYTICS_PREFERENCES.endpointSort);
@@ -199,8 +212,10 @@ export function readUsagePreferencesFromHash(hash: string): UsagePreferences | n
   const modelSort = readSortPreference(params, "model_sort", "model_dir", USAGE_MODEL_SORT_KEYS, DEFAULT_USAGE_MODEL_SORT);
   const routeFilter = pick(params.get("route"), ROUTE_FILTERS);
   const sceneFilter = pick(params.get("scene"), SCENE_FILTERS);
+  const profileFilter = readProfileFilter(params);
   const hasAny = params.has("from") || params.has("to") || params.has("granularity") ||
-    params.has("endpoint") || modelSort !== null || routeFilter !== undefined || sceneFilter !== undefined;
+    params.has("endpoint") || modelSort !== null || routeFilter !== undefined || sceneFilter !== undefined ||
+    profileFilter !== undefined;
   if (!hasAny) return null;
   const defaults = defaultUsageDates();
   const from = params.get("from") ?? defaults.from;
@@ -217,7 +232,8 @@ export function readUsagePreferencesFromHash(hash: string): UsagePreferences | n
     endpointMeasure: pick(params.get("endpoint"), MEASURES) ?? "requests",
     modelSort: modelSort ?? DEFAULT_USAGE_MODEL_SORT,
     routeFilter: routeFilter ?? "all",
-    ...(sceneFilter !== undefined ? { sceneFilter } : {})
+    ...(sceneFilter !== undefined ? { sceneFilter } : {}),
+    ...(profileFilter !== undefined ? { profileFilter } : {})
   };
 }
 
@@ -231,6 +247,7 @@ export function usagePreferencesQuery(preferences: UsagePreferences): string {
   if (preferences.endpointMeasure !== "requests") params.set("endpoint", preferences.endpointMeasure);
   if (preferences.routeFilter !== "all") params.set("route", preferences.routeFilter);
   if (preferences.sceneFilter && preferences.sceneFilter !== "all") params.set("scene", preferences.sceneFilter);
+  writeProfileFilter(params, preferences.profileFilter);
   writeSortPreference(params, "model_sort", "model_dir", preferences.modelSort, DEFAULT_USAGE_MODEL_SORT);
   return params.toString();
 }

@@ -56,7 +56,7 @@ function snapshot(): LogStatsSnapshot {
       { credential: "primary-a", requests: 2, error_requests: 1, total_tokens: 10, average_duration_ms: 1_500 },
       { credential: null, requests: 1, error_requests: 1, total_tokens: 0, average_duration_ms: null }
     ],
-    by_outcome: [], by_scene: [], scene_trend: [],
+    by_outcome: [], by_scene: [], by_profile: [], scene_trend: [],
     by_error: [],
     search_recovery: { requests: 0, success_requests: 0, failed_requests: 0, running_requests: 0, searches: 0, reasons: [], providers: [] },
     duration_histogram: [],

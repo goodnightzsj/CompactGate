@@ -7,6 +7,7 @@ import type { ConfigDisplayScope } from "../config/ConfigPage.js";
 import type { UsagePreferences } from "../analytics/UsageAnalyticsPage.js";
 import type { AnalyticsPreferences } from "../analytics/AnalyticsDashboardPage.js";
 import type { AnalyticsSnapshotCache } from "../analytics/analytics-data.js";
+import type { AnalyticsProfileOption } from "../analytics/AnalyticsShared.js";
 import {
   readAnalyticsPreferencesFromHash,
   readUsagePreferencesFromHash,
@@ -41,6 +42,7 @@ type LogDrilldownTarget = LogDrilldownFilter & {
   searchRecovery?: LogSearchRecoveryFilter;
   scene?: ClaudeScene;
   route?: RouteKind;
+  profile_id?: string | null;
 };
 
 export type StudioPageOutletProps = {
@@ -51,6 +53,8 @@ export type StudioPageOutletProps = {
   healthMode: boolean;
   healthPage: Omit<ComponentProps<typeof HealthPage>, "onConfigure">;
   logsPage: Omit<ComponentProps<typeof LogsPage>, "onOpenSamples">;
+  /** Configured Codex/Claude profiles shared by the analytics and usage filter bars. */
+  profileOptions: readonly AnalyticsProfileOption[];
   pageError: string | null;
   /** True when the failed refresh left previously loaded data on screen. */
   hasStaleData: boolean;
@@ -79,6 +83,7 @@ export function StudioPageOutlet({
   healthMode,
   healthPage,
   logsPage,
+  profileOptions,
   pageError,
   hasStaleData,
   onRetry,
@@ -139,9 +144,9 @@ export function StudioPageOutlet({
 
       {currentPage === "dashboard" && <DashboardPage {...dashboardPage} onNavigate={onNavigate} onOpenLog={openLogRequest} onOpenErrorLogs={openErrorLogs} />}
 
-      {currentPage === "analytics" && <AnalyticsDashboardPage preferences={analyticsPreferences} onPreferencesChange={setAnalyticsPreferences} onNavigate={onNavigate} onOpenLogs={openLogs} onOpenLog={openLogRequest} snapshot={analyticsSnapshot} />}
+      {currentPage === "analytics" && <AnalyticsDashboardPage preferences={analyticsPreferences} onPreferencesChange={setAnalyticsPreferences} onNavigate={onNavigate} onOpenLogs={openLogs} onOpenLog={openLogRequest} snapshot={analyticsSnapshot} profileOptions={profileOptions} />}
 
-      {currentPage === "usage" && <UsageAnalyticsPage preferences={usagePreferences} onPreferencesChange={setUsagePreferences} onNavigate={onNavigate} onOpenLogs={openLogs} snapshot={usageSnapshot} />}
+      {currentPage === "usage" && <UsageAnalyticsPage preferences={usagePreferences} onPreferencesChange={setUsagePreferences} onNavigate={onNavigate} onOpenLogs={openLogs} snapshot={usageSnapshot} profileOptions={profileOptions} />}
 
       {currentPage === "routes" && <RoutesPage {...routesPage} />}
 

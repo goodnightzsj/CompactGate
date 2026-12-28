@@ -1244,7 +1244,7 @@ button.analytics-scene-legend-item:focus-visible {
   position: relative;
   z-index: 1;
   display: grid;
-  grid-template-columns: minmax(260px, 340px) max-content max-content max-content;
+  grid-template-columns: minmax(260px, 340px) max-content max-content max-content max-content;
   align-items: end;
   gap: 10px;
   margin-bottom: 16px;

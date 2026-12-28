@@ -43,9 +43,18 @@ it("carries a drilldown route into the log route filter and resets it when absen
     }));
     expect(models.pageOutlet.logsPage.routeFilter).toBe("compact");
     await act(async () => models.pageOutlet.onLogDrilldown({
+      from: "2026-08-07T00:00:00.000Z", to: "2026-08-08T00:00:00.000Z", profile_id: "codex-a"
+    }));
+    expect(models.pageOutlet.logsPage.profileIdFilter).toBe("codex-a");
+    await act(async () => models.pageOutlet.onLogDrilldown({
+      from: "2026-08-07T00:00:00.000Z", to: "2026-08-08T00:00:00.000Z", profile_id: null
+    }));
+    expect(models.pageOutlet.logsPage.profileIdFilter).toBeNull();
+    await act(async () => models.pageOutlet.onLogDrilldown({
       from: "2026-08-07T00:00:00.000Z", to: "2026-08-08T00:00:00.000Z", model: "gpt-a"
     }));
     expect(models.pageOutlet.logsPage.routeFilter).toBe("all");
+    expect(models.pageOutlet.logsPage.profileIdFilter).toBeUndefined();
     await act(async () => models.pageOutlet.onLogDrilldown({
       from: "2026-08-07T00:00:00.000Z", to: "2026-08-08T00:00:00.000Z", searchRecovery: "native_error"
     }));

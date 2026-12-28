@@ -129,7 +129,8 @@ export function fetchLogStats<View extends AnalyticsView = "full">(
   view?: View,
   compare?: "previous",
   route?: RouteKind,
-  scene?: ClaudeScene
+  scene?: ClaudeScene,
+  profileId?: string | null
 ): Promise<AnalyticsSnapshot<View>> {
   // Resolve relative ranges at request time, including timer/visibility refreshes.
   const { from, to, calendar_tz } = typeof range === "string" ? rangeForPreset(range) : range;
@@ -141,6 +142,7 @@ export function fetchLogStats<View extends AnalyticsView = "full">(
   if (compare === "previous") query.set("compare", "previous");
   if (route) query.set("route", route);
   if (scene) query.set("scene", scene);
+  if (profileId !== undefined) query.set("profile_id", profileId ?? "");
   return api<AnalyticsSnapshot<View>>(`/api/logs/stats?${query.toString()}`, { signal });
 }
 
@@ -179,10 +181,12 @@ export function useLogStats<View extends AnalyticsView = "full">(
     compare?: "previous";
     route?: RouteKind;
     scene?: ClaudeScene;
+    /** Routing profile scope: undefined = all, null = unrecorded, string = exact profile id. */
+    profileId?: string | null;
   } = {}
 ) {
-  const { includeOverview = false, transitionUpdates = false, view, snapshot, compare, route, scene } = options;
-  const key = JSON.stringify([view ?? "full", includeOverview, typeof range === "string" ? range : [range.from, range.to, range.calendar_tz], compare ?? null, route ?? null, scene ?? null]);
+  const { includeOverview = false, transitionUpdates = false, view, snapshot, compare, route, scene, profileId } = options;
+  const key = JSON.stringify([view ?? "full", includeOverview, typeof range === "string" ? range : [range.from, range.to, range.calendar_tz], compare ?? null, route ?? null, scene ?? null, profileId === undefined ? [] : [profileId]]);
   const [initial] = useState(() => snapshot?.current?.key === key ? snapshot.current : null);
   const [result, setResult] = useState<AnalyticsSnapshotCache<View> | null>(initial);
   const data = result?.data ?? null;
@@ -225,7 +229,7 @@ export function useLogStats<View extends AnalyticsView = "full">(
     };
     setError(null);
     setLoading(true);
-    void fetchLogStats(range, includeOverview, controller.signal, view, compare, route, scene).then(async (nextData) => {
+    void fetchLogStats(range, includeOverview, controller.signal, view, compare, route, scene, profileId).then(async (nextData) => {
       if (controller.signal.aborted) return;
       const commit = () => {
         if (controller.signal.aborted) return;

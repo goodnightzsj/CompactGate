@@ -39,6 +39,49 @@ export const SCENE_FILTER_OPTIONS: ReadonlyArray<{ value: AnalyticsSceneFilter; 
   ...CLAUDE_SCENES.map((scene) => ({ value: scene, label: CLAUDE_SCENE_LABELS[scene], meta: scene }))
 ];
 
+export interface AnalyticsProfileOption {
+  value: string;
+  label: string;
+  meta?: string;
+}
+
+/** Profile scope choices for the analytics filter bars; `""` selects the unrecorded group. */
+export function profileFilterSelectOptions(
+  profileOptions: readonly AnalyticsProfileOption[] | undefined,
+  selected: string | null | undefined
+): Array<{ value: string; label: string; meta?: string }> {
+  return [
+    { value: "all", label: "全部档案" },
+    ...(profileOptions ?? []).map((option) => ({ ...option })),
+    { value: "", label: "未记录档案" },
+    ...(selected && !(profileOptions ?? []).some((option) => option.value === selected)
+      ? [{ value: selected, label: selected, meta: "已不在配置" }]
+      : [])
+  ];
+}
+
+/** Resolves the display name for a profile filter value (null = unrecorded). */
+export function profileFilterLabel(
+  profileOptions: readonly AnalyticsProfileOption[] | undefined,
+  profileId: string | null,
+  storedName?: string | null
+): string {
+  if (!profileId) return "未记录档案";
+  return profileOptions?.find((option) => option.value === profileId)?.label ?? storedName ?? profileId;
+}
+
+/** Panel row label: appends the scope when configured so equal names across scopes stay distinct. */
+export function profileRowLabel(
+  profileOptions: readonly AnalyticsProfileOption[] | undefined,
+  profileId: string | null,
+  storedName?: string | null
+): string {
+  if (!profileId) return "未记录档案";
+  const option = profileOptions?.find((candidate) => candidate.value === profileId);
+  if (option) return option.meta ? `${option.label} · ${option.meta}` : option.label;
+  return storedName ?? profileId;
+}
+
 export function AnalyticsMetricGrid({
   items
 }: {

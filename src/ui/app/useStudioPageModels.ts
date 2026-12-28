@@ -176,15 +176,16 @@ export function useStudioPageModels({
       historyPollingPaused: logFeed.historyPollingPaused,
       healthMode,
       pageError: displayedPageError,
+      profileOptions,
       onRetry: pageError || !configActions.exportError ? retryBootstrap : () => { void configActions.retryExport(); },
-      onLogDrilldown: ({ host, search, keyName, outcome, endpoint, statusCode, errorSummary, minDurationMs, maxDurationMs, minFirstTokenMs, maxFirstTokenMs, minPostFirstTokenMs, maxPostFirstTokenMs, minGenerationTps, maxGenerationTps, searchRecovery, scene, route, ...filter }) => {
+      onLogDrilldown: ({ host, search, keyName, outcome, endpoint, statusCode, errorSummary, minDurationMs, maxDurationMs, minFirstTokenMs, maxFirstTokenMs, minPostFirstTokenMs, maxPostFirstTokenMs, minGenerationTps, maxGenerationTps, searchRecovery, scene, route, profile_id, ...filter }) => {
         logFeed.setRouteFilter(route ?? "all");
         logFeed.setStatusFilter("all");
         logFeed.setHostFilter(host ?? ALL_HOSTS_FILTER);
         logFeed.setSearchFilter(search ?? "");
         logFeed.setResponseModelFilter(undefined);
         logFeed.setKeyNameFilter(keyName);
-        logFeed.setProfileIdFilter(undefined);
+        logFeed.setProfileIdFilter(profile_id);
         logFeed.setOutcomeFilter(outcome);
         logFeed.setEndpointFilter(endpoint);
         logFeed.setStatusCodeFilter(statusCode);

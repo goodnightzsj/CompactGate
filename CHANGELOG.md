@@ -1,5 +1,16 @@
 # 变更与验证记录
 
+## 2026-12-29 · 档案统计维度（`by_profile`、统计筛选与面板）
+
+把第 54 轮进入日志的路由档案扩展为统计维度：完整统计新增 `by_profile`，`/api/logs/stats` 支持 `profile_id` 范围筛选，仪表盘与用量页新增“档案”筛选及 URL 偏好，仪表盘新增“档案分布”面板并可下钻日志。
+
+- 统计后端：`src/shared/types.ts` 新增 `LogProfileBucket`、`LogStatsSnapshot.by_profile`（完整视图，`LogUsageStatsSnapshot` 排除）与 `range.profile_id`；`logger-analytics.ts` 的 `analyticsRowsSql` 投影 `profile_id` / `profile_name`，SQL 聚合 `by_profile`（按 `profile_id` 分组，`MAX(profile_name)`，含未记录 `null` 组，Top 12），`statsScopeFilter(route, scene, profileId)` 覆盖聚合、分位、趋势分位、最慢列表、`search_recovery`、`previous` 与 `overview`（空值 → `profile_id IS NULL`）。
+- API：`GET /api/logs/stats?profile_id=` 解析档案范围（空值未记录组，超长 8192 返回 400 `logs stats profile filter is too long.`），`range` 回显 `profile_id`。
+- 前端数据与 URL：`analytics-data.ts` 的 `fetchLogStats` / `useLogStats` 增加 `profileId`（`undefined` 全部 / `null` 未记录 / 字符串 ID）并纳入缓存键；`analytics-url.ts` 读写 `#analytics?profile_id=` 与 `#usage?profile_id=`；`AnalyticsShared.tsx` 新增 `profileFilterSelectOptions`、`profileFilterLabel`、`profileRowLabel`。
+- 仪表盘与用量：两页筛选栏新增“档案” `CustomSelect`（配置档案 + 未记录档案 + 已不在配置值）；仪表盘 scope 提示包含档案，新增“档案分布”面板（点击按 `profile_id` 下钻）；`StudioPageOutlet` / `useStudioPageModels` 传递 `profileOptions` 并把下钻 `profile_id` 写入日志档案筛选；用量页 `matchesSelectedRange` / `tableKey` 纳入档案，未加载完成时继续禁用导出。
+- 样式：`.usage-filter-bar` 桌面五列，761–1360px 折为两列。
+- 测试：新增 `test/ui-analytics-profile-filter.test.tsx`；扩展 `test/log-stats-reader.test.ts`、`test/server-log-analytics.scenarios.ts`、`test/ui-drilldown-route.test.tsx` 与 analytics 测试夹具。
+
 ## 2026-12-29 · 请求日志档案维度（持久化与筛选）
 
 把请求实际使用的路由档案写入请求日志，并在日志页按档案筛选与查看。详见本地报告 `docs/2026-12-29-log-profile-dimension.md`。

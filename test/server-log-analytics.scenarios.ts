@@ -139,6 +139,52 @@ describe("log stats API", () => {
     }
   });
 
+  it("scopes statistics to one routing profile and rejects oversized profile values", async () => {
+    const app = await startApp();
+    const from = "2026-08-07T00:00:00.000Z";
+    const to = "2026-08-08T00:00:00.000Z";
+    const db = new DatabaseSync(path.join(app.dir, "compactgate-logs.sqlite"));
+    try {
+      const insert = db.prepare(`INSERT INTO request_logs (time, route, method, path, status, duration_ms, upstream_host, request_id, total_tokens, profile_id, profile_name)
+        VALUES (?, ?, 'POST', ?, 200, 10, 'synthetic.invalid', ?, 10, ?, ?)`);
+      insert.run(from, "primary", "/v1/responses", "pf-a-1", "profile-a", "Profile A");
+      insert.run(from, "primary", "/v1/responses", "pf-a-2", "profile-a", "Profile A");
+      insert.run(from, "claude", "/v1/messages", "pf-b-1", "profile-b", "Profile B");
+      insert.run(from, "primary", "/v1/responses", "pf-none-1", null, null);
+    } finally { db.close(); }
+    const base = `${app.url}/api/logs/stats?${new URLSearchParams({ from, to })}`;
+    const all = await (await fetch(base)).json();
+    expect(all.by_profile).toEqual([
+      { profile_id: "profile-a", profile_name: "Profile A", requests: 2, error_requests: 0, total_tokens: 20, average_duration_ms: 10 },
+      { profile_id: null, profile_name: null, requests: 1, error_requests: 0, total_tokens: 10, average_duration_ms: 10 },
+      { profile_id: "profile-b", profile_name: "Profile B", requests: 1, error_requests: 0, total_tokens: 10, average_duration_ms: 10 }
+    ]);
+    const filtered = await (await fetch(`${base}&profile_id=profile-a`)).json();
+    expect(filtered.range).toMatchObject({ from, to, profile_id: "profile-a" });
+    expect(filtered.summary.requests).toBe(2);
+    expect(filtered.by_profile).toEqual([
+      { profile_id: "profile-a", profile_name: "Profile A", requests: 2, error_requests: 0, total_tokens: 20, average_duration_ms: 10 }
+    ]);
+    expect((await (await fetch(`${base}&profile_id=profile-a&route=claude`)).json()).summary.requests).toBe(0);
+    const unrecorded = await (await fetch(`${base}&profile_id=`)).json();
+    expect(unrecorded.range).toMatchObject({ from, to, profile_id: null });
+    expect(unrecorded.summary.requests).toBe(1);
+    expect(unrecorded.by_profile).toEqual([
+      { profile_id: null, profile_name: null, requests: 1, error_requests: 0, total_tokens: 10, average_duration_ms: 10 }
+    ]);
+    expect((await (await fetch(`${base}&profile_id=missing`)).json()).summary.requests).toBe(0);
+    const usage = await fetch(`${base}&view=usage&profile_id=profile-a&compare=previous`);
+    expect(usage.status).toBe(200);
+    const usageBody = await usage.json();
+    expect(usageBody).toMatchObject({
+      view: "usage", range: expect.objectContaining({ from, to, profile_id: "profile-a" }), summary: { requests: 2 }
+    });
+    expect(usageBody).not.toHaveProperty("by_profile");
+    const tooLong = await fetch(`${base}&profile_id=${"x".repeat(8193)}`);
+    expect(tooLong.status).toBe(400);
+    await expect(tooLong.json()).resolves.toMatchObject({ error: "logs stats profile filter is too long." });
+  });
+
   it("reports search fallback activity in the full stats view only", async () => {
     const app = await startApp();
     const from = "2026-08-07T00:00:00.000Z";

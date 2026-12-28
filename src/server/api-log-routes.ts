@@ -503,13 +503,22 @@ function readLogStatsQuery(url: URL): LogStatsOptions {
       "logs stats scene must be default, long_context, background, web_search, thinking or image."
     );
   }
+  const profileIdParam = url.searchParams.get("profile_id");
+  let profileId: string | null | undefined;
+  if (profileIdParam !== null) {
+    if (profileIdParam.length > 8192) {
+      throw new ConfigError("logs stats profile filter is too long.");
+    }
+    profileId = profileIdParam === "" ? null : profileIdParam;
+  }
   return {
     ...range,
     includeOverview: url.searchParams.get("overview") === "1",
     ...(view === "usage" ? { view } : {}),
     ...(compare === "previous" ? { compare } : {}),
     ...(route !== undefined ? { route } : {}),
-    ...(scene !== undefined ? { scene } : {})
+    ...(scene !== undefined ? { scene } : {}),
+    ...(profileId !== undefined ? { profile_id: profileId } : {})
   };
 }
 

@@ -876,6 +876,18 @@ export interface LogSceneBucket {
   average_duration_ms: number | null;
 }
 
+/** One routing profile bucket from the stats snapshot (full view only). */
+export interface LogProfileBucket {
+  /** null = no recorded profile (legacy rows or routes without profile selection). */
+  profile_id: string | null;
+  /** Latest recorded profile name for the bucket; null for the unrecorded group. */
+  profile_name: string | null;
+  requests: number;
+  error_requests: number;
+  total_tokens: number;
+  average_duration_ms: number | null;
+}
+
 /** One UTC-hour Claude scene request bucket from the stats snapshot (full view only). */
 export interface LogSceneTrendPoint {
   bucket_start: string;
@@ -938,6 +950,8 @@ export interface LogStatsSnapshot {
     route?: RouteKind;
     /** Claude scene scope echoed back when the stats request filtered by scene. */
     scene?: ClaudeScene;
+    /** Routing profile scope echoed back when the stats request filtered by profile (null = unrecorded). */
+    profile_id?: string | null;
   };
   retained_range: {
     oldest_at: string | null;
@@ -1031,6 +1045,8 @@ export interface LogStatsSnapshot {
   by_outcome: LogOutcomeBucket[];
   /** Claude scene buckets over rows with a recorded scene (full view only). */
   by_scene: LogSceneBucket[];
+  /** Routing profile buckets including the unrecorded group (full view only). */
+  by_profile: LogProfileBucket[];
   /** Hourly UTC Claude scene request buckets over rows with a recorded scene (full view only). */
   scene_trend: LogSceneTrendPoint[];
   /** Top non-empty error summaries by request count (full view only). */
@@ -1094,7 +1110,7 @@ export interface LogSearchRecoveryStats {
 }
 
 export type LogUsageStatsSnapshot = Omit<LogStatsSnapshot,
-  "summary" | "by_route" | "by_host" | "by_status" | "by_credential" | "by_outcome" | "by_scene" | "scene_trend" | "by_error" | "search_recovery" | "duration_histogram" | "first_token_histogram" | "post_first_token_histogram" | "generation_tps_histogram" | "slowest_requests" | "slowest_first_token_requests" | "slowest_post_first_token_requests" | "slowest_generation_requests" | "model_mappings" | "overview" | "previous"
+  "summary" | "by_route" | "by_host" | "by_status" | "by_credential" | "by_outcome" | "by_scene" | "by_profile" | "scene_trend" | "by_error" | "search_recovery" | "duration_histogram" | "first_token_histogram" | "post_first_token_histogram" | "generation_tps_histogram" | "slowest_requests" | "slowest_first_token_requests" | "slowest_post_first_token_requests" | "slowest_generation_requests" | "model_mappings" | "overview" | "previous"
 > & {
   view: "usage";
   summary: LogUsageSummary;

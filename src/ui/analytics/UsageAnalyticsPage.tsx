@@ -16,8 +16,10 @@ import {
   SortableHeader,
   cacheHitRate,
   cacheRate,
+  profileFilterSelectOptions,
   ROUTE_FILTER_OPTIONS,
-  SCENE_FILTER_OPTIONS
+  SCENE_FILTER_OPTIONS,
+  type AnalyticsProfileOption
 } from "./AnalyticsShared.js";
 import {
   averageDurationMeta,
@@ -69,14 +71,17 @@ export interface UsagePreferences {
   routeFilter: AnalyticsRouteFilter;
   /** Claude scene scope applied to every statistics query; mirrored into `#usage?scene=`. */
   sceneFilter?: AnalyticsSceneFilter;
+  /** Routing profile scope applied to every statistics query; `undefined` = all, `null` = unrecorded, mirrored into `#usage?profile_id=`. */
+  profileFilter?: string | null;
 }
 
-export function UsageAnalyticsPage({ preferences, onPreferencesChange, onNavigate, onOpenLogs, snapshot }: {
+export function UsageAnalyticsPage({ preferences, onPreferencesChange, onNavigate, onOpenLogs, snapshot, profileOptions }: {
   preferences: UsagePreferences | null;
   onPreferencesChange: (preferences: UsagePreferences) => void;
   onNavigate: (page: StudioPage) => void;
-  onOpenLogs: (filter: LogDrilldownFilter & { host?: string; endpoint?: string; scene?: ClaudeScene; route?: RouteKind }) => void;
+  onOpenLogs: (filter: LogDrilldownFilter & { host?: string; endpoint?: string; scene?: ClaudeScene; route?: RouteKind; profile_id?: string | null }) => void;
   snapshot?: RefObject<AnalyticsSnapshotCache<"usage"> | null>;
+  profileOptions?: readonly AnalyticsProfileOption[];
 }) {
   const defaults = useMemo(() => defaultUsageDates(), []);
   const fallback: UsagePreferences = {
@@ -91,12 +96,14 @@ export function UsageAnalyticsPage({ preferences, onPreferencesChange, onNavigat
   const statsRoute = routeFilter === "all" ? undefined : routeFilter;
   const sceneFilter = current.sceneFilter ?? "all";
   const statsScene = sceneFilter === "all" ? undefined : sceneFilter;
+  const profileFilter = current.profileFilter;
+  const statsProfile = profileFilter;
   const range = useMemo(() => dateInputsToRange(fromDate, toDate), [fromDate, toDate]);
   const [formError, setFormError] = useState<string | null>(null);
-  const stats = useLogStats(range, { view: "usage", snapshot, compare: "previous", route: statsRoute, scene: statsScene });
+  const stats = useLogStats(range, { view: "usage", snapshot, compare: "previous", route: statsRoute, scene: statsScene, profileId: statsProfile });
   const matchesSelectedRange = stats.data?.range.from === range.from && stats.data.range.to === range.to &&
     stats.data.range.calendar_tz === range.calendar_tz && stats.data.range.route === statsRoute &&
-    stats.data.range.scene === statsScene;
+    stats.data.range.scene === statsScene && stats.data.range.profile_id === statsProfile;
   const trend = useMemo(
     () => stats.data ? groupTrend(stats.data, granularity) : [],
     [granularity, stats.data]
@@ -114,7 +121,7 @@ export function UsageAnalyticsPage({ preferences, onPreferencesChange, onNavigat
       ))
       .map(({ row }) => row);
   }, [modelSort, stats.data]);
-  const tableKey = `${stats.data?.range.from}/${stats.data?.range.to}/${stats.data?.range.calendar_tz}/${granularity}/${statsRoute ?? "all"}/${statsScene ?? "all"}`;
+  const tableKey = `${stats.data?.range.from}/${stats.data?.range.to}/${stats.data?.range.calendar_tz}/${granularity}/${statsRoute ?? "all"}/${statsScene ?? "all"}/${statsProfile === undefined ? "all" : statsProfile ?? "none"}`;
   const previous = stats.data?.previous?.summary ?? null;
   const tokenDelta = periodDeltaLabel(stats.data?.summary.total_tokens ?? 0, previous?.total_tokens);
   const requestDelta = periodDeltaLabel(stats.data?.summary.requests ?? 0, previous?.requests);
@@ -204,6 +211,12 @@ export function UsageAnalyticsPage({ preferences, onPreferencesChange, onNavigat
           value={sceneFilter}
           options={[...SCENE_FILTER_OPTIONS]}
           onChange={(value) => onPreferencesChange({ ...current, sceneFilter: isClaudeScene(value) ? value : "all" })}
+        />
+        <CustomSelect
+          label="档案"
+          value={profileFilter === undefined ? "all" : profileFilter ?? ""}
+          options={profileFilterSelectOptions(profileOptions, profileFilter)}
+          onChange={(value) => onPreferencesChange({ ...current, profileFilter: value === "all" ? undefined : value === "" ? null : value })}
         />
       </div>
 
