@@ -1,5 +1,14 @@
 # 变更与验证记录
 
+## 2026-12-29 · Claude 场景统计维度与仪表盘面板（`by_scene`）
+
+在 `/api/logs/stats` 完整视图与仪表盘补齐 Claude 场景统计，并复用第 49 轮的 `scene` 日志筛选下钻。详见本地报告 `docs/2026-12-29-claude-scene-analytics.md`。
+
+- 共享类型：新增 `LogSceneBucket`（`scene` / `requests` / `error_requests` / `total_tokens` / `average_duration_ms`）；`LogStatsSnapshot` 新增 `by_scene`；`LogUsageStatsSnapshot` 的 `Omit` 列表加入 `"by_scene"`，用量视图不包含。
+- 统计：`logger-analytics.ts` 的 `analyticsRowsSql` 投影 `claude_scene`，完整视图 UNION 增加 `scene` 分支，仅聚合 `claude_scene IN (CLAUDE_SCENES)` 的已知场景行（null、旧行、未知值不计入），遵守时间范围与 `route` 筛选，按请求数降序（同数按场景名）取 Top 12；JS 侧用 `isClaudeScene` 守卫。
+- 仪表盘：`AnalyticsDashboardPage` 在次要分布网格之后渲染“Claude 场景”面板（仅 `by_scene.length > 0` 时显示），行内中文场景标签、请求数/占比（分母为场景请求合计）、错误与 Token、平均耗时，错误行 `is-error`，点击 `onOpenLogs({ ...range, scene })` 下钻到日志页既有 `scene` 筛选。
+- 测试：`test/log-stats-reader.test.ts` 新增场景聚合/排序/route 筛选/usage 排除；`test/server-log-analytics.scenarios.ts` 补充 API 断言；`test/ui-analytics-breakdowns.test.tsx` 新增面板与下钻测试，6 个统计快照 fixture 补 `by_scene: []`。
+
 ## 2026-12-29 · Claude 场景进入请求日志（持久化列、筛选/视图/导出、日志详情）
 
 把 Claude 场景路由的检测结果持久化到请求日志，并让日志筛选、保存视图、导出与详情完整支持场景维度。详见本地报告 `docs/2026-12-29-claude-scene-log-filter.md`。

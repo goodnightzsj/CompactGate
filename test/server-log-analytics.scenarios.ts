@@ -62,12 +62,16 @@ describe("log stats API", () => {
       insert.run(from, "primary", "r-primary-2");
       insert.run(from, "claude", "r-claude-1");
       insert.run(from, "compact", "r-compact-1");
+      db.exec("UPDATE request_logs SET claude_scene = 'default' WHERE request_id = 'r-claude-1'");
     } finally { db.close(); }
     const base = `${app.url}/api/logs/stats?${new URLSearchParams({ from, to })}`;
     const all = await (await fetch(base)).json();
     expect(all.summary.requests).toBe(4);
     expect(all.range).toMatchObject({ from, to });
     expect(all.range).not.toHaveProperty("route");
+    expect(all.by_scene).toEqual([
+      { scene: "default", requests: 1, error_requests: 0, total_tokens: 10, average_duration_ms: 10 }
+    ]);
     for (const [route, requests] of [["primary", 2], ["claude", 1], ["compact", 1]] as const) {
       const response = await fetch(`${base}&route=${route}`);
       expect(response.status).toBe(200);
@@ -75,13 +79,16 @@ describe("log stats API", () => {
       expect(body.range).toMatchObject({ from, to, route });
       expect(body.summary.requests).toBe(requests);
       expect(body.by_route).toEqual([expect.objectContaining({ route, requests })]);
+      expect(body.by_scene).toEqual(route === "claude" ? all.by_scene : []);
       expect(body.trend.reduce((sum: number, row: { requests: number }) => sum + row.requests, 0)).toBe(requests);
     }
     const usage = await fetch(`${base}&view=usage&route=claude`);
     expect(usage.status).toBe(200);
-    await expect(usage.json()).resolves.toMatchObject({
+    const usageBody = await usage.json();
+    expect(usageBody).toMatchObject({
       view: "usage", range: expect.objectContaining({ from, to, route: "claude" }), summary: { requests: 1 }
     });
+    expect(usageBody).not.toHaveProperty("by_scene");
     for (const invalid of ["route=unknown", "route=", "route=all"]) {
       const response = await fetch(`${base}&${invalid}`);
       expect(response.status).toBe(400);

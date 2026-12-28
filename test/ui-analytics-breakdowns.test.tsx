@@ -56,7 +56,7 @@ function snapshot(): LogStatsSnapshot {
       { credential: "primary-a", requests: 2, error_requests: 1, total_tokens: 10, average_duration_ms: 1_500 },
       { credential: null, requests: 1, error_requests: 1, total_tokens: 0, average_duration_ms: null }
     ],
-    by_outcome: [],
+    by_outcome: [], by_scene: [],
     by_error: [],
     search_recovery: { requests: 0, success_requests: 0, failed_requests: 0, running_requests: 0, searches: 0, reasons: [], providers: [] },
     duration_histogram: [],
@@ -107,6 +107,7 @@ describe("dashboard secondary breakdowns", () => {
       ));
       const panels = [...container.querySelectorAll(".analytics-secondary-breakdowns .analytics-panel")];
       expect(panels.map((panel) => panel.querySelector("h3")?.textContent)).toEqual(["端点分布", "状态码分布", "凭据分布"]);
+      expect([...container.querySelectorAll(".analytics-panel h3")].map((heading) => heading.textContent)).not.toContain("Claude 场景");
       expect(panels[0].querySelector(".analytics-distribution-row > small")?.textContent).toBe("2 错误 · 0 Token · 平均 1.20s");
       expect([...panels[1].querySelectorAll(".analytics-distribution-row > small")].map((small) => small.textContent))
         .toEqual(["2 错误 · 0 Token · 平均 800ms", "0 错误 · 0 Token · 平均 300ms"]);
@@ -296,6 +297,51 @@ describe("dashboard secondary breakdowns", () => {
       expect(onOpenLogs).toHaveBeenLastCalledWith({ ...data.range, outcome: null });
       await act(async () => { buttons[0].click(); });
       expect(onOpenLogs).toHaveBeenLastCalledWith({ ...data.range, outcome: "success" });
+    } finally {
+      await act(async () => root.unmount());
+    }
+  });
+
+  it("renders Claude scene distribution and opens logs filtered by scene", async () => {
+    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+    vi.stubGlobal("ResizeObserver", Observer);
+    const data = snapshot();
+    data.by_scene = [
+      { scene: "default", requests: 3, error_requests: 0, total_tokens: 30, average_duration_ms: 450 },
+      { scene: "background", requests: 1, error_requests: 1, total_tokens: 0, average_duration_ms: 800 }
+    ];
+    vi.spyOn(analyticsData, "useLogStats").mockReturnValue({ data, preset: null, loading: false, error: null, refresh: vi.fn() });
+    const onOpenLogs = vi.fn();
+    const container = document.createElement("div");
+    document.body.append(container);
+    const root = createRoot(container);
+    try {
+      await act(async () => root.render(
+        <AnalyticsDashboardPage
+          preferences={null}
+          onPreferencesChange={() => undefined}
+          onNavigate={() => undefined}
+          onOpenLogs={onOpenLogs}
+        />
+      ));
+      const panel = [...container.querySelectorAll(".analytics-panel")]
+        .find((element) => element.querySelector("h3")?.textContent === "Claude 场景")!;
+      expect(panel).not.toBeUndefined();
+      expect(panel.querySelector(".analytics-panel-meta")?.textContent).toBe("Claude 请求按场景分布 · 点击查看该场景日志");
+      const rows = [...panel.querySelectorAll(".analytics-distribution-row")];
+      expect(rows.map((row) => row.querySelector(".analytics-distribution-label button")?.textContent))
+        .toEqual(["默认对话 ↗", "后台任务 ↗"]);
+      expect(rows.map((row) => row.querySelector(".analytics-share-label")?.textContent)).toEqual(["75.0%", "25.0%"]);
+      expect(rows.map((row) => row.querySelector(":scope > small")?.textContent))
+        .toEqual(["0 错误 · 30 Token · 平均 450ms", "1 错误 · 0 Token · 平均 800ms"]);
+      expect(rows[0].querySelector(".analytics-distribution-track .is-error")).toBeNull();
+      expect(rows[1].querySelector(".analytics-distribution-track .is-error")).not.toBeNull();
+      const buttons = rows.map((row) => row.querySelector<HTMLButtonElement>(".analytics-drilldown")!);
+      expect(buttons[0].getAttribute("aria-label")).toBe("查看 默认对话 的请求日志");
+      await act(async () => { buttons[0].click(); });
+      expect(onOpenLogs).toHaveBeenLastCalledWith({ ...data.range, scene: "default" });
+      await act(async () => { buttons[1].click(); });
+      expect(onOpenLogs).toHaveBeenLastCalledWith({ ...data.range, scene: "background" });
     } finally {
       await act(async () => root.unmount());
     }

@@ -129,6 +129,28 @@ describe("log statistics reader", () => {
     expect(readLogStats(writer, { ...range, view: "usage" })).not.toHaveProperty("by_credential");
   });
 
+  it("groups the full stats snapshot by Claude scene and ignores rows without a known scene", async () => {
+    const { writer } = await fixture();
+    writer.exec(`
+      INSERT INTO request_logs(time, route, method, path, status, duration_ms, upstream_host, request_id, total_tokens, claude_scene, error_summary)
+      VALUES ('2026-08-07T00:00:00.000Z', 'claude', 'POST', '/v1/messages', 200, 10, 'fixture.invalid', 'sc-1', 5, 'default', NULL),
+             ('2026-08-07T00:01:00.000Z', 'claude', 'POST', '/v1/messages', 200, 30, 'fixture.invalid', 'sc-2', 15, 'default', NULL),
+             ('2026-08-07T00:02:00.000Z', 'claude', 'POST', '/v1/messages', 502, 20, 'fixture.invalid', 'sc-3', 0, 'background', 'upstream down'),
+             ('2026-08-07T00:03:00.000Z', 'claude', 'POST', '/v1/messages', 200, 5, 'fixture.invalid', 'sc-4', 2, 'long_context', NULL),
+             ('2026-08-07T00:04:00.000Z', 'claude', 'POST', '/v1/messages', 200, 5, 'fixture.invalid', 'sc-5', 2, 'legacy_scene', NULL),
+             ('2026-08-07T00:05:00.000Z', 'primary', 'POST', '/v1/responses', 200, 5, 'fixture.invalid', 'sc-6', 2, NULL, NULL)
+    `);
+    const full = readLogStats(writer, range);
+    expect(full.by_scene).toEqual([
+      { scene: "default", requests: 2, error_requests: 0, total_tokens: 20, average_duration_ms: 20 },
+      { scene: "background", requests: 1, error_requests: 1, total_tokens: 0, average_duration_ms: 20 },
+      { scene: "long_context", requests: 1, error_requests: 0, total_tokens: 2, average_duration_ms: 5 }
+    ]);
+    expect(readLogStats(writer, { ...range, route: "claude" }).by_scene).toEqual(full.by_scene);
+    expect(readLogStats(writer, { ...range, route: "primary" }).by_scene).toEqual([]);
+    expect(readLogStats(writer, { ...range, view: "usage" })).not.toHaveProperty("by_scene");
+  });
+
   it("buckets total duration and returns the slowest requests in the full view only", async () => {
     const { writer } = await fixture();
     writer.exec(`

@@ -1201,7 +1201,7 @@ function snapshot(trend: LogStatsSnapshot["trend"]): LogStatsSnapshot {
     by_endpoint: [],
     by_status: [],
     by_credential: [],
-    by_outcome: [],
+    by_outcome: [], by_scene: [],
     by_error: [],
     search_recovery: { requests: 0, success_requests: 0, failed_requests: 0, running_requests: 0, searches: 0, reasons: [], providers: [] },
     duration_histogram: [],

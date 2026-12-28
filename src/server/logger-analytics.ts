@@ -1,6 +1,7 @@
 import type { DatabaseSync } from "node:sqlite";
 import { DAY_MS } from "../shared/log-range.js";
 import { isStreamOutcome, STREAM_OUTCOMES } from "../shared/stream-outcome.js";
+import { CLAUDE_SCENES, isClaudeScene } from "../shared/claude-scheduling.js";
 import {
   isWebSearchRecoveryOutcome,
   isWebSearchRecoveryReason,
@@ -110,6 +111,7 @@ const analyticsRowsSql = (filterSql: string) => `
       time,
       status,
       route,
+      claude_scene,
       upstream_host,
       key_name,
       stream_outcome,
@@ -191,6 +193,8 @@ const GENERATION_TPS_BUCKET_KEY_SQL = `CASE ${GENERATION_TPS_BUCKETS.map((bucket
 const SLOWEST_REQUEST_LIMIT = 5;
 // Unknown legacy values fold into the unrecorded (null) outcome bucket.
 const STREAM_OUTCOME_SQL = STREAM_OUTCOMES.map((outcome) => `'${outcome}'`).join(", ");
+// Only known scenes form buckets; unknown or legacy values stay out of by_scene.
+const CLAUDE_SCENE_SQL = CLAUDE_SCENES.map((scene) => `'${scene}'`).join(", ");
 
 export function readLogStats(db: DatabaseSync, options: LogStatsOptions & { view: "usage" }): LogUsageStatsSnapshot;
 export function readLogStats(db: DatabaseSync, options: LogStatsOptions & { view?: undefined }): LogStatsSnapshot;
@@ -250,6 +254,11 @@ function readStatsSnapshot(db: DatabaseSync, options: LogStatsOptions): LogAnaly
         NULL, NULL, NULL, ${METRIC_SQL}
       FROM analytics_rows GROUP BY key1 ORDER BY requests DESC, key1 LIMIT 12
     )
+    UNION ALL SELECT 'scene', * FROM (
+      SELECT claude_scene AS key1, NULL, NULL, NULL, ${METRIC_SQL}
+      FROM analytics_rows WHERE claude_scene IN (${CLAUDE_SCENE_SQL})
+      GROUP BY key1 ORDER BY requests DESC, key1 LIMIT 12
+    )
     UNION ALL SELECT 'error', * FROM (
       SELECT ${LOG_ERROR_SUMMARY_SQL} AS key1, NULL, NULL, NULL, ${METRIC_SQL}
       FROM analytics_rows WHERE ${LOG_ERROR_SUMMARY_SQL} IS NOT NULL
@@ -295,6 +304,7 @@ function readStatsSnapshot(db: DatabaseSync, options: LogStatsOptions): LogAnaly
   const statuses = rows.filter(row => row.dimension === "status");
   const credentials = rows.filter(row => row.dimension === "credential");
   const outcomes = rows.filter(row => row.dimension === "outcome");
+  const scenes = rows.filter(row => row.dimension === "scene");
   const errors = rows.filter(row => row.dimension === "error");
   const durations = rows.filter(row => row.dimension === "duration");
   const firstTokens = rows.filter(row => row.dimension === "first_token");
@@ -449,6 +459,13 @@ function readStatsSnapshot(db: DatabaseSync, options: LogStatsOptions): LogAnaly
       total_tokens: readNumber(row.total_tokens),
       average_duration_ms: readFiniteNumber(row.average_duration_ms)
     })),
+    by_scene: scenes.flatMap((row) => isClaudeScene(row.key1) ? [{
+      scene: row.key1,
+      requests: readNumber(row.requests),
+      error_requests: readNumber(row.error_requests),
+      total_tokens: readNumber(row.total_tokens),
+      average_duration_ms: readFiniteNumber(row.average_duration_ms)
+    }] : []),
     by_error: errors.map((row) => ({
       error_summary: readString(row.key1) ?? "",
       requests: readNumber(row.requests),

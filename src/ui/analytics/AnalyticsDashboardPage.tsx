@@ -1,6 +1,7 @@
 import { useMemo, useState, type RefObject } from "react";
 import type { StudioPage } from "../app-types.js";
-import type { LogDrilldownFilter, LogSearchRecoveryFilter, LogStatsSnapshot, RouteKind, StreamOutcome } from "../../shared/types.js";
+import type { ClaudeScene, LogDrilldownFilter, LogSearchRecoveryFilter, LogStatsSnapshot, RouteKind, StreamOutcome } from "../../shared/types.js";
+import { CLAUDE_SCENE_LABELS } from "../../shared/claude-scheduling.js";
 import { streamOutcomeLabel } from "../../shared/stream-outcome.js";
 import { routeLabel } from "../../shared/route-meta.js";
 import { DAY_MS } from "../../shared/log-range.js";
@@ -139,7 +140,7 @@ export function AnalyticsDashboardPage({ preferences, onPreferencesChange, onNav
   preferences: AnalyticsPreferences | null;
   onPreferencesChange: (preferences: AnalyticsPreferences) => void;
   onNavigate: (page: StudioPage) => void;
-  onOpenLogs: (filter: LogDrilldownFilter & { host?: string; search?: string; keyName?: string | null; outcome?: StreamOutcome | null; endpoint?: string; statusCode?: number; errorSummary?: string; minDurationMs?: number; maxDurationMs?: number; minFirstTokenMs?: number; maxFirstTokenMs?: number; minPostFirstTokenMs?: number; maxPostFirstTokenMs?: number; minGenerationTps?: number; maxGenerationTps?: number; searchRecovery?: LogSearchRecoveryFilter; route?: RouteKind }) => void;
+  onOpenLogs: (filter: LogDrilldownFilter & { host?: string; search?: string; keyName?: string | null; outcome?: StreamOutcome | null; endpoint?: string; statusCode?: number; errorSummary?: string; minDurationMs?: number; maxDurationMs?: number; minFirstTokenMs?: number; maxFirstTokenMs?: number; minPostFirstTokenMs?: number; maxPostFirstTokenMs?: number; minGenerationTps?: number; maxGenerationTps?: number; searchRecovery?: LogSearchRecoveryFilter; scene?: ClaudeScene; route?: RouteKind }) => void;
   onOpenLog?: (requestId: string) => void;
   snapshot?: RefObject<AnalyticsSnapshotCache | null>;
 }) {
@@ -800,6 +801,24 @@ export function AnalyticsDashboardPage({ preferences, onPreferencesChange, onNav
                   }))} />
                 </AnalyticsPanel>
               </div>
+            )}
+
+            {stats.data.by_scene.length > 0 && (
+              <AnalyticsPanel title="Claude 场景" meta="Claude 请求按场景分布 · 点击查看该场景日志">
+                <AnalyticsDistribution
+                  total={stats.data.by_scene.reduce((sum, row) => sum + row.requests, 0)}
+                  rows={stats.data.by_scene.map((row) => ({
+                    label: CLAUDE_SCENE_LABELS[row.scene],
+                    value: row.requests,
+                    meta: [
+                      `${formatCompactMetricNumber(row.error_requests)} 错误 · ${formatCompactMetricNumber(row.total_tokens)} Token`,
+                      averageDurationMeta(row.average_duration_ms)
+                    ].filter(Boolean).join(" · "),
+                    tone: row.error_requests > 0 ? "is-error" : undefined,
+                    onOpenLogs: () => onOpenLogs({ ...stats.data!.range, scene: row.scene })
+                  }))}
+                />
+              </AnalyticsPanel>
             )}
 
             {stats.data.summary.requests > 0 && (
