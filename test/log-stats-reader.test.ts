@@ -169,6 +169,44 @@ describe("log statistics reader", () => {
     expect(usage).not.toHaveProperty("slowest_requests");
   });
 
+  it("buckets first-token latency and returns the slowest first-token requests in the full view only", async () => {
+    const { writer } = await fixture();
+    writer.exec(`
+      INSERT INTO request_logs(time, route, method, path, status, duration_ms, first_token_ms, upstream_host, request_id, error_summary)
+      VALUES
+        ('2026-08-07T00:00:00.000Z', 'primary', 'POST', '/v1/responses', 200, 120, 20, 'fixture.invalid', 'f-20', NULL),
+        ('2026-08-07T00:01:00.000Z', 'primary', 'POST', '/v1/responses', 200, 200, 60, 'fixture.invalid', 'f-60', NULL),
+        ('2026-08-07T00:02:00.000Z', 'primary', 'POST', '/v1/responses', 502, 800, 400, 'fixture.invalid', 'f-400', 'upstream down'),
+        ('2026-08-07T00:03:00.000Z', 'primary', 'POST', '/v1/responses', 200, 1500, 900, 'fixture.invalid', 'f-900', NULL),
+        ('2026-08-07T00:04:00.000Z', 'primary', 'POST', '/v1/responses', 200, 2500, 1200, 'fixture.invalid', 'f-1200', NULL),
+        ('2026-08-07T00:05:00.000Z', 'primary', 'POST', '/v1/responses', 200, 5000, 3000, 'fixture.invalid', 'f-3000', NULL),
+        ('2026-08-07T00:06:00.000Z', 'primary', 'POST', '/v1/responses', 200, 6000, 3001, 'fixture.invalid', 'f-3001', NULL),
+        ('2026-08-07T00:07:00.000Z', 'primary', 'POST', '/v1/responses', 200, 500, NULL, 'fixture.invalid', 'f-null', NULL)
+    `);
+    const full = readLogStats(writer, range);
+    expect(full.first_token_histogram).toEqual([
+      { min_ms: 0, max_ms: 100, requests: 2, error_requests: 0 },
+      { min_ms: 100, max_ms: 300, requests: 0, error_requests: 0 },
+      { min_ms: 300, max_ms: 1_000, requests: 2, error_requests: 1 },
+      { min_ms: 1_000, max_ms: 3_000, requests: 1, error_requests: 0 },
+      { min_ms: 3_000, max_ms: 10_000, requests: 2, error_requests: 0 },
+      { min_ms: 10_000, max_ms: 30_000, requests: 0, error_requests: 0 },
+      { min_ms: 30_000, max_ms: null, requests: 0, error_requests: 0 }
+    ]);
+    expect(full.slowest_first_token_requests.map((row) => [
+      row.request_id, row.first_token_ms, row.duration_ms, row.status, row.is_error, row.time
+    ])).toEqual([
+      ["f-3001", 3001, 6000, 200, false, "2026-08-07T00:06:00.000Z"],
+      ["f-3000", 3000, 5000, 200, false, "2026-08-07T00:05:00.000Z"],
+      ["f-1200", 1200, 2500, 200, false, "2026-08-07T00:04:00.000Z"],
+      ["f-900", 900, 1500, 200, false, "2026-08-07T00:03:00.000Z"],
+      ["f-400", 400, 800, 502, true, "2026-08-07T00:02:00.000Z"]
+    ]);
+    const usage = readLogStats(writer, { ...range, view: "usage" });
+    expect(usage).not.toHaveProperty("first_token_histogram");
+    expect(usage).not.toHaveProperty("slowest_first_token_requests");
+  });
+
   it("groups the full stats snapshot by stream outcome and omits it from the usage view", async () => {
     const { writer } = await fixture();
     writer.exec(`

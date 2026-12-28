@@ -319,6 +319,16 @@ describe("analytics data helpers", () => {
     expect(clickable).toContain('title="100–300ms：6 请求，3 错误 · 点击在日志中查看"');
     expect(clickable.match(/<button/g) ?? []).toHaveLength(2);
     expect(clickable.match(/class="analytics-hour-column/g) ?? []).toHaveLength(7);
+    const firstToken = renderToStaticMarkup(createElement(AnalyticsDurationHistogram, {
+      buckets,
+      summary: { duration_p50_ms: null, duration_p95_ms: null, average_duration_ms: null, first_token_p50_ms: 180, first_token_p95_ms: 920, average_first_token_ms: 240 },
+      metric: "first_token",
+      onOpenBucket: () => undefined
+    }));
+    expect(firstToken).toContain('aria-label="首响应分布：P50 180ms，P95 920ms，峰值 100–300ms 6 请求，共 8 请求，3 错误"');
+    expect(firstToken).toContain('aria-label="在日志中查看首响应 100–300ms 的请求"');
+    expect(firstToken).toContain('title="首响应 100–300ms：6 请求，3 错误 · 点击在日志中查看"');
+    expect(firstToken).toContain("8 条含首响应样本");
   });
 
   it("renders average total duration trends with duration formatting", () => {
@@ -625,7 +635,9 @@ function snapshot(trend: LogStatsSnapshot["trend"]): LogStatsSnapshot {
     by_outcome: [],
     by_error: [],
     duration_histogram: [],
+    first_token_histogram: [],
     slowest_requests: [],
+    slowest_first_token_requests: [],
     model_mappings: [],
     overview: null
   };

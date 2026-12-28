@@ -284,27 +284,34 @@ export function AnalyticsHourProfile({ buckets }: { buckets: HourlyProfileBucket
 export function AnalyticsDurationHistogram({
   buckets,
   summary,
-  onOpenBucket
+  onOpenBucket,
+  metric = "duration"
 }: {
   buckets: LogDurationBucket[];
-  summary: Pick<LogStatsSummary, "duration_p50_ms" | "duration_p95_ms" | "average_duration_ms">;
+  summary: Pick<LogStatsSummary, "duration_p50_ms" | "duration_p95_ms" | "average_duration_ms"> &
+    Partial<Pick<LogStatsSummary, "first_token_p50_ms" | "first_token_p95_ms" | "average_first_token_ms">>;
   /** When provided, bars with requests open the logs filtered to that bucket's range. */
   onOpenBucket?: (bucket: LogDurationBucket) => void;
+  /** `first_token` reads the first-token summary fields and labels. */
+  metric?: "duration" | "first_token";
 }) {
+  const firstToken = metric === "first_token";
   if (buckets.length === 0) {
-    return <div className="analytics-inline-empty">暂无耗时分布数据</div>;
+    return <div className="analytics-inline-empty">{firstToken ? "暂无首响应分布数据" : "暂无耗时分布数据"}</div>;
   }
   const samples = buckets.reduce((sum, bucket) => sum + bucket.requests, 0);
   const errors = buckets.reduce((sum, bucket) => sum + bucket.error_requests, 0);
   const peak = buckets.reduce((best, bucket) => bucket.requests > best.requests ? bucket : best, buckets[0]);
   const max = Math.max(1, ...buckets.map((bucket) => bucket.requests));
   const roundDuration = (value: number | null) => value === null ? null : Math.round(value);
-  const p50 = formatDurationMs(roundDuration(summary.duration_p50_ms));
-  const p95 = formatDurationMs(roundDuration(summary.duration_p95_ms));
-  const average = formatDurationMs(roundDuration(summary.average_duration_ms));
+  const p50 = formatDurationMs(roundDuration(firstToken ? summary.first_token_p50_ms ?? null : summary.duration_p50_ms));
+  const p95 = formatDurationMs(roundDuration(firstToken ? summary.first_token_p95_ms ?? null : summary.duration_p95_ms));
+  const average = formatDurationMs(roundDuration(firstToken ? summary.average_first_token_ms ?? null : summary.average_duration_ms));
+  const subject = firstToken ? "首响应分布" : "响应耗时分布";
+  const sampleNoun = firstToken ? "首响应样本" : "耗时样本";
   const summaryLabel = samples === 0
-    ? "响应耗时分布：所选范围暂无带耗时样本的请求"
-    : `响应耗时分布：P50 ${p50}，P95 ${p95}，峰值 ${durationBucketLabel(peak)} ${peak.requests} 请求，共 ${samples} 请求，${errors} 错误`;
+    ? `${subject}：所选范围暂无带${sampleNoun}的请求`
+    : `${subject}：P50 ${p50}，P95 ${p95}，峰值 ${durationBucketLabel(peak)} ${peak.requests} 请求，共 ${samples} 请求，${errors} 错误`;
   return (
     <div className="analytics-hour-profile analytics-duration-histogram">
       <div className="analytics-hour-bars" role="group" aria-label={summaryLabel}>
@@ -314,7 +321,7 @@ export function AnalyticsDurationHistogram({
           const errorShare = bucket.requests === 0
             ? 0
             : Math.min(100, Math.round((bucket.error_requests / bucket.requests) * 100));
-          const title = `${label}：${bucket.requests} 请求，${bucket.error_requests} 错误`;
+          const title = `${firstToken ? "首响应 " : ""}${label}：${bucket.requests} 请求，${bucket.error_requests} 错误`;
           const body = (
             <>
               <span className="analytics-hour-track">
@@ -332,7 +339,7 @@ export function AnalyticsDurationHistogram({
                 type="button"
                 className="analytics-hour-column has-requests"
                 title={`${title} · 点击在日志中查看`}
-                aria-label={`在日志中查看 ${label} 的请求`}
+                aria-label={firstToken ? `在日志中查看首响应 ${label} 的请求` : `在日志中查看 ${label} 的请求`}
                 onClick={() => onOpenBucket(bucket)}
               >
                 {body}
@@ -348,8 +355,8 @@ export function AnalyticsDurationHistogram({
       </div>
       <p className="analytics-hour-note">
         {samples === 0
-          ? "所选范围暂无带耗时样本的请求。"
-          : `P50 ${p50} · P95 ${p95} · 平均 ${average} · 错误以砖红色叠在柱底 · ${formatCompactMetricNumber(samples)} 条含耗时样本`}
+          ? `所选范围暂无带${sampleNoun}的请求。`
+          : `P50 ${p50} · P95 ${p95} · 平均 ${average} · 错误以砖红色叠在柱底 · ${formatCompactMetricNumber(samples)} 条含${sampleNoun}`}
       </p>
     </div>
   );
@@ -357,13 +364,17 @@ export function AnalyticsDurationHistogram({
 
 export function AnalyticsSlowestRequests({
   rows,
-  onOpenLog
+  onOpenLog,
+  metric = "duration"
 }: {
   rows: LogSlowestRequest[];
   onOpenLog?: (requestId: string) => void;
+  /** `first_token` ranks and displays first-token latency as the primary value. */
+  metric?: "duration" | "first_token";
 }) {
+  const firstToken = metric === "first_token";
   if (rows.length === 0) {
-    return <div className="analytics-inline-empty">所选范围暂无带耗时样本的请求</div>;
+    return <div className="analytics-inline-empty">{firstToken ? "所选范围暂无带首响应样本的请求" : "所选范围暂无带耗时样本的请求"}</div>;
   }
   return (
     <ol className="analytics-slowest-list">
@@ -377,14 +388,16 @@ export function AnalyticsSlowestRequests({
             onClick={() => onOpenLog?.(row.request_id)}
           >
             <span className="analytics-slowest-rank">{index + 1}</span>
-            <strong className="analytics-slowest-duration">{formatDurationMs(Math.round(row.duration_ms))}</strong>
+            <strong className="analytics-slowest-duration">{formatDurationMs(Math.round(firstToken ? row.first_token_ms ?? 0 : row.duration_ms))}</strong>
             <span className={`log-status ${row.is_error ? "is-err" : "is-ok"}`}>{row.status}</span>
             <span className={`route-chip ${row.route}`}>{routeLabel(row.route)}</span>
             <code className="analytics-slowest-endpoint" title={row.endpoint}>{row.endpoint}</code>
             <span className="analytics-slowest-meta">
               {[
                 row.response_model ?? "未识别模型",
-                row.first_token_ms === null ? null : `首响应 ${formatDurationMs(Math.round(row.first_token_ms))}`,
+                firstToken
+                  ? `总耗时 ${formatDurationMs(Math.round(row.duration_ms))}`
+                  : row.first_token_ms === null ? null : `首响应 ${formatDurationMs(Math.round(row.first_token_ms))}`,
                 formatDateTime(row.time)
               ].filter(Boolean).join(" · ")}
             </span>

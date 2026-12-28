@@ -62,7 +62,7 @@ export function AnalyticsDashboardPage({ preferences, onPreferencesChange, onNav
   preferences: AnalyticsPreferences | null;
   onPreferencesChange: (preferences: AnalyticsPreferences) => void;
   onNavigate: (page: StudioPage) => void;
-  onOpenLogs: (filter: LogDrilldownFilter & { host?: string; search?: string; keyName?: string | null; outcome?: StreamOutcome | null; endpoint?: string; statusCode?: number; errorSummary?: string; minDurationMs?: number; maxDurationMs?: number }) => void;
+  onOpenLogs: (filter: LogDrilldownFilter & { host?: string; search?: string; keyName?: string | null; outcome?: StreamOutcome | null; endpoint?: string; statusCode?: number; errorSummary?: string; minDurationMs?: number; maxDurationMs?: number; minFirstTokenMs?: number; maxFirstTokenMs?: number }) => void;
   onOpenLog?: (requestId: string) => void;
   snapshot?: RefObject<AnalyticsSnapshotCache | null>;
 }) {
@@ -470,6 +470,26 @@ export function AnalyticsDashboardPage({ preferences, onPreferencesChange, onNav
                       ...(bucket.max_ms !== null ? { maxDurationMs: bucket.max_ms } : {})
                     })}
                   />
+                </AnalyticsPanel>
+              </div>
+            )}
+
+            {stats.data.summary.requests > 0 && (
+              <div className="analytics-chart-grid">
+                <AnalyticsPanel title="首响应分布" meta="按首响应耗时 · 点击柱体查看该区间日志">
+                  <AnalyticsDurationHistogram
+                    buckets={stats.data.first_token_histogram}
+                    summary={stats.data.summary}
+                    metric="first_token"
+                    onOpenBucket={(bucket) => onOpenLogs({
+                      ...stats.data!.range,
+                      ...(bucket.min_ms > 0 ? { minFirstTokenMs: bucket.min_ms } : {}),
+                      ...(bucket.max_ms !== null ? { maxFirstTokenMs: bucket.max_ms } : {})
+                    })}
+                  />
+                </AnalyticsPanel>
+                <AnalyticsPanel title="最慢首响应" meta="首响应耗时 Top 5 · 点击在日志中打开">
+                  <AnalyticsSlowestRequests rows={stats.data.slowest_first_token_requests} onOpenLog={onOpenLog} metric="first_token" />
                 </AnalyticsPanel>
               </div>
             )}

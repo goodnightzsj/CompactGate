@@ -886,8 +886,12 @@ export interface LogStatsSnapshot {
   by_error: LogErrorBucket[];
   /** Total-duration histogram in ascending bucket order (full view only). */
   duration_histogram: LogDurationBucket[];
+  /** First-token latency histogram in ascending bucket order (full view only). */
+  first_token_histogram: LogDurationBucket[];
   /** Slowest requests with a duration sample, descending (full view only). */
   slowest_requests: LogSlowestRequest[];
+  /** Slowest requests with a first-token sample, descending (full view only). */
+  slowest_first_token_requests: LogSlowestRequest[];
   model_mappings: Array<{
     host: string;
     source_model: string | null;
@@ -911,7 +915,7 @@ export interface LogStatsSnapshot {
 }
 
 export type LogUsageStatsSnapshot = Omit<LogStatsSnapshot,
-  "summary" | "by_route" | "by_host" | "by_status" | "by_credential" | "by_outcome" | "by_error" | "duration_histogram" | "slowest_requests" | "model_mappings" | "overview" | "previous"
+  "summary" | "by_route" | "by_host" | "by_status" | "by_credential" | "by_outcome" | "by_error" | "duration_histogram" | "first_token_histogram" | "slowest_requests" | "slowest_first_token_requests" | "model_mappings" | "overview" | "previous"
 > & {
   view: "usage";
   summary: LogUsageSummary;

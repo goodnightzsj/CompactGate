@@ -127,6 +127,11 @@ const DURATION_BUCKETS: ReadonlyArray<Pick<LogDurationBucket, "min_ms" | "max_ms
 const DURATION_BUCKET_KEY_SQL = `CASE ${DURATION_BUCKETS.map((bucket, index) =>
   bucket.max_ms === null ? `ELSE '${index}'` : `WHEN duration_ms < ${bucket.max_ms} THEN '${index}'`
 ).join(" ")} END`;
+// First-token latency reuses the total-duration boundaries so both histograms
+// share one axis and bucket labels.
+const FIRST_TOKEN_BUCKET_KEY_SQL = `CASE ${DURATION_BUCKETS.map((bucket, index) =>
+  bucket.max_ms === null ? `ELSE '${index}'` : `WHEN first_token_ms < ${bucket.max_ms} THEN '${index}'`
+).join(" ")} END`;
 const SLOWEST_REQUEST_LIMIT = 5;
 // Unknown legacy values fold into the unrecorded (null) outcome bucket.
 const STREAM_OUTCOME_SQL = STREAM_OUTCOMES.map((outcome) => `'${outcome}'`).join(", ");
@@ -198,6 +203,10 @@ function readStatsSnapshot(db: DatabaseSync, options: LogStatsOptions): LogAnaly
       SELECT ${DURATION_BUCKET_KEY_SQL} AS key1, NULL, NULL, NULL, ${METRIC_SQL}
       FROM analytics_rows WHERE duration_ms IS NOT NULL GROUP BY key1
     )
+    UNION ALL SELECT 'first_token', * FROM (
+      SELECT ${FIRST_TOKEN_BUCKET_KEY_SQL} AS key1, NULL, NULL, NULL, ${METRIC_SQL}
+      FROM analytics_rows WHERE first_token_ms IS NOT NULL GROUP BY key1
+    )
     UNION ALL SELECT 'route', * FROM (
       SELECT route AS key1, NULL, NULL, NULL, ${METRIC_SQL}
       FROM analytics_rows GROUP BY route ORDER BY requests DESC, key1
@@ -224,6 +233,7 @@ function readStatsSnapshot(db: DatabaseSync, options: LogStatsOptions): LogAnaly
   const outcomes = rows.filter(row => row.dimension === "outcome");
   const errors = rows.filter(row => row.dimension === "error");
   const durations = rows.filter(row => row.dimension === "duration");
+  const firstTokens = rows.filter(row => row.dimension === "first_token");
   const mappings = rows.filter(row => row.dimension === "mapping");
   const summaryMetric = readMetric(rows.find(row => row.dimension === "summary")!);
   const dailyRows = new Map(rows.filter(row => row.dimension === "day").map(row => [row.key1, row]));
@@ -321,16 +331,10 @@ function readStatsSnapshot(db: DatabaseSync, options: LogStatsOptions): LogAnaly
       total_tokens: readNumber(row.total_tokens),
       average_duration_ms: readFiniteNumber(row.average_duration_ms)
     })),
-    duration_histogram: DURATION_BUCKETS.map((bucket, index) => {
-      const row = durations.find(candidate => candidate.key1 === String(index));
-      return {
-        min_ms: bucket.min_ms,
-        max_ms: bucket.max_ms,
-        requests: row ? readNumber(row.requests) : 0,
-        error_requests: row ? readNumber(row.error_requests) : 0
-      };
-    }),
+    duration_histogram: readHistogram(durations),
+    first_token_histogram: readHistogram(firstTokens),
     slowest_requests: readSlowestRequests(db, options),
+    slowest_first_token_requests: readSlowestFirstTokenRequests(db, options),
     model_mappings: mappings.map((row) => ({
       host: readString(row.key1) ?? "未知 Host",
       source_model: readString(row.key2),
@@ -589,6 +593,18 @@ function readFiniteNumber(value: unknown): number | null {
   return typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : null;
 }
 
+function readHistogram(rows: Array<Record<string, unknown>>): LogDurationBucket[] {
+  return DURATION_BUCKETS.map((bucket, index) => {
+    const row = rows.find(candidate => candidate.key1 === String(index));
+    return {
+      min_ms: bucket.min_ms,
+      max_ms: bucket.max_ms,
+      requests: row ? readNumber(row.requests) : 0,
+      error_requests: row ? readNumber(row.error_requests) : 0
+    };
+  });
+}
+
 function readSlowestRequests(db: DatabaseSync, options: LogStatsOptions): LogStatsSnapshot["slowest_requests"] {
   const statement = db.prepare(`
     WITH analytics_rows AS MATERIALIZED (${ANALYTICS_ROWS_SQL})
@@ -599,7 +615,27 @@ function readSlowestRequests(db: DatabaseSync, options: LogStatsOptions): LogSta
     LIMIT ${SLOWEST_REQUEST_LIMIT}
   `);
   const rows = statement.all(options.from, options.to) as Array<Record<string, unknown>>;
-  return rows.map((row) => ({
+  return rows.map(readSlowestRow);
+}
+
+function readSlowestFirstTokenRequests(
+  db: DatabaseSync,
+  options: LogStatsOptions
+): LogStatsSnapshot["slowest_first_token_requests"] {
+  const statement = db.prepare(`
+    WITH analytics_rows AS MATERIALIZED (${ANALYTICS_ROWS_SQL})
+    SELECT request_id, time, status, route, endpoint, response_model, is_error, duration_ms, first_token_ms
+    FROM analytics_rows
+    WHERE first_token_ms IS NOT NULL AND duration_ms IS NOT NULL
+    ORDER BY first_token_ms DESC, time DESC, request_id
+    LIMIT ${SLOWEST_REQUEST_LIMIT}
+  `);
+  const rows = statement.all(options.from, options.to) as Array<Record<string, unknown>>;
+  return rows.map(readSlowestRow);
+}
+
+function readSlowestRow(row: Record<string, unknown>): LogStatsSnapshot["slowest_requests"][number] {
+  return {
     request_id: String(row.request_id),
     time: String(row.time),
     status: readNumber(row.status),
@@ -609,7 +645,7 @@ function readSlowestRequests(db: DatabaseSync, options: LogStatsOptions): LogSta
     duration_ms: readFiniteNumber(row.duration_ms) ?? 0,
     first_token_ms: readFiniteNumber(row.first_token_ms),
     is_error: readNumber(row.is_error) === 1
-  }));
+  };
 }
 
 function readString(value: unknown): string | null {

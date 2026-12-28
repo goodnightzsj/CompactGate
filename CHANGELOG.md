@@ -1,5 +1,13 @@
 # 变更与验证记录
 
+## 2026-12-28 · 设计深化第二十四轮：首响应耗时画像（首响应分布与最慢首响应）
+
+在 bceccfc 基础上继续按用户“设计可以比现在优秀 100 倍，大刀阔斧调整，不限前后端”的授权深化，保持既有行为、配置格式与管理 API 兼容。详见本地报告 `docs/2026-12-28-studio-2-round24.md`。
+
+- 后端首响应直方图与最慢首响应：`LogStatsSnapshot` 新增 `first_token_histogram: LogDurationBucket[]` 与 `slowest_first_token_requests: LogSlowestRequest[]`（usage 视图 `Omit` 排除）；`logger-analytics.ts` 新增 `FIRST_TOKEN_BUCKET_KEY_SQL`（复用 `DURATION_BUCKETS` 的 7 档边界按 `first_token_ms` 分桶）与 `first_token` UNION 维度；抽出 `readHistogram` 与 `readSlowestRow` 供总耗时/首响应复用；`readSlowestFirstTokenRequests` 取带首响应与耗时样本的请求按 `first_token_ms DESC, time DESC, request_id` Top 5。
+- 仪表盘首响应面板：`AnalyticsDurationHistogram` 与 `AnalyticsSlowestRequests` 新增可选 `metric: "duration" | "first_token"`（默认 `duration`，既有文案与 aria-label 不变）；`AnalyticsDashboardPage` 在“响应耗时趋势 / 耗时分布”之后新增“首响应分布”与“最慢首响应”面板，首响应分布柱体点击调用 `onOpenLogs({ ...range, minFirstTokenMs?, maxFirstTokenMs? })` 跳转日志页按该档首响应区间筛选，最慢首响应点击在日志页打开该请求；`onOpenLogs` 类型补两个首响应字段。
+- 验证：针对性 4 文件 / 73 项、全 UI 110 文件 / 894 项、场景 44 文件 / 545 项通过；隔离副本完整 `npm run check` 通过：517 个测试文件、7,251 项通过、1 项既有私有抓包 fixture 跳过，`check:diff`、`lint:style`、`typecheck:strict` 与构建通过（`built in 766ms`）。隔离预览 `http://127.0.0.1:57081`（合成数据，PID 44422）验证：API 首响应 P50 600 / P95 8000 / 平均 2066，`first_token_histogram` 7 桶（1/1/1+1错/1/1/0/0，无样本 `tt-6` 不落入），`slowest_first_token_requests` 顺序 `tt-5`(8000)、`tt-4`(1500)、`tt-3`(600,502)、`tt-2`(180)、`tt-1`(50)，usage 不含两字段；`#analytics` 新增“首响应分布”“最慢首响应”面板位于“耗时分布”之后，首响应分布 aria-label/note/错误柱/按钮文案与最慢首响应五行主值及“总耗时”副信息正确；点击 `在日志中查看首响应 300ms–1s 的请求` 跳转 `#logs?min_first_token_ms=300&max_first_token_ms=1000…` 仅 `tt-3` 一行与两枚 chip、摘要正确；点击最慢首响应 `tt-5` 跳转 `#logs?open=tt-5` 并展开详情（总耗时 9.00s、首响应 8.00s）；控制台 0 错误。本会话未写入根 `dist/`、未向 7865 发信号；核对时根服务 PID 94042（`/api/health` 200，`dist/server/main.js` 修改时间 01:11:51，与上一轮开始时一致）；未部署、未切换现有服务；已按用户要求更新文档并提交推送。真实上游、生产负载与屏幕阅读器未实测。
+
 ## 2026-12-28 · 设计深化第二十三轮：首响应耗时筛选（最小 / 最大首响应）
 
 在 811eb68 基础上继续按用户“设计可以比现在优秀 100 倍，大刀阔斧调整，不限前后端”的授权深化，保持既有行为、配置格式与管理 API 兼容。详见本地报告 `docs/2026-12-28-studio-2-round23.md`。
