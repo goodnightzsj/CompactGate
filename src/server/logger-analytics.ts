@@ -267,15 +267,19 @@ function readStatsSnapshot(db: DatabaseSync, options: LogStatsOptions): LogAnaly
       overview: null
     };
   }
-  const modelPercentiles = readModelPercentiles(db, options);
+  const modelDuration = readModelPercentiles(db, options, "duration_ms");
+  const modelFirstToken = readModelPercentiles(db, options, "first_token_ms");
   return {
     ...common,
     by_model: common.by_model.map((row) => {
-      const percentiles = modelPercentiles.get(row.model);
+      const duration = modelDuration.get(row.model);
+      const firstToken = modelFirstToken.get(row.model);
       return {
         ...row,
-        duration_p50_ms: percentiles?.p50 ?? null,
-        duration_p95_ms: percentiles?.p95 ?? null
+        duration_p50_ms: duration?.p50 ?? null,
+        duration_p95_ms: duration?.p95 ?? null,
+        first_token_p50_ms: firstToken?.p50 ?? null,
+        first_token_p95_ms: firstToken?.p95 ?? null
       };
     }),
     range: options,
@@ -533,25 +537,26 @@ function readPercentiles(
   };
 }
 
-// Per-model total-duration percentiles use the same rank formula as
-// readPercentiles, partitioned by the effective response model that keys
-// by_model, so a model's P50/P95 matches the range percentiles when it is the
-// only model. Rows without a valid duration sample are excluded.
+// Per-model latency percentiles use the same rank formula as readPercentiles,
+// partitioned by the effective response model that keys by_model, so a model's
+// P50/P95 matches the range percentiles when it is the only model. Rows
+// without a valid sample for the closed-union latency column are excluded.
 function readModelPercentiles(
   db: DatabaseSync,
-  options: LogStatsOptions
+  options: LogStatsOptions,
+  column: "duration_ms" | "first_token_ms"
 ): Map<string | null, { p50: number | null; p95: number | null }> {
   const rows = db.prepare(`
     WITH ranked AS (
       SELECT
         (${LOG_EFFECTIVE_MODEL_SQL}) AS model,
-        duration_ms AS value,
-        ROW_NUMBER() OVER (PARTITION BY (${LOG_EFFECTIVE_MODEL_SQL}) ORDER BY duration_ms) AS row_number,
+        ${column} AS value,
+        ROW_NUMBER() OVER (PARTITION BY (${LOG_EFFECTIVE_MODEL_SQL}) ORDER BY ${column}) AS row_number,
         COUNT(*) OVER (PARTITION BY (${LOG_EFFECTIVE_MODEL_SQL})) AS row_count
       FROM request_logs
       WHERE time >= ? AND time < ?
-        AND typeof(duration_ms) IN ('integer', 'real')
-        AND duration_ms >= 0
+        AND typeof(${column}) IN ('integer', 'real')
+        AND ${column} >= 0
     )
     SELECT
       model,

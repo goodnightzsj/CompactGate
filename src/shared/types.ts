@@ -864,6 +864,10 @@ export interface LogStatsSnapshot {
     duration_p50_ms?: number | null;
     /** Per-model total-duration P95 over rows with a duration sample (full view only). */
     duration_p95_ms?: number | null;
+    /** Per-model first-token P50 over rows with a first-token sample (full view only). */
+    first_token_p50_ms?: number | null;
+    /** Per-model first-token P95 over rows with a first-token sample (full view only). */
+    first_token_p95_ms?: number | null;
   }>;
   by_endpoint: Array<{
     endpoint: string;

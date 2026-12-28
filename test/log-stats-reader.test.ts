@@ -206,31 +206,36 @@ describe("log statistics reader", () => {
     expect(readLogStats(writer, { ...range, view: "usage" })).not.toHaveProperty("by_error");
   });
 
-  it("adds per-model duration percentiles to the full view only", async () => {
+  it("adds per-model duration and first-token percentiles to the full view only", async () => {
     const { writer } = await fixture();
     writer.exec(`
-      INSERT INTO request_logs(time, route, method, path, status, duration_ms, upstream_host, request_id, response_model, response_model_source)
-      VALUES ('2026-08-07T00:00:00.000Z', 'primary', 'POST', '/v1/responses', 200, 100, 'fixture.invalid', 'm-1', 'alpha', 'upstream'),
-             ('2026-08-07T00:01:00.000Z', 'primary', 'POST', '/v1/responses', 200, 500, 'fixture.invalid', 'm-2', 'alpha', 'upstream'),
-             ('2026-08-07T00:02:00.000Z', 'primary', 'POST', '/v1/responses', 200, 300, 'fixture.invalid', 'm-3', 'alpha', 'upstream'),
-             ('2026-08-07T00:03:00.000Z', 'primary', 'POST', '/v1/responses', 200, 200, 'fixture.invalid', 'm-4', 'alpha', 'upstream'),
-             ('2026-08-07T00:04:00.000Z', 'primary', 'POST', '/v1/responses', 200, 400, 'fixture.invalid', 'm-5', 'alpha', 'upstream'),
-             ('2026-08-07T00:05:00.000Z', 'primary', 'POST', '/v1/responses', 200, 20, 'fixture.invalid', 'm-6', 'beta', 'upstream'),
-             ('2026-08-07T00:06:00.000Z', 'primary', 'POST', '/v1/responses', 200, 10, 'fixture.invalid', 'm-7', 'beta', 'upstream'),
-             ('2026-08-07T00:07:00.000Z', 'primary', 'POST', '/v1/responses', 200, -5, 'fixture.invalid', 'm-8', 'gamma', 'upstream'),
-             ('2026-08-07T00:08:00.000Z', 'primary', 'POST', '/v1/responses', 200, 70, 'fixture.invalid', 'm-9', NULL, 'target_fallback')
+      INSERT INTO request_logs(time, route, method, path, status, duration_ms, first_token_ms, upstream_host, request_id, response_model, response_model_source)
+      VALUES ('2026-08-07T00:00:00.000Z', 'primary', 'POST', '/v1/responses', 200, 100, 40, 'fixture.invalid', 'm-1', 'alpha', 'upstream'),
+             ('2026-08-07T00:01:00.000Z', 'primary', 'POST', '/v1/responses', 200, 500, 60, 'fixture.invalid', 'm-2', 'alpha', 'upstream'),
+             ('2026-08-07T00:02:00.000Z', 'primary', 'POST', '/v1/responses', 200, 300, 80, 'fixture.invalid', 'm-3', 'alpha', 'upstream'),
+             ('2026-08-07T00:03:00.000Z', 'primary', 'POST', '/v1/responses', 200, 200, 100, 'fixture.invalid', 'm-4', 'alpha', 'upstream'),
+             ('2026-08-07T00:04:00.000Z', 'primary', 'POST', '/v1/responses', 200, 400, 120, 'fixture.invalid', 'm-5', 'alpha', 'upstream'),
+             ('2026-08-07T00:05:00.000Z', 'primary', 'POST', '/v1/responses', 200, 20, 15, 'fixture.invalid', 'm-6', 'beta', 'upstream'),
+             ('2026-08-07T00:06:00.000Z', 'primary', 'POST', '/v1/responses', 200, 10, 25, 'fixture.invalid', 'm-7', 'beta', 'upstream'),
+             ('2026-08-07T00:07:00.000Z', 'primary', 'POST', '/v1/responses', 200, -5, -3, 'fixture.invalid', 'm-8', 'gamma', 'upstream'),
+             ('2026-08-07T00:08:00.000Z', 'primary', 'POST', '/v1/responses', 200, 70, 70, 'fixture.invalid', 'm-9', NULL, 'target_fallback')
     `);
     writer.exec("UPDATE request_logs SET target_model = 'delta' WHERE request_id = 'm-9'");
     const full = readLogStats(writer, range);
-    expect(full.by_model.map((row) => [row.model, row.requests, row.duration_p50_ms, row.duration_p95_ms])).toEqual([
-      ["alpha", 5, 300, 500],
-      ["beta", 2, 10, 20],
-      [null, 1, 1, 1],
-      ["delta", 1, 70, 70],
-      ["gamma", 1, null, null]
+    expect(full.by_model.map((row) => [
+      row.model, row.requests, row.duration_p50_ms, row.duration_p95_ms, row.first_token_p50_ms, row.first_token_p95_ms
+    ])).toEqual([
+      ["alpha", 5, 300, 500, 80, 120],
+      ["beta", 2, 10, 20, 15, 25],
+      [null, 1, 1, 1, null, null],
+      ["delta", 1, 70, 70, 70, 70],
+      ["gamma", 1, null, null, null, null]
     ]);
     const usage = readLogStats(writer, { ...range, view: "usage" });
-    expect(usage.by_model.every((row) => !("duration_p50_ms" in row) && !("duration_p95_ms" in row))).toBe(true);
+    expect(usage.by_model.every((row) =>
+      !("duration_p50_ms" in row) && !("duration_p95_ms" in row) &&
+      !("first_token_p50_ms" in row) && !("first_token_p95_ms" in row)
+    )).toBe(true);
   });
 
   it("bounds pending work, removes queued cancellations and ignores a cancelled active result", async () => {

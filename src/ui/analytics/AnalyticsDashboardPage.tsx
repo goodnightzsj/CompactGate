@@ -372,7 +372,7 @@ export function AnalyticsDashboardPage({ preferences, onPreferencesChange, onNav
               )}
             </AnalyticsPanel>
 
-            <AnalyticsPanel title="模型耗时" meta="请求量 Top 12 · 总耗时 P50 / P95 · 点击查看该模型日志">
+            <AnalyticsPanel title="模型耗时" meta="请求量 Top 12 · 总耗时与首响应 P50 / P95 · 点击查看该模型日志">
               {stats.data.by_model.length === 0 ? (
                 <div className="analytics-inline-empty">暂无模型耗时数据</div>
               ) : (
@@ -384,8 +384,10 @@ export function AnalyticsDashboardPage({ preferences, onPreferencesChange, onNav
                         <th scope="col">请求</th>
                         <th scope="col">错误</th>
                         <th scope="col">平均</th>
-                        <th scope="col">P50</th>
-                        <th scope="col">P95</th>
+                        <th scope="col">总耗时 P50</th>
+                        <th scope="col">总耗时 P95</th>
+                        <th scope="col">首响应 P50</th>
+                        <th scope="col">首响应 P95</th>
                       </tr>
                     </thead>
                     <tbody>
@@ -403,6 +405,8 @@ export function AnalyticsDashboardPage({ preferences, onPreferencesChange, onNav
                           <td>{formatDurationMs(roundMetric(row.average_duration_ms))}</td>
                           <td>{formatDurationMs(roundMetric(row.duration_p50_ms ?? null))}</td>
                           <td>{formatDurationMs(roundMetric(row.duration_p95_ms ?? null))}</td>
+                          <td>{formatDurationMs(roundMetric(row.first_token_p50_ms ?? null))}</td>
+                          <td>{formatDurationMs(roundMetric(row.first_token_p95_ms ?? null))}</td>
                         </tr>
                       ))}
                     </tbody>

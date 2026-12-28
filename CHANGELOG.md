@@ -1,5 +1,13 @@
 # 变更与验证记录
 
+## 2026-12-28 · 设计深化第二十二轮：每模型首响应耗时 P50 / P95
+
+在 c7f3212 基础上继续按用户“设计可以比现在优秀 100 倍，大刀阔斧调整，不限前后端”的授权深化，保持既有行为、配置格式与管理 API 兼容。详见本地报告 `docs/2026-12-28-studio-2-round22.md`。
+
+- 后端每模型首响应分位数：`logger-analytics.ts` 的 `readModelPercentiles(db, options, column)` 泛化为按闭集列 `duration_ms` / `first_token_ms` 分区计算每模型 P50 / P95（同一排名公式、只统计该列非负有效样本）；完整统计视图把 `first_token_p50_ms` / `first_token_p95_ms` 与既有 `duration_p50_ms` / `duration_p95_ms` 一并并入 `by_model` 行（`LogStatsSnapshot.by_model` 行新增可选字段；usage 视图的 `by_model` 不含这四个字段）。
+- 仪表盘“模型耗时”面板：meta 改为“请求量 Top 12 · 总耗时与首响应 P50 / P95 · 点击查看该模型日志”，表头改为 响应模型 / 请求 / 错误 / 平均 / 总耗时 P50 / 总耗时 P95 / 首响应 P50 / 首响应 P95，空值显示 `-`，错误格 `is-error`，点击模型仍按精确响应模型下钻。
+- 验证：针对性 4 文件 / 71 项、全 UI 109 文件 / 887 项、场景 44 文件 / 544 项通过；隔离副本完整 `npm run check` 通过：516 个测试文件、7,241 项通过、1 项既有私有抓包 fixture 跳过，`check:diff`、`lint:style`、`typecheck:strict` 与构建通过（`built in 746ms`；首次隔离运行仅 `server-startup-cleanup` 的 `bind fails=true` 时序项失败，单独重跑 2/2 通过后在全新副本完整通过）。隔离预览 `http://127.0.0.1:62510`（合成数据，PID 7413）验证：`/api/logs/stats` 的 `summary` 首响应 40/100、总耗时 100/500，`by_model` 为 `gpt-a`（5/1/300/300/500/60/100）、`claude-x`（2/0/60/50/70/20/30）、`null`（1/1/80/80/80/`null`/`null`），`view=usage` 的 `by_model` 不含分位数字段；`#analytics` “模型耗时”面板 8 列表头与三行文本正确（`未识别模型` 首响应两列为 `-`），点击 `gpt-a` 跳转 `#logs?…&model=gpt-a`（5 行 ml-5…ml-1、chip“gpt-a ×”“限定时间与模型 ×”、摘要“显示 5 / 共 5 条 · 已存储 8 条”）；控制台 0 错误。本会话未写入根 `dist/`、未向 7865 发信号；核对时根服务 PID 94042（`/api/health` 200，`dist/server/main.js` 修改时间 01:11:51，与上一轮开始时一致）；未部署、未切换现有服务；已按用户要求更新文档并提交推送。真实上游、生产负载与屏幕阅读器未实测。
+
 ## 2026-12-28 · 设计深化第二十一轮：日志页自定义日历日期范围
 
 在 04bcbdb 基础上继续按用户“设计可以比现在优秀 100 倍，大刀阔斧调整，不限前后端”的授权深化，保持既有行为、日志 API、URL 合同与用量页默认行为兼容。详见本地报告 `docs/2026-12-28-studio-2-round21.md`。
