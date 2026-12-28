@@ -1,9 +1,9 @@
 import type { DatabaseSync } from "node:sqlite";
 import { DAY_MS } from "../shared/log-range.js";
-import { MIN_GENERATION_DURATION_MS } from "../shared/generation-metrics.js";
 import { isStreamOutcome, STREAM_OUTCOMES } from "../shared/stream-outcome.js";
 import type {
   LogDurationBucket,
+  LogSpeedBucket,
   LogStatsMetric,
   LogStatsSnapshot,
   LogStatsSummary,
@@ -17,6 +17,7 @@ import {
   LOG_EFFECTIVE_MODEL_SQL,
   LOG_DISPLAY_ENDPOINT_SQL,
   LOG_ERROR_SUMMARY_SQL,
+  LOG_GENERATION_TPS_SQL,
   LOG_POST_FIRST_TOKEN_MS_SQL,
   normalizeRoute,
   readNullableNumber
@@ -72,26 +73,8 @@ const EFFECTIVE_TOTAL = `CASE WHEN ${USAGE_OBSERVED}
   THEN MAX(COALESCE(${TOTAL}, 0), ${TOTAL_TOKEN_FLOOR})
 END`;
 
-// Generation throughput in output tokens per second, mirroring
-// readGenerationSample / generationTokensPerSecond in
-// shared/generation-metrics.ts: valid JSON whose first_output_ms is a
-// non-negative number, duration_ms reaches MIN_GENERATION_DURATION_MS and
-// output_tokens is a non-negative safe integer. json_extract/json_type throw
-// on malformed JSON, so json_valid guards them inside CASE, which
-// short-circuits; an AND chain does not guarantee evaluation order.
-const generationField = (path: string) => `json_extract(generation_sample, '${path}')`;
-const generationType = (path: string) => `json_type(generation_sample, '${path}')`;
-const GENERATION_TPS_SQL = `CASE WHEN json_valid(generation_sample) THEN
-  CASE WHEN ${generationType("$.first_output_ms")} IN ('integer', 'real')
-      AND ${generationField("$.first_output_ms")} >= 0
-      AND ${generationType("$.duration_ms")} IN ('integer', 'real')
-      AND ${generationField("$.duration_ms")} >= ${MIN_GENERATION_DURATION_MS}
-      AND ${generationType("$.output_tokens")} = 'integer'
-      AND ${generationField("$.output_tokens")} >= 0
-      AND ${generationField("$.output_tokens")} <= ${Number.MAX_SAFE_INTEGER}
-    THEN ${generationField("$.output_tokens")} * 1000.0 / ${generationField("$.duration_ms")}
-  END
-END`;
+// The generation rate projection lives in logger-helpers so the log speed
+// filter and the stats aggregation share one definition (LOG_GENERATION_TPS_SQL).
 
 const ANALYTICS_ROWS_SQL = `
     SELECT
@@ -119,7 +102,7 @@ const ANALYTICS_ROWS_SQL = `
       ${CACHE_CREATION} AS cache_creation_tokens,
       ${REASONING} AS reasoning_tokens,
       ${EFFECTIVE_TOTAL} AS total_tokens,
-      ${GENERATION_TPS_SQL} AS generation_tps
+      ${LOG_GENERATION_TPS_SQL} AS generation_tps
     FROM request_logs
     WHERE time >= ? AND time < ?
 `;
@@ -163,6 +146,19 @@ const FIRST_TOKEN_BUCKET_KEY_SQL = `CASE ${DURATION_BUCKETS.map((bucket, index) 
 // Post-first-token latency (duration minus first token) shares the same axis too.
 const POST_FIRST_TOKEN_BUCKET_KEY_SQL = `CASE ${DURATION_BUCKETS.map((bucket, index) =>
   bucket.max_ms === null ? `ELSE '${index}'` : `WHEN post_first_token_ms < ${bucket.max_ms} THEN '${index}'`
+).join(" ")} END`;
+// Generation-rate buckets in ascending tokens per second; the SQL CASE keys and
+// the response rows both come from this list so their boundaries cannot drift.
+const GENERATION_TPS_BUCKETS: ReadonlyArray<Pick<LogSpeedBucket, "min_tps" | "max_tps">> = [
+  { min_tps: 0, max_tps: 10 },
+  { min_tps: 10, max_tps: 30 },
+  { min_tps: 30, max_tps: 60 },
+  { min_tps: 60, max_tps: 120 },
+  { min_tps: 120, max_tps: 240 },
+  { min_tps: 240, max_tps: null }
+];
+const GENERATION_TPS_BUCKET_KEY_SQL = `CASE ${GENERATION_TPS_BUCKETS.map((bucket, index) =>
+  bucket.max_tps === null ? `ELSE '${index}'` : `WHEN generation_tps < ${bucket.max_tps} THEN '${index}'`
 ).join(" ")} END`;
 const SLOWEST_REQUEST_LIMIT = 5;
 // Unknown legacy values fold into the unrecorded (null) outcome bucket.
@@ -243,6 +239,10 @@ function readStatsSnapshot(db: DatabaseSync, options: LogStatsOptions): LogAnaly
       SELECT ${POST_FIRST_TOKEN_BUCKET_KEY_SQL} AS key1, NULL, NULL, NULL, ${METRIC_SQL}
       FROM analytics_rows WHERE post_first_token_ms IS NOT NULL GROUP BY key1
     )
+    UNION ALL SELECT 'generation_tps', * FROM (
+      SELECT ${GENERATION_TPS_BUCKET_KEY_SQL} AS key1, NULL, NULL, NULL, ${METRIC_SQL}
+      FROM analytics_rows WHERE generation_tps IS NOT NULL GROUP BY key1
+    )
     UNION ALL SELECT 'route', * FROM (
       SELECT route AS key1, NULL, NULL, NULL, ${METRIC_SQL}
       FROM analytics_rows GROUP BY route ORDER BY requests DESC, key1
@@ -271,19 +271,23 @@ function readStatsSnapshot(db: DatabaseSync, options: LogStatsOptions): LogAnaly
   const durations = rows.filter(row => row.dimension === "duration");
   const firstTokens = rows.filter(row => row.dimension === "first_token");
   const postFirstTokens = rows.filter(row => row.dimension === "post_first_token");
+  const generationTpsBuckets = rows.filter(row => row.dimension === "generation_tps");
   const mappings = rows.filter(row => row.dimension === "mapping");
   const summaryMetric = readMetric(rows.find(row => row.dimension === "summary")!);
   const dailyRows = new Map(rows.filter(row => row.dimension === "day").map(row => [row.key1, row]));
   const trendDuration = readTrendPercentiles(db, options, "duration_ms", calendar);
   const trendFirstToken = readTrendPercentiles(db, options, "first_token_ms", calendar);
   const trendPostFirstToken = readTrendPercentiles(db, options, "post_first_token_ms", calendar);
+  const trendGeneration = readTrendPercentiles(db, options, "generation_tps", calendar);
   const trendPercentiles = (key: string, bucket: "hourly" | "daily"): LogTrendPercentiles => ({
     duration_p50_ms: trendDuration[bucket].get(key)?.p50 ?? null,
     duration_p95_ms: trendDuration[bucket].get(key)?.p95 ?? null,
     first_token_p50_ms: trendFirstToken[bucket].get(key)?.p50 ?? null,
     first_token_p95_ms: trendFirstToken[bucket].get(key)?.p95 ?? null,
     post_first_token_p50_ms: trendPostFirstToken[bucket].get(key)?.p50 ?? null,
-    post_first_token_p95_ms: trendPostFirstToken[bucket].get(key)?.p95 ?? null
+    post_first_token_p95_ms: trendPostFirstToken[bucket].get(key)?.p95 ?? null,
+    generation_p50_tps: trendGeneration[bucket].get(key)?.p50 ?? null,
+    generation_p95_tps: trendGeneration[bucket].get(key)?.p95 ?? null
   });
 
   const common = {
@@ -417,6 +421,7 @@ function readStatsSnapshot(db: DatabaseSync, options: LogStatsOptions): LogAnaly
     duration_histogram: readHistogram(durations),
     first_token_histogram: readHistogram(firstTokens),
     post_first_token_histogram: readHistogram(postFirstTokens),
+    generation_tps_histogram: readSpeedHistogram(generationTpsBuckets),
     slowest_requests: readSlowestRequests(db, options),
     slowest_first_token_requests: readSlowestFirstTokenRequests(db, options),
     slowest_post_first_token_requests: readSlowestPostFirstTokenRequests(db, options),
@@ -644,8 +649,8 @@ const PERCENTILE_SOURCE_SQL: Record<PercentileColumn, { value: string; valid: st
     valid: `${LOG_POST_FIRST_TOKEN_MS_SQL} IS NOT NULL`
   },
   generation_tps: {
-    value: GENERATION_TPS_SQL,
-    valid: `(${GENERATION_TPS_SQL}) IS NOT NULL`
+    value: LOG_GENERATION_TPS_SQL,
+    valid: `(${LOG_GENERATION_TPS_SQL}) IS NOT NULL`
   }
 };
 
@@ -818,6 +823,18 @@ function readHistogram(rows: Array<Record<string, unknown>>): LogDurationBucket[
     return {
       min_ms: bucket.min_ms,
       max_ms: bucket.max_ms,
+      requests: row ? readNumber(row.requests) : 0,
+      error_requests: row ? readNumber(row.error_requests) : 0
+    };
+  });
+}
+
+function readSpeedHistogram(rows: Array<Record<string, unknown>>): LogSpeedBucket[] {
+  return GENERATION_TPS_BUCKETS.map((bucket, index) => {
+    const row = rows.find(candidate => candidate.key1 === String(index));
+    return {
+      min_tps: bucket.min_tps,
+      max_tps: bucket.max_tps,
       requests: row ? readNumber(row.requests) : 0,
       error_requests: row ? readNumber(row.error_requests) : 0
     };

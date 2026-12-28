@@ -32,6 +32,7 @@ const DEFAULT_ANALYTICS = {
   modelMeasure: "requests" as const,
   customRange: null,
   latencyTrend: "average" as const,
+  speedTrend: "average" as const,
   modelSort: { key: "requests" as const, direction: "descending" as const },
   modelPathSort: { key: "requests" as const, direction: "descending" as const },
   endpointSort: { key: "requests" as const, direction: "descending" as const }
@@ -51,6 +52,10 @@ it("reads dashboard preferences only from the analytics hash", () => {
     ...DEFAULT_ANALYTICS, latencyTrend: "p95"
   });
   expect(readAnalyticsPreferencesFromHash("#analytics?trend=median")).toBeNull();
+  expect(readAnalyticsPreferencesFromHash("#analytics?speed_trend=p50")).toEqual({
+    ...DEFAULT_ANALYTICS, speedTrend: "p50"
+  });
+  expect(readAnalyticsPreferencesFromHash("#analytics?speed_trend=median")).toBeNull();
 });
 
 it("reads a custom calendar range and lets it own the window over the preset", () => {
@@ -103,6 +108,15 @@ it("serializes the duration trend statistic and round-trips it with a custom ran
   expect(analyticsPreferencesQuery(ranged)).toBe("from=2026-12-01&to=2026-12-07&trend=p50");
   expect(readAnalyticsPreferencesFromHash(analyticsPreferencesHash(ranged, "#analytics")!)).toEqual(ranged);
   expect(analyticsPreferencesQuery({ ...DEFAULT_ANALYTICS, latencyTrend: "average" })).toBe("");
+});
+
+it("serializes the generation speed trend statistic independently and round-trips it", () => {
+  const withSpeed = { ...DEFAULT_ANALYTICS, speedTrend: "p50" as const, latencyTrend: "p95" as const };
+  expect(analyticsPreferencesQuery(withSpeed)).toBe("trend=p95&speed_trend=p50");
+  expect(analyticsPreferencesHash(withSpeed, "#analytics")).toBe("#analytics?trend=p95&speed_trend=p50");
+  expect(readAnalyticsPreferencesFromHash(analyticsPreferencesHash(withSpeed, "#analytics")!)).toEqual(withSpeed);
+  expect(analyticsPreferencesQuery({ ...DEFAULT_ANALYTICS, speedTrend: "p95" })).toBe("speed_trend=p95");
+  expect(analyticsPreferencesQuery({ ...DEFAULT_ANALYTICS, speedTrend: "average" })).toBe("");
 });
 
 it("reads and serializes model table sort preferences with defaults omitted", () => {

@@ -536,6 +536,53 @@ describe("CompactGate logs and capture", () => {
     }
   });
 
+  it("filters log pages by minimum and maximum generation speed", async () => {
+    const app = await startApp();
+    const db = new DatabaseSync(path.join(app.dir, "compactgate-logs.sqlite"));
+    try {
+      const insert = db.prepare(`
+        INSERT INTO request_logs (
+          time, route, method, path, status, duration_ms, upstream_host, request_id, generation_sample
+        ) VALUES (?, ?, 'POST', '/v1/responses', ?, ?, ?, ?, ?)
+      `);
+      const now = new Date().toISOString();
+      insert.run(now, "primary", 200, 1000, "a.example", "gt-1", '{"first_output_ms":10,"duration_ms":500,"output_tokens":100}');
+      insert.run(now, "claude", 502, 1000, "c.example", "gt-2", '{"first_output_ms":10,"duration_ms":1000,"output_tokens":50}');
+      insert.run(now, "primary", 200, 1000, "a.example", "gt-3", '{"first_output_ms":10,"duration_ms":1000,"output_tokens":10}');
+      insert.run(now, "primary", 200, 1000, "a.example", "gt-4", '{"first_output_ms":10,"duration_ms":50,"output_tokens":100}');
+      insert.run(now, "primary", 200, 1000, "a.example", "gt-5", "not json");
+      insert.run(now, "primary", 200, 1000, "a.example", "gt-6", null);
+    } finally {
+      db.close();
+    }
+
+    const fast = await fetchLogPage(app.url, "?min_generation_tps=100");
+    expect(fast.logs.map((entry) => entry.request_id)).toEqual(["gt-1"]);
+    expect(fast.total).toBe(1);
+    expect(fast.counts).toEqual({ all: 1, primary: 1, compact: 0, claude: 0 });
+
+    const slow = await fetchLogPage(app.url, "?max_generation_tps=100");
+    expect(slow.logs.map((entry) => entry.request_id).sort()).toEqual(["gt-2", "gt-3"]);
+    expect(slow.total).toBe(2);
+    expect(slow.status_counts).toEqual({ all: 2, normal: 1, error: 1 });
+
+    const bounded = await fetchLogPage(app.url, "?min_generation_tps=50&max_generation_tps=200");
+    expect(bounded.logs.map((entry) => entry.request_id)).toEqual(["gt-2"]);
+    expect(bounded.total).toBe(1);
+    expect(bounded.host_counts.map((entry) => entry.host)).toEqual(["c.example"]);
+
+    const errors = await fetchLogPage(app.url, "?min_generation_tps=50&status=error");
+    expect(errors.logs.map((entry) => entry.request_id)).toEqual(["gt-2"]);
+
+    for (const bad of ["0", "abc", "-5", "1.5"]) {
+      for (const name of ["min_generation_tps", "max_generation_tps"]) {
+        const response = await fetch(`${app.url}/api/logs/recent?${name}=${bad}`);
+        expect(response.status).toBe(400);
+        await response.arrayBuffer();
+      }
+    }
+  });
+
   it("filters log pages by stream outcome", async () => {
     const app = await startApp();
     const db = new DatabaseSync(path.join(app.dir, "compactgate-logs.sqlite"));

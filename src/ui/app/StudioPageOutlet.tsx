@@ -36,6 +36,8 @@ type LogDrilldownTarget = LogDrilldownFilter & {
   maxFirstTokenMs?: number;
   minPostFirstTokenMs?: number;
   maxPostFirstTokenMs?: number;
+  minGenerationTps?: number;
+  maxGenerationTps?: number;
 };
 
 export type StudioPageOutletProps = {

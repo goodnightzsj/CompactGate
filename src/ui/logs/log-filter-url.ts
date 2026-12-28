@@ -32,6 +32,10 @@ export interface LogFilterState {
   minPostFirstTokenMs?: number;
   /** Exclusive maximum post-first-token latency in milliseconds. */
   maxPostFirstTokenMs?: number;
+  /** Minimum generation rate in output tokens per second (positive integer). */
+  minGenerationTps?: number;
+  /** Exclusive maximum generation rate in output tokens per second (positive integer). */
+  maxGenerationTps?: number;
   drilldown?: LogDrilldownFilter;
 }
 
@@ -120,6 +124,16 @@ export function readLogFiltersFromHash(hash: string): LogFilterState {
     const parsed = Number(maxPostFirstToken);
     if (Number.isSafeInteger(parsed) && parsed >= 1) state.maxPostFirstTokenMs = parsed;
   }
+  const minGenerationTps = params.get("min_generation_tps");
+  if (minGenerationTps && /^\d+$/.test(minGenerationTps)) {
+    const parsed = Number(minGenerationTps);
+    if (Number.isSafeInteger(parsed) && parsed >= 1) state.minGenerationTps = parsed;
+  }
+  const maxGenerationTps = params.get("max_generation_tps");
+  if (maxGenerationTps && /^\d+$/.test(maxGenerationTps)) {
+    const parsed = Number(maxGenerationTps);
+    if (Number.isSafeInteger(parsed) && parsed >= 1) state.maxGenerationTps = parsed;
+  }
   const from = params.get("from");
   const to = params.get("to");
   if (from && to) {
@@ -156,6 +170,8 @@ export function logFiltersToQuery(filters: LogFilterState): string {
   if (filters.maxFirstTokenMs !== undefined) params.set("max_first_token_ms", String(filters.maxFirstTokenMs));
   if (filters.minPostFirstTokenMs !== undefined) params.set("min_post_first_token_ms", String(filters.minPostFirstTokenMs));
   if (filters.maxPostFirstTokenMs !== undefined) params.set("max_post_first_token_ms", String(filters.maxPostFirstTokenMs));
+  if (filters.minGenerationTps !== undefined) params.set("min_generation_tps", String(filters.minGenerationTps));
+  if (filters.maxGenerationTps !== undefined) params.set("max_generation_tps", String(filters.maxGenerationTps));
   if (filters.drilldown) {
     params.set("from", filters.drilldown.from);
     params.set("to", filters.drilldown.to);

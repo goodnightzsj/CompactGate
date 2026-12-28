@@ -795,6 +795,8 @@ export interface LogTrendPercentiles {
   first_token_p95_ms?: number | null;
   post_first_token_p50_ms?: number | null;
   post_first_token_p95_ms?: number | null;
+  generation_p50_tps?: number | null;
+  generation_p95_tps?: number | null;
 }
 
 /** Usage view summary: the full summary without the latency percentiles and their sample counts. */
@@ -854,6 +856,15 @@ export interface LogDurationBucket {
   min_ms: number;
   /** Exclusive upper bound; null for the open-ended last bucket. */
   max_ms: number | null;
+  requests: number;
+  error_requests: number;
+}
+
+/** One generation-rate histogram bucket from the stats snapshot (full view only). */
+export interface LogSpeedBucket {
+  min_tps: number;
+  /** Exclusive upper bound in output tokens per second; null for the open-ended last bucket. */
+  max_tps: number | null;
   requests: number;
   error_requests: number;
 }
@@ -968,6 +979,8 @@ export interface LogStatsSnapshot {
   first_token_histogram: LogDurationBucket[];
   /** Post-first-token latency (duration minus first token) histogram in ascending bucket order (full view only). */
   post_first_token_histogram: LogDurationBucket[];
+  /** Generation-rate histogram in ascending tokens-per-second buckets (full view only). */
+  generation_tps_histogram: LogSpeedBucket[];
   /** Slowest requests with a duration sample, descending (full view only). */
   slowest_requests: LogSlowestRequest[];
   /** Slowest requests with a first-token sample, descending (full view only). */
@@ -997,7 +1010,7 @@ export interface LogStatsSnapshot {
 }
 
 export type LogUsageStatsSnapshot = Omit<LogStatsSnapshot,
-  "summary" | "by_route" | "by_host" | "by_status" | "by_credential" | "by_outcome" | "by_error" | "duration_histogram" | "first_token_histogram" | "post_first_token_histogram" | "slowest_requests" | "slowest_first_token_requests" | "slowest_post_first_token_requests" | "model_mappings" | "overview" | "previous"
+  "summary" | "by_route" | "by_host" | "by_status" | "by_credential" | "by_outcome" | "by_error" | "duration_histogram" | "first_token_histogram" | "post_first_token_histogram" | "generation_tps_histogram" | "slowest_requests" | "slowest_first_token_requests" | "slowest_post_first_token_requests" | "model_mappings" | "overview" | "previous"
 > & {
   view: "usage";
   summary: LogUsageSummary;

@@ -142,7 +142,7 @@ export function useStudioPageModels({
       healthMode,
       pageError: displayedPageError,
       onRetry: pageError || !configActions.exportError ? retryBootstrap : () => { void configActions.retryExport(); },
-      onLogDrilldown: ({ host, search, keyName, outcome, endpoint, statusCode, errorSummary, minDurationMs, maxDurationMs, minFirstTokenMs, maxFirstTokenMs, minPostFirstTokenMs, maxPostFirstTokenMs, ...filter }) => {
+      onLogDrilldown: ({ host, search, keyName, outcome, endpoint, statusCode, errorSummary, minDurationMs, maxDurationMs, minFirstTokenMs, maxFirstTokenMs, minPostFirstTokenMs, maxPostFirstTokenMs, minGenerationTps, maxGenerationTps, ...filter }) => {
         logFeed.setRouteFilter("all");
         logFeed.setStatusFilter("all");
         logFeed.setHostFilter(host ?? ALL_HOSTS_FILTER);
@@ -159,6 +159,8 @@ export function useStudioPageModels({
         logFeed.setMaxFirstTokenMs(maxFirstTokenMs);
         logFeed.setMinPostFirstTokenMs(minPostFirstTokenMs);
         logFeed.setMaxPostFirstTokenMs(maxPostFirstTokenMs);
+        logFeed.setMinGenerationTps(minGenerationTps);
+        logFeed.setMaxGenerationTps(maxGenerationTps);
         logFeed.setDrilldown(filter);
       },
       onLogErrorFilter: () => {
@@ -178,6 +180,8 @@ export function useStudioPageModels({
         logFeed.setMaxFirstTokenMs(undefined);
         logFeed.setMinPostFirstTokenMs(undefined);
         logFeed.setMaxPostFirstTokenMs(undefined);
+        logFeed.setMinGenerationTps(undefined);
+        logFeed.setMaxGenerationTps(undefined);
         logFeed.setDrilldown(undefined);
       },
       onLogSearch: (search: string) => {
@@ -197,6 +201,8 @@ export function useStudioPageModels({
         logFeed.setMaxFirstTokenMs(undefined);
         logFeed.setMinPostFirstTokenMs(undefined);
         logFeed.setMaxPostFirstTokenMs(undefined);
+        logFeed.setMinGenerationTps(undefined);
+        logFeed.setMaxGenerationTps(undefined);
         logFeed.setDrilldown(undefined);
       },
       onLogOpen: (requestId: string) => {
@@ -216,6 +222,8 @@ export function useStudioPageModels({
         logFeed.setMaxFirstTokenMs(undefined);
         logFeed.setMinPostFirstTokenMs(undefined);
         logFeed.setMaxPostFirstTokenMs(undefined);
+        logFeed.setMinGenerationTps(undefined);
+        logFeed.setMaxGenerationTps(undefined);
         logFeed.setDrilldown(undefined);
         writeOpenLogIdToHash(requestId);
       },
@@ -244,6 +252,8 @@ export function useStudioPageModels({
         logFeed.setMaxFirstTokenMs(undefined);
         logFeed.setMinPostFirstTokenMs(undefined);
         logFeed.setMaxPostFirstTokenMs(undefined);
+        logFeed.setMinGenerationTps(undefined);
+        logFeed.setMaxGenerationTps(undefined);
         logFeed.setDrilldown(undefined);
       },
       // An export error does not change whether the loaded data is stale.
@@ -341,6 +351,8 @@ export function useStudioPageModels({
         maxFirstTokenMs: logFeed.maxFirstTokenMs,
         minPostFirstTokenMs: logFeed.minPostFirstTokenMs,
         maxPostFirstTokenMs: logFeed.maxPostFirstTokenMs,
+        minGenerationTps: logFeed.minGenerationTps,
+        maxGenerationTps: logFeed.maxGenerationTps,
         drilldown: logFeed.drilldown,
         onDrilldownChange: logFeed.setDrilldown,
         onRouteFilterChange: logFeed.setRouteFilter,
@@ -359,6 +371,8 @@ export function useStudioPageModels({
         onMaxFirstTokenMsChange: logFeed.setMaxFirstTokenMs,
         onMinPostFirstTokenMsChange: logFeed.setMinPostFirstTokenMs,
         onMaxPostFirstTokenMsChange: logFeed.setMaxPostFirstTokenMs,
+        onMinGenerationTpsChange: logFeed.setMinGenerationTps,
+        onMaxGenerationTpsChange: logFeed.setMaxGenerationTps,
         onLoadMore: logFeed.loadMoreLogs,
         onRetryLogs: logFeed.retryLogs,
         error: logFeed.logError

@@ -720,6 +720,12 @@
   gap: 10px;
 }
 
+/* The generation-rate histogram uses six wider buckets; it shares the rest of
+   the duration histogram styling. */
+.analytics-speed-histogram .analytics-hour-bars {
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+}
+
 .analytics-duration-histogram .analytics-hour-column small {
   font-size: var(--text-caption);
   letter-spacing: -0.02em;

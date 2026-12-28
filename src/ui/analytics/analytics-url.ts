@@ -23,6 +23,7 @@ const DEFAULT_ANALYTICS_PREFERENCES: AnalyticsPreferences = {
   modelMeasure: "requests",
   customRange: null,
   latencyTrend: "average",
+  speedTrend: "average",
   modelSort: { key: "requests", direction: "descending" },
   modelPathSort: { key: "requests", direction: "descending" },
   endpointSort: { key: "requests", direction: "descending" }
@@ -133,6 +134,8 @@ export function readAnalyticsPreferencesFromHash(hash: string): AnalyticsPrefere
   if (modelMeasure) { preferences.modelMeasure = modelMeasure; found = true; }
   const latencyTrend = pick(params.get("trend"), LATENCY_TRENDS);
   if (latencyTrend) { preferences.latencyTrend = latencyTrend; found = true; }
+  const speedTrend = pick(params.get("speed_trend"), LATENCY_TRENDS);
+  if (speedTrend) { preferences.speedTrend = speedTrend; found = true; }
   const modelSort = readSortPreference(params, "sort", "dir", MODEL_SORT_KEYS, DEFAULT_ANALYTICS_PREFERENCES.modelSort);
   if (modelSort) { preferences.modelSort = modelSort; found = true; }
   const modelPathSort = readSortPreference(params, "path_sort", "path_dir", MODEL_PATH_SORT_KEYS, DEFAULT_ANALYTICS_PREFERENCES.modelPathSort);
@@ -162,6 +165,9 @@ export function analyticsPreferencesQuery(preferences: AnalyticsPreferences): st
   }
   if (preferences.latencyTrend !== DEFAULT_ANALYTICS_PREFERENCES.latencyTrend) {
     params.set("trend", preferences.latencyTrend);
+  }
+  if (preferences.speedTrend !== DEFAULT_ANALYTICS_PREFERENCES.speedTrend) {
+    params.set("speed_trend", preferences.speedTrend);
   }
   writeSortPreference(params, "sort", "dir", preferences.modelSort, DEFAULT_ANALYTICS_PREFERENCES.modelSort);
   writeSortPreference(params, "path_sort", "path_dir", preferences.modelPathSort, DEFAULT_ANALYTICS_PREFERENCES.modelPathSort);

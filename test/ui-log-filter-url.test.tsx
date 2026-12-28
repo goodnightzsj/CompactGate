@@ -167,6 +167,27 @@ it("round-trips post-first-token latency filters and ignores invalid thresholds"
   }
 });
 
+it("round-trips generation speed filters and ignores invalid thresholds", () => {
+  const base = { route: "all" as const, status: "all" as const, host: ALL_HOSTS_FILTER, search: "" };
+  const slow = { ...base, minGenerationTps: 60 };
+  const hash = logFilterHash(slow, "#logs")!;
+  expect(hash).toBe("#logs?min_generation_tps=60");
+  expect(readLogFiltersFromHash(hash)).toEqual(slow);
+  expect(readLogFiltersFromHash("#logs")).not.toHaveProperty("minGenerationTps");
+  const fast = { ...base, maxGenerationTps: 30 };
+  const fastHash = logFilterHash(fast, "#logs")!;
+  expect(fastHash).toBe("#logs?max_generation_tps=30");
+  expect(readLogFiltersFromHash(fastHash)).toEqual(fast);
+  const range = { ...base, minGenerationTps: 10, maxGenerationTps: 120 };
+  const rangeHash = logFilterHash(range, "#logs")!;
+  expect(rangeHash).toBe("#logs?min_generation_tps=10&max_generation_tps=120");
+  expect(readLogFiltersFromHash(rangeHash)).toEqual(range);
+  for (const invalid of ["0", "abc", "-5", "1.5"]) {
+    expect(readLogFiltersFromHash(`#logs?min_generation_tps=${invalid}`)).not.toHaveProperty("minGenerationTps");
+    expect(readLogFiltersFromHash(`#logs?max_generation_tps=${invalid}`)).not.toHaveProperty("maxGenerationTps");
+  }
+});
+
 it("round-trips an outcome filter and ignores unknown values", () => {
   const base = { route: "all" as const, status: "all" as const, host: ALL_HOSTS_FILTER, search: "" };
   const timedOut = { ...base, outcome: "timeout" as const };

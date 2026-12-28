@@ -108,8 +108,8 @@ export function LogsPage({
   logs, pendingLogCount = 0,
   logCounts, providerCounts, statusCounts, totalLogCount, allLogCount,
   hostOptions, hasMoreLogs, isLoadingLogs, isLoadingMoreLogs, hasStaleLogs,
-  routeFilter, statusFilter, hostFilter, searchFilter, responseModelFilter, keyNameFilter, outcomeFilter, endpointFilter, statusCodeFilter, errorSummaryFilter, minDurationMs, maxDurationMs, minFirstTokenMs, maxFirstTokenMs, minPostFirstTokenMs, maxPostFirstTokenMs, drilldown, onDrilldownChange,
-  onRouteFilterChange, onStatusFilterChange, onHostFilterChange, onSearchFilterChange, onResponseModelFilterChange, onKeyNameFilterChange, onOutcomeFilterChange, onEndpointFilterChange, onStatusCodeFilterChange, onErrorSummaryFilterChange, onMinDurationMsChange, onMaxDurationMsChange, onMinFirstTokenMsChange, onMaxFirstTokenMsChange, onMinPostFirstTokenMsChange, onMaxPostFirstTokenMsChange,
+  routeFilter, statusFilter, hostFilter, searchFilter, responseModelFilter, keyNameFilter, outcomeFilter, endpointFilter, statusCodeFilter, errorSummaryFilter, minDurationMs, maxDurationMs, minFirstTokenMs, maxFirstTokenMs, minPostFirstTokenMs, maxPostFirstTokenMs, minGenerationTps, maxGenerationTps, drilldown, onDrilldownChange,
+  onRouteFilterChange, onStatusFilterChange, onHostFilterChange, onSearchFilterChange, onResponseModelFilterChange, onKeyNameFilterChange, onOutcomeFilterChange, onEndpointFilterChange, onStatusCodeFilterChange, onErrorSummaryFilterChange, onMinDurationMsChange, onMaxDurationMsChange, onMinFirstTokenMsChange, onMaxFirstTokenMsChange, onMinPostFirstTokenMsChange, onMaxPostFirstTokenMsChange, onMinGenerationTpsChange, onMaxGenerationTpsChange,
   onLoadMore, onRetryLogs, onOpenSamples, onPreviewRoute, error
 }: {
   logs: RequestLogEntry[];
@@ -144,6 +144,10 @@ export function LogsPage({
   minPostFirstTokenMs?: number;
   /** Exclusive maximum post-first-token latency filter in milliseconds. */
   maxPostFirstTokenMs?: number;
+  /** Minimum generation rate filter in output tokens per second (positive integer). */
+  minGenerationTps?: number;
+  /** Exclusive maximum generation rate filter in output tokens per second (positive integer). */
+  maxGenerationTps?: number;
   drilldown?: LogDrilldownFilter;
   onDrilldownChange: (filter: LogDrilldownFilter | undefined) => void;
   onRouteFilterChange: (route: "all" | RouteKind) => void;
@@ -162,6 +166,8 @@ export function LogsPage({
   onMaxFirstTokenMsChange?: (maxFirstTokenMs: number | undefined) => void;
   onMinPostFirstTokenMsChange?: (minPostFirstTokenMs: number | undefined) => void;
   onMaxPostFirstTokenMsChange?: (maxPostFirstTokenMs: number | undefined) => void;
+  onMinGenerationTpsChange?: (minGenerationTps: number | undefined) => void;
+  onMaxGenerationTpsChange?: (maxGenerationTps: number | undefined) => void;
   onOpenSamples: () => void;
   /** Prefills the route test form with this request and opens the routes page. */
   onPreviewRoute?: (entry: RequestLogEntry) => void;
@@ -209,7 +215,7 @@ export function LogsPage({
     narrowViewport,
     onLoadMore
   });
-  const hasActiveFilters = Boolean(drilldown) || responseModelFilter !== undefined || keyNameFilter !== undefined || outcomeFilter !== undefined || endpointFilter !== undefined || statusCodeFilter !== undefined || errorSummaryFilter !== undefined || minDurationMs !== undefined || maxDurationMs !== undefined || minFirstTokenMs !== undefined || maxFirstTokenMs !== undefined || minPostFirstTokenMs !== undefined || maxPostFirstTokenMs !== undefined || routeFilter !== "all" || statusFilter !== "all" || hostFilter !== ALL_HOSTS_FILTER || searchFilter.trim().length > 0;
+  const hasActiveFilters = Boolean(drilldown) || responseModelFilter !== undefined || keyNameFilter !== undefined || outcomeFilter !== undefined || endpointFilter !== undefined || statusCodeFilter !== undefined || errorSummaryFilter !== undefined || minDurationMs !== undefined || maxDurationMs !== undefined || minFirstTokenMs !== undefined || maxFirstTokenMs !== undefined || minPostFirstTokenMs !== undefined || maxPostFirstTokenMs !== undefined || minGenerationTps !== undefined || maxGenerationTps !== undefined || routeFilter !== "all" || statusFilter !== "all" || hostFilter !== ALL_HOSTS_FILTER || searchFilter.trim().length > 0;
   const activePreset = activeLogTimePreset(drilldown);
   const pickerDates = useMemo(() => logDrilldownDateInputs(drilldown), [drilldown]);
   // The loaded window supplies endpoint choices; the active filter stays listed
@@ -508,6 +514,8 @@ export function LogsPage({
       ...(maxFirstTokenMs !== undefined ? { maxFirstTokenMs } : {}),
       ...(minPostFirstTokenMs !== undefined ? { minPostFirstTokenMs } : {}),
       ...(maxPostFirstTokenMs !== undefined ? { maxPostFirstTokenMs } : {}),
+      ...(minGenerationTps !== undefined ? { minGenerationTps } : {}),
+      ...(maxGenerationTps !== undefined ? { maxGenerationTps } : {}),
       ...(drilldown ? { drilldown } : {})
     };
   }
@@ -531,6 +539,8 @@ export function LogsPage({
       ...(maxFirstTokenMs !== undefined ? { maxFirstTokenMs } : {}),
       ...(minPostFirstTokenMs !== undefined ? { minPostFirstTokenMs } : {}),
       ...(maxPostFirstTokenMs !== undefined ? { maxPostFirstTokenMs } : {}),
+      ...(minGenerationTps !== undefined ? { minGenerationTps } : {}),
+      ...(maxGenerationTps !== undefined ? { maxGenerationTps } : {}),
       ...(drilldown ? { drilldown } : {})
     };
   }
@@ -553,6 +563,8 @@ export function LogsPage({
     onMaxFirstTokenMsChange?.(saved.maxFirstTokenMs);
     onMinPostFirstTokenMsChange?.(saved.minPostFirstTokenMs);
     onMaxPostFirstTokenMsChange?.(saved.maxPostFirstTokenMs);
+    onMinGenerationTpsChange?.(saved.minGenerationTps);
+    onMaxGenerationTpsChange?.(saved.maxGenerationTps);
     onDrilldownChange(saved.drilldown);
   }
 
@@ -578,6 +590,8 @@ export function LogsPage({
     onMaxFirstTokenMsChange?.(undefined);
     onMinPostFirstTokenMsChange?.(undefined);
     onMaxPostFirstTokenMsChange?.(undefined);
+    onMinGenerationTpsChange?.(undefined);
+    onMaxGenerationTpsChange?.(undefined);
     clearDrilldown();
   }
 
@@ -715,6 +729,8 @@ export function LogsPage({
               maxFirstTokenMs !== undefined ? `首响应 < ${formatDurationMs(maxFirstTokenMs)}` : null,
               minPostFirstTokenMs !== undefined ? `首响应后耗时 ≥ ${formatDurationMs(minPostFirstTokenMs)}` : null,
               maxPostFirstTokenMs !== undefined ? `首响应后耗时 < ${formatDurationMs(maxPostFirstTokenMs)}` : null,
+              minGenerationTps !== undefined ? `生成速度 ≥ ${minGenerationTps} tok/s` : null,
+              maxGenerationTps !== undefined ? `生成速度 < ${maxGenerationTps} tok/s` : null,
               drilldown?.model !== undefined ? `响应模型：${drilldown.model ?? "未识别模型"}` : null,
               drilldown ? "已限定时间" : null,
               routeFilter !== "all" ? routeLabel(routeFilter) : null,
@@ -877,6 +893,36 @@ export function LogsPage({
               ]}
               onChange={(value) => onMaxPostFirstTokenMsChange?.(value === "all" ? undefined : Number(value))}
             />
+            <CustomSelect
+              label="最小生成速度"
+              value={minGenerationTps === undefined ? "all" : String(minGenerationTps)}
+              options={[
+                { value: "all", label: "全部生成速度" },
+                { value: "10", label: "≥ 10 tok/s" },
+                { value: "30", label: "≥ 30 tok/s" },
+                { value: "60", label: "≥ 60 tok/s" },
+                { value: "120", label: "≥ 120 tok/s" },
+                ...(minGenerationTps !== undefined && ![10, 30, 60, 120].includes(minGenerationTps)
+                  ? [{ value: String(minGenerationTps), label: `≥ ${minGenerationTps} tok/s` }]
+                  : [])
+              ]}
+              onChange={(value) => onMinGenerationTpsChange?.(value === "all" ? undefined : Number(value))}
+            />
+            <CustomSelect
+              label="最大生成速度"
+              value={maxGenerationTps === undefined ? "all" : String(maxGenerationTps)}
+              options={[
+                { value: "all", label: "全部生成速度" },
+                { value: "10", label: "< 10 tok/s" },
+                { value: "30", label: "< 30 tok/s" },
+                { value: "60", label: "< 60 tok/s" },
+                { value: "120", label: "< 120 tok/s" },
+                ...(maxGenerationTps !== undefined && ![10, 30, 60, 120].includes(maxGenerationTps)
+                  ? [{ value: String(maxGenerationTps), label: `< ${maxGenerationTps} tok/s` }]
+                  : [])
+              ]}
+              onChange={(value) => onMaxGenerationTpsChange?.(value === "all" ? undefined : Number(value))}
+            />
           </div>
         </details>
         <div className="logs-time-presets" role="group" aria-label="快捷时间范围">
@@ -967,6 +1013,8 @@ export function LogsPage({
         {maxFirstTokenMs !== undefined && <button type="button" onClick={() => removeFilter(() => onMaxFirstTokenMsChange?.(undefined))} aria-label="移除最大首响应筛选">首响应 &lt; {formatDurationMs(maxFirstTokenMs)} ×</button>}
         {minPostFirstTokenMs !== undefined && <button type="button" onClick={() => removeFilter(() => onMinPostFirstTokenMsChange?.(undefined))} aria-label="移除最小首响应后耗时筛选">首响应后耗时 ≥ {formatDurationMs(minPostFirstTokenMs)} ×</button>}
         {maxPostFirstTokenMs !== undefined && <button type="button" onClick={() => removeFilter(() => onMaxPostFirstTokenMsChange?.(undefined))} aria-label="移除最大首响应后耗时筛选">首响应后耗时 &lt; {formatDurationMs(maxPostFirstTokenMs)} ×</button>}
+        {minGenerationTps !== undefined && <button type="button" onClick={() => removeFilter(() => onMinGenerationTpsChange?.(undefined))} aria-label="移除最小生成速度筛选">生成速度 ≥ {minGenerationTps} tok/s ×</button>}
+        {maxGenerationTps !== undefined && <button type="button" onClick={() => removeFilter(() => onMaxGenerationTpsChange?.(undefined))} aria-label="移除最大生成速度筛选">生成速度 &lt; {maxGenerationTps} tok/s ×</button>}
         {drilldown?.model !== undefined && <button type="button" onClick={() => removeFilter(() => onDrilldownChange({ ...drilldown, model: undefined }))} aria-label="移除响应模型筛选">{drilldown.model ?? "未识别模型"} ×</button>}
         {drilldown && <button type="button" onClick={clearDrilldown} aria-label="移除时间与模型范围">限定时间与模型 ×</button>}
       </div>}

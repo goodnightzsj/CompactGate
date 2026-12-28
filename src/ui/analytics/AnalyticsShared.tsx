@@ -1,5 +1,5 @@
 import { useEffect, useId, useState, type CSSProperties, type PointerEvent, type ReactNode } from "react";
-import type { LogDurationBucket, LogSlowestRequest, LogStatsSnapshot, LogStatsSummary } from "../../shared/types.js";
+import type { LogDurationBucket, LogSlowestRequest, LogSpeedBucket, LogStatsSnapshot, LogStatsSummary } from "../../shared/types.js";
 import { routeLabel } from "../../shared/route-meta.js";
 import type { StudioPage } from "../app-types.js";
 import {
@@ -10,7 +10,7 @@ import {
   formatMetricNumber,
   formatShortDateTime
 } from "../shared/format.js";
-import { cacheHitRate, durationBucketLabel, formatGenerationSpeed, type AnalyticsTrendPoint, type HourlyProfileBucket, type SortPreference } from "./analytics-data.js";
+import { cacheHitRate, durationBucketLabel, formatGenerationSpeed, speedBucketLabel, type AnalyticsTrendPoint, type HourlyProfileBucket, type SortPreference } from "./analytics-data.js";
 
 export function AnalyticsMetricGrid({
   items
@@ -115,16 +115,21 @@ export function SortableHeader<K extends string>({ label, sortKey, sort, onSort 
   );
 }
 
-type TrendMetric = "requests" | "total_tokens" | "average_duration_ms";
+type TrendMetric = "requests" | "total_tokens" | "average_duration_ms" | "average_generation_tps";
 export type TrendDurationStat = "average" | "p50" | "p95";
 
 function trendMetricValue(point: AnalyticsTrendPoint, metric: TrendMetric): number {
-  return metric === "average_duration_ms" ? point.average_duration_ms ?? 0 : point[metric];
+  if (metric === "average_duration_ms") return point.average_duration_ms ?? 0;
+  if (metric === "average_generation_tps") return point.average_generation_tps ?? 0;
+  return point[metric];
 }
 
 function trendMetricLabel(point: AnalyticsTrendPoint, metric: TrendMetric): string {
   if (metric === "average_duration_ms") {
     return point.average_duration_ms === null ? "-" : formatDurationMs(Math.round(point.average_duration_ms));
+  }
+  if (metric === "average_generation_tps") {
+    return formatGenerationSpeed(point.average_generation_tps);
   }
   return formatMetricNumber(point[metric]);
 }
@@ -144,6 +149,11 @@ function durationStatValue(point: AnalyticsTrendPoint, stat: TrendDurationStat, 
     : series === "first_token" ? point.first_token_p95_ms : point.post_first_token_p95_ms;
 }
 
+function generationStatValue(point: AnalyticsTrendPoint, stat: TrendDurationStat): number | null {
+  return stat === "average" ? point.average_generation_tps
+    : stat === "p50" ? point.generation_p50_tps : point.generation_p95_tps;
+}
+
 export function AnalyticsTrendChart({
   points,
   metric,
@@ -159,13 +169,17 @@ export function AnalyticsTrendChart({
   const height = 236;
   const inset = { top: 18, right: 18, bottom: 30, left: 52 };
   const isDuration = metric === "average_duration_ms";
+  const isSpeed = metric === "average_generation_tps";
   const durationStat: TrendDurationStat = isDuration ? stat : "average";
   const statLabel = durationStat === "average" ? "平均" : durationStat === "p50" ? "P50" : "P95";
+  const speedStat: TrendDurationStat = isSpeed ? stat : "average";
+  const speedStatLabel = speedStat === "average" ? "平均" : speedStat === "p50" ? "P50" : "P95";
   const durationValue = (point: AnalyticsTrendPoint, series: DurationSeries) =>
     durationStatValue(point, durationStat, series) ?? 0;
+  const speedValue = (point: AnalyticsTrendPoint) => generationStatValue(point, speedStat) ?? 0;
   const hasFirstToken = isDuration && points.some((point) => durationStatValue(point, durationStat, "first_token") !== null);
   const hasPostFirstToken = isDuration && points.some((point) => durationStatValue(point, durationStat, "post_first_token") !== null);
-  const primaryValue = (point: AnalyticsTrendPoint) => isDuration ? durationValue(point, "duration") : trendMetricValue(point, metric);
+  const primaryValue = (point: AnalyticsTrendPoint) => isDuration ? durationValue(point, "duration") : isSpeed ? speedValue(point) : trendMetricValue(point, metric);
   const values = points.map(primaryValue);
   const errors = metric === "requests" ? points.map((point) => point.error_requests) : [];
   const firstTokenValues = hasFirstToken ? points.map((point) => durationValue(point, "first_token")) : [];
@@ -185,6 +199,11 @@ export function AnalyticsTrendChart({
     : "";
   const describePoint = (point: AnalyticsTrendPoint): string => {
     if (metric === "requests") return `${point.label}：${trendMetricLabel(point, metric)} 请求，错误 ${point.error_requests}`;
+    if (isSpeed) {
+      const value = generationStatValue(point, speedStat);
+      const prefix = speedStat === "average" ? "" : `${speedStatLabel} `;
+      return `${point.label}：${value === null ? "-" : `${prefix}${formatGenerationSpeed(value)}`}`;
+    }
     if (isDuration) {
       const primary = durationStatValue(point, durationStat, "duration");
       const firstValue = durationStatValue(point, durationStat, "first_token");
@@ -203,7 +222,9 @@ export function AnalyticsTrendChart({
 
   if (points.length === 0 || (isDuration
     ? points.every((point) => durationStatValue(point, durationStat, "duration") === null)
-    : values.every((value) => value === 0))) {
+    : isSpeed
+      ? points.every((point) => generationStatValue(point, speedStat) === null)
+      : values.every((value) => value === 0))) {
     return (
       <div className="analytics-chart-empty">
         <strong>当前区间暂无数据</strong>
@@ -222,7 +243,7 @@ export function AnalyticsTrendChart({
   return (
     <div className="analytics-chart-wrap" ref={cursor.setContainer}>
       <div className="analytics-chart-legend" aria-hidden="true">
-        <span className="is-primary">{metric === "requests" ? "请求" : isDuration ? durationLegend.total : "Token"}</span>
+        <span className="is-primary">{metric === "requests" ? "请求" : isDuration ? durationLegend.total : isSpeed ? (speedStat === "average" ? "平均生成速度" : `生成速度 ${speedStatLabel}`) : "Token"}</span>
         {metric === "requests" && <span className="is-error">错误</span>}
         {hasFirstToken && <span className="is-secondary">{durationLegend.first}</span>}
         {hasPostFirstToken && <span className="is-tertiary">{durationLegend.post}</span>}
@@ -235,7 +256,9 @@ export function AnalyticsTrendChart({
           ? "请求与错误趋势"
           : isDuration
             ? durationAria
-            : "Token 使用趋势"}
+            : isSpeed
+              ? (speedStat === "average" ? "平均生成速度趋势" : `生成速度 ${speedStatLabel} 趋势`)
+              : "Token 使用趋势"}
         onPointerMove={(event) => cursor.pickAt(event, inset)}
         onPointerDown={(event) => cursor.pickAt(event, inset)}
       >
@@ -246,7 +269,7 @@ export function AnalyticsTrendChart({
             <g key={ratio}>
               <line x1={inset.left} x2={width - inset.right} y1={tickY} y2={tickY} />
               <text x={inset.left - 8} y={tickY + 4} textAnchor="end">
-                {isDuration ? formatDurationMs(Math.round(value)) : formatCompactMetricNumber(Math.round(value))}
+                {isDuration ? formatDurationMs(Math.round(value)) : isSpeed ? `${formatCompactMetricNumber(Math.round(value))} tok/s` : formatCompactMetricNumber(Math.round(value))}
               </text>
             </g>
           );
@@ -297,7 +320,7 @@ export function AnalyticsTrendChart({
         ))}
       </svg>
       <ChartReadout
-        label={metric === "requests" ? "请求趋势时段" : isDuration ? "耗时趋势时段" : "Token 趋势时段"}
+        label={metric === "requests" ? "请求趋势时段" : isDuration ? "耗时趋势时段" : isSpeed ? "生成速度趋势时段" : "Token 趋势时段"}
         points={points}
         index={cursor.index}
         onSelect={cursor.selectIndex}
@@ -442,6 +465,75 @@ export function AnalyticsDurationHistogram({
         {samples === 0
           ? `所选范围暂无带${sampleNoun}的请求。`
           : `P50 ${p50} · P95 ${p95} · 平均 ${average} · 错误以砖红色叠在柱底 · ${formatCompactMetricNumber(samples)} 条含${sampleNoun}`}
+      </p>
+    </div>
+  );
+}
+
+export function AnalyticsSpeedHistogram({
+  buckets,
+  summary,
+  onOpenBucket
+}: {
+  buckets: LogSpeedBucket[];
+  summary: Pick<LogStatsSummary, "generation_p50_tps" | "generation_p95_tps" | "average_generation_tps">;
+  /** When provided, bars with requests open the logs filtered to that bucket's range. */
+  onOpenBucket?: (bucket: LogSpeedBucket) => void;
+}) {
+  if (buckets.length === 0) {
+    return <div className="analytics-inline-empty">暂无生成速度分布数据</div>;
+  }
+  const samples = buckets.reduce((sum, bucket) => sum + bucket.requests, 0);
+  const errors = buckets.reduce((sum, bucket) => sum + bucket.error_requests, 0);
+  const peak = buckets.reduce((best, bucket) => bucket.requests > best.requests ? bucket : best, buckets[0]);
+  const max = Math.max(1, ...buckets.map((bucket) => bucket.requests));
+  const p50 = formatGenerationSpeed(summary.generation_p50_tps);
+  const p95 = formatGenerationSpeed(summary.generation_p95_tps);
+  const average = formatGenerationSpeed(summary.average_generation_tps);
+  const summaryLabel = samples === 0
+    ? "生成速度分布：所选范围暂无带生成速度样本的请求"
+    : `生成速度分布：P50 ${p50}，P95 ${p95}，峰值 ${speedBucketLabel(peak)} tok/s ${peak.requests} 请求，共 ${samples} 请求，${errors} 错误`;
+  return (
+    <div className="analytics-hour-profile analytics-duration-histogram analytics-speed-histogram">
+      <div className="analytics-hour-bars" role="group" aria-label={summaryLabel}>
+        {buckets.map((bucket) => {
+          const label = speedBucketLabel(bucket);
+          const height = bucket.requests === 0 ? 0 : Math.max(4, Math.round((bucket.requests / max) * 100));
+          const errorShare = bucket.requests === 0
+            ? 0
+            : Math.min(100, Math.round((bucket.error_requests / bucket.requests) * 100));
+          const title = `生成速度 ${label} tok/s：${bucket.requests} 请求，${bucket.error_requests} 错误`;
+          const body = (
+            <>
+              <span className="analytics-hour-track">
+                <span className="analytics-hour-fill" style={{ height: `${height}%` }}>
+                  {errorShare > 0 && <span className="analytics-hour-error" style={{ height: `${errorShare}%` }} />}
+                </span>
+              </span>
+              <small>{label}</small>
+            </>
+          );
+          if (onOpenBucket && bucket.requests > 0) {
+            return (
+              <button
+                key={label}
+                type="button"
+                className="analytics-hour-column has-requests"
+                title={`${title} · 点击在日志中查看`}
+                aria-label={`在日志中查看生成速度 ${label} tok/s 的请求`}
+                onClick={() => onOpenBucket(bucket)}
+              >
+                {body}
+              </button>
+            );
+          }
+          return <span key={label} className={`analytics-hour-column ${bucket.requests > 0 ? "has-requests" : ""}`} title={title}>{body}</span>;
+        })}
+      </div>
+      <p className="analytics-hour-note">
+        {samples === 0
+          ? "所选范围暂无带生成速度样本的请求。"
+          : `P50 ${p50} · P95 ${p95} · 平均 ${average} · 错误以砖红色叠在柱底 · ${formatCompactMetricNumber(samples)} 条含生成速度样本 · 单位 tok/s`}
       </p>
     </div>
   );

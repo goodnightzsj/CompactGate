@@ -70,6 +70,12 @@ export function sanitizeLogFilters(value: unknown): LogFilterState {
   if (typeof record.maxPostFirstTokenMs === "number" && Number.isSafeInteger(record.maxPostFirstTokenMs) && record.maxPostFirstTokenMs >= 1) {
     state.maxPostFirstTokenMs = record.maxPostFirstTokenMs;
   }
+  if (typeof record.minGenerationTps === "number" && Number.isSafeInteger(record.minGenerationTps) && record.minGenerationTps >= 1) {
+    state.minGenerationTps = record.minGenerationTps;
+  }
+  if (typeof record.maxGenerationTps === "number" && Number.isSafeInteger(record.maxGenerationTps) && record.maxGenerationTps >= 1) {
+    state.maxGenerationTps = record.maxGenerationTps;
+  }
   const drilldown = sanitizeDrilldown(record.drilldown);
   if (drilldown) state.drilldown = drilldown;
   return state;
@@ -152,6 +158,8 @@ export function logViewSummary(filters: LogFilterState): string {
     filters.maxFirstTokenMs !== undefined ? `首响应 < ${formatDurationMs(filters.maxFirstTokenMs)}` : null,
     filters.minPostFirstTokenMs !== undefined ? `首响应后耗时 ≥ ${formatDurationMs(filters.minPostFirstTokenMs)}` : null,
     filters.maxPostFirstTokenMs !== undefined ? `首响应后耗时 < ${formatDurationMs(filters.maxPostFirstTokenMs)}` : null,
+    filters.minGenerationTps !== undefined ? `生成速度 ≥ ${filters.minGenerationTps} tok/s` : null,
+    filters.maxGenerationTps !== undefined ? `生成速度 < ${filters.maxGenerationTps} tok/s` : null,
     filters.drilldown ? "限定时间与模型" : null
   ].filter(Boolean);
   return parts.length > 0 ? parts.join(" · ") : "无筛选条件";

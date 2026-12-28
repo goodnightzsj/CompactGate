@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, useSyncExternalStore, type RefObject } from "react";
 import { flushSync } from "react-dom";
-import type { LogDurationBucket, LogStatsMetric, LogStatsSnapshot, LogTrendPercentiles, LogUsageStatsSnapshot } from "../../shared/types.js";
+import type { LogDurationBucket, LogSpeedBucket, LogStatsMetric, LogStatsSnapshot, LogTrendPercentiles, LogUsageStatsSnapshot } from "../../shared/types.js";
 import { DAY_MS, MAX_LOG_RANGE_DAYS } from "../../shared/log-range.js";
 import { api, errorSummary } from "../shared/api.js";
 import { formatDurationMs } from "../shared/format.js";
@@ -58,12 +58,15 @@ export interface AnalyticsTrendPoint {
   average_duration_ms: number | null;
   average_first_token_ms: number | null;
   average_post_first_token_ms: number | null;
+  average_generation_tps: number | null;
   duration_p50_ms: number | null;
   duration_p95_ms: number | null;
   first_token_p50_ms: number | null;
   first_token_p95_ms: number | null;
   post_first_token_p50_ms: number | null;
   post_first_token_p95_ms: number | null;
+  generation_p50_tps: number | null;
+  generation_p95_tps: number | null;
 }
 
 export interface HourlyProfileBucket {
@@ -105,6 +108,13 @@ export function durationBucketLabel(bucket: Pick<LogDurationBucket, "min_ms" | "
     return `${bucket.min_ms / 1000}–${bucket.max_ms / 1000}s`;
   }
   return `${durationBoundLabel(bucket.min_ms)}–${durationBoundLabel(bucket.max_ms)}`;
+}
+
+/** Compact label for one generation-rate histogram bucket in tokens per second, e.g. "10–30" or "≥ 240". */
+export function speedBucketLabel(bucket: Pick<LogSpeedBucket, "min_tps" | "max_tps">): string {
+  if (bucket.max_tps === null) return `≥ ${bucket.min_tps}`;
+  if (bucket.min_tps === 0) return `< ${bucket.max_tps}`;
+  return `${bucket.min_tps}–${bucket.max_tps}`;
 }
 
 export function fetchLogStats<View extends AnalyticsView = "full">(
@@ -687,12 +697,15 @@ function emptyTrendPoint(key: string, label: string): AnalyticsTrendPoint {
     average_duration_ms: null,
     average_first_token_ms: null,
     average_post_first_token_ms: null,
+    average_generation_tps: null,
     duration_p50_ms: null,
     duration_p95_ms: null,
     first_token_p50_ms: null,
     first_token_p95_ms: null,
     post_first_token_p50_ms: null,
-    post_first_token_p95_ms: null
+    post_first_token_p95_ms: null,
+    generation_p50_tps: null,
+    generation_p95_tps: null
   };
 }
 
@@ -706,6 +719,8 @@ function copyTrendPercentiles(
   target.first_token_p95_ms = source.first_token_p95_ms ?? null;
   target.post_first_token_p50_ms = source.post_first_token_p50_ms ?? null;
   target.post_first_token_p95_ms = source.post_first_token_p95_ms ?? null;
+  target.generation_p50_tps = source.generation_p50_tps ?? null;
+  target.generation_p95_tps = source.generation_p95_tps ?? null;
 }
 
 function addMetric(target: AnalyticsTrendPoint, metric: LogStatsMetric): void {
@@ -723,13 +738,15 @@ function addMetric(target: AnalyticsTrendPoint, metric: LogStatsMetric): void {
   target.average_duration_ms = weightedAverage(target.average_duration_ms, previousRequests, metric.average_duration_ms, metric.requests);
   target.average_first_token_ms = weightedAverage(target.average_first_token_ms, previousRequests, metric.average_first_token_ms, metric.requests);
   target.average_post_first_token_ms = weightedAverage(target.average_post_first_token_ms, previousRequests, metric.average_post_first_token_ms, metric.requests);
+  target.average_generation_tps = weightedAverage(target.average_generation_tps, previousRequests, metric.average_generation_tps, metric.requests);
 }
 
 /**
  * Hourly rows and daily_trend rows already carry one SQL average per bucket, so
  * a single add is exact. Combining hourly buckets into days without a
  * daily_trend can only weight by request count: the snapshot carries no
- * per-bucket sample count for rows with a missing duration.
+ * per-bucket sample count for rows with a missing duration (generation speed
+ * uses the same request-count weight when folded).
  */
 function weightedAverage(
   current: number | null,

@@ -21,6 +21,7 @@ import {
   AnalyticsRefreshStatus,
   AnalyticsSegmented,
   AnalyticsSlowestRequests,
+  AnalyticsSpeedHistogram,
   AnalyticsTrendChart,
   SortableHeader,
   cacheHitRate,
@@ -103,6 +104,8 @@ export interface AnalyticsPreferences {
   customRange: { from: string; to: string } | null;
   /** Statistic plotted by the duration trend chart: mean, P50 or P95. */
   latencyTrend: LatencyTrendStat;
+  /** Statistic plotted by the generation-speed trend chart: mean, P50 or P95. */
+  speedTrend: LatencyTrendStat;
   /** Sort state of the model latency table; mirrored into `#analytics?sort=&dir=`. */
   modelSort: SortPreference<ModelSortKey>;
   /** Sort state of the model path table; mirrored into `#analytics?path_sort=&path_dir=`. */
@@ -118,6 +121,7 @@ const DEFAULT_PREFERENCES: AnalyticsPreferences = {
   modelMeasure: "requests",
   customRange: null,
   latencyTrend: "average",
+  speedTrend: "average",
   modelSort: { key: "requests", direction: "descending" },
   modelPathSort: { key: "requests", direction: "descending" },
   endpointSort: { key: "requests", direction: "descending" }
@@ -127,12 +131,12 @@ export function AnalyticsDashboardPage({ preferences, onPreferencesChange, onNav
   preferences: AnalyticsPreferences | null;
   onPreferencesChange: (preferences: AnalyticsPreferences) => void;
   onNavigate: (page: StudioPage) => void;
-  onOpenLogs: (filter: LogDrilldownFilter & { host?: string; search?: string; keyName?: string | null; outcome?: StreamOutcome | null; endpoint?: string; statusCode?: number; errorSummary?: string; minDurationMs?: number; maxDurationMs?: number; minFirstTokenMs?: number; maxFirstTokenMs?: number; minPostFirstTokenMs?: number; maxPostFirstTokenMs?: number }) => void;
+  onOpenLogs: (filter: LogDrilldownFilter & { host?: string; search?: string; keyName?: string | null; outcome?: StreamOutcome | null; endpoint?: string; statusCode?: number; errorSummary?: string; minDurationMs?: number; maxDurationMs?: number; minFirstTokenMs?: number; maxFirstTokenMs?: number; minPostFirstTokenMs?: number; maxPostFirstTokenMs?: number; minGenerationTps?: number; maxGenerationTps?: number }) => void;
   onOpenLog?: (requestId: string) => void;
   snapshot?: RefObject<AnalyticsSnapshotCache | null>;
 }) {
   const current: AnalyticsPreferences = preferences ? { ...DEFAULT_PREFERENCES, ...preferences } : DEFAULT_PREFERENCES;
-  const { preset, sourceDimension, sourceMeasure, modelMeasure, latencyTrend, modelSort, modelPathSort, endpointSort } = current;
+  const { preset, sourceDimension, sourceMeasure, modelMeasure, latencyTrend, speedTrend, modelSort, modelPathSort, endpointSort } = current;
   const defaultDates = useMemo(() => defaultUsageDates(), []);
   const [rangeError, setRangeError] = useState<string | null>(null);
   const customFrom = current.customRange?.from ?? null;
@@ -839,6 +843,36 @@ export function AnalyticsDashboardPage({ preferences, onPreferencesChange, onNav
                 </AnalyticsPanel>
                 <AnalyticsPanel title="最慢首响应后耗时" meta="首响应后耗时 Top 5 · 点击在日志中打开">
                   <AnalyticsSlowestRequests rows={stats.data.slowest_post_first_token_requests} onOpenLog={onOpenLog} metric="post_first_token" />
+                </AnalyticsPanel>
+              </div>
+            )}
+
+            {stats.data.summary.requests > 0 && (
+              <div className="analytics-chart-grid">
+                <AnalyticsPanel
+                  title="生成速度趋势"
+                  meta={granularity === "hour" ? "按小时 · 平均 / P50 / P95（tok/s）" : "按天 · 平均 / P50 / P95（tok/s）"}
+                  actions={(
+                    <AnalyticsSegmented
+                      label="生成速度趋势统计"
+                      value={speedTrend}
+                      options={LATENCY_TREND_OPTIONS}
+                      onChange={(speedTrend) => onPreferencesChange({ ...current, speedTrend })}
+                    />
+                  )}
+                >
+                  <AnalyticsTrendChart points={trend} metric="average_generation_tps" stat={speedTrend} />
+                </AnalyticsPanel>
+                <AnalyticsPanel title="生成速度分布" meta="输出 Token / 秒 · 点击柱体查看该区间日志">
+                  <AnalyticsSpeedHistogram
+                    buckets={stats.data.generation_tps_histogram}
+                    summary={stats.data.summary}
+                    onOpenBucket={(bucket) => onOpenLogs({
+                      ...stats.data!.range,
+                      ...(bucket.min_tps > 0 ? { minGenerationTps: bucket.min_tps } : {}),
+                      ...(bucket.max_tps !== null ? { maxGenerationTps: bucket.max_tps } : {})
+                    })}
+                  />
                 </AnalyticsPanel>
               </div>
             )}

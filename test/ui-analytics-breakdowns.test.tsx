@@ -61,6 +61,7 @@ function snapshot(): LogStatsSnapshot {
     duration_histogram: [],
     first_token_histogram: [],
     post_first_token_histogram: [],
+    generation_tps_histogram: [],
     slowest_requests: [],
     slowest_first_token_requests: [],
     slowest_post_first_token_requests: [],
@@ -1180,6 +1181,52 @@ describe("usage model table", () => {
       await act(async () => { button.click(); });
       expect(download).toHaveBeenCalledTimes(1);
       expect(download.mock.calls[0][0].map((row) => row.model)).toEqual(["alpha", "beta"]);
+    } finally {
+      await act(async () => root.unmount());
+    }
+  });
+
+  it("opens logs filtered to a generation speed histogram bucket's range", async () => {
+    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+    vi.stubGlobal("ResizeObserver", Observer);
+    const data = snapshot();
+    data.generation_tps_histogram = [
+      { min_tps: 0, max_tps: 10, requests: 1, error_requests: 0 },
+      { min_tps: 10, max_tps: 30, requests: 0, error_requests: 0 },
+      { min_tps: 30, max_tps: 60, requests: 0, error_requests: 0 },
+      { min_tps: 60, max_tps: 120, requests: 2, error_requests: 1 },
+      { min_tps: 120, max_tps: 240, requests: 0, error_requests: 0 },
+      { min_tps: 240, max_tps: null, requests: 1, error_requests: 0 }
+    ];
+    vi.spyOn(analyticsData, "useLogStats").mockReturnValue({ data, preset: null, loading: false, error: null, refresh: vi.fn() });
+    const onOpenLogs = vi.fn();
+    const container = document.createElement("div");
+    document.body.append(container);
+    const root = createRoot(container);
+    try {
+      await act(async () => root.render(
+        <AnalyticsDashboardPage
+          preferences={null}
+          onPreferencesChange={() => undefined}
+          onNavigate={() => undefined}
+          onOpenLogs={onOpenLogs}
+        />
+      ));
+      const histogram = [...container.querySelectorAll(".analytics-panel")]
+        .find((panel) => panel.querySelector("h3")?.textContent === "生成速度分布")!;
+      const buttons = [...histogram.querySelectorAll<HTMLButtonElement>("button.analytics-hour-column")];
+      expect(buttons.map((button) => button.getAttribute("aria-label"))).toEqual([
+        "在日志中查看生成速度 < 10 tok/s 的请求",
+        "在日志中查看生成速度 60–120 tok/s 的请求",
+        "在日志中查看生成速度 ≥ 240 tok/s 的请求"
+      ]);
+      expect(histogram.querySelectorAll(".analytics-hour-column")).toHaveLength(6);
+      await act(async () => { buttons[0].click(); });
+      expect(onOpenLogs).toHaveBeenLastCalledWith({ ...data.range, maxGenerationTps: 10 });
+      await act(async () => { buttons[1].click(); });
+      expect(onOpenLogs).toHaveBeenLastCalledWith({ ...data.range, minGenerationTps: 60, maxGenerationTps: 120 });
+      await act(async () => { buttons[2].click(); });
+      expect(onOpenLogs).toHaveBeenLastCalledWith({ ...data.range, minGenerationTps: 240 });
     } finally {
       await act(async () => root.unmount());
     }

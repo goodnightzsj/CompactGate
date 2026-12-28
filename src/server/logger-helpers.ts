@@ -21,7 +21,7 @@ import { effectiveResponseModel } from "./response-model.js";
 import { parseCodexClientUserAgent } from "./codex-version.js";
 import { readNumber as readNullableNumber } from "./usage-utils.js";
 import { isRecord } from "../shared/records.js";
-import { readGenerationSample } from "../shared/generation-metrics.js";
+import { MIN_GENERATION_DURATION_MS, readGenerationSample } from "../shared/generation-metrics.js";
 import { effectiveLogTotal } from "../shared/usage-total.js";
 
 export { readNullableNumber };
@@ -64,6 +64,10 @@ export interface LogPageOptions {
   minPostFirstTokenMs?: number;
   /** Exclusive maximum post-first-token latency in milliseconds; strictly faster rows only. */
   maxPostFirstTokenMs?: number;
+  /** Minimum generation rate (output tokens per second) from the stored sample; slower or equal rows only. */
+  minGenerationTps?: number;
+  /** Exclusive maximum generation rate (output tokens per second) from the stored sample; strictly slower rows only. */
+  maxGenerationTps?: number;
   /** Exact stream outcome; null selects rows without a recorded outcome. */
   outcome?: StreamOutcome | null;
   /** Exact display endpoint (path without its query string, falling back to endpoint). */
@@ -142,6 +146,28 @@ export const LOG_POST_FIRST_TOKEN_MS_SQL = `(CASE
     AND typeof(first_token_ms) IN ('integer', 'real') AND first_token_ms >= 0
     AND duration_ms >= first_token_ms
   THEN duration_ms - first_token_ms
+END)`;
+
+// Generation throughput in output tokens per second, mirroring
+// readGenerationSample / generationTokensPerSecond in
+// shared/generation-metrics.ts: valid JSON whose first_output_ms is a
+// non-negative number, duration_ms reaches MIN_GENERATION_DURATION_MS and
+// output_tokens is a non-negative safe integer. json_extract/json_type throw
+// on malformed JSON, so json_valid guards them inside CASE, which
+// short-circuits; an AND chain does not guarantee evaluation order. Shared by
+// the stats aggregation and the exact log speed filter.
+const generationField = (path: string) => `json_extract(generation_sample, '${path}')`;
+const generationType = (path: string) => `json_type(generation_sample, '${path}')`;
+export const LOG_GENERATION_TPS_SQL = `(CASE WHEN json_valid(generation_sample) THEN
+  CASE WHEN ${generationType("$.first_output_ms")} IN ('integer', 'real')
+      AND ${generationField("$.first_output_ms")} >= 0
+      AND ${generationType("$.duration_ms")} IN ('integer', 'real')
+      AND ${generationField("$.duration_ms")} >= ${MIN_GENERATION_DURATION_MS}
+      AND ${generationType("$.output_tokens")} = 'integer'
+      AND ${generationField("$.output_tokens")} >= 0
+      AND ${generationField("$.output_tokens")} <= ${Number.MAX_SAFE_INTEGER}
+    THEN ${generationField("$.output_tokens")} * 1000.0 / ${generationField("$.duration_ms")}
+  END
 END)`;
 
 export function buildWhereClause(options: Omit<LogPageOptions, "limit" | "offset">): {
@@ -224,6 +250,16 @@ export function buildWhereClause(options: Omit<LogPageOptions, "limit" | "offset
   if (options.maxPostFirstTokenMs !== undefined) {
     conditions.push(`${LOG_POST_FIRST_TOKEN_MS_SQL} < ?`);
     params.push(options.maxPostFirstTokenMs);
+  }
+
+  if (options.minGenerationTps !== undefined) {
+    conditions.push(`${LOG_GENERATION_TPS_SQL} >= ?`);
+    params.push(options.minGenerationTps);
+  }
+
+  if (options.maxGenerationTps !== undefined) {
+    conditions.push(`${LOG_GENERATION_TPS_SQL} < ?`);
+    params.push(options.maxGenerationTps);
   }
 
   if (options.outcome !== undefined) {

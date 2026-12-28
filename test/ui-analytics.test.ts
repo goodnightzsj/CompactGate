@@ -21,6 +21,7 @@ import {
   periodDeltaLabel,
   platformBreakdown,
   rangeForPreset,
+  speedBucketLabel,
   usageCsv,
   usageModelCsv
 } from "../src/ui/analytics/analytics-data.js";
@@ -30,6 +31,7 @@ import {
   AnalyticsDurationHistogram,
   AnalyticsHourProfile,
   AnalyticsRefreshStatus,
+  AnalyticsSpeedHistogram,
   AnalyticsTokenBreakdownChart,
   AnalyticsTrendChart,
   cacheHitRate,
@@ -184,6 +186,15 @@ describe("analytics data helpers", () => {
     expect(speedPair(40, 55.2)).toBe("40.0 tok/s / 55.2 tok/s");
   });
 
+  it("labels generation speed histogram buckets in tokens per second", () => {
+    expect(speedBucketLabel({ min_tps: 0, max_tps: 10 })).toBe("< 10");
+    expect(speedBucketLabel({ min_tps: 10, max_tps: 30 })).toBe("10–30");
+    expect(speedBucketLabel({ min_tps: 30, max_tps: 60 })).toBe("30–60");
+    expect(speedBucketLabel({ min_tps: 60, max_tps: 120 })).toBe("60–120");
+    expect(speedBucketLabel({ min_tps: 120, max_tps: 240 })).toBe("120–240");
+    expect(speedBucketLabel({ min_tps: 240, max_tps: null })).toBe("≥ 240");
+  });
+
   it("uses the shared cache rate formula for overall and model metrics", () => {
     expect(cacheHitRate(100, 42)).toBe("42.0%");
     expect(cacheHitRate(100, 120)).toBe("100.0%");
@@ -250,7 +261,8 @@ describe("analytics data helpers", () => {
         ...metric({ input_tokens: 1_000, output_tokens: 500, cache_read_tokens: cached }),
         key: String(index), label: String(index),
         duration_p50_ms: null, duration_p95_ms: null, first_token_p50_ms: null, first_token_p95_ms: null,
-        post_first_token_p50_ms: null, post_first_token_p95_ms: null
+        post_first_token_p50_ms: null, post_first_token_p95_ms: null,
+        generation_p50_tps: null, generation_p95_tps: null
       }))
     }));
     const coordinates = (tone: string) => {
@@ -497,6 +509,74 @@ describe("analytics data helpers", () => {
     expect(empty).not.toContain("analytics-chart-line");
   });
 
+  it("plots generation speed trends with average, P50 and P95 statistics", () => {
+    const stats = snapshot([
+      {
+        bucket_start: "2026-08-07T00:00:00.000Z",
+        ...metric({ requests: 2, average_generation_tps: 120 }),
+        duration_p50_ms: null, duration_p95_ms: null, first_token_p50_ms: null, first_token_p95_ms: null,
+        post_first_token_p50_ms: null, post_first_token_p95_ms: null,
+        generation_p50_tps: 100, generation_p95_tps: 250
+      },
+      {
+        bucket_start: "2026-08-07T01:00:00.000Z",
+        ...metric({ requests: 1, average_generation_tps: 60 }),
+        duration_p50_ms: null, duration_p95_ms: null, first_token_p50_ms: null, first_token_p95_ms: null,
+        post_first_token_p50_ms: null, post_first_token_p95_ms: null,
+        generation_p50_tps: 50, generation_p95_tps: 80
+      }
+    ]);
+    const points = groupTrend(stats, "hour");
+    const average = renderToStaticMarkup(createElement(AnalyticsTrendChart, { points, metric: "average_generation_tps" }));
+    expect(average).toContain('aria-label="平均生成速度趋势"');
+    expect(average).toContain("平均生成速度");
+    expect(average).toContain("120.0 tok/s");
+    expect(average).toContain("60.0 tok/s");
+    expect(average).toContain('aria-label="生成速度趋势时段"');
+    const p50 = renderToStaticMarkup(createElement(AnalyticsTrendChart, { points, metric: "average_generation_tps", stat: "p50" }));
+    expect(p50).toContain('aria-label="生成速度 P50 趋势"');
+    expect(p50).toContain("生成速度 P50");
+    expect(p50).toContain("P50 100.0 tok/s");
+    expect(p50).toContain("P50 50.0 tok/s");
+    const p95 = renderToStaticMarkup(createElement(AnalyticsTrendChart, { points, metric: "average_generation_tps", stat: "p95" }));
+    expect(p95).toContain('aria-label="生成速度 P95 趋势"');
+    expect(p95).toContain("生成速度 P95");
+    expect(p95).toContain("P95 250.0 tok/s");
+    expect(p95).toContain("P95 80.0 tok/s");
+    const noSamples = renderToStaticMarkup(createElement(AnalyticsTrendChart, {
+      points: groupTrend(snapshot([
+        { bucket_start: "2026-08-07T00:00:00.000Z", ...metric({ requests: 1 }) }
+      ]), "hour"),
+      metric: "average_generation_tps",
+      stat: "p50"
+    }));
+    expect(noSamples).toContain("当前区间暂无数据");
+    expect(noSamples).not.toContain("analytics-chart-line");
+  });
+
+  it("renders the generation speed histogram with bucket labels, summary and empty state", () => {
+    const buckets = [
+      { min_tps: 0, max_tps: 10, requests: 0, error_requests: 0 },
+      { min_tps: 10, max_tps: 30, requests: 1, error_requests: 0 },
+      { min_tps: 30, max_tps: 60, requests: 2, error_requests: 1 },
+      { min_tps: 60, max_tps: 120, requests: 3, error_requests: 0 },
+      { min_tps: 120, max_tps: 240, requests: 1, error_requests: 0 },
+      { min_tps: 240, max_tps: null, requests: 1, error_requests: 0 }
+    ];
+    const summary = { generation_p50_tps: 80, generation_p95_tps: 250, average_generation_tps: 107.857 };
+    const markup = renderToStaticMarkup(createElement(AnalyticsSpeedHistogram, { buckets, summary }));
+    expect(markup).toContain('aria-label="生成速度分布：P50 80.0 tok/s，P95 250.0 tok/s，峰值 60–120 tok/s 3 请求，共 8 请求，1 错误"');
+    expect(markup).toContain("&lt; 10");
+    expect(markup).toContain("10–30");
+    expect(markup).toContain("≥ 240");
+    expect(markup).toContain("P50 80.0 tok/s · P95 250.0 tok/s · 平均 107.9 tok/s · 错误以砖红色叠在柱底 · 8 条含生成速度样本 · 单位 tok/s");
+    expect(markup).toContain("analytics-speed-histogram");
+    expect(markup).toContain("生成速度 30–60 tok/s：2 请求，1 错误");
+    expect(markup.match(/analytics-hour-error/g)).toHaveLength(1);
+    const empty = renderToStaticMarkup(createElement(AnalyticsSpeedHistogram, { buckets: [], summary }));
+    expect(empty).toContain("暂无生成速度分布数据");
+  });
+
   it("keeps existing statistics visible and announces a refresh", () => {
     const stats = vi.spyOn(analyticsData, "useLogStats").mockReturnValue({ data: snapshot([]), preset: null, loading: true, error: null, refresh: vi.fn() });
     const markup = renderToStaticMarkup(createElement(AnalyticsDashboardPage, pageProps));
@@ -674,6 +754,7 @@ describe("analytics data helpers", () => {
       sourceMeasure: "requests" as const,
       modelMeasure: "requests" as const,
       latencyTrend: "average" as const,
+      speedTrend: "average" as const,
       modelSort: { key: "requests" as const, direction: "descending" as const },
       modelPathSort: { key: "requests" as const, direction: "descending" as const },
       endpointSort: { key: "requests" as const, direction: "descending" as const }
@@ -719,6 +800,7 @@ describe("analytics data helpers", () => {
       sourceMeasure: "requests" as const,
       modelMeasure: "requests" as const,
       customRange: null,
+      speedTrend: "average" as const,
       modelSort: { key: "requests" as const, direction: "descending" as const },
       modelPathSort: { key: "requests" as const, direction: "descending" as const },
       endpointSort: { key: "requests" as const, direction: "descending" as const }
@@ -733,6 +815,57 @@ describe("analytics data helpers", () => {
     expect(group).toContain('class="is-active" aria-pressed="true">P95</button>');
     expect(group).toContain('aria-pressed="false">平均</button>');
     expect(group).toContain('aria-pressed="false">P50</button>');
+  });
+
+  it("offers average, P50 and P95 on the generation speed trend panel", () => {
+    const stats = snapshot([
+      {
+        bucket_start: "2026-08-07T00:00:00.000Z",
+        ...metric({ requests: 2, average_generation_tps: 120 }),
+        duration_p50_ms: null, duration_p95_ms: null, first_token_p50_ms: null, first_token_p95_ms: null,
+        post_first_token_p50_ms: null, post_first_token_p95_ms: null,
+        generation_p50_tps: 100, generation_p95_tps: 250
+      }
+    ]);
+    stats.summary.requests = 3;
+    stats.summary.generation_p50_tps = 100;
+    stats.summary.generation_p95_tps = 250;
+    stats.summary.average_generation_tps = 120;
+    stats.summary.generation_samples = 2;
+    stats.generation_tps_histogram = [
+      { min_tps: 0, max_tps: 10, requests: 0, error_requests: 0 },
+      { min_tps: 10, max_tps: 30, requests: 0, error_requests: 0 },
+      { min_tps: 30, max_tps: 60, requests: 0, error_requests: 0 },
+      { min_tps: 60, max_tps: 120, requests: 1, error_requests: 0 },
+      { min_tps: 120, max_tps: 240, requests: 1, error_requests: 0 },
+      { min_tps: 240, max_tps: null, requests: 0, error_requests: 0 }
+    ];
+    vi.spyOn(analyticsData, "useLogStats").mockReturnValue({ data: stats, preset: null, loading: false, error: null, refresh: vi.fn() });
+    const base = {
+      preset: "24h" as const,
+      sourceDimension: "platform" as const,
+      sourceMeasure: "requests" as const,
+      modelMeasure: "requests" as const,
+      customRange: null,
+      latencyTrend: "average" as const,
+      speedTrend: "average" as const,
+      modelSort: { key: "requests" as const, direction: "descending" as const },
+      modelPathSort: { key: "requests" as const, direction: "descending" as const },
+      endpointSort: { key: "requests" as const, direction: "descending" as const }
+    };
+    const markup = renderToStaticMarkup(createElement(AnalyticsDashboardPage, {
+      ...pageProps,
+      preferences: { ...base, speedTrend: "p95" }
+    }));
+    expect(markup).toContain('aria-label="生成速度趋势统计"');
+    expect(markup).toContain("按小时 · 平均 / P50 / P95（tok/s）");
+    const group = markup.match(/aria-label="生成速度趋势统计"[^>]*>(.*?)<\/div>/)?.[1] ?? "";
+    expect(group).toContain('class="is-active" aria-pressed="true">P95</button>');
+    expect(group).toContain('aria-pressed="false">平均</button>');
+    expect(group).toContain('aria-pressed="false">P50</button>');
+    expect(markup).toContain('aria-label="生成速度 P95 趋势"');
+    expect(markup).toContain("生成速度分布");
+    expect(markup).toContain('aria-label="生成速度分布：P50 100.0 tok/s，P95 250.0 tok/s，峰值 60–120 tok/s 1 请求，共 2 请求，0 错误"');
   });
 
   it("compares range latency percentiles with the previous period", () => {
@@ -1009,6 +1142,7 @@ function snapshot(trend: LogStatsSnapshot["trend"]): LogStatsSnapshot {
     duration_histogram: [],
     first_token_histogram: [],
     post_first_token_histogram: [],
+    generation_tps_histogram: [],
     slowest_requests: [],
     slowest_first_token_requests: [],
     slowest_post_first_token_requests: [],

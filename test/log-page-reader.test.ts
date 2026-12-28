@@ -174,6 +174,41 @@ describe("log page reader", () => {
     expect(combinedPage.total).toBe(20);
   });
 
+  it("serves generation speed filters through the read worker, excluding rows without a valid sample", async () => {
+    const { logger, writer } = await fixture();
+    writer.exec(`
+      UPDATE request_logs SET generation_sample = '{"first_output_ms":10,"duration_ms":1000,"output_tokens":200}' WHERE id <= 20;
+      UPDATE request_logs SET generation_sample = '{"first_output_ms":10,"duration_ms":1000,"output_tokens":100}' WHERE id > 20 AND id <= 40;
+      UPDATE request_logs SET generation_sample = '{"first_output_ms":10,"duration_ms":1000,"output_tokens":50}' WHERE id > 40 AND id <= 50;
+      UPDATE request_logs SET generation_sample = '{"first_output_ms":10,"duration_ms":1000,"output_tokens":20}' WHERE id > 50 AND id <= 55;
+      UPDATE request_logs SET generation_sample = 'not json' WHERE id > 55 AND id <= 60;
+      UPDATE request_logs SET generation_sample = '{"first_output_ms":0,"duration_ms":50,"output_tokens":100}' WHERE id > 60 AND id <= 70;
+    `);
+    // Valid samples: 200 tok/s (20 rows), 100 (20), 50 (10), 20 (5); malformed
+    // JSON, below-100ms samples and NULL never match a speed threshold.
+    const fast = { minGenerationTps: 100, limit: 5, offset: 0 };
+    const fastPage = await logger.pageAsync(fast);
+    expect(fastPage).toEqual(logger.page(fast));
+    expect(fastPage.total).toBe(40);
+    expect(fastPage.counts).toEqual({ all: 40, primary: 36, compact: 4, claude: 0 });
+    expect(fastPage.status_counts).toEqual({ all: 40, normal: 20, error: 20 });
+    const slow = { maxGenerationTps: 100, limit: 5, offset: 0 };
+    const slowPage = await logger.pageAsync(slow);
+    expect(slowPage).toEqual(logger.page(slow));
+    expect(slowPage.total).toBe(15);
+    // The upper bound is exclusive: exactly 100 tok/s stays out of the slower set.
+    const bounded = { minGenerationTps: 100, maxGenerationTps: 200, limit: 5, offset: 0 };
+    const boundedPage = await logger.pageAsync(bounded);
+    expect(boundedPage).toEqual(logger.page(bounded));
+    expect(boundedPage.total).toBe(20);
+    expect((await logger.pageAsync({ minGenerationTps: 201, limit: 5, offset: 0 })).total).toBe(0);
+    expect((await logger.pageAsync({ minGenerationTps: 20, maxGenerationTps: 50, limit: 5, offset: 0 })).total).toBe(5);
+    const errors = { minGenerationTps: 200, status: "error" as const, limit: 5, offset: 0 };
+    const errorPage = await logger.pageAsync(errors);
+    expect(errorPage).toEqual(logger.page(errors));
+    expect(errorPage.total).toBe(10);
+  });
+
   it("serves outcome filters through the read worker, including unrecorded rows", async () => {
     const { logger, writer } = await fixture();
     writer.exec(`

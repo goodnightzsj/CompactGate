@@ -319,6 +319,22 @@ function readLogPageQuery(url: URL, configStore: ConfigStore) {
       throw new ConfigError("Log max_post_first_token_ms must be a positive safe integer.");
     }
   }
+  const minGenerationTpsParam = url.searchParams.get("min_generation_tps");
+  let minGenerationTps: number | undefined;
+  if (minGenerationTpsParam !== null) {
+    minGenerationTps = /^\d+$/.test(minGenerationTpsParam) ? Number(minGenerationTpsParam) : Number.NaN;
+    if (!Number.isSafeInteger(minGenerationTps) || minGenerationTps < 1) {
+      throw new ConfigError("Log min_generation_tps must be a positive safe integer.");
+    }
+  }
+  const maxGenerationTpsParam = url.searchParams.get("max_generation_tps");
+  let maxGenerationTps: number | undefined;
+  if (maxGenerationTpsParam !== null) {
+    maxGenerationTps = /^\d+$/.test(maxGenerationTpsParam) ? Number(maxGenerationTpsParam) : Number.NaN;
+    if (!Number.isSafeInteger(maxGenerationTps) || maxGenerationTps < 1) {
+      throw new ConfigError("Log max_generation_tps must be a positive safe integer.");
+    }
+  }
   const outcomeParam = url.searchParams.get("outcome");
   let outcome: StreamOutcome | null | undefined;
   if (outcomeParam !== null) {
@@ -383,6 +399,8 @@ function readLogPageQuery(url: URL, configStore: ConfigStore) {
     ...(maxFirstTokenMs !== undefined ? { maxFirstTokenMs } : {}),
     ...(minPostFirstTokenMs !== undefined ? { minPostFirstTokenMs } : {}),
     ...(maxPostFirstTokenMs !== undefined ? { maxPostFirstTokenMs } : {}),
+    ...(minGenerationTps !== undefined ? { minGenerationTps } : {}),
+    ...(maxGenerationTps !== undefined ? { maxGenerationTps } : {}),
     ...(outcome !== undefined ? { outcome } : {}),
     ...(endpoint !== undefined ? { endpoint } : {}),
     ...(statusCode !== undefined ? { statusCode } : {}),

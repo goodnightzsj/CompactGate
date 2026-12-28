@@ -385,7 +385,17 @@ describe("log statistics reader", () => {
     expect(full.summary.generation_p50_tps).toBe(200);
     expect(full.summary.generation_p95_tps).toBe(400);
     expect(full.summary.generation_samples).toBe(4);
+    expect(full.generation_tps_histogram).toEqual([
+      { min_tps: 0, max_tps: 10, requests: 0, error_requests: 0 },
+      { min_tps: 10, max_tps: 30, requests: 0, error_requests: 0 },
+      { min_tps: 30, max_tps: 60, requests: 0, error_requests: 0 },
+      { min_tps: 60, max_tps: 120, requests: 1, error_requests: 0 },
+      { min_tps: 120, max_tps: 240, requests: 2, error_requests: 0 },
+      { min_tps: 240, max_tps: null, requests: 1, error_requests: 0 }
+    ]);
     expect(full.trend[0].average_generation_tps).toBeCloseTo(225);
+    expect(full.trend[0].generation_p50_tps).toBe(200);
+    expect(full.trend[0].generation_p95_tps).toBe(400);
     expect(full.by_model.map((row) => [row.model, rounded(row.average_generation_tps)])).toEqual([
       ["gamma", null],
       ["alpha", 166.67],
@@ -396,7 +406,10 @@ describe("log statistics reader", () => {
     expect(usage.summary).not.toHaveProperty("generation_p50_tps");
     expect(usage.summary).not.toHaveProperty("generation_p95_tps");
     expect(usage.summary).not.toHaveProperty("generation_samples");
+    expect(usage).not.toHaveProperty("generation_tps_histogram");
     expect(usage.trend[0].average_generation_tps).toBeCloseTo(225);
+    expect(usage.trend[0].generation_p50_tps).toBe(200);
+    expect(usage.trend[0].generation_p95_tps).toBe(400);
     expect(usage.by_model.map((row) => [row.model, rounded(row.average_generation_tps)])).toEqual([
       ["gamma", null],
       ["alpha", 166.67],
