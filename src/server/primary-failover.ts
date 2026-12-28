@@ -292,16 +292,26 @@ export class PrimaryFailoverState {
    * prompt cache for nothing. The target is the profile, so any of its keys
    * satisfies the force; the first one in failover order wins.
    */
-  forceNextProfileSelection(config: CompactGateConfig, profileId: string): void {
+  forceNextProfileSelection(config: CompactGateConfig, profileId: string): boolean {
     const isCandidate = codexPrimaryCandidates(config)
       .some((candidate) => candidate.profileId === profileId);
     if (!isCandidate) {
-      return;
+      return false;
     }
 
     this.generation += 1;
     this.stickiness.clear();
     this.forcedProfileId = profileId;
+    return true;
+  }
+
+  /** Drops a pending forced selection without touching health or pins. */
+  clearForcedProfileSelection(): boolean {
+    if (this.forcedProfileId === null) {
+      return false;
+    }
+    this.forcedProfileId = null;
+    return true;
   }
 
   /**

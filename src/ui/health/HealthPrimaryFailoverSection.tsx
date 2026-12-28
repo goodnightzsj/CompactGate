@@ -3,6 +3,7 @@ import type {
   HealthResponse,
   PrimaryFailoverCandidateHealth,
   PrimaryFailoverHealth,
+  PrimaryFailoverForceResult,
   PrimaryFailoverMode,
   PrimaryFailoverResetResult,
   PrimaryFailoverResetScope
@@ -16,12 +17,20 @@ import {
   schedulingFailureBreakdown as failureBreakdown
 } from "./scheduling-format.js";
 
-interface PendingReset {
-  candidateId: string;
-  candidateName: string;
-  scope: PrimaryFailoverResetScope;
-  stickyCount: number;
-}
+type PendingAction =
+  | {
+      kind: "reset";
+      candidateId: string;
+      candidateName: string;
+      scope: PrimaryFailoverResetScope;
+      stickyCount: number;
+    }
+  | {
+      kind: "force";
+      candidateId: string;
+      profileId: string;
+      profileName: string;
+    };
 
 interface Feedback {
   kind: "success" | "error";
@@ -35,8 +44,9 @@ function modeLabel(mode: PrimaryFailoverMode): string {
 }
 
 /**
- * Primary failover scheduling view with explicit operator controls: reset one
- * candidate's health evidence or clear its sticky pins after inline confirmation.
+ * Primary failover scheduling view with explicit operator controls: force the
+ * next request onto one profile, cancel a pending force, or reset one
+ * candidate's health evidence or sticky pins after inline confirmation.
  */
 export function HealthPrimaryFailoverSection({
   health,
@@ -47,30 +57,43 @@ export function HealthPrimaryFailoverSection({
   onRefresh: () => void;
   onConfigure?: () => void;
 }) {
-  const [pending, setPending] = useState<PendingReset | null>(null);
+  const [pending, setPending] = useState<PendingAction | null>(null);
   const [busy, setBusy] = useState(false);
   const [feedback, setFeedback] = useState<Feedback | null>(null);
   const failover = health?.primary_failover ?? null;
 
-  async function confirmReset() {
+  async function confirmAction() {
     if (!pending) return;
     setBusy(true);
     setFeedback(null);
     try {
-      const result = await api<PrimaryFailoverResetResult>("/api/primary-failover/reset", {
-        method: "POST",
-        body: JSON.stringify({ candidate_id: pending.candidateId, scope: pending.scope, confirm: true })
-      });
-      const name = pending.candidateName;
-      setPending(null);
-      setFeedback({
-        kind: "success",
-        text: pending.scope === "health"
-          ? result.health_reset
-            ? `已重置 ${name} 的健康状态，下一次请求会重新探测。`
-            : `${name} 的健康状态已是干净状态。`
-          : `已清除 ${name} 的 ${result.stickiness_cleared} 个粘性会话。`
-      });
+      if (pending.kind === "force") {
+        const result = await api<PrimaryFailoverForceResult>("/api/primary-failover/force", {
+          method: "POST",
+          body: JSON.stringify({ profile_id: pending.profileId, confirm: true })
+        });
+        const name = result.forced_profile_name ?? pending.profileName;
+        setPending(null);
+        setFeedback({
+          kind: "success",
+          text: `下一次 Primary 请求将强制选择 ${name}，之后恢复当前调度模式。`
+        });
+      } else {
+        const result = await api<PrimaryFailoverResetResult>("/api/primary-failover/reset", {
+          method: "POST",
+          body: JSON.stringify({ candidate_id: pending.candidateId, scope: pending.scope, confirm: true })
+        });
+        const name = pending.candidateName;
+        setPending(null);
+        setFeedback({
+          kind: "success",
+          text: pending.scope === "health"
+            ? result.health_reset
+              ? `已重置 ${name} 的健康状态，下一次请求会重新探测。`
+              : `${name} 的健康状态已是干净状态。`
+            : `已清除 ${name} 的 ${result.stickiness_cleared} 个粘性会话。`
+        });
+      }
       onRefresh();
     } catch (error) {
       setFeedback({ kind: "error", text: errorSummary(error) });
@@ -79,7 +102,24 @@ export function HealthPrimaryFailoverSection({
     }
   }
 
-  function askReset(next: PendingReset) {
+  async function cancelForced() {
+    setBusy(true);
+    setFeedback(null);
+    try {
+      await api<PrimaryFailoverForceResult>("/api/primary-failover/force", {
+        method: "POST",
+        body: JSON.stringify({ profile_id: null, confirm: true })
+      });
+      setFeedback({ kind: "success", text: "已取消待生效的强制选择。" });
+      onRefresh();
+    } catch (error) {
+      setFeedback({ kind: "error", text: errorSummary(error) });
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function askAction(next: PendingAction) {
     setFeedback(null);
     setPending(next);
   }
@@ -103,9 +143,10 @@ export function HealthPrimaryFailoverSection({
           pending={pending}
           busy={busy}
           feedback={feedback}
-          onAsk={askReset}
+          onAsk={askAction}
           onCancel={() => setPending(null)}
-          onConfirm={() => void confirmReset()}
+          onConfirm={() => void confirmAction()}
+          onCancelForced={() => void cancelForced()}
         />
       )}
     </section>
@@ -119,18 +160,29 @@ function FailoverBody({
   feedback,
   onAsk,
   onCancel,
-  onConfirm
+  onConfirm,
+  onCancelForced
 }: {
   failover: PrimaryFailoverHealth;
-  pending: PendingReset | null;
+  pending: PendingAction | null;
   busy: boolean;
   feedback: Feedback | null;
-  onAsk: (next: PendingReset) => void;
+  onAsk: (next: PendingAction) => void;
   onCancel: () => void;
   onConfirm: () => void;
+  onCancelForced: () => void;
 }) {
   const ready = failover.candidates.filter((candidate) => candidate.state === "healthy").length;
   const blocked = failover.candidates.length - ready;
+  const forceableCandidateIds = new Set<string>();
+  const seenProfiles = new Set<string>();
+  for (const candidate of failover.candidates) {
+    if (seenProfiles.has(candidate.profile_id)) continue;
+    seenProfiles.add(candidate.profile_id);
+    if (failover.forced_profile_id !== candidate.profile_id) {
+      forceableCandidateIds.add(candidate.candidate_id);
+    }
+  }
 
   return (
     <>
@@ -150,10 +202,15 @@ function FailoverBody({
         </span>
       </div>
       {failover.forced_profile_id && (
-        <p className="health-primary-failover-forced" role="status">
-          下一次 Primary 请求将强制选择{" "}
-          <strong>{failover.forced_profile_name ?? failover.forced_profile_id}</strong>，之后恢复当前调度模式。
-        </p>
+        <div className="health-primary-failover-forced">
+          <span role="status">
+            下一次 Primary 请求将强制选择{" "}
+            <strong>{failover.forced_profile_name ?? failover.forced_profile_id}</strong>，之后恢复当前调度模式。
+          </span>
+          <button type="button" className="ghost-button btn-sm" disabled={busy} onClick={onCancelForced}>
+            取消强制选择
+          </button>
+        </div>
       )}
       {failover.candidates.length === 0 ? (
         <p className="health-primary-failover-empty">
@@ -165,6 +222,7 @@ function FailoverBody({
             <CandidateRow
               key={candidate.candidate_id}
               candidate={candidate}
+              canForce={forceableCandidateIds.has(candidate.candidate_id)}
               pending={pending}
               busy={busy}
               onAsk={onAsk}
@@ -189,6 +247,7 @@ function FailoverBody({
 
 function CandidateRow({
   candidate,
+  canForce,
   pending,
   busy,
   onAsk,
@@ -196,9 +255,10 @@ function CandidateRow({
   onConfirm
 }: {
   candidate: PrimaryFailoverCandidateHealth;
-  pending: PendingReset | null;
+  canForce: boolean;
+  pending: PendingAction | null;
   busy: boolean;
-  onAsk: (next: PendingReset) => void;
+  onAsk: (next: PendingAction) => void;
   onCancel: () => void;
   onConfirm: () => void;
 }) {
@@ -249,14 +309,30 @@ function CandidateRow({
           <span>{breakdown.join(" · ")}</span>
         </div>
       )}
-      {(canResetHealth || canClearSticky) && !confirming && (
+      {(canForce || canResetHealth || canClearSticky) && !confirming && (
         <div className="health-primary-failover-actions">
+          {canForce && (
+            <button
+              type="button"
+              className="ghost-button btn-sm"
+              disabled={busy}
+              onClick={() => onAsk({
+                kind: "force",
+                candidateId: candidate.candidate_id,
+                profileId: candidate.profile_id,
+                profileName: candidate.profile_name
+              })}
+            >
+              下次强制使用
+            </button>
+          )}
           {canResetHealth && (
             <button
               type="button"
               className="ghost-button btn-sm"
               disabled={busy}
               onClick={() => onAsk({
+                kind: "reset",
                 candidateId: candidate.candidate_id,
                 candidateName: candidate.name,
                 scope: "health",
@@ -272,6 +348,7 @@ function CandidateRow({
               className="ghost-button btn-sm"
               disabled={busy}
               onClick={() => onAsk({
+                kind: "reset",
                 candidateId: candidate.candidate_id,
                 candidateName: candidate.name,
                 scope: "stickiness",
@@ -286,13 +363,19 @@ function CandidateRow({
       {confirming && (
         <div className="health-primary-failover-confirm" role="alert">
           <p>
-            {confirming.scope === "health"
-              ? `确认重置 ${candidate.name} 的健康状态？将清除成功/失败计数、冷却/隔离与模型冷却，下一次请求会重新探测。`
-              : `确认清除 ${candidate.name} 的 ${confirming.stickyCount} 个粘性会话？已绑定的会话将重新参与调度。`}
+            {confirming.kind === "force"
+              ? `确认强制下一次 Primary 请求使用 ${candidate.profile_name}？将清除现有会话粘性，下一次请求后恢复当前调度模式。`
+              : confirming.scope === "health"
+                ? `确认重置 ${candidate.name} 的健康状态？将清除成功/失败计数、冷却/隔离与模型冷却，下一次请求会重新探测。`
+                : `确认清除 ${candidate.name} 的 ${confirming.stickyCount} 个粘性会话？已绑定的会话将重新参与调度。`}
           </p>
           <div>
             <button type="button" className="solid-button danger-solid-button" onClick={onConfirm} disabled={busy}>
-              {busy ? "正在处理…" : confirming.scope === "health" ? "确认重置" : "确认清除"}
+              {busy
+                ? "正在处理…"
+                : confirming.kind === "force"
+                  ? "确认强制"
+                  : confirming.scope === "health" ? "确认重置" : "确认清除"}
             </button>
             <button type="button" className="ghost-button" onClick={onCancel} disabled={busy}>取消</button>
           </div>

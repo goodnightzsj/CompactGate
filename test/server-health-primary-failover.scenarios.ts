@@ -181,4 +181,112 @@ describe("health primary failover snapshot", () => {
     expect(afterSticky.primary_failover.candidates.find((candidate) => candidate.profile_id === idA)?.sticky_sessions).toBe(0);
     expect(afterSticky.primary_failover.candidates.find((candidate) => candidate.profile_id === idB)?.sticky_sessions).toBe(1);
   });
+
+  it("forces the next request onto one profile and cancels a pending force only after confirmation", async () => {
+    const upstreamA = await startCapturedOpenAiUpstream([], (res) => writeJson(res, { ok: "force-a" }));
+    const upstreamB = await startCapturedOpenAiUpstream([], (res) => writeJson(res, { ok: "force-b" }));
+    const app = await startApp(upstreamA.url, upstreamA.url);
+    const idA = await saveCodexProfile(app.url, upstreamA.url, "force-primary-a", upstreamA.url);
+    const idB = await saveCodexProfile(app.url, upstreamB.url, "force-primary-b", upstreamB.url);
+    const apply = await fetch(`${app.url}/api/config/profiles/apply`, {
+      method: "POST",
+      headers: JSON_HEADERS,
+      body: JSON.stringify({ scope: "codex", profile_id: idA })
+    });
+    expect(apply.status).toBe(200);
+
+    const post = (body: unknown) => fetch(`${app.url}/api/primary-failover/force`, {
+      method: "POST",
+      headers: JSON_HEADERS,
+      body: JSON.stringify(body)
+    });
+
+    const nonObject = await fetch(`${app.url}/api/primary-failover/force`, {
+      method: "POST",
+      headers: JSON_HEADERS,
+      body: JSON.stringify(["not", "an", "object"])
+    });
+    expect(nonObject.status).toBe(400);
+    expect((await nonObject.json()).error).toBe("primary failover force body must be a JSON object.");
+    const missingProfile = await post({ confirm: true });
+    expect(missingProfile.status).toBe(400);
+    expect((await missingProfile.json()).error).toBe("Primary failover force requires profile_id as a string or null.");
+    const badProfile = await post({ profile_id: "", confirm: true });
+    expect(badProfile.status).toBe(400);
+    expect((await badProfile.json()).error).toBe("Primary failover force requires profile_id as a string or null.");
+    const missingConfirm = await post({ profile_id: idB });
+    expect(missingConfirm.status).toBe(400);
+    expect((await missingConfirm.json()).error).toBe("Primary failover force requires confirm: true.");
+    const unknown = await post({ profile_id: "missing", confirm: true });
+    expect(unknown.status).toBe(404);
+    expect((await unknown.json()).error).toBe("Primary profile not found.");
+
+    const cancelledApply = await post({ profile_id: null, confirm: true });
+    expect(cancelledApply.status).toBe(200);
+    expect(await cancelledApply.json()).toEqual({
+      forced_profile_id: null,
+      forced_profile_name: null
+    });
+    const { body: afterCancelApply } = await fetchJson<HealthResponse>(`${app.url}/api/health`, "GET");
+    expect(afterCancelApply.primary_failover).toMatchObject({
+      mode: "auto",
+      forced_profile_id: null,
+      forced_profile_name: null
+    });
+
+    const pinned = await fetch(`${app.url}/v1/responses`, {
+      method: "POST",
+      headers: { ...JSON_HEADERS, "x-compactgate-session": "force-session-a" },
+      body: JSON.stringify({ model: "gpt-5.5", input: "pin on a" })
+    });
+    expect(pinned.status).toBe(200);
+    await pinned.text();
+    const { body: beforeForce } = await fetchJson<HealthResponse>(`${app.url}/api/health`, "GET");
+    expect(beforeForce.primary_failover.candidates.find((candidate) => candidate.profile_id === idA)?.sticky_sessions).toBe(1);
+
+    const force = await post({ profile_id: idB, confirm: true });
+    expect(force.status).toBe(200);
+    expect(await force.json()).toEqual({
+      forced_profile_id: idB,
+      forced_profile_name: "force-primary-b"
+    });
+    const { body: afterForce } = await fetchJson<HealthResponse>(`${app.url}/api/health`, "GET");
+    expect(afterForce.primary_failover).toMatchObject({
+      mode: "pinned",
+      forced_profile_id: idB,
+      forced_profile_name: "force-primary-b"
+    });
+    expect(afterForce.primary_failover.candidates.find((candidate) => candidate.profile_id === idA)?.sticky_sessions).toBe(0);
+
+    const cancel = await post({ profile_id: null, confirm: true });
+    expect(cancel.status).toBe(200);
+    expect(await cancel.json()).toEqual({
+      forced_profile_id: null,
+      forced_profile_name: null
+    });
+    const { body: afterCancel } = await fetchJson<HealthResponse>(`${app.url}/api/health`, "GET");
+    expect(afterCancel.primary_failover).toMatchObject({
+      mode: "auto",
+      forced_profile_id: null,
+      forced_profile_name: null
+    });
+
+    const forced = await post({ profile_id: idB, confirm: true });
+    expect(forced.status).toBe(200);
+    const forcedRequest = await fetch(`${app.url}/v1/responses`, {
+      method: "POST",
+      headers: { ...JSON_HEADERS, "x-compactgate-session": "force-session-b" },
+      body: JSON.stringify({ model: "gpt-5.5", input: "consume force on b" })
+    });
+    expect(forcedRequest.status).toBe(200);
+    expect(await forcedRequest.text()).toContain("force-b");
+    const { body: afterRequest } = await fetchJson<HealthResponse>(`${app.url}/api/health`, "GET");
+    expect(afterRequest.primary_failover).toMatchObject({
+      mode: "auto",
+      forced_profile_id: null,
+      forced_profile_name: null
+    });
+    expect(afterRequest.primary_failover.candidates.find((candidate) => candidate.profile_id === idB))
+      .toMatchObject({ state: "healthy", successes: 1, failures: 0, sticky_sessions: 1 });
+  });
 });

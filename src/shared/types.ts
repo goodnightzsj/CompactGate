@@ -1274,6 +1274,11 @@ export interface PrimaryFailoverResetResult {
   stickiness_cleared: number;
 }
 
+export interface PrimaryFailoverForceResult {
+  forced_profile_id: string | null;
+  forced_profile_name: string | null;
+}
+
 export interface HealthSearchFallbackEndpoint {
   provider: "mysearch" | "tavily";
   url: string;

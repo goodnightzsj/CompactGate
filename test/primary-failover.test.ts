@@ -1073,6 +1073,66 @@ describe("PrimaryFailoverState.snapshot", () => {
   });
 });
 
+describe("PrimaryFailoverState.forceNextProfileSelection", () => {
+  it("reports whether the profile is a candidate and clears a pending force", () => {
+    const config = configWithCodexProfiles([
+      codexProfile("codex-a", "Codex A", "http://127.0.0.1:9101/v1"),
+      codexProfile("codex-b", "Codex B", "http://127.0.0.1:9102/v1")
+    ]);
+    const { state } = createState(1_000);
+
+    expect(state.clearForcedProfileSelection()).toBe(false);
+    expect(state.forceNextProfileSelection(config, "missing")).toBe(false);
+    expect(state.snapshot(config).forced_profile_id).toBeNull();
+
+    expect(state.forceNextProfileSelection(config, "codex-b")).toBe(true);
+    expect(state.snapshot(config)).toMatchObject({
+      mode: "pinned",
+      forced_profile_id: "codex-b",
+      forced_profile_name: "Codex B"
+    });
+
+    const before = state.preview(config, { model: "gpt-5.5" });
+    expect(before.profileId).toBe("codex-b");
+    // Preview does not consume the force; reserveSelection does.
+    expect(state.clearForcedProfileSelection()).toBe(true);
+    expect(state.snapshot(config)).toMatchObject({
+      mode: "auto",
+      forced_profile_id: null,
+      forced_profile_name: null
+    });
+    expect(state.clearForcedProfileSelection()).toBe(false);
+    expect(state.preview(config, { model: "gpt-5.5" }).generation).toBe(before.generation);
+    expect(state.preview(config, { model: "gpt-5.5" }).profileId).toBe("codex-a");
+  });
+
+  it("forces the profile's first candidate and rejects non-candidate profiles", () => {
+    const pooled = pooledProfile("pool", "Pool", ["k1", "k2"]);
+    const config = configWithCodexProfiles([
+      pooled,
+      codexProfile("codex-b", "Codex B", "http://127.0.0.1:9102/v1")
+    ]);
+
+    const { state } = createState(1_000);
+    expect(state.forceNextProfileSelection(config, "pool")).toBe(true);
+    expect(state.snapshot(config)).toMatchObject({
+      mode: "pinned",
+      forced_profile_id: "pool",
+      forced_profile_name: "Pool"
+    });
+    const forced = selectAndReserve(state, config, { model: "gpt-5.5" });
+    expect(forced.profileId).toBe("pool");
+    expect(forced.keyId).toBe("k1");
+    expect(state.snapshot(config).forced_profile_id).toBeNull();
+
+    const noPrimary = codexProfile("codex-c", "Codex C", "http://127.0.0.1:9103/v1");
+    delete (noPrimary.config as { primary?: unknown }).primary;
+    const withoutC = configWithCodexProfiles([pooled, noPrimary]);
+    expect(state.forceNextProfileSelection(withoutC, "codex-c")).toBe(false);
+    expect(state.snapshot(withoutC).mode).toBe("auto");
+  });
+});
+
 describe("PrimaryFailoverState.resetCandidate", () => {
   it("clears health evidence in place while keeping sticky pins and in-flight load", () => {
     const config = configWithCodexProfiles([codexProfile("codex-a", "Codex A", "http://127.0.0.1:9101/v1")]);

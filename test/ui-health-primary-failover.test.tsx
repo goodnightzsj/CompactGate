@@ -315,6 +315,167 @@ describe("HealthPrimaryFailoverSection", () => {
     }
   });
 
+  it("offers forcing the next request only on the first candidate of each unforced profile", () => {
+    const markup = renderToStaticMarkup(<HealthPrimaryFailoverSection
+      health={failoverHealth({
+        candidates: [
+          candidate({ candidate_id: "pool#k1", profile_id: "pool", profile_name: "Pool", name: "Pool · 主键", key_id: "k1" }),
+          candidate({ candidate_id: "pool#k2", profile_id: "pool", profile_name: "Pool", name: "Pool · 备用", key_id: "k2", active: false }),
+          candidate({ candidate_id: "codex-b", profile_id: "codex-b", profile_name: "Codex B", name: "Codex B", active: false })
+        ]
+      })}
+      onRefresh={() => undefined}
+    />);
+    expect(markup.match(/下次强制使用/g)).toHaveLength(2);
+    expect(markup).not.toContain("取消强制选择");
+
+    const pinned = renderToStaticMarkup(<HealthPrimaryFailoverSection
+      health={failoverHealth({
+        mode: "pinned",
+        forced_profile_id: "pool",
+        forced_profile_name: "Pool",
+        candidates: [
+          candidate({ candidate_id: "pool#k1", profile_id: "pool", profile_name: "Pool", name: "Pool · 主键", key_id: "k1" }),
+          candidate({ candidate_id: "codex-b", profile_id: "codex-b", profile_name: "Codex B", name: "Codex B", active: false })
+        ]
+      })}
+      onRefresh={() => undefined}
+    />);
+    expect(pinned.match(/下次强制使用/g)).toHaveLength(1);
+    expect(pinned).toContain("取消强制选择");
+  });
+
+  it("forces the next request onto a profile only after inline confirmation and refreshes", async () => {
+    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+    const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
+      if (url === "/api/primary-failover/force" && init?.method === "POST") {
+        expect(JSON.parse(String(init.body))).toEqual({
+          profile_id: "codex-b",
+          confirm: true
+        });
+        return Response.json({
+          forced_profile_id: "codex-b",
+          forced_profile_name: "Codex B"
+        });
+      }
+      throw new Error(`Unexpected: ${url}`);
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    const onRefresh = vi.fn();
+    const host = document.createElement("div");
+    document.body.append(host);
+    const root = createRoot(host);
+    try {
+      await act(async () => root.render(<HealthPrimaryFailoverSection
+        health={failoverHealth({ candidates: [candidate({
+          candidate_id: "codex-b",
+          profile_id: "codex-b",
+          profile_name: "Codex B",
+          name: "Codex B",
+          active: false
+        })] })}
+        onRefresh={onRefresh}
+      />));
+      await act(async () => [...host.querySelectorAll("button")]
+        .find((button) => button.textContent === "下次强制使用")!.click());
+      expect(host.textContent).toContain("确认强制下一次 Primary 请求使用 Codex B？");
+      expect(host.textContent).toContain("将清除现有会话粘性");
+      expect(fetchMock).not.toHaveBeenCalled();
+
+      await act(async () => [...host.querySelectorAll("button")]
+        .find((button) => button.textContent === "确认强制")!.click());
+      expect(fetchMock).toHaveBeenCalledOnce();
+      expect(host.textContent).toContain("下一次 Primary 请求将强制选择 Codex B，之后恢复当前调度模式。");
+      expect(onRefresh).toHaveBeenCalledOnce();
+    } finally {
+      await act(async () => root.unmount());
+      host.remove();
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("cancels a pending forced selection and refreshes", async () => {
+    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+    const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
+      if (url === "/api/primary-failover/force" && init?.method === "POST") {
+        expect(JSON.parse(String(init.body))).toEqual({
+          profile_id: null,
+          confirm: true
+        });
+        return Response.json({
+          forced_profile_id: null,
+          forced_profile_name: null
+        });
+      }
+      throw new Error(`Unexpected: ${url}`);
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    const onRefresh = vi.fn();
+    const host = document.createElement("div");
+    document.body.append(host);
+    const root = createRoot(host);
+    try {
+      await act(async () => root.render(<HealthPrimaryFailoverSection
+        health={failoverHealth({
+          mode: "pinned",
+          forced_profile_id: "codex-a",
+          forced_profile_name: "Codex A",
+          candidates: [candidate()]
+        })}
+        onRefresh={onRefresh}
+      />));
+      await act(async () => [...host.querySelectorAll("button")]
+        .find((button) => button.textContent === "取消强制选择")!.click());
+      expect(fetchMock).toHaveBeenCalledOnce();
+      expect(host.textContent).toContain("已取消待生效的强制选择。");
+      expect(onRefresh).toHaveBeenCalledOnce();
+    } finally {
+      await act(async () => root.unmount());
+      host.remove();
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("surfaces force errors without refreshing and cancels force confirmation locally", async () => {
+    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+    const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
+      if (url === "/api/primary-failover/force" && init?.method === "POST") {
+        return Response.json({ error: "Primary profile not found." }, { status: 404 });
+      }
+      throw new Error(`Unexpected: ${url}`);
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    const onRefresh = vi.fn();
+    const host = document.createElement("div");
+    document.body.append(host);
+    const root = createRoot(host);
+    try {
+      await act(async () => root.render(<HealthPrimaryFailoverSection
+        health={failoverHealth({ candidates: [candidate()] })}
+        onRefresh={onRefresh}
+      />));
+      await act(async () => [...host.querySelectorAll("button")]
+        .find((button) => button.textContent === "下次强制使用")!.click());
+      await act(async () => [...host.querySelectorAll("button")]
+        .find((button) => button.textContent === "取消")!.click());
+      expect(host.textContent).not.toContain("确认强制下一次 Primary 请求");
+      expect(fetchMock).not.toHaveBeenCalled();
+
+      await act(async () => [...host.querySelectorAll("button")]
+        .find((button) => button.textContent === "下次强制使用")!.click());
+      await act(async () => [...host.querySelectorAll("button")]
+        .find((button) => button.textContent === "确认强制")!.click());
+      expect(host.textContent).toContain("Primary profile not found.");
+      expect(host.querySelector(".health-primary-failover-feedback[role='alert']")?.textContent)
+        .toContain("Primary profile not found.");
+      expect(onRefresh).not.toHaveBeenCalled();
+    } finally {
+      await act(async () => root.unmount());
+      host.remove();
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("surfaces reset errors without refreshing", async () => {
     vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
     const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {

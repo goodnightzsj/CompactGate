@@ -649,6 +649,11 @@
 .health-primary-failover-summary strong.is-bad { color: var(--brick); }
 
 .health-primary-failover-forced {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  justify-content: space-between;
   margin: 0;
   padding: 9px 12px;
   border: 1px solid color-mix(in srgb, var(--amber) 35%, var(--hairline));
@@ -657,6 +662,10 @@
   color: var(--amber);
   font-size: 0.74rem;
   line-height: 1.5;
+}
+
+.health-primary-failover-forced > span {
+  min-width: 0;
 }
 
 .health-primary-failover-empty {

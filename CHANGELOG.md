@@ -1,5 +1,14 @@
 # 变更与验证记录
 
+## 2026-12-29 · Primary 强制选择操作面（强制下一次选择、取消待生效强制）
+
+在健康页“Primary 调度”区块补齐强制选择操作，并新增 `POST /api/primary-failover/force`。详见本地报告 `docs/2026-12-29-primary-failover-force.md`。
+
+- 状态操作：`PrimaryFailoverState.forceNextProfileSelection(config, profileId)` 改为返回 boolean（非候选返回 false 且不修改状态）；新增 `clearForcedProfileSelection()`，只清空 `forcedProfileId` 并返回是否确有待生效强制，不清粘性、不递增 generation。
+- API：`POST /api/primary-failover/force` 校验 body 对象、`profile_id` 为字符串或 null、`confirm === true`；字符串时强制下一次 Primary 请求并清除现有粘性（未知档案 404 `Primary profile not found.`），`null` 时只取消待生效强制；成功后 `broadcastRuntimeSnapshot(runtime)` 并返回 `{ forced_profile_id, forced_profile_name }`；共享类型新增 `PrimaryFailoverForceResult`。
+- 健康页：`HealthPrimaryFailoverSection` 为每个档案首个候选（未被强制时）显示“下次强制使用”，行内确认后调用 API；待生效强制横幅提供“取消强制选择”；成功/错误反馈复用底部反馈并调用 `onRefresh`；`health.css` 将 `.health-primary-failover-forced` 改为 flex 换行布局。
+- 测试：`test/primary-failover.test.ts` 新增 2 个强制/取消用例；`test/server-health-primary-failover.scenarios.ts` 新增 API 校验与强制/取消/消费场景；`test/ui-health-primary-failover.test.tsx` 新增 4 个用例（可见性、确认强制、取消强制、错误与本地取消）。
+
 ## 2026-12-29 · Claude 密钥池操作面（重置密钥健康、清除粘性会话）
 
 在健康页“Claude 调度”区块为每把密钥提供显式操作，并新增 `POST /api/claude-scheduling/reset`。详见本地报告 `docs/2026-12-29-claude-key-pool-controls.md`。

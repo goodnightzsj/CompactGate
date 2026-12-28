@@ -536,7 +536,9 @@ Primary 健康分类与通用恢复排除共用账号失败证据：明确的错
 
 `GET /api/health` 与 Studio 实时快照包含只读的 `primary_failover`：当前调度模式（`auto` 自动调度、`fixed` 固定档案或活动档案 `rotation_opt_out`、`pinned` 下一次请求强制指定）、`auto_schedule`、待生效的 `forced_profile_id` / `forced_profile_name`，以及每个候选的 `profile_id`、`profile_name`、`name`、`key_id`、`key_label`、`active`、`rotation_opt_out`、`key_priority`、`order`、派生状态（`healthy` / `sticky_only` / `rate_limited` / `cooling` / `quarantined`）、`in_flight`、`sticky_sessions`、成功/失败与分类失败计数、wall-clock ISO 截止时间（`cooldown_until`、`quarantine_until`、`rate_limit_until`、`sticky_only_until`，过期或未设置为 `null`）、`last_result_at`、`last_first_token_ms` 与未过期的 `model_cooldowns`（`model`、`until`、`reason`）。快照不触发候选对账、代次递增或强制选择清理，也不包含上游凭据。
 
-Studio 健康页在“存储与客户端”与“搜索回退”之间渲染“Primary 调度”区块：调度模式、候选数、可接新流量数、冷却或隔离数摘要，待生效强制选择的提示，以及每个候选的状态徽标、成功/失败、进行中、粘性会话、优先级、首字耗时、最近结果、冷却截止时间、模型冷却与失败构成；“配置档案与路由”按钮跳到配置页的路由页签。没有候选时提示先保存 Codex 档案并设置当前档案。
+Studio 健康页在“存储与客户端”与“搜索回退”之间渲染“Primary 调度”区块：调度模式、候选数、可接新流量数、冷却或隔离数摘要，待生效强制选择的提示与“取消强制选择”按钮，以及每个候选的状态徽标、成功/失败、进行中、粘性会话、优先级、首字耗时、最近结果、冷却截止时间、模型冷却与失败构成；“配置档案与路由”按钮跳到配置页的路由页签。没有候选时提示先保存 Codex 档案并设置当前档案。
+
+每个档案的首个候选在未被强制时显示“下次强制使用”，需行内二次确认。`POST /api/primary-failover/force` 接受 `{ "profile_id": "…" | null, "confirm": true }`：字符串时要求该档案属于当前 Codex Primary 候选，强制下一次 Primary 请求使用该档案并清除现有会话粘性（未知档案返回 404），`null` 时只取消待生效的强制选择、不清粘性也不改变调度模式；成功后广播 Studio 快照并返回 `{ "forced_profile_id": …, "forced_profile_name": … }`（取消时为 `null`）。缺少 `profile_id`、`profile_id` 非字符串/非 `null` 或未带 `confirm: true` 返回 400。
 
 候选有失败、冷却/隔离或模型冷却时显示“重置健康”，有粘性会话时显示“清除粘性会话”，均需行内二次确认。`POST /api/primary-failover/reset` 接受 `{ "candidate_id": "…", "scope": "health" | "stickiness", "confirm": true }`：`health` 原地清除该候选的成功/失败计数、冷却/隔离、模型冷却与最近结果并保留在途计数（进行中的旧预留随后完成时按新状态结算）；`stickiness` 只删除该候选的 session/continuation/compaction 绑定并返回清除条数。未知候选返回 404，缺少 `candidate_id`、非法 `scope` 或未带 `confirm: true` 返回 400；成功后广播 Studio 快照并刷新健康。
 

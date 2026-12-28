@@ -99,6 +99,30 @@ export async function handleRuntimeApi(
     return true;
   }
 
+  if (req.method === "POST" && url.pathname === "/api/primary-failover/force") {
+    const body = requireRecord(await readJsonBody(req), "primary failover force body must be a JSON object.");
+    const rawProfileId = body.profile_id;
+    if (rawProfileId !== null && (typeof rawProfileId !== "string" || rawProfileId.length === 0)) {
+      throw new ConfigError("Primary failover force requires profile_id as a string or null.");
+    }
+    if (body.confirm !== true) {
+      throw new ConfigError("Primary failover force requires confirm: true.");
+    }
+    const config = configStore.get();
+    if (rawProfileId === null) {
+      primaryFailover.clearForcedProfileSelection();
+    } else if (!primaryFailover.forceNextProfileSelection(config, rawProfileId)) {
+      throw new ConfigError("Primary profile not found.", 404);
+    }
+    broadcastRuntimeSnapshot(runtime);
+    const snapshot = primaryFailover.snapshot(config);
+    sendJson(res, 200, {
+      forced_profile_id: snapshot.forced_profile_id,
+      forced_profile_name: snapshot.forced_profile_name
+    });
+    return true;
+  }
+
   if (req.method === "POST" && url.pathname === "/api/search-fallback/memory/clear") {
     const body = requireRecord(await readJsonBody(req), "search fallback memory clear body must be a JSON object.");
     if (body.confirm !== true) throw new ConfigError("Search fallback memory clear requires confirm: true.");
