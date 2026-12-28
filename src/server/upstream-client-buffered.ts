@@ -262,12 +262,17 @@ export function sendBufferedUpstreamRequest(
         }
         const providerStateGate = !shouldDeferResponse && (options.deferProviderStateStreamErrors === true || options.deferSearchStreamErrors === true) &&
           status >= 200 && status < 300 && String(response.headers["content-type"] ?? "").toLowerCase().includes("text/event-stream")
-          ? new ProviderStateStreamGate<ProviderStateFailure | "web_search">(
+          ? new ProviderStateStreamGate<ProviderStateFailure | "web_search" | "search_error">(
               response.headers, responseTransform?.sourceStreamProtocol === "codex",
               options.deferSearchStreamErrors ? {
                 protocol: options.streamProtocol ?? "openai",
-                classify: error => isUnsupportedWebSearchError(400, error) ? "web_search" :
-                  options.deferProviderStateStreamErrors ? classifyProviderStateFailure(400, Buffer.from(JSON.stringify({ error }))) : null
+                classify: error => {
+                  if (isUnsupportedWebSearchError(400, error)) return "web_search";
+                  const state = options.deferProviderStateStreamErrors
+                    ? classifyProviderStateFailure(400, Buffer.from(JSON.stringify({ error }))) : null;
+                  if (state) return state;
+                  return options.deferAnySearchStreamErrors ? "search_error" : null;
+                }
               } : undefined
             ) : null;
         const providerStateGateCompletion = providerStateGate ? finished(providerStateGate, { cleanup: true }).catch((error: unknown) => {
@@ -467,6 +472,7 @@ export function sendBufferedUpstreamRequest(
       const result: BufferedUpstreamResult = {
         status: responseState.status,
         ...(responseState.providerStateGate?.failure === "web_search" ? { deferredSearchFailure: true } :
+          responseState.providerStateGate?.failure === "search_error" ? { deferredSearchError: true } :
           responseState.providerStateGate?.failure ? { deferredProviderStateFailure: responseState.providerStateGate.failure } : {}),
         errorSummary: extractResponseErrorSummary(
           responseState.status,
@@ -587,7 +593,7 @@ interface ActiveUpstreamResponse {
   clientResponseBodyTruncated: boolean;
   responseTransform: UpstreamResponseTransform | null;
   responseTransformCompletion: Promise<void> | null;
-  providerStateGate: ProviderStateStreamGate<ProviderStateFailure | "web_search"> | null;
+  providerStateGate: ProviderStateStreamGate<ProviderStateFailure | "web_search" | "search_error"> | null;
   providerStateGateCompletion: Promise<void> | null;
   clientDisconnectPhase: ClientDisconnectPhase;
   responseResolutionStarted: boolean;

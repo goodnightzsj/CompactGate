@@ -207,14 +207,22 @@ export interface WebSearchMcpEndpoint {
   tool_name: string;
 }
 
+export type WebSearchFallbackTrigger = "unsupported" | "search_failure" | "always";
+
 export interface WebSearchFallbackConfig {
   mysearch: WebSearchMcpEndpoint;
   tavily: WebSearchMcpEndpoint;
+  /** Native-search failure policy: explicit unsupported errors (default), any native failure, or always MCP. */
+  on_error?: WebSearchFallbackTrigger;
+  /** Upper bound on internal MCP searches per request (1-16, default 4). */
+  max_searches?: number;
 }
 
 export interface WebSearchRecoveryLog {
-  reason: "unsupported" | "remembered" | "wire_format";
+  reason: "unsupported" | "remembered" | "wire_format" | "native_error" | "always";
   native_status: number | null;
+  /** Truncated native failure summary when the fallback was triggered by an upstream error. */
+  native_error?: string;
   providers: Array<"mysearch" | "tavily">;
   searches: number;
   model_rounds: number;

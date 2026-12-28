@@ -32,6 +32,8 @@ export interface BufferedUpstreamOptions {
   deferHttpErrors?: boolean;
   deferProviderStateStreamErrors?: boolean;
   deferSearchStreamErrors?: boolean;
+  /** Also defer non-unsupported pre-output SSE errors so a search_failure fallback can replace them. */
+  deferAnySearchStreamErrors?: boolean;
   deferRetryableStreamErrors?: boolean;
   maxBufferedResponseBytes?: number;
   requireCompleteResponse?: boolean;
@@ -69,6 +71,8 @@ export interface BufferedUpstreamResult {
   status: number;
   deferredProviderStateFailure?: ProviderStateFailure;
   deferredSearchFailure?: boolean;
+  /** Pre-output SSE error deferred for the search_failure policy (not remembered as unsupported). */
+  deferredSearchError?: boolean;
   errorSummary: string | null;
   responseBody: Buffer;
   responseBodyBytes?: number;

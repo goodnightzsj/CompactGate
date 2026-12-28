@@ -24,13 +24,33 @@ describe("web search fallback configuration", () => {
     expect(reloaded.toPublicConfig().web_search_fallback).toEqual(store.get().web_search_fallback);
   });
 
+  it("defaults and merges the native failure policy and search limit", async () => {
+    const file = path.join(await makeConfigDir(), "compactgate.json");
+    const store = await ConfigStore.load(file);
+    await store.patch({ web_search_fallback: { mysearch: { url: "http://127.0.0.1:8765/mcp" } } });
+    expect(store.get().web_search_fallback).toMatchObject({ on_error: "unsupported", max_searches: 4 });
+    await store.patch({ web_search_fallback: { on_error: "search_failure", max_searches: 8 } });
+    expect(store.get().web_search_fallback).toMatchObject({ on_error: "search_failure", max_searches: 8 });
+    expect(store.get().web_search_fallback?.mysearch.url).toBe("http://127.0.0.1:8765/mcp");
+    await store.patch({ web_search_fallback: { on_error: "always" } });
+    expect(store.get().web_search_fallback).toMatchObject({ on_error: "always", max_searches: 8 });
+    const reloaded = await ConfigStore.load(file);
+    expect(reloaded.toPublicConfig().web_search_fallback).toMatchObject({ on_error: "always", max_searches: 8 });
+  });
+
   it.each([
     null, [], { mysearch: null }, { mysearch: { url: 1 } },
     { mysearch: { url: "file:///etc/passwd" } },
     { mysearch: { url: "https://user:secret@example.org/mcp" } },
     { tavily: { url: "https://mcp.example/mcp?api_key=secret" } },
     { mysearch: { authorization_env: "BAD-NAME" } },
-    { mysearch: { tool_name: "bad name" } }
+    { mysearch: { tool_name: "bad name" } },
+    { mysearch: { url: "http://127.0.0.1:8765/mcp" }, on_error: "sometimes" },
+    { mysearch: { url: "http://127.0.0.1:8765/mcp" }, on_error: null },
+    { mysearch: { url: "http://127.0.0.1:8765/mcp" }, max_searches: 0 },
+    { mysearch: { url: "http://127.0.0.1:8765/mcp" }, max_searches: 17 },
+    { mysearch: { url: "http://127.0.0.1:8765/mcp" }, max_searches: 2.5 },
+    { mysearch: { url: "http://127.0.0.1:8765/mcp" }, max_searches: "8" }
   ])("rejects malformed or credential-bearing configuration", async web_search_fallback => {
     const store = await ConfigStore.load(path.join(await makeConfigDir(), "compactgate.json"));
     await expect(store.patch({ web_search_fallback })).rejects.toThrow();

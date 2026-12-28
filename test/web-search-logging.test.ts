@@ -99,7 +99,10 @@ describe("web search recovery logs", () => {
     JSON.stringify({ ...recovered, providers: "mysearch" }),
     JSON.stringify({ ...recovered, searches: -1 }),
     JSON.stringify({ ...recovered, model_rounds: 1.5 }),
-    JSON.stringify({ ...recovered, outcome: "unknown" })
+    JSON.stringify({ ...recovered, outcome: "unknown" }),
+    JSON.stringify({ ...recovered, reason: "native_error", native_error: 5 }),
+    JSON.stringify({ ...recovered, reason: "native_error", native_error: "" }),
+    JSON.stringify({ ...recovered, reason: "native_error", native_error: "x".repeat(241) })
   ])("reads legacy or malformed recovery metadata as null (%s)", stored => {
     expect(rowToLogEntry({ web_search_recovery: stored }).web_search_recovery).toBeNull();
   });
@@ -108,6 +111,8 @@ describe("web search recovery logs", () => {
     recovered,
     { ...recovered, reason: "remembered", native_status: null, providers: [], searches: 0, model_rounds: 0, outcome: "running" },
     { ...recovered, reason: "wire_format", native_status: null, outcome: "failed" },
+    { ...recovered, reason: "native_error", native_status: 502, native_error: "Upstream returned HTTP 502: synthetic failure" },
+    { ...recovered, reason: "always", native_status: null, providers: [], searches: 0, model_rounds: 0, outcome: "running" },
     { ...recovered, native_status: 200 }
   ])("preserves recovery facts without changing the underlying error ($reason/$outcome)", metadata => {
     const error_summary = metadata.outcome === "failed" ? "original upstream error" : null;

@@ -102,6 +102,8 @@ function nativeSse(protocol: ClientProtocol, model: unknown): string {
 interface ModelOptions {
   native?: "success" | "reject" | "early_stream_error" | "late_stream_error";
   error?: Json;
+  nativeStatus?: number;
+  streamError?: Json;
   finalTool?: boolean;
   transform?: (response: Json, request: Json, protocol: UpstreamProtocol) => Json;
 }
@@ -121,8 +123,8 @@ async function startModel(options: ModelOptions = {}) {
           res.end(nativeSse(protocol, body.model));
         } else writeJsonResponse(res, modelResponse(protocol, body.model, "NATIVE_ANSWER"));
       } else if (options.native === "early_stream_error" || options.native === "late_stream_error") {
-        sendStreamError(res, protocol as ClientProtocol, body.model, options.native === "late_stream_error");
-      } else writeJsonResponse(res, options.error ?? unsupported, 400);
+        sendStreamError(res, protocol as ClientProtocol, body.model, options.native === "late_stream_error", options.streamError);
+      } else writeJsonResponse(res, options.error ?? unsupported, options.nativeStatus ?? 400);
       return;
     }
     const choice = body.tool_choice as Json | undefined;
@@ -138,13 +140,13 @@ async function startModel(options: ModelOptions = {}) {
   return { ...upstream, requests };
 }
 
-function sendStreamError(res: ServerResponse, protocol: ClientProtocol, model: unknown, afterOutput: boolean): void {
+function sendStreamError(res: ServerResponse, protocol: ClientProtocol, model: unknown, afterOutput: boolean, error: Json = unsupported.error): void {
   res.writeHead(200, { "content-type": "text/event-stream" });
   res.write(metadata(protocol, model));
   if (afterOutput) res.write(protocol === "openai_responses"
     ? event("response.output_text.delta", { item_id: "msg_partial", output_index: 0, content_index: 0, delta: "VISIBLE_PREFIX" })
     : event("content_block_start", { index: 0, content_block: { type: "text", text: "VISIBLE_PREFIX" } }));
-  const timer = setTimeout(() => res.end(event("error", { error: unsupported.error })), afterOutput ? 5 : 1100);
+  const timer = setTimeout(() => res.end(event("error", { error })), afterOutput ? 5 : 1100);
   res.once("close", () => clearTimeout(timer));
 }
 
@@ -770,6 +772,137 @@ describe("native search MCP fallback HTTP contract", () => {
     const call = messages.find(message => message.role === "assistant" && Array.isArray(message.tool_calls));
     expect(call?.reasoning_content).toBe("SYNTHETIC_SEARCH_REASONING");
     expect(messages.find(message => message.role === "tool")?.content).toContain("https://example.org/search-evidence");
+    expect(mcp.order).toEqual(["mysearch"]);
+  });
+
+  for (const client of clients) {
+    it(`${client} search_failure falls back on a non-unsupported native failure without remembering`, async () => {
+      const mcp = await providers();
+      const model = await startModel({ nativeStatus: 502,
+        error: { error: { type: "server_error", message: "The origin web server returned a bad gateway." } } });
+      const app = await appFor(model.url, { ...mcp.config, on_error: "search_failure" }, client);
+      for (let attempt = 0; attempt < 2; attempt++) {
+        const response = await send(app.url, client, requestBody(client, true));
+        expect(response.status).toBe(200);
+        const text = await response.text();
+        expect(text).toContain("MCP_ANSWER");
+        expect(text).not.toContain(internalTool);
+        expect(response.headers.get("x-compactgate-search")).toBe("mysearch");
+      }
+      expect(model.requests.filter(request => hasNativeSearch(request.body))).toHaveLength(2);
+      expect(mcp.order).toEqual(["mysearch", "mysearch"]);
+      const log = await waitForLogEntry(app.url, entry => entry.web_search_recovery?.outcome === "success");
+      expect(log.web_search_recovery).toMatchObject({
+        reason: "native_error", native_status: 502, providers: ["mysearch"], searches: 1, outcome: "success"
+      });
+      expect(log.web_search_recovery?.native_error).toContain("502");
+    });
+
+    it(`${client} search_failure recovers a non-unsupported pre-output SSE error`, async () => {
+      const mcp = await providers();
+      const model = await startModel({ native: "early_stream_error",
+        streamError: { type: "server_error", message: "all upstream models failed (api_error)" } });
+      const app = await appFor(model.url, { ...mcp.config, on_error: "search_failure" }, client);
+      const response = await send(app.url, client, requestBody(client, true));
+      expect(response.status).toBe(200);
+      const text = await response.text();
+      expect(text).toContain("MCP_ANSWER");
+      expect(text).not.toContain("all upstream models failed");
+      expect(mcp.order).toEqual(["mysearch"]);
+      const log = await waitForLogEntry(app.url, entry => entry.web_search_recovery?.outcome === "success");
+      expect(log.web_search_recovery).toMatchObject({ reason: "native_error", native_status: 200 });
+      expect(log.web_search_recovery?.native_error).toContain("all upstream models failed");
+    });
+
+    it(`${client} search_failure does not replace credential or rate-limit failures`, async () => {
+      const mcp = await providers();
+      const error = { error: { type: "authentication_error", message: "synthetic invalid api key" } };
+      const model = await startModel({ nativeStatus: 401, error });
+      const app = await appFor(model.url, { ...mcp.config, on_error: "search_failure" }, client);
+      const response = await send(app.url, client);
+      expect(response.status).toBe(401);
+      expect(await response.json()).toEqual(error);
+      expect(mcp.first.methods).toEqual([]);
+      expect(mcp.second.methods).toEqual([]);
+      expect(model.requests).toHaveLength(1);
+    });
+
+    it(`${client} default policy keeps a non-unsupported 502 as a native error`, async () => {
+      const mcp = await providers();
+      const error = { error: { type: "server_error", message: "The origin web server returned a bad gateway." } };
+      const model = await startModel({ nativeStatus: 502, error });
+      const app = await appFor(model.url, mcp.config, client);
+      const response = await send(app.url, client);
+      expect(response.status).toBe(502);
+      await response.text();
+      expect(mcp.first.methods).toEqual([]);
+      expect(mcp.second.methods).toEqual([]);
+      expect(model.requests).toHaveLength(1);
+    });
+
+    it(`${client} always uses MCP without sending a native search request`, async () => {
+      const mcp = await providers();
+      const model = await startModel();
+      const app = await appFor(model.url, { ...mcp.config, on_error: "always" }, client);
+      for (let attempt = 0; attempt < 2; attempt++) {
+        const response = await send(app.url, client, requestBody(client, true));
+        expect(response.status).toBe(200);
+        const text = await response.text();
+        expect(text).toContain("MCP_ANSWER");
+        expect(text).not.toContain(internalTool);
+        expect(response.headers.get("x-compactgate-search")).toBe("mysearch");
+      }
+      expect(model.requests.filter(request => hasNativeSearch(request.body))).toHaveLength(0);
+      expect(mcp.order).toEqual(["mysearch", "mysearch"]);
+      const log = await waitForLogEntry(app.url, entry => entry.web_search_recovery?.outcome === "success");
+      expect(log.web_search_recovery).toMatchObject({
+        reason: "always", native_status: null, providers: ["mysearch"], searches: 1, outcome: "success"
+      });
+    });
+
+    it(`${client} fails when the upstream ignores a forced search choice`, async () => {
+      const mcp = await providers();
+      const model = await startModel({ transform: (_response, body, protocol) =>
+        modelResponse(protocol, body.model, hasSearchResult(body, protocol) ? "MCP_ANSWER" : "NO_SEARCH_CALL") });
+      const app = await appFor(model.url, mcp.config, client);
+      const body = requestBody(client);
+      body.tool_choice = client === "anthropic_messages" ? { type: "tool", name: "web_search" } : { type: "web_search" };
+      const response = await send(app.url, client, body);
+      expect(response.status).toBeGreaterThanOrEqual(400);
+      await response.text();
+      expect(mcp.first.methods).toEqual([]);
+      expect(mcp.second.methods).toEqual([]);
+      const log = await waitForLogEntry(app.url, entry => entry.web_search_recovery?.outcome === "failed");
+      expect(log.error_summary).toContain("ignored the forced search tool");
+    });
+  }
+
+  it("caps internal searches with web_search_fallback.max_searches", async () => {
+    const mcp = await providers();
+    const model = await startModel({ transform: (_response, body, protocol) =>
+      modelResponse(protocol, body.model, "MCP_ANSWER", internalTool) });
+    const app = await appFor(model.url, { ...mcp.config, max_searches: 2 }, "openai_responses");
+    const body = requestBody("openai_responses");
+    (body.tools as Json[])[0].max_uses = 8;
+    const response = await send(app.url, "openai_responses", body);
+    expect(response.status).toBeGreaterThanOrEqual(400);
+    await response.text();
+    expect(mcp.order).toEqual(["mysearch", "mysearch"]);
+    const log = await waitForLogEntry(app.url, entry => entry.web_search_recovery?.outcome === "failed");
+    expect(log.web_search_recovery).toMatchObject({ searches: 2, outcome: "failed" });
+    expect(log.error_summary).toContain("exceeded the requested search limit");
+  });
+
+  it("honors a smaller tool max_uses under a larger max_searches", async () => {
+    const mcp = await providers();
+    const model = await startModel({ transform: (_response, body, protocol) =>
+      modelResponse(protocol, body.model, "MCP_ANSWER", internalTool) });
+    const app = await appFor(model.url, { ...mcp.config, max_searches: 8 }, "openai_responses");
+    const body = requestBody("openai_responses");
+    (body.tools as Json[])[0].max_uses = 1;
+    const response = await send(app.url, "openai_responses", body);
+    expect(response.status).toBeGreaterThanOrEqual(400);
+    await response.text();
     expect(mcp.order).toEqual(["mysearch"]);
   });
 });

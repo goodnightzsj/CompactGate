@@ -43,7 +43,7 @@ export function webSearchConfigured(config: WebSearchFallbackConfig | undefined)
 export function prepareCrossProtocolSearch(body: Buffer, from: WebSearchRequest["clientProtocol"], to: UpstreamProtocol,
   config: WebSearchFallbackConfig | undefined): Buffer {
   const request = from !== to && webSearchConfigured(config) ? webSearchRequest(body, from) : null;
-  return request ? fallbackBody(body, from, request) : body;
+  return request ? fallbackBody(body, from, request, config?.max_searches ?? 4) : body;
 }
 
 export async function sendWithWebSearch(options: OpenAiUpstreamOptions, context: {
@@ -62,36 +62,65 @@ export async function sendWithWebSearch(options: OpenAiUpstreamOptions, context:
   onModelUsage?: (usage: TokenUsageMetrics) => void;
 }, send: (options: OpenAiUpstreamOptions) => Promise<BufferedUpstreamResult>): Promise<BufferedUpstreamResult> {
   const wireFallback = context.protocol !== context.request.clientProtocol;
-  const releaseProbe = !wireFallback ? await waitForRequestPreparation(
+  const policy = context.config.on_error ?? "unsupported";
+  const always = policy === "always";
+  const releaseProbe = !wireFallback && !always ? await waitForRequestPreparation(
     signal => context.capabilities.acquireProbe(context.scopeHash, signal), {
       req: options.req, res: options.res, startedAt: options.startedAt, timeoutMs: options.timeoutMs,
       timeoutMessage: "Waiting for native search capability discovery timed out."
     }) : () => {};
-  const remembered = context.capabilities.unsupported(context.scopeHash);
+  const remembered = !always && context.capabilities.unsupported(context.scopeHash);
   let original: BufferedUpstreamResult | null = null;
+  let nativeThrown: unknown = null;
+  let nativeFailure: "unsupported" | "native_error" | null = null;
   try {
-    if (!wireFallback && !remembered) {
+    if (!wireFallback && !always && !remembered) {
       context.onModelRequest?.(options.body);
-      original = await send({ ...options, deferHttpErrors: true, deferSearchStreamErrors: true });
-      context.onModelResult?.(original);
-      if (options.res.headersSent) return original;
-      if (original.responseBodyTruncated) {
-        writeResult(options, original);
-        return original;
+      try {
+        original = await send({ ...options, deferHttpErrors: true, deferSearchStreamErrors: true,
+          ...(policy === "search_failure" ? { deferAnySearchStreamErrors: true } : {}) });
+      } catch (error) {
+        // A transient native failure may still succeed as a non-streaming MCP round;
+        // client cancellation must never start a replacement search.
+        const retryable = policy === "search_failure" && error instanceof UpstreamRequestError &&
+          error.details.kind !== "client_cancel" && !options.res.destroyed;
+        if (!retryable) throw error;
+        nativeThrown = error;
+        nativeFailure = "native_error";
       }
-      const error = parseJsonRecord(Buffer.from(decodeResponseText(original.responseBody, original.responseHeaders) ?? ""));
-      if (!original.deferredSearchFailure && !isUnsupportedWebSearchError(original.status, error)) {
-        if (!options.deferHttpErrors && !original.deferredProviderStateFailure) writeResult(options, original);
-        return original;
+      if (original) {
+        context.onModelResult?.(original);
+        if (options.res.headersSent) return original;
+        if (original.responseBodyTruncated) {
+          writeResult(options, original);
+          return original;
+        }
+        const error = parseJsonRecord(Buffer.from(decodeResponseText(original.responseBody, original.responseHeaders) ?? ""));
+        if (original.deferredSearchFailure || isUnsupportedWebSearchError(original.status, error)) {
+          context.capabilities.rememberUnsupported(context.scopeHash);
+          nativeFailure = "unsupported";
+        } else if (policy === "search_failure" && (original.deferredSearchError || nativeFailureEligible(original))) {
+          nativeFailure = "native_error";
+        } else {
+          if (!options.deferHttpErrors && !original.deferredProviderStateFailure) writeResult(options, original);
+          return original;
+        }
       }
-      context.capabilities.rememberUnsupported(context.scopeHash);
     }
   } finally {
     releaseProbe(Boolean(original && original.status >= 200 && original.status < 300 && !original.errorSummary &&
-      !original.deferredSearchFailure && !original.deferredProviderStateFailure));
+      !original.deferredSearchFailure && !original.deferredSearchError && !original.deferredProviderStateFailure));
   }
-  const recovery: WebSearchRecovery = { reason: wireFallback ? "wire_format" : remembered ? "remembered" : "unsupported",
-    native_status: original?.status ?? null, providers: [], searches: 0, model_rounds: 0, outcome: "running" };
+  const reason: WebSearchRecovery["reason"] = wireFallback ? "wire_format" : always ? "always"
+    : remembered ? "remembered" : nativeFailure === "native_error" ? "native_error" : "unsupported";
+  const nativeError = nativeFailure
+    ? truncateNativeError(original?.errorSummary ?? original?.streamSummary?.errorSummary
+      ?? original?.clientStreamSummary?.errorSummary ?? (nativeThrown instanceof Error ? nativeThrown.message : null))
+    : null;
+  const recovery: WebSearchRecovery = { reason,
+    native_status: original?.status ?? (nativeThrown instanceof UpstreamRequestError ? nativeThrown.details.status : null),
+    ...(nativeError ? { native_error: nativeError } : {}),
+    providers: [], searches: 0, model_rounds: 0, outcome: "running" };
   context.onRecovery(recovery);
   const usages: JsonObject[] = [];
   if (original) {
@@ -103,8 +132,8 @@ export async function sendWithWebSearch(options: OpenAiUpstreamOptions, context:
   }
   let unvalidatedModelResult: BufferedUpstreamResult | null = null;
   try {
-    let body = fallbackBody(options.body, context.protocol, context.request);
-    const maxSearches = searchLimit(context.request.tool);
+    const maxSearches = searchLimit(context.request.tool, context.config.max_searches ?? 4);
+    let body = fallbackBody(options.body, context.protocol, context.request, maxSearches);
     for (let round = 0; round <= maxSearches; round++) {
       const modelOptions: OpenAiUpstreamOptions = { ...options, body, writeResponse: false, deferHttpErrors: false,
         deferProviderStateStreamErrors: false, deferSearchStreamErrors: false, retryEmptyStreamError: false,
@@ -155,6 +184,9 @@ export async function sendWithWebSearch(options: OpenAiUpstreamOptions, context:
       const output = responseItems(response, context.protocol);
       const calls = output.filter(item => searchCall(item, context.protocol));
       if (calls.length === 0) {
+        if (searchForced(current, context.protocol)) {
+          throw new ProtocolConversionError("Search fallback upstream ignored the forced search tool.", 502);
+        }
         const encoded = encodeSearchResponse(response, context.protocol, context.request.clientProtocol, context.request.stream, usages);
         const observer = context.request.clientProtocol === "anthropic_messages"
           ? createAnthropicStreamObserver(encoded.headers) : createOpenAiStreamObserver(encoded.headers);
@@ -216,10 +248,10 @@ export async function sendWithWebSearch(options: OpenAiUpstreamOptions, context:
   }
 }
 
-function fallbackBody(raw: Buffer, protocol: UpstreamProtocol, request: WebSearchRequest): Buffer {
+function fallbackBody(raw: Buffer, protocol: UpstreamProtocol, request: WebSearchRequest, maxSearches: number): Buffer {
   const body = parseProtocolRecord(raw, true);
   if (!body || !Array.isArray(body.tools)) throw new ProtocolConversionError("Search fallback requires JSON tools.");
-  searchLimit(request.tool);
+  searchLimit(request.tool, maxSearches);
   if (request.tool.user_location != null || request.tool.external_web_access === false) {
     throw new ProtocolConversionError("MCP search cannot preserve user_location or offline-only native search constraints.");
   }
@@ -309,12 +341,34 @@ function queryForCall(call: JsonObject, protocol: UpstreamProtocol, tool: JsonOb
   return { query: args.query, allowedDomains: domains("allowed_domains"), blockedDomains: domains("blocked_domains") };
 }
 
-function searchLimit(tool: JsonObject): number {
-  if (tool.max_uses === undefined) return 4;
+function searchLimit(tool: JsonObject, cap: number): number {
+  if (tool.max_uses === undefined) return cap;
   if (typeof tool.max_uses !== "number" || !Number.isInteger(tool.max_uses) || tool.max_uses < 1) {
     throw new ProtocolConversionError("Search max_uses must be a positive integer.");
   }
-  return Math.min(tool.max_uses, 4);
+  return Math.min(tool.max_uses, cap);
+}
+
+/** Credentials, billing and rate limits are not search-capability failures; internal rounds share the credential. */
+const NON_SEARCH_FALLBACK_STATUSES = new Set([401, 402, 403, 429]);
+
+function nativeFailureEligible(result: BufferedUpstreamResult): boolean {
+  if (result.deferredProviderStateFailure) return false;
+  if (result.status >= 400) return !NON_SEARCH_FALLBACK_STATUSES.has(result.status);
+  return Boolean(result.errorSummary);
+}
+
+function searchForced(body: JsonObject, protocol: UpstreamProtocol): boolean {
+  const choice = body.tool_choice;
+  if (!isRecord(choice)) return false;
+  if (protocol === "anthropic_messages") return choice.type === "tool" && choice.name === SEARCH_FUNCTION;
+  if (protocol === "openai_chat") return choice.type === "function" && isRecord(choice.function) && choice.function.name === SEARCH_FUNCTION;
+  return choice.type === "function" && choice.name === SEARCH_FUNCTION;
+}
+
+function truncateNativeError(value: string | null | undefined): string | null {
+  const text = value?.trim();
+  return text ? text.slice(0, 240) : null;
 }
 
 function continueSearch(body: JsonObject, response: JsonObject, output: unknown[], callId: string, text: string, protocol: UpstreamProtocol, exhausted: boolean): Buffer {

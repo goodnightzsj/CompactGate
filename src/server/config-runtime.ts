@@ -16,7 +16,7 @@ import type {
   UpstreamConfig,
   UpstreamProtocol
 } from "../shared/types.js";
-import type { WebSearchFallbackConfig } from "../shared/types.js";
+import type { WebSearchFallbackConfig, WebSearchFallbackTrigger } from "../shared/types.js";
 import { CLAUDE_MODEL_MAP_ROLES, CLAUDE_SCENES } from "./config-defaults.js";
 import { DIRECT_API_KEY_ID } from "./credentials.js";
 import {
@@ -254,6 +254,15 @@ export function mergeRuntimeConfig(
 function mergeWebSearchFallback(base: WebSearchFallbackConfig | undefined, patch: unknown): WebSearchFallbackConfig {
   if (patch !== undefined && !isRecord(patch)) throw new ConfigError("web_search_fallback must be an object.");
   const supplied = isRecord(patch) ? patch : {};
+  const rawOnError = supplied.on_error === undefined ? base?.on_error : supplied.on_error;
+  if (rawOnError !== undefined && rawOnError !== "unsupported" && rawOnError !== "search_failure" && rawOnError !== "always") {
+    throw new ConfigError("web_search_fallback.on_error must be unsupported, search_failure or always.");
+  }
+  const rawMaxSearches = supplied.max_searches === undefined ? base?.max_searches : supplied.max_searches;
+  const maxSearches = rawMaxSearches === undefined ? 4 : rawMaxSearches;
+  if (typeof maxSearches !== "number" || !Number.isInteger(maxSearches) || maxSearches < 1 || maxSearches > 16) {
+    throw new ConfigError("web_search_fallback.max_searches must be an integer between 1 and 16.");
+  }
   const endpoint = (name: "mysearch" | "tavily") => {
     const value = supplied[name];
     if (value !== undefined && !isRecord(value)) throw new ConfigError(`web_search_fallback.${name} must be an object.`);
@@ -277,7 +286,8 @@ function mergeWebSearchFallback(base: WebSearchFallbackConfig | undefined, patch
     if (!/^[a-zA-Z0-9_.-]{1,128}$/.test(result.tool_name)) throw new ConfigError(`web_search_fallback.${name}.tool_name is invalid.`);
     return result;
   };
-  return { mysearch: endpoint("mysearch"), tavily: endpoint("tavily") };
+  return { mysearch: endpoint("mysearch"), tavily: endpoint("tavily"),
+    on_error: (rawOnError ?? "unsupported") as WebSearchFallbackTrigger, max_searches: maxSearches };
 }
 
 function validateTimeoutMs(value: number, field: string): void {

@@ -521,17 +521,19 @@ function readWebSearchRecovery(value: unknown): WebSearchRecoveryLog | null {
   try {
     const parsed = JSON.parse(value) as unknown;
     if (!isRecord(parsed)) return null;
-    const { reason, native_status, providers, searches, model_rounds, outcome } = parsed;
+    const { reason, native_status, native_error, providers, searches, model_rounds, outcome } = parsed;
     if (
-      (reason !== "unsupported" && reason !== "remembered" && reason !== "wire_format") ||
+      (reason !== "unsupported" && reason !== "remembered" && reason !== "wire_format" &&
+        reason !== "native_error" && reason !== "always") ||
       (native_status !== null && (typeof native_status !== "number" ||
         !Number.isInteger(native_status) || native_status < 100 || native_status > 599)) ||
+      (native_error !== undefined && (typeof native_error !== "string" || native_error.length === 0 || native_error.length > 240)) ||
       !Array.isArray(providers) || !providers.every(provider => provider === "mysearch" || provider === "tavily") ||
       typeof searches !== "number" || !Number.isSafeInteger(searches) || searches < 0 ||
       typeof model_rounds !== "number" || !Number.isSafeInteger(model_rounds) || model_rounds < 0 ||
       (outcome !== "running" && outcome !== "success" && outcome !== "failed")
     ) return null;
-    return { reason, native_status, providers, searches, model_rounds, outcome };
+    return { reason, native_status, ...(native_error !== undefined ? { native_error } : {}), providers, searches, model_rounds, outcome };
   } catch {
     return null;
   }
