@@ -200,7 +200,8 @@ export function LogsPage({
   const [linkedError, setLinkedError] = useState<string | null>(null);
   const [linkedRetry, setLinkedRetry] = useState(0);
   const linkedLookupRef = useRef<string | null>(null);
-  const [filtersExpanded, setFiltersExpanded] = useState(false);
+  const [filtersOpen, setFiltersOpen] = useState(false);
+  const filterOptionsRef = useRef<HTMLDetailsElement>(null);
   const [showAllColumns, setShowAllColumns] = useState(true);
   const keyboardHintId = useId();
   const searchInputRef = useRef<HTMLInputElement>(null);
@@ -208,6 +209,26 @@ export function LogsPage({
   const narrowViewport = useNarrowViewport();
   const initialRender = useRef(true);
   useEffect(() => { initialRender.current = false; }, []);
+  // The advanced filter panel is a popover on desktop; Escape or a click outside
+  // closes it without disturbing an open CustomSelect menu portal.
+  useEffect(() => {
+    if (!filtersOpen) return undefined;
+    const handleKeyDown = (event: globalThis.KeyboardEvent) => {
+      if (event.key === "Escape") setFiltersOpen(false);
+    };
+    const handlePointerDown = (event: PointerEvent) => {
+      const target = event.target as Node | null;
+      if (!target || filterOptionsRef.current?.contains(target)) return;
+      if ((target as Element).closest?.(".custom-select-menu")) return;
+      setFiltersOpen(false);
+    };
+    document.addEventListener("keydown", handleKeyDown);
+    document.addEventListener("pointerdown", handlePointerDown);
+    return () => {
+      document.removeEventListener("keydown", handleKeyDown);
+      document.removeEventListener("pointerdown", handlePointerDown);
+    };
+  }, [filtersOpen]);
   const logGroups = useMemo(() => groupLogAnimations(logs), [logs]);
   const previousLogs = useRef(logs);
   const tailTrim = useMemo(() => isLogTailTrim(previousLogs.current, logs), [logs]);
@@ -230,7 +251,38 @@ export function LogsPage({
     narrowViewport,
     onLoadMore
   });
+  const profileFilterLabel = (profileId: string | null) => profileId
+    ? profileOptions?.find((option) => option.value === profileId)?.label ?? profileId
+    : "未记录档案";
   const hasActiveFilters = Boolean(drilldown) || responseModelFilter !== undefined || keyNameFilter !== undefined || outcomeFilter !== undefined || endpointFilter !== undefined || statusCodeFilter !== undefined || errorSummaryFilter !== undefined || minDurationMs !== undefined || maxDurationMs !== undefined || minFirstTokenMs !== undefined || maxFirstTokenMs !== undefined || minPostFirstTokenMs !== undefined || maxPostFirstTokenMs !== undefined || minGenerationTps !== undefined || maxGenerationTps !== undefined || searchRecoveryFilter !== undefined || sceneFilter !== undefined || profileIdFilter !== undefined || routeFilter !== "all" || statusFilter !== "all" || hostFilter !== ALL_HOSTS_FILTER || searchFilter.trim().length > 0;
+  const advancedFilterSummary = [
+    responseModelFilter !== undefined ? `响应模型：${responseModelFilter ?? "未识别模型"}` : null,
+    keyNameFilter !== undefined ? `凭据：${keyNameFilter ?? "未标注凭据"}` : null,
+    profileIdFilter !== undefined ? `档案：${profileFilterLabel(profileIdFilter)}` : null,
+    outcomeFilter !== undefined ? `结果：${streamOutcomeLabel(outcomeFilter)}` : null,
+    endpointFilter !== undefined ? `端点：${endpointFilter}` : null,
+    statusCodeFilter !== undefined ? `状态码：${statusCodeFilter}` : null,
+    errorSummaryFilter !== undefined ? `错误：${errorSummaryFilter}` : null,
+    minDurationMs !== undefined ? `耗时 ≥ ${formatDurationMs(minDurationMs)}` : null,
+    maxDurationMs !== undefined ? `耗时 < ${formatDurationMs(maxDurationMs)}` : null,
+    minFirstTokenMs !== undefined ? `首响应 ≥ ${formatDurationMs(minFirstTokenMs)}` : null,
+    maxFirstTokenMs !== undefined ? `首响应 < ${formatDurationMs(maxFirstTokenMs)}` : null,
+    minPostFirstTokenMs !== undefined ? `首响应后耗时 ≥ ${formatDurationMs(minPostFirstTokenMs)}` : null,
+    maxPostFirstTokenMs !== undefined ? `首响应后耗时 < ${formatDurationMs(maxPostFirstTokenMs)}` : null,
+    minGenerationTps !== undefined ? `生成速度 ≥ ${minGenerationTps} tok/s` : null,
+    maxGenerationTps !== undefined ? `生成速度 < ${maxGenerationTps} tok/s` : null,
+    searchRecoveryFilter !== undefined ? `搜索回退：${logSearchRecoveryFilterLabel(searchRecoveryFilter)}` : null,
+    sceneFilter !== undefined ? `Claude 场景：${CLAUDE_SCENE_LABELS[sceneFilter]}` : null,
+    drilldown?.model !== undefined ? `响应模型：${drilldown.model ?? "未识别模型"}` : null,
+    drilldown ? "已限定时间" : null
+  ].filter((item): item is string => Boolean(item));
+  const activeFilterCount = advancedFilterSummary.length;
+  const filterSummaryText = [
+    ...advancedFilterSummary,
+    routeFilter !== "all" ? routeLabel(routeFilter) : null,
+    statusFilter !== "all" ? (statusFilter === "error" ? "错误" : "正常") : null,
+    hostFilter !== ALL_HOSTS_FILTER ? hostFilter : null
+  ].filter((item): item is string => Boolean(item)).join(" · ") || "通道 / 状态 / 上游";
   const activePreset = activeLogTimePreset(drilldown);
   const pickerDates = useMemo(() => logDrilldownDateInputs(drilldown), [drilldown]);
   // The loaded window supplies endpoint choices; the active filter stays listed
@@ -241,10 +293,6 @@ export function LogsPage({
     if (endpointFilter !== undefined) endpoints.add(endpointFilter);
     return [...endpoints].sort((left, right) => left.localeCompare(right));
   }, [logs, endpointFilter]);
-  const profileFilterLabel = (profileId: string | null) => profileId
-    ? profileOptions?.find((option) => option.value === profileId)?.label ?? profileId
-    : "未记录档案";
-
   // useCallback not for this function's own sake: LogMobileCard is memoized, so
   // a fresh onToggle identity on every render would defeat the memo and rerender
   // every collapsed card at each stagger tick. Only refs and the stable
@@ -743,258 +791,42 @@ export function LogsPage({
             wide
           />
         </div>}
-        <details
-          className="logs-filter-options"
-          open={!narrowViewport || filtersExpanded}
-          onToggle={(event) => {
-            if (narrowViewport) setFiltersExpanded(event.currentTarget.open);
-          }}
-        >
-          <summary>
-            筛选
-            <span>{[
-              responseModelFilter !== undefined ? `响应模型：${responseModelFilter ?? "未识别模型"}` : null,
-              keyNameFilter !== undefined ? `凭据：${keyNameFilter ?? "未标注凭据"}` : null,
-              profileIdFilter !== undefined ? `档案：${profileFilterLabel(profileIdFilter)}` : null,
-              outcomeFilter !== undefined ? `结果：${streamOutcomeLabel(outcomeFilter)}` : null,
-              endpointFilter !== undefined ? `端点：${endpointFilter}` : null,
-              statusCodeFilter !== undefined ? `状态码：${statusCodeFilter}` : null,
-              errorSummaryFilter !== undefined ? `错误：${errorSummaryFilter}` : null,
-              minDurationMs !== undefined ? `耗时 ≥ ${formatDurationMs(minDurationMs)}` : null,
-              maxDurationMs !== undefined ? `耗时 < ${formatDurationMs(maxDurationMs)}` : null,
-              minFirstTokenMs !== undefined ? `首响应 ≥ ${formatDurationMs(minFirstTokenMs)}` : null,
-              maxFirstTokenMs !== undefined ? `首响应 < ${formatDurationMs(maxFirstTokenMs)}` : null,
-              minPostFirstTokenMs !== undefined ? `首响应后耗时 ≥ ${formatDurationMs(minPostFirstTokenMs)}` : null,
-              maxPostFirstTokenMs !== undefined ? `首响应后耗时 < ${formatDurationMs(maxPostFirstTokenMs)}` : null,
-              minGenerationTps !== undefined ? `生成速度 ≥ ${minGenerationTps} tok/s` : null,
-              maxGenerationTps !== undefined ? `生成速度 < ${maxGenerationTps} tok/s` : null,
-              searchRecoveryFilter !== undefined ? `搜索回退：${logSearchRecoveryFilterLabel(searchRecoveryFilter)}` : null,
-              sceneFilter !== undefined ? `Claude 场景：${CLAUDE_SCENE_LABELS[sceneFilter]}` : null,
-              drilldown?.model !== undefined ? `响应模型：${drilldown.model ?? "未识别模型"}` : null,
-              drilldown ? "已限定时间" : null,
-              routeFilter !== "all" ? routeLabel(routeFilter) : null,
-              statusFilter !== "all" ? (statusFilter === "error" ? "错误" : "正常") : null,
-              hostFilter !== ALL_HOSTS_FILTER ? hostFilter : null
-            ].filter(Boolean).join(" · ") || "通道 / 状态 / 上游"}</span>
-          </summary>
-          <div className="logs-filter-fields">
-            <CustomSelect
-              label="通道"
-              value={routeFilter}
-              options={[
-                { value: "all", label: "全部通道", count: logCounts.all },
-                { value: "primary", label: "Codex 主路由", count: logCounts.primary, meta: "primary", tone: "codex" },
-                { value: "compact", label: "Compact 压缩", count: logCounts.compact, meta: "compact", tone: "compact" },
-                { value: "claude", label: "Claude 路由", count: logCounts.claude, meta: "claude", tone: "claude" }
-              ]}
-              onChange={(value) => onRouteFilterChange(value as "all" | RouteKind)}
-            />
-            <CustomSelect
-              label="状态"
-              value={statusFilter}
-              options={[
-                { value: "all", label: "全部", count: statusCounts.all },
-                { value: "normal", label: "正常", count: statusCounts.normal, tone: "ok" },
-                { value: "error", label: "错误", count: statusCounts.error, tone: "err" }
-              ]}
-              onChange={(value) => onStatusFilterChange(value as "all" | LogStatusKind)}
-            />
-            <CustomSelect
-              label="结果"
-              value={outcomeFilter === undefined ? "all" : outcomeFilter ?? ""}
-              options={[
-                { value: "all", label: "全部结果" },
-                ...STREAM_OUTCOMES.map((outcome) => ({ value: outcome, label: streamOutcomeLabel(outcome) })),
-                { value: "", label: "未记录结果" }
-              ]}
-              onChange={(value) => onOutcomeFilterChange?.(value === "all" ? undefined : value === "" ? null : value as StreamOutcome)}
-            />
-            <CustomSelect
-              label="搜索回退"
-              value={searchRecoveryFilter ?? "all"}
-              options={[
-                { value: "all", label: "全部搜索回退" },
-                ...LOG_SEARCH_RECOVERY_FILTERS.map((filter) => ({ value: filter, label: logSearchRecoveryFilterLabel(filter) }))
-              ]}
-              onChange={(value) => onSearchRecoveryFilterChange?.(value === "all" ? undefined : value as LogSearchRecoveryFilter)}
-            />
-            <CustomSelect
-              label="Claude 场景"
-              value={sceneFilter ?? "all"}
-              options={[
-                { value: "all", label: "全部场景" },
-                ...CLAUDE_SCENES.map((scene) => ({ value: scene, label: CLAUDE_SCENE_LABELS[scene], meta: scene }))
-              ]}
-              onChange={(value) => onSceneFilterChange?.(value === "all" ? undefined : isClaudeScene(value) ? value : undefined)}
-            />
-            <CustomSelect
-              label="档案"
-              value={profileIdFilter === undefined ? "all" : profileIdFilter ?? ""}
-              options={[
-                { value: "all", label: "全部档案" },
-                ...(profileOptions ?? []).map((option) => ({ value: option.value, label: option.label, meta: option.meta })),
-                { value: "", label: "未记录档案" },
-                ...(profileIdFilter && !(profileOptions ?? []).some((option) => option.value === profileIdFilter)
-                  ? [{ value: profileIdFilter, label: profileIdFilter, meta: "已不在配置" }]
-                  : [])
-              ]}
-              onChange={(value) => onProfileIdFilterChange?.(value === "all" ? undefined : value === "" ? null : value)}
-            />
-            <CustomSelect
-              label="上游 Host"
-              value={hostFilter}
-              options={[
-                // The host rows come from the filtered host facet, so the "all"
-                // entry has to be their sum. allLogCount is the whole-database
-                // count and belongs in the stored-rows line, not here.
-                { value: ALL_HOSTS_FILTER, label: "全部上游", count: hostOptions.reduce((total, host) => total + host.total, 0) },
-                ...hostOptions.map((host) => ({ value: host.host, label: host.host, count: host.total }))
-              ]}
-              onChange={onHostFilterChange}
-              wide
-            />
-            <CustomSelect
-              label="端点"
-              value={endpointFilter ?? "all"}
-              options={[
-                { value: "all", label: "全部端点" },
-                ...endpointOptions.map((endpoint) => ({ value: endpoint, label: endpoint }))
-              ]}
-              onChange={(value) => onEndpointFilterChange?.(value === "all" ? undefined : value)}
-              wide
-            />
-            <CustomSelect
-              label="状态码"
-              value={statusCodeFilter === undefined ? "all" : String(statusCodeFilter)}
-              options={[
-                { value: "all", label: "全部状态码" },
-                ...STATUS_CODE_FILTER_OPTIONS.map((code) => ({ value: String(code), label: String(code) })),
-                ...(statusCodeFilter !== undefined && !STATUS_CODE_FILTER_OPTIONS.includes(statusCodeFilter)
-                  ? [{ value: String(statusCodeFilter), label: String(statusCodeFilter) }]
-                  : [])
-              ]}
-              onChange={(value) => onStatusCodeFilterChange?.(value === "all" ? undefined : Number(value))}
-            />
-            <CustomSelect
-              label="最小耗时"
-              value={minDurationMs === undefined ? "all" : String(minDurationMs)}
-              options={[
-                { value: "all", label: "全部耗时" },
-                { value: "1000", label: "≥ 1 秒" },
-                { value: "5000", label: "≥ 5 秒" },
-                { value: "30000", label: "≥ 30 秒" },
-                ...(minDurationMs !== undefined && ![1000, 5000, 30000].includes(minDurationMs)
-                  ? [{ value: String(minDurationMs), label: `≥ ${formatDurationMs(minDurationMs)}` }]
-                  : [])
-              ]}
-              onChange={(value) => onMinDurationMsChange?.(value === "all" ? undefined : Number(value))}
-            />
-            <CustomSelect
-              label="最大耗时"
-              value={maxDurationMs === undefined ? "all" : String(maxDurationMs)}
-              options={[
-                { value: "all", label: "全部耗时" },
-                { value: "100", label: "< 100ms" },
-                { value: "1000", label: "< 1 秒" },
-                { value: "5000", label: "< 5 秒" },
-                ...(maxDurationMs !== undefined && ![100, 1000, 5000].includes(maxDurationMs)
-                  ? [{ value: String(maxDurationMs), label: `< ${formatDurationMs(maxDurationMs)}` }]
-                  : [])
-              ]}
-              onChange={(value) => onMaxDurationMsChange?.(value === "all" ? undefined : Number(value))}
-            />
-            <CustomSelect
-              label="最小首响应"
-              value={minFirstTokenMs === undefined ? "all" : String(minFirstTokenMs)}
-              options={[
-                { value: "all", label: "全部首响应" },
-                { value: "500", label: "≥ 500ms" },
-                { value: "1000", label: "≥ 1 秒" },
-                { value: "3000", label: "≥ 3 秒" },
-                { value: "10000", label: "≥ 10 秒" },
-                ...(minFirstTokenMs !== undefined && ![500, 1000, 3000, 10000].includes(minFirstTokenMs)
-                  ? [{ value: String(minFirstTokenMs), label: `≥ ${formatDurationMs(minFirstTokenMs)}` }]
-                  : [])
-              ]}
-              onChange={(value) => onMinFirstTokenMsChange?.(value === "all" ? undefined : Number(value))}
-            />
-            <CustomSelect
-              label="最大首响应"
-              value={maxFirstTokenMs === undefined ? "all" : String(maxFirstTokenMs)}
-              options={[
-                { value: "all", label: "全部首响应" },
-                { value: "100", label: "< 100ms" },
-                { value: "500", label: "< 500ms" },
-                { value: "1000", label: "< 1 秒" },
-                { value: "3000", label: "< 3 秒" },
-                ...(maxFirstTokenMs !== undefined && ![100, 500, 1000, 3000].includes(maxFirstTokenMs)
-                  ? [{ value: String(maxFirstTokenMs), label: `< ${formatDurationMs(maxFirstTokenMs)}` }]
-                  : [])
-              ]}
-              onChange={(value) => onMaxFirstTokenMsChange?.(value === "all" ? undefined : Number(value))}
-            />
-            <CustomSelect
-              label="最小首响应后耗时"
-              value={minPostFirstTokenMs === undefined ? "all" : String(minPostFirstTokenMs)}
-              options={[
-                { value: "all", label: "全部首响应后耗时" },
-                { value: "500", label: "≥ 500ms" },
-                { value: "1000", label: "≥ 1 秒" },
-                { value: "3000", label: "≥ 3 秒" },
-                { value: "10000", label: "≥ 10 秒" },
-                ...(minPostFirstTokenMs !== undefined && ![500, 1000, 3000, 10000].includes(minPostFirstTokenMs)
-                  ? [{ value: String(minPostFirstTokenMs), label: `≥ ${formatDurationMs(minPostFirstTokenMs)}` }]
-                  : [])
-              ]}
-              onChange={(value) => onMinPostFirstTokenMsChange?.(value === "all" ? undefined : Number(value))}
-            />
-            <CustomSelect
-              label="最大首响应后耗时"
-              value={maxPostFirstTokenMs === undefined ? "all" : String(maxPostFirstTokenMs)}
-              options={[
-                { value: "all", label: "全部首响应后耗时" },
-                { value: "100", label: "< 100ms" },
-                { value: "500", label: "< 500ms" },
-                { value: "1000", label: "< 1 秒" },
-                { value: "3000", label: "< 3 秒" },
-                ...(maxPostFirstTokenMs !== undefined && ![100, 500, 1000, 3000].includes(maxPostFirstTokenMs)
-                  ? [{ value: String(maxPostFirstTokenMs), label: `< ${formatDurationMs(maxPostFirstTokenMs)}` }]
-                  : [])
-              ]}
-              onChange={(value) => onMaxPostFirstTokenMsChange?.(value === "all" ? undefined : Number(value))}
-            />
-            <CustomSelect
-              label="最小生成速度"
-              value={minGenerationTps === undefined ? "all" : String(minGenerationTps)}
-              options={[
-                { value: "all", label: "全部生成速度" },
-                { value: "10", label: "≥ 10 tok/s" },
-                { value: "30", label: "≥ 30 tok/s" },
-                { value: "60", label: "≥ 60 tok/s" },
-                { value: "120", label: "≥ 120 tok/s" },
-                ...(minGenerationTps !== undefined && ![10, 30, 60, 120].includes(minGenerationTps)
-                  ? [{ value: String(minGenerationTps), label: `≥ ${minGenerationTps} tok/s` }]
-                  : [])
-              ]}
-              onChange={(value) => onMinGenerationTpsChange?.(value === "all" ? undefined : Number(value))}
-            />
-            <CustomSelect
-              label="最大生成速度"
-              value={maxGenerationTps === undefined ? "all" : String(maxGenerationTps)}
-              options={[
-                { value: "all", label: "全部生成速度" },
-                { value: "10", label: "< 10 tok/s" },
-                { value: "30", label: "< 30 tok/s" },
-                { value: "60", label: "< 60 tok/s" },
-                { value: "120", label: "< 120 tok/s" },
-                ...(maxGenerationTps !== undefined && ![10, 30, 60, 120].includes(maxGenerationTps)
-                  ? [{ value: String(maxGenerationTps), label: `< ${maxGenerationTps} tok/s` }]
-                  : [])
-              ]}
-              onChange={(value) => onMaxGenerationTpsChange?.(value === "all" ? undefined : Number(value))}
-            />
-          </div>
-        </details>
+
+        <label className="logs-search">
+          <span className="logs-search-label">搜索</span>
+          <input
+            ref={searchInputRef}
+            className="logs-search-input"
+            type="search"
+            value={searchFilter}
+            placeholder="模型名 / 请求 ID / 端点"
+            aria-label="搜索日志"
+            onChange={(event) => onSearchFilterChange(event.target.value)}
+          />
+        </label>
+        <div className="logs-primary-filters" role="group" aria-label="通道与状态筛选">
+          <CustomSelect
+            label="通道"
+            value={routeFilter}
+            options={[
+              { value: "all", label: "全部通道", count: logCounts.all },
+              { value: "primary", label: "Codex 主路由", count: logCounts.primary, meta: "primary", tone: "codex" },
+              { value: "compact", label: "Compact 压缩", count: logCounts.compact, meta: "compact", tone: "compact" },
+              { value: "claude", label: "Claude 路由", count: logCounts.claude, meta: "claude", tone: "claude" }
+            ]}
+            onChange={(value) => onRouteFilterChange(value as "all" | RouteKind)}
+          />
+          <CustomSelect
+            label="状态"
+            value={statusFilter}
+            options={[
+              { value: "all", label: "全部", count: statusCounts.all },
+              { value: "normal", label: "正常", count: statusCounts.normal, tone: "ok" },
+              { value: "error", label: "错误", count: statusCounts.error, tone: "err" }
+            ]}
+            onChange={(value) => onStatusFilterChange(value as "all" | LogStatusKind)}
+          />
+        </div>
         <div className="logs-time-presets" role="group" aria-label="快捷时间范围">
           {LOG_TIME_PRESETS.map((preset) => {
             const active = activePreset === preset.id;
@@ -1018,18 +850,6 @@ export function LogsPage({
           active={Boolean(drilldown?.calendar_tz)}
           onApply={(from, to) => onDrilldownChange(applyLogDateRange(drilldown, from, to))}
         />
-        <label className="logs-search">
-          <span className="logs-search-label">搜索</span>
-          <input
-            ref={searchInputRef}
-            className="logs-search-input"
-            type="search"
-            value={searchFilter}
-            placeholder="模型名 / 请求 ID / 端点"
-            aria-label="搜索日志"
-            onChange={(event) => onSearchFilterChange(event.target.value)}
-          />
-        </label>
         <div className="log-error-filter-field">
           <span className="log-error-filter-label" aria-hidden="true" />
           <button
@@ -1042,6 +862,237 @@ export function LogsPage({
             {statusFilter === "error" ? "全部状态" : "只看错误"}
           </button>
         </div>
+
+        <details
+          ref={filterOptionsRef}
+          className="logs-filter-options"
+          open={filtersOpen}
+          onToggle={(event) => setFiltersOpen(event.currentTarget.open)}
+        >
+          <summary>
+            <span>更多筛选</span>
+            {activeFilterCount > 0 && <span className="logs-filter-count">{activeFilterCount}</span>}
+            <span className="visually-hidden">{filterSummaryText}</span>
+          </summary>
+          <div className="logs-filter-panel">
+            <div className="logs-filter-panel-head">
+              <strong>高级筛选</strong>
+              <button type="button" className="btn btn-sm logs-filter-close" onClick={() => setFiltersOpen(false)}>收起</button>
+            </div>
+            <div className="logs-filter-groups">
+              <section className="logs-filter-group" aria-label="来源">
+                <h4>来源</h4>
+                <div className="logs-filter-group-fields">
+                  <CustomSelect
+                    label="上游 Host"
+                    value={hostFilter}
+                    options={[
+                      // The host rows come from the filtered host facet, so the "all"
+                      // entry has to be their sum. allLogCount is the whole-database
+                      // count and belongs in the stored-rows line, not here.
+                      { value: ALL_HOSTS_FILTER, label: "全部上游", count: hostOptions.reduce((total, host) => total + host.total, 0) },
+                      ...hostOptions.map((host) => ({ value: host.host, label: host.host, count: host.total }))
+                    ]}
+                    onChange={onHostFilterChange}
+                    wide
+                  />
+                  <CustomSelect
+                    label="端点"
+                    value={endpointFilter ?? "all"}
+                    options={[
+                      { value: "all", label: "全部端点" },
+                      ...endpointOptions.map((endpoint) => ({ value: endpoint, label: endpoint }))
+                    ]}
+                    onChange={(value) => onEndpointFilterChange?.(value === "all" ? undefined : value)}
+                    wide
+                  />
+                  <CustomSelect
+                    label="档案"
+                    value={profileIdFilter === undefined ? "all" : profileIdFilter ?? ""}
+                    options={[
+                      { value: "all", label: "全部档案" },
+                      ...(profileOptions ?? []).map((option) => ({ value: option.value, label: option.label, meta: option.meta })),
+                      { value: "", label: "未记录档案" },
+                      ...(profileIdFilter && !(profileOptions ?? []).some((option) => option.value === profileIdFilter)
+                        ? [{ value: profileIdFilter, label: profileIdFilter, meta: "已不在配置" }]
+                        : [])
+                    ]}
+                    onChange={(value) => onProfileIdFilterChange?.(value === "all" ? undefined : value === "" ? null : value)}
+                  />
+                </div>
+              </section>
+              <section className="logs-filter-group" aria-label="结果">
+                <h4>结果</h4>
+                <div className="logs-filter-group-fields">
+                  <CustomSelect
+                    label="结果"
+                    value={outcomeFilter === undefined ? "all" : outcomeFilter ?? ""}
+                    options={[
+                      { value: "all", label: "全部结果" },
+                      ...STREAM_OUTCOMES.map((outcome) => ({ value: outcome, label: streamOutcomeLabel(outcome) })),
+                      { value: "", label: "未记录结果" }
+                    ]}
+                    onChange={(value) => onOutcomeFilterChange?.(value === "all" ? undefined : value === "" ? null : value as StreamOutcome)}
+                  />
+                  <CustomSelect
+                    label="搜索回退"
+                    value={searchRecoveryFilter ?? "all"}
+                    options={[
+                      { value: "all", label: "全部搜索回退" },
+                      ...LOG_SEARCH_RECOVERY_FILTERS.map((filter) => ({ value: filter, label: logSearchRecoveryFilterLabel(filter) }))
+                    ]}
+                    onChange={(value) => onSearchRecoveryFilterChange?.(value === "all" ? undefined : value as LogSearchRecoveryFilter)}
+                  />
+                  <CustomSelect
+                    label="状态码"
+                    value={statusCodeFilter === undefined ? "all" : String(statusCodeFilter)}
+                    options={[
+                      { value: "all", label: "全部状态码" },
+                      ...STATUS_CODE_FILTER_OPTIONS.map((code) => ({ value: String(code), label: String(code) })),
+                      ...(statusCodeFilter !== undefined && !STATUS_CODE_FILTER_OPTIONS.includes(statusCodeFilter)
+                        ? [{ value: String(statusCodeFilter), label: String(statusCodeFilter) }]
+                        : [])
+                    ]}
+                    onChange={(value) => onStatusCodeFilterChange?.(value === "all" ? undefined : Number(value))}
+                  />
+                  <CustomSelect
+                    label="Claude 场景"
+                    value={sceneFilter ?? "all"}
+                    options={[
+                      { value: "all", label: "全部场景" },
+                      ...CLAUDE_SCENES.map((scene) => ({ value: scene, label: CLAUDE_SCENE_LABELS[scene], meta: scene }))
+                    ]}
+                    onChange={(value) => onSceneFilterChange?.(value === "all" ? undefined : isClaudeScene(value) ? value : undefined)}
+                  />
+                </div>
+              </section>
+              <section className="logs-filter-group logs-filter-group-latency" aria-label="耗时与速度">
+                <h4>耗时与速度</h4>
+                <div className="logs-filter-group-fields">
+                  <CustomSelect
+                    label="最小耗时"
+                    value={minDurationMs === undefined ? "all" : String(minDurationMs)}
+                    options={[
+                      { value: "all", label: "全部耗时" },
+                      { value: "1000", label: "≥ 1 秒" },
+                      { value: "5000", label: "≥ 5 秒" },
+                      { value: "30000", label: "≥ 30 秒" },
+                      ...(minDurationMs !== undefined && ![1000, 5000, 30000].includes(minDurationMs)
+                        ? [{ value: String(minDurationMs), label: `≥ ${formatDurationMs(minDurationMs)}` }]
+                        : [])
+                    ]}
+                    onChange={(value) => onMinDurationMsChange?.(value === "all" ? undefined : Number(value))}
+                  />
+                  <CustomSelect
+                    label="最大耗时"
+                    value={maxDurationMs === undefined ? "all" : String(maxDurationMs)}
+                    options={[
+                      { value: "all", label: "全部耗时" },
+                      { value: "100", label: "< 100ms" },
+                      { value: "1000", label: "< 1 秒" },
+                      { value: "5000", label: "< 5 秒" },
+                      ...(maxDurationMs !== undefined && ![100, 1000, 5000].includes(maxDurationMs)
+                        ? [{ value: String(maxDurationMs), label: `< ${formatDurationMs(maxDurationMs)}` }]
+                        : [])
+                    ]}
+                    onChange={(value) => onMaxDurationMsChange?.(value === "all" ? undefined : Number(value))}
+                  />
+                  <CustomSelect
+                    label="最小首响应"
+                    value={minFirstTokenMs === undefined ? "all" : String(minFirstTokenMs)}
+                    options={[
+                      { value: "all", label: "全部首响应" },
+                      { value: "500", label: "≥ 500ms" },
+                      { value: "1000", label: "≥ 1 秒" },
+                      { value: "3000", label: "≥ 3 秒" },
+                      { value: "10000", label: "≥ 10 秒" },
+                      ...(minFirstTokenMs !== undefined && ![500, 1000, 3000, 10000].includes(minFirstTokenMs)
+                        ? [{ value: String(minFirstTokenMs), label: `≥ ${formatDurationMs(minFirstTokenMs)}` }]
+                        : [])
+                    ]}
+                    onChange={(value) => onMinFirstTokenMsChange?.(value === "all" ? undefined : Number(value))}
+                  />
+                  <CustomSelect
+                    label="最大首响应"
+                    value={maxFirstTokenMs === undefined ? "all" : String(maxFirstTokenMs)}
+                    options={[
+                      { value: "all", label: "全部首响应" },
+                      { value: "100", label: "< 100ms" },
+                      { value: "500", label: "< 500ms" },
+                      { value: "1000", label: "< 1 秒" },
+                      { value: "3000", label: "< 3 秒" },
+                      ...(maxFirstTokenMs !== undefined && ![100, 500, 1000, 3000].includes(maxFirstTokenMs)
+                        ? [{ value: String(maxFirstTokenMs), label: `< ${formatDurationMs(maxFirstTokenMs)}` }]
+                        : [])
+                    ]}
+                    onChange={(value) => onMaxFirstTokenMsChange?.(value === "all" ? undefined : Number(value))}
+                  />
+                  <CustomSelect
+                    label="最小首响应后耗时"
+                    value={minPostFirstTokenMs === undefined ? "all" : String(minPostFirstTokenMs)}
+                    options={[
+                      { value: "all", label: "全部首响应后耗时" },
+                      { value: "500", label: "≥ 500ms" },
+                      { value: "1000", label: "≥ 1 秒" },
+                      { value: "3000", label: "≥ 3 秒" },
+                      { value: "10000", label: "≥ 10 秒" },
+                      ...(minPostFirstTokenMs !== undefined && ![500, 1000, 3000, 10000].includes(minPostFirstTokenMs)
+                        ? [{ value: String(minPostFirstTokenMs), label: `≥ ${formatDurationMs(minPostFirstTokenMs)}` }]
+                        : [])
+                    ]}
+                    onChange={(value) => onMinPostFirstTokenMsChange?.(value === "all" ? undefined : Number(value))}
+                  />
+                  <CustomSelect
+                    label="最大首响应后耗时"
+                    value={maxPostFirstTokenMs === undefined ? "all" : String(maxPostFirstTokenMs)}
+                    options={[
+                      { value: "all", label: "全部首响应后耗时" },
+                      { value: "100", label: "< 100ms" },
+                      { value: "500", label: "< 500ms" },
+                      { value: "1000", label: "< 1 秒" },
+                      { value: "3000", label: "< 3 秒" },
+                      ...(maxPostFirstTokenMs !== undefined && ![100, 500, 1000, 3000].includes(maxPostFirstTokenMs)
+                        ? [{ value: String(maxPostFirstTokenMs), label: `< ${formatDurationMs(maxPostFirstTokenMs)}` }]
+                        : [])
+                    ]}
+                    onChange={(value) => onMaxPostFirstTokenMsChange?.(value === "all" ? undefined : Number(value))}
+                  />
+                  <CustomSelect
+                    label="最小生成速度"
+                    value={minGenerationTps === undefined ? "all" : String(minGenerationTps)}
+                    options={[
+                      { value: "all", label: "全部生成速度" },
+                      { value: "10", label: "≥ 10 tok/s" },
+                      { value: "30", label: "≥ 30 tok/s" },
+                      { value: "60", label: "≥ 60 tok/s" },
+                      { value: "120", label: "≥ 120 tok/s" },
+                      ...(minGenerationTps !== undefined && ![10, 30, 60, 120].includes(minGenerationTps)
+                        ? [{ value: String(minGenerationTps), label: `≥ ${minGenerationTps} tok/s` }]
+                        : [])
+                    ]}
+                    onChange={(value) => onMinGenerationTpsChange?.(value === "all" ? undefined : Number(value))}
+                  />
+                  <CustomSelect
+                    label="最大生成速度"
+                    value={maxGenerationTps === undefined ? "all" : String(maxGenerationTps)}
+                    options={[
+                      { value: "all", label: "全部生成速度" },
+                      { value: "10", label: "< 10 tok/s" },
+                      { value: "30", label: "< 30 tok/s" },
+                      { value: "60", label: "< 60 tok/s" },
+                      { value: "120", label: "< 120 tok/s" },
+                      ...(maxGenerationTps !== undefined && ![10, 30, 60, 120].includes(maxGenerationTps)
+                        ? [{ value: String(maxGenerationTps), label: `< ${maxGenerationTps} tok/s` }]
+                        : [])
+                    ]}
+                    onChange={(value) => onMaxGenerationTpsChange?.(value === "all" ? undefined : Number(value))}
+                  />
+                </div>
+              </section>
+            </div>
+          </div>
+        </details>
+
         <AnimatePresence initial={false}>
           {hasActiveFilters && (
             <MotionSpan
@@ -1057,13 +1108,12 @@ export function LogsPage({
             </MotionSpan>
           )}
         </AnimatePresence>
-        <div className="logs-provider-counts">
+        <LogSavedViews filters={currentFilters()} hasActiveFilters={hasActiveFilters} onApply={applySavedView} />
+        <div className="logs-provider-counts" aria-label="提供方计数">
           <span className="route-chip codex">{PROVIDER_LABELS.openai}: {providerCounts.openai}</span>
           <span className="route-chip claude">{PROVIDER_LABELS.claude}: {providerCounts.claude}</span>
         </div>
       </div>
-
-      <LogSavedViews filters={currentFilters()} hasActiveFilters={hasActiveFilters} onApply={applySavedView} />
 
       {hasActiveFilters && <div className="logs-filter-chips" role="group" aria-label="当前筛选，点击移除单项">
         <span>筛选范围</span>

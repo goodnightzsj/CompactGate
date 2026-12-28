@@ -829,8 +829,11 @@
   .logs-provider-counts {
     display: flex;
     grid-column: 1 / -1;
+    width: 100%;
     margin-left: 0;
   }
+
+  .logs-toolbar .logs-provider-counts { margin-left: 0; }
 
   .logs-provider-counts .route-chip {
     width: auto;
@@ -848,9 +851,54 @@
     grid-row: 1;
   }
 
+  .logs-primary-filters {
+    grid-column: 1 / -1;
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
   .logs-filter-options {
     grid-column: 1 / -1;
   }
+
+  .logs-filter-options > summary {
+    width: 100%;
+    justify-content: center;
+  }
+
+  .logs-filter-panel {
+    position: static;
+    width: auto;
+    max-height: none;
+    overflow: visible;
+    padding: 8px 0 0;
+    border: 0;
+    border-radius: 0;
+    background: transparent;
+    box-shadow: none;
+  }
+
+  .logs-filter-groups {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .logs-filter-group-latency { grid-column: auto; }
+
+  .logs-filter-group-fields,
+  .logs-filter-group-latency .logs-filter-group-fields {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .logs-filter-group-fields .custom-select.is-wide {
+    grid-column: 1 / -1;
+  }
+
+  .logs-saved-views,
+  .logs-clear-filters-motion {
+    grid-column: 1 / -1;
+  }
+
+  .logs-clear-filters { width: 100%; }
 
   .logs-time-presets {
     grid-column: 1 / -1;
@@ -866,15 +914,6 @@
   .logs-toolbar .usage-date-picker {
     grid-column: 1 / -1;
     min-width: 0;
-  }
-
-  .logs-filter-fields {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-
-  .logs-filter-fields .custom-select.is-wide {
-    grid-column: 1 / -1;
   }
 
   /* `.log-row` is only ever a <tr>: `.log-table .log-row` in logs.css outranks
@@ -907,11 +946,6 @@
 @media (max-width: 720px) {
   .token-tooltip-panel {
     display: none;
-  }
-
-  .logs-filter-options > summary {
-    display: list-item;
-    list-style-position: inside;
   }
 }
 

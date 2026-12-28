@@ -460,13 +460,29 @@ describe("LogsPage loaded rows", () => {
     expect(markup).toContain('data-log-id="previous-result"');
   });
 
-  it.each([false, true])("collapses secondary filters only when narrow=%s", (narrow) => {
+  it.each([false, true])("keeps secondary filters collapsed behind 更多筛选 when narrow=%s", (narrow) => {
     vi.mocked(useNarrowViewport).mockReturnValueOnce(narrow);
     const markup = renderLogsPage([]);
-    expect(markup.includes('class="logs-filter-options" open=""')).toBe(!narrow);
+    expect(markup).not.toContain('class="logs-filter-options" open=""');
+    expect(markup).toContain("更多筛选");
     expect(markup).toContain("通道 / 状态 / 上游");
     expect(markup).toContain('aria-label="搜索日志"');
     expect(markup).toContain("只看错误");
+    expect(markup).toContain("logs-primary-filters");
+  });
+
+  it("shows the active advanced-filter count in the 更多筛选 summary and groups the panel", () => {
+    const markup = renderLogsPage([], {
+      profileIdFilter: "codex-a", sceneFilter: "background", minDurationMs: 5000, routeFilter: "claude"
+    });
+    expect(markup).toContain('class="logs-filter-count">3<');
+    expect(markup).toContain("档案：codex-a");
+    expect(markup).toContain("Claude 场景：后台任务");
+    expect(markup).toContain("耗时 ≥ 5.00s");
+    expect(markup).toContain("通道与状态筛选");
+    expect(markup).toContain(">来源</h4>");
+    expect(markup).toContain(">结果</h4>");
+    expect(markup).toContain(">耗时与速度</h4>");
   });
 
   it.each([false, true])("mounts only the visible log tree when narrow=%s", (narrow) => {
