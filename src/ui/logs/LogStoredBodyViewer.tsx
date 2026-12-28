@@ -1,7 +1,7 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import type { RequestLogEntry, StoredLogBodies } from "../../shared/types.js";
 import { api, errorSummary } from "../shared/api.js";
-import { CopyActionButton } from "./CopyActionButton.js";
+import { CopyActionButton } from "../shared/CopyActionButton.js";
 
 type StoredBodyStage = "incoming_request" | "upstream_request" | "upstream_response" | "client_response";
 type StoredBodyKey =

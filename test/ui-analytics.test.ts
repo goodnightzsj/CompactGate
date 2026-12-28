@@ -646,7 +646,9 @@ describe("analytics data helpers", () => {
       sourceDimension: "platform" as const,
       sourceMeasure: "requests" as const,
       modelMeasure: "requests" as const,
-      latencyTrend: "average" as const
+      latencyTrend: "average" as const,
+      modelSort: { key: "requests" as const, direction: "descending" as const },
+      modelPathSort: { key: "requests" as const, direction: "descending" as const }
     };
     const options = { includeOverview: true, transitionUpdates: true, snapshot: undefined, compare: "previous" };
 
@@ -688,7 +690,9 @@ describe("analytics data helpers", () => {
       sourceDimension: "platform" as const,
       sourceMeasure: "requests" as const,
       modelMeasure: "requests" as const,
-      customRange: null
+      customRange: null,
+      modelSort: { key: "requests" as const, direction: "descending" as const },
+      modelPathSort: { key: "requests" as const, direction: "descending" as const }
     };
     const markup = renderToStaticMarkup(createElement(AnalyticsDashboardPage, {
       ...pageProps,

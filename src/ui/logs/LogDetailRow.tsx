@@ -27,7 +27,7 @@ import {
 } from "./log-utils.js";
 import { LogCaptureViewer } from "./LogCaptureViewer.js";
 import { LogStoredBodyViewer } from "./LogStoredBodyViewer.js";
-import { CopyActionButton } from "./CopyActionButton.js";
+import { CopyActionButton } from "../shared/CopyActionButton.js";
 import { LogDecisionTimeline } from "./LogDecisionTimeline.js";
 import { LogTimingBar } from "./LogTimingBar.js";
 import { withOpenLogIdHash } from "./log-filter-url.js";

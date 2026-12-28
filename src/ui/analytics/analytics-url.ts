@@ -1,6 +1,12 @@
 import { useEffect } from "react";
 import type { StudioPage } from "../app-types.js";
-import type { AnalyticsPreferences } from "./AnalyticsDashboardPage.js";
+import type {
+  AnalyticsPreferences,
+  ModelPathSortKey,
+  ModelSortKey,
+  SortDirection,
+  SortPreference
+} from "./AnalyticsDashboardPage.js";
 import type { UsagePreferences } from "./UsageAnalyticsPage.js";
 import {
   dateInputsToRange,
@@ -15,13 +21,23 @@ const DEFAULT_ANALYTICS_PREFERENCES: AnalyticsPreferences = {
   sourceMeasure: "requests",
   modelMeasure: "requests",
   customRange: null,
-  latencyTrend: "average"
+  latencyTrend: "average",
+  modelSort: { key: "requests", direction: "descending" },
+  modelPathSort: { key: "requests", direction: "descending" }
 };
 
 const PRESETS: readonly AnalyticsPreset[] = ["24h", "7d", "30d"];
 const DIMENSIONS = ["platform", "host"] as const;
 const MEASURES = ["requests", "total_tokens"] as const;
 const LATENCY_TRENDS = ["average", "p50", "p95"] as const;
+const MODEL_SORT_KEYS: readonly ModelSortKey[] = [
+  "requests", "error_requests", "average_duration_ms", "average_first_token_ms", "average_post_first_token_ms",
+  "duration_p50_ms", "duration_p95_ms", "first_token_p50_ms", "first_token_p95_ms",
+  "post_first_token_p50_ms", "post_first_token_p95_ms"
+];
+const MODEL_PATH_SORT_KEYS: readonly ModelPathSortKey[] = [
+  "requests", "error_requests", "cache_hit_rate", "total_tokens", "average_duration_ms"
+];
 const GRANULARITIES: readonly AnalyticsGranularity[] = ["hour", "day"];
 
 function hashPage(hash: string): string {
@@ -49,6 +65,42 @@ function readCustomRange(params: URLSearchParams): { from: string; to: string } 
   return { from, to };
 }
 
+/**
+ * Reads one table sort pair (`sort=duration_p95_ms&dir=asc`). An omitted `dir`
+ * keeps the default descending order; an omitted or unknown key falls back to
+ * the default key, and a pair with neither side valid is ignored.
+ */
+function readSortPreference<K extends string>(
+  params: URLSearchParams,
+  keyParam: string,
+  dirParam: string,
+  allowed: readonly K[],
+  fallback: SortPreference<K>
+): SortPreference<K> | null {
+  const key = pick(params.get(keyParam), allowed);
+  const rawDirection = params.get(dirParam);
+  const direction: SortDirection | undefined = rawDirection === "asc"
+    ? "ascending"
+    : rawDirection === "desc"
+      ? "descending"
+      : undefined;
+  if (!key && !direction) return null;
+  return { key: key ?? fallback.key, direction: direction ?? fallback.direction };
+}
+
+/** Writes only non-default sorts; ascending is explicit as `dir=asc` (or `path_dir=asc`). */
+function writeSortPreference<K extends string>(
+  params: URLSearchParams,
+  keyParam: string,
+  dirParam: string,
+  sort: SortPreference<K>,
+  fallback: SortPreference<K>
+): void {
+  if (sort.key === fallback.key && sort.direction === fallback.direction) return;
+  params.set(keyParam, sort.key);
+  if (sort.direction === "ascending") params.set(dirParam, "asc");
+}
+
 /** Reads dashboard preferences from `#analytics?preset=7d&source=host&…` or `#analytics?from=…&to=…`. */
 export function readAnalyticsPreferencesFromHash(hash: string): AnalyticsPreferences | null {
   if (hashPage(hash) !== "analytics") return null;
@@ -73,6 +125,10 @@ export function readAnalyticsPreferencesFromHash(hash: string): AnalyticsPrefere
   if (modelMeasure) { preferences.modelMeasure = modelMeasure; found = true; }
   const latencyTrend = pick(params.get("trend"), LATENCY_TRENDS);
   if (latencyTrend) { preferences.latencyTrend = latencyTrend; found = true; }
+  const modelSort = readSortPreference(params, "sort", "dir", MODEL_SORT_KEYS, DEFAULT_ANALYTICS_PREFERENCES.modelSort);
+  if (modelSort) { preferences.modelSort = modelSort; found = true; }
+  const modelPathSort = readSortPreference(params, "path_sort", "path_dir", MODEL_PATH_SORT_KEYS, DEFAULT_ANALYTICS_PREFERENCES.modelPathSort);
+  if (modelPathSort) { preferences.modelPathSort = modelPathSort; found = true; }
   return found ? preferences : null;
 }
 
@@ -97,6 +153,8 @@ export function analyticsPreferencesQuery(preferences: AnalyticsPreferences): st
   if (preferences.latencyTrend !== DEFAULT_ANALYTICS_PREFERENCES.latencyTrend) {
     params.set("trend", preferences.latencyTrend);
   }
+  writeSortPreference(params, "sort", "dir", preferences.modelSort, DEFAULT_ANALYTICS_PREFERENCES.modelSort);
+  writeSortPreference(params, "path_sort", "path_dir", preferences.modelPathSort, DEFAULT_ANALYTICS_PREFERENCES.modelPathSort);
   return params.toString();
 }
 

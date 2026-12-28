@@ -27,6 +27,7 @@ import {
   useLogStats
 } from "./analytics-data.js";
 import { DateRangePicker } from "./DateRangePicker.js";
+import { CopyActionButton } from "../shared/CopyActionButton.js";
 
 const TABLE_PAGE_SIZE = 24;
 
@@ -92,6 +93,14 @@ export function UsageAnalyticsPage({ preferences, onPreferencesChange, onNavigat
             导出 CSV
           </button>
           <button type="button" className="btn btn-sm analytics-refresh" disabled={stats.loading} onClick={stats.refresh}>{stats.loading ? "刷新中..." : "刷新"}</button>
+          <CopyActionButton
+            className="analytics-copy-link"
+            ariaLabel="复制当前用量视图链接"
+            idleText="复制视图链接"
+            copiedText="已复制"
+            copiedStatus="已复制用量视图链接"
+            getText={() => window.location.href}
+          />
           <button type="button" className="btn btn-sm" disabled={!stats.data}
             onClick={() => stats.data && onOpenLogs(stats.data.range)}>查看该统计范围日志</button>
         </div>

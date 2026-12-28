@@ -1,9 +1,9 @@
 // @vitest-environment jsdom
-import { act } from "react";
+import { act, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import * as analyticsData from "../src/ui/analytics/analytics-data.js";
-import { AnalyticsDashboardPage } from "../src/ui/analytics/AnalyticsDashboardPage.js";
+import { AnalyticsDashboardPage, type AnalyticsPreferences } from "../src/ui/analytics/AnalyticsDashboardPage.js";
 import type { LogStatsMetric, LogStatsSnapshot, LogStatsSummary } from "../src/shared/types.js";
 
 class Observer { observe() {} unobserve() {} disconnect() {} }
@@ -427,14 +427,18 @@ describe("dashboard secondary breakdowns", () => {
     document.body.append(container);
     const root = createRoot(container);
     try {
-      await act(async () => root.render(
-        <AnalyticsDashboardPage
-          preferences={null}
-          onPreferencesChange={() => undefined}
-          onNavigate={() => undefined}
-          onOpenLogs={() => undefined}
-        />
-      ));
+      function Harness() {
+        const [preferences, setPreferences] = useState<AnalyticsPreferences | null>(null);
+        return (
+          <AnalyticsDashboardPage
+            preferences={preferences}
+            onPreferencesChange={setPreferences}
+            onNavigate={() => undefined}
+            onOpenLogs={() => undefined}
+          />
+        );
+      }
+      await act(async () => root.render(<Harness />));
       const panel = [...container.querySelectorAll(".analytics-panel")]
         .find((element) => element.querySelector("h3")?.textContent === "模型耗时")!;
       const order = () => [...panel.querySelectorAll("tbody .analytics-drilldown")].map((button) => button.textContent);
@@ -526,14 +530,18 @@ describe("dashboard secondary breakdowns", () => {
     document.body.append(container);
     const root = createRoot(container);
     try {
-      await act(async () => root.render(
-        <AnalyticsDashboardPage
-          preferences={null}
-          onPreferencesChange={() => undefined}
-          onNavigate={() => undefined}
-          onOpenLogs={() => undefined}
-        />
-      ));
+      function Harness() {
+        const [preferences, setPreferences] = useState<AnalyticsPreferences | null>(null);
+        return (
+          <AnalyticsDashboardPage
+            preferences={preferences}
+            onPreferencesChange={setPreferences}
+            onNavigate={() => undefined}
+            onOpenLogs={() => undefined}
+          />
+        );
+      }
+      await act(async () => root.render(<Harness />));
       const panel = [...container.querySelectorAll(".analytics-panel")]
         .find((element) => element.querySelector("h3")?.textContent === "模型路径")!;
       const order = () => [...panel.querySelectorAll("tbody .analytics-drilldown")].map((button) => button.textContent);

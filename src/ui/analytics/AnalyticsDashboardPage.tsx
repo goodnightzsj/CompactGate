@@ -9,6 +9,7 @@ import {
   formatMetricNumber
 } from "../shared/format.js";
 import { DateRangePicker } from "./DateRangePicker.js";
+import { CopyActionButton } from "../shared/CopyActionButton.js";
 import {
   AnalyticsDistribution,
   AnalyticsDurationHistogram,
@@ -68,6 +69,24 @@ const LATENCY_TREND_OPTIONS = [
 type SourceDimension = typeof SOURCE_OPTIONS[number]["value"];
 type DistributionMeasure = typeof MEASURE_OPTIONS[number]["value"];
 export type LatencyTrendStat = typeof LATENCY_TREND_OPTIONS[number]["value"];
+export type SortDirection = "ascending" | "descending";
+export interface SortPreference<K extends string> {
+  key: K;
+  direction: SortDirection;
+}
+export type ModelSortKey =
+  | "requests"
+  | "error_requests"
+  | "average_duration_ms"
+  | "average_first_token_ms"
+  | "average_post_first_token_ms"
+  | "duration_p50_ms"
+  | "duration_p95_ms"
+  | "first_token_p50_ms"
+  | "first_token_p95_ms"
+  | "post_first_token_p50_ms"
+  | "post_first_token_p95_ms";
+export type ModelPathSortKey = "requests" | "error_requests" | "cache_hit_rate" | "total_tokens" | "average_duration_ms";
 
 export interface AnalyticsPreferences {
   preset: AnalyticsPreset;
@@ -78,6 +97,10 @@ export interface AnalyticsPreferences {
   customRange: { from: string; to: string } | null;
   /** Statistic plotted by the duration trend chart: mean, P50 or P95. */
   latencyTrend: LatencyTrendStat;
+  /** Sort state of the model latency table; mirrored into `#analytics?sort=&dir=`. */
+  modelSort: SortPreference<ModelSortKey>;
+  /** Sort state of the model path table; mirrored into `#analytics?path_sort=&path_dir=`. */
+  modelPathSort: SortPreference<ModelPathSortKey>;
 }
 
 const DEFAULT_PREFERENCES: AnalyticsPreferences = {
@@ -86,7 +109,9 @@ const DEFAULT_PREFERENCES: AnalyticsPreferences = {
   sourceMeasure: "requests",
   modelMeasure: "requests",
   customRange: null,
-  latencyTrend: "average"
+  latencyTrend: "average",
+  modelSort: { key: "requests", direction: "descending" },
+  modelPathSort: { key: "requests", direction: "descending" }
 };
 
 export function AnalyticsDashboardPage({ preferences, onPreferencesChange, onNavigate, onOpenLogs, onOpenLog, snapshot }: {
@@ -97,8 +122,8 @@ export function AnalyticsDashboardPage({ preferences, onPreferencesChange, onNav
   onOpenLog?: (requestId: string) => void;
   snapshot?: RefObject<AnalyticsSnapshotCache | null>;
 }) {
-  const current: AnalyticsPreferences = preferences ?? DEFAULT_PREFERENCES;
-  const { preset, sourceDimension, sourceMeasure, modelMeasure, latencyTrend } = current;
+  const current: AnalyticsPreferences = preferences ? { ...DEFAULT_PREFERENCES, ...preferences } : DEFAULT_PREFERENCES;
+  const { preset, sourceDimension, sourceMeasure, modelMeasure, latencyTrend, modelSort, modelPathSort } = current;
   const defaultDates = useMemo(() => defaultUsageDates(), []);
   const [rangeError, setRangeError] = useState<string | null>(null);
   const customFrom = current.customRange?.from ?? null;
@@ -130,10 +155,6 @@ export function AnalyticsDashboardPage({ preferences, onPreferencesChange, onNav
     () => stats.data ? hourlyProfile(stats.data.trend) : [],
     [stats.data]
   );
-  const [modelSort, setModelSort] = useState<{ key: ModelSortKey; direction: SortDirection }>({
-    key: "requests",
-    direction: "descending"
-  });
   const sortedModels = useMemo(() => {
     if (!stats.data) return [];
     return stats.data.by_model
@@ -147,10 +168,6 @@ export function AnalyticsDashboardPage({ preferences, onPreferencesChange, onNav
       ))
       .map(({ row }) => row);
   }, [modelSort, stats.data]);
-  const [modelPathSort, setModelPathSort] = useState<{ key: ModelPathSortKey; direction: SortDirection }>({
-    key: "requests",
-    direction: "descending"
-  });
   const sortedModelMappings = useMemo(() => {
     if (!stats.data) return [];
     return stats.data.model_mappings
@@ -200,11 +217,11 @@ export function AnalyticsDashboardPage({ preferences, onPreferencesChange, onNav
   }
 
   function toggleModelSort(key: ModelSortKey) {
-    setModelSort((previous) => nextSort(previous, key));
+    onPreferencesChange({ ...current, modelSort: nextSort(current.modelSort, key) });
   }
 
   function toggleModelPathSort(key: ModelPathSortKey) {
-    setModelPathSort((previous) => nextSort(previous, key));
+    onPreferencesChange({ ...current, modelPathSort: nextSort(current.modelPathSort, key) });
   }
 
   return (
@@ -242,6 +259,14 @@ export function AnalyticsDashboardPage({ preferences, onPreferencesChange, onNav
             onApply={applyCustomRange}
           />
           <button type="button" className="btn btn-sm analytics-refresh" disabled={stats.loading} onClick={stats.refresh}>{stats.loading ? "刷新中..." : "刷新"}</button>
+          <CopyActionButton
+            className="analytics-copy-link"
+            ariaLabel="复制当前分析视图链接"
+            idleText="复制视图链接"
+            copiedText="已复制"
+            copiedStatus="已复制视图链接"
+            getText={() => window.location.href}
+          />
           <button type="button" className="btn btn-sm" disabled={!stats.data}
             onClick={() => stats.data && onOpenLogs(stats.data.range)}>查看该统计范围日志</button>
         </div>
@@ -806,20 +831,6 @@ function latencyDeltaLabel(
   return parts.length === 0 ? null : `较上一周期 ${parts.join(" · ")}`;
 }
 
-type ModelSortKey =
-  | "requests"
-  | "error_requests"
-  | "average_duration_ms"
-  | "average_first_token_ms"
-  | "average_post_first_token_ms"
-  | "duration_p50_ms"
-  | "duration_p95_ms"
-  | "first_token_p50_ms"
-  | "first_token_p95_ms"
-  | "post_first_token_p50_ms"
-  | "post_first_token_p95_ms";
-type SortDirection = "ascending" | "descending";
-
 /** Nulls always sort last; ties keep their source order in both directions. */
 function compareSortValues(
   a: number | null,
@@ -838,16 +849,14 @@ function compareSortValues(
 
 /** Clicking the active descending column flips it; any other column starts descending. */
 function nextSort<K extends string>(
-  previous: { key: K; direction: SortDirection },
+  previous: SortPreference<K>,
   key: K
-): { key: K; direction: SortDirection } {
+): SortPreference<K> {
   return {
     key,
     direction: previous.key === key && previous.direction === "descending" ? "ascending" : "descending"
   };
 }
-
-type ModelPathSortKey = "requests" | "error_requests" | "cache_hit_rate" | "total_tokens" | "average_duration_ms";
 
 function modelPathSortValue(row: LogStatsSnapshot["model_mappings"][number], key: ModelPathSortKey): number | null {
   switch (key) {
@@ -878,7 +887,7 @@ function modelSortValue(row: LogStatsSnapshot["by_model"][number], key: ModelSor
 function SortableHeader<K extends string>({ label, sortKey, sort, onSort }: {
   label: string;
   sortKey: K;
-  sort: { key: K; direction: SortDirection };
+  sort: SortPreference<K>;
   onSort: (key: K) => void;
 }) {
   const active = sort.key === sortKey;

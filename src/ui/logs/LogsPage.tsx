@@ -26,7 +26,7 @@ import {
 import { readOpenLogIdFromHash, writeOpenLogIdToHash, logFiltersToQuery, type LogFilterState } from "./log-filter-url.js";
 import type { LogSavedView } from "./log-views.js";
 import { LogSavedViews } from "./LogSavedViews.js";
-import { CopyActionButton } from "./CopyActionButton.js";
+import { CopyActionButton } from "../shared/CopyActionButton.js";
 import {
   activeLogTimePreset,
   applyLogDateRange,

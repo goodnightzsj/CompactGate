@@ -1407,6 +1407,12 @@
   opacity: 0.45;
 }
 
+.analytics-header-actions .btn.is-copied {
+  border-color: color-mix(in srgb, var(--jade) 40%, var(--hairline));
+  background: var(--jade-soft);
+  color: var(--jade);
+}
+
 /* ── Studio 2.0: dashboard surfaces and live pulse ──────── */
 .stat-card,
 .dashboard-routing,

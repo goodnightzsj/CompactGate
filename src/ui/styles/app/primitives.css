@@ -368,6 +368,14 @@ textarea:hover,
   white-space: nowrap;
 }
 
+/* Copy failures drop onto their own line under the shared copy buttons. */
+.copy-action-feedback {
+  flex-basis: 100%;
+  color: var(--brick);
+  font-family: var(--font-ui);
+  font-weight: 400;
+}
+
 .error-note {
   margin: 0;
   padding: 10px 12px;

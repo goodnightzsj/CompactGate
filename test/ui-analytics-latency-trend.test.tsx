@@ -59,7 +59,9 @@ function snapshot(): LogStatsSnapshot {
 
 const BASE: AnalyticsPreferences = {
   preset: "24h", sourceDimension: "platform", sourceMeasure: "requests", modelMeasure: "requests",
-  customRange: null, latencyTrend: "average"
+  customRange: null, latencyTrend: "average",
+  modelSort: { key: "requests", direction: "descending" },
+  modelPathSort: { key: "requests", direction: "descending" }
 };
 
 describe("dashboard duration trend statistic switch", () => {

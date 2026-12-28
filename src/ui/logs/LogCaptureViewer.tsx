@@ -15,7 +15,7 @@ import {
   captureDownloadUrl,
   fetchCaptureRecord
 } from "./capture-client.js";
-import { CopyActionButton } from "./CopyActionButton.js";
+import { CopyActionButton } from "../shared/CopyActionButton.js";
 
 type CaptureStage =
   | "incoming_request"

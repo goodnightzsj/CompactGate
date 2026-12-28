@@ -31,7 +31,9 @@ const DEFAULT_ANALYTICS = {
   sourceMeasure: "requests" as const,
   modelMeasure: "requests" as const,
   customRange: null,
-  latencyTrend: "average" as const
+  latencyTrend: "average" as const,
+  modelSort: { key: "requests" as const, direction: "descending" as const },
+  modelPathSort: { key: "requests" as const, direction: "descending" as const }
 };
 
 it("reads dashboard preferences only from the analytics hash", () => {
@@ -100,6 +102,50 @@ it("serializes the duration trend statistic and round-trips it with a custom ran
   expect(analyticsPreferencesQuery(ranged)).toBe("from=2026-12-01&to=2026-12-07&trend=p50");
   expect(readAnalyticsPreferencesFromHash(analyticsPreferencesHash(ranged, "#analytics")!)).toEqual(ranged);
   expect(analyticsPreferencesQuery({ ...DEFAULT_ANALYTICS, latencyTrend: "average" })).toBe("");
+});
+
+it("reads and serializes model table sort preferences with defaults omitted", () => {
+  expect(readAnalyticsPreferencesFromHash("#analytics?sort=duration_p95_ms")).toEqual({
+    ...DEFAULT_ANALYTICS, modelSort: { key: "duration_p95_ms", direction: "descending" }
+  });
+  expect(readAnalyticsPreferencesFromHash("#analytics?sort=duration_p95_ms&dir=asc")).toEqual({
+    ...DEFAULT_ANALYTICS, modelSort: { key: "duration_p95_ms", direction: "ascending" }
+  });
+  expect(readAnalyticsPreferencesFromHash("#analytics?sort=requests&dir=asc")).toEqual({
+    ...DEFAULT_ANALYTICS, modelSort: { key: "requests", direction: "ascending" }
+  });
+  expect(readAnalyticsPreferencesFromHash("#analytics?dir=asc")).toEqual({
+    ...DEFAULT_ANALYTICS, modelSort: { key: "requests", direction: "ascending" }
+  });
+  expect(readAnalyticsPreferencesFromHash("#analytics?path_sort=cache_hit_rate&path_dir=asc")).toEqual({
+    ...DEFAULT_ANALYTICS, modelPathSort: { key: "cache_hit_rate", direction: "ascending" }
+  });
+  expect(readAnalyticsPreferencesFromHash("#analytics?path_sort=average_duration_ms")).toEqual({
+    ...DEFAULT_ANALYTICS, modelPathSort: { key: "average_duration_ms", direction: "descending" }
+  });
+  expect(readAnalyticsPreferencesFromHash("#analytics?sort=unknown&dir=up")).toBeNull();
+  expect(readAnalyticsPreferencesFromHash("#analytics?path_sort=nope&path_dir=sideways")).toBeNull();
+  expect(readAnalyticsPreferencesFromHash("#analytics?preset=7d&sort=unknown")).toEqual({
+    ...DEFAULT_ANALYTICS, preset: "7d"
+  });
+
+  const sorted = {
+    ...DEFAULT_ANALYTICS,
+    modelSort: { key: "duration_p95_ms" as const, direction: "ascending" as const },
+    modelPathSort: { key: "cache_hit_rate" as const, direction: "descending" as const }
+  };
+  expect(analyticsPreferencesQuery(sorted)).toBe("sort=duration_p95_ms&dir=asc&path_sort=cache_hit_rate");
+  expect(analyticsPreferencesHash(sorted, "#analytics")).toBe("#analytics?sort=duration_p95_ms&dir=asc&path_sort=cache_hit_rate");
+  expect(readAnalyticsPreferencesFromHash(analyticsPreferencesHash(sorted, "#analytics")!)).toEqual(sorted);
+  expect(analyticsPreferencesQuery({ ...DEFAULT_ANALYTICS, modelSort: { key: "requests", direction: "ascending" } })).toBe("sort=requests&dir=asc");
+  expect(analyticsPreferencesQuery({ ...DEFAULT_ANALYTICS, modelPathSort: { key: "requests", direction: "ascending" } })).toBe("path_sort=requests&path_dir=asc");
+  const withTrend = {
+    ...DEFAULT_ANALYTICS,
+    latencyTrend: "p95" as const,
+    modelSort: { key: "first_token_p95_ms" as const, direction: "descending" as const }
+  };
+  expect(analyticsPreferencesQuery(withTrend)).toBe("trend=p95&sort=first_token_p95_ms");
+  expect(readAnalyticsPreferencesFromHash(analyticsPreferencesHash(withTrend, "#analytics")!)).toEqual(withTrend);
 });
 
 it("reads and serializes usage preferences against the default range", () => {

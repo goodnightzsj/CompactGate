@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState } from "react";
-import { errorSummary } from "../shared/api.js";
+import { errorSummary } from "./api.js";
 
 /**
- * Copy button shared by the log detail actions and raw-body viewers. It shows
- * "copied" feedback for 1.6 seconds and announces failures to assistive tech.
+ * Copy button shared by the log detail actions, raw-body viewers and the
+ * analytics view links. It shows "copied" feedback for 1.6 seconds and
+ * announces failures to assistive tech.
  */
 export function CopyActionButton({ className, ariaLabel, idleText, copiedText, copiedStatus, getText }: {
   className: string;
@@ -39,7 +40,7 @@ export function CopyActionButton({ className, ariaLabel, idleText, copiedText, c
       aria-label={ariaLabel}
     >
       {copied ? copiedText : idleText}
-      <span className={status.startsWith("复制失败") ? "log-copy-feedback" : "visually-hidden"} role="status">{status}</span>
+      <span className={status.startsWith("复制失败") ? "copy-action-feedback" : "visually-hidden"} role="status">{status}</span>
     </button>
   );
 }

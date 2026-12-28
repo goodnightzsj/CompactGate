@@ -1108,13 +1108,6 @@
   min-width: 0;
 }
 
-.log-copy-feedback {
-  flex-basis: 100%;
-  color: var(--brick);
-  font-family: var(--font-ui);
-  font-weight: 400;
-}
-
 .log-copy-button {
   flex: 0 0 auto;
   height: 24px;
