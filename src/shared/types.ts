@@ -754,6 +754,8 @@ export interface LogStatsMetric {
   average_first_token_ms: number | null;
   /** Average post-first-token latency (duration minus first token) over rows with both samples. */
   average_post_first_token_ms: number | null;
+  /** Average generation rate (output tokens per second) over rows with a valid generation sample. */
+  average_generation_tps: number | null;
 }
 
 export interface LogStatsSummary extends LogStatsMetric {
@@ -765,12 +767,18 @@ export interface LogStatsSummary extends LogStatsMetric {
   post_first_token_p50_ms: number | null;
   /** Post-first-token latency (duration minus first token) P95 over rows with both samples. */
   post_first_token_p95_ms: number | null;
+  /** Generation rate P50 over rows with a valid generation sample. */
+  generation_p50_tps: number | null;
+  /** Generation rate P95 over rows with a valid generation sample. */
+  generation_p95_tps: number | null;
   /** Valid total-duration samples behind the duration percentiles and average. */
   duration_samples: number;
   /** Valid first-token samples behind the first-token percentiles and average. */
   first_token_samples: number;
   /** Valid post-first-token samples behind the post-first-token percentiles and average. */
   post_first_token_samples: number;
+  /** Valid generation samples behind the generation-rate percentiles and average. */
+  generation_samples: number;
   average_rpm: number;
   average_tpm: number;
 }
@@ -793,7 +801,8 @@ export interface LogTrendPercentiles {
 export type LogUsageSummary = Omit<LogStatsSummary,
   "duration_p50_ms" | "duration_p95_ms" | "first_token_p50_ms" | "first_token_p95_ms" |
   "post_first_token_p50_ms" | "post_first_token_p95_ms" |
-  "duration_samples" | "first_token_samples" | "post_first_token_samples"
+  "generation_p50_tps" | "generation_p95_tps" |
+  "duration_samples" | "first_token_samples" | "post_first_token_samples" | "generation_samples"
 >;
 
 /** The equally long window immediately before the requested range (`compare=previous`). */
@@ -895,6 +904,8 @@ export interface LogStatsSnapshot {
     average_first_token_ms: number | null;
     /** Per-model average post-first-token latency over rows with both samples. */
     average_post_first_token_ms: number | null;
+    /** Per-model average generation rate (output tokens per second) over rows with a valid generation sample. */
+    average_generation_tps: number | null;
     /** Per-model total-duration P50 over rows with a duration sample (full view only). */
     duration_p50_ms?: number | null;
     /** Per-model total-duration P95 over rows with a duration sample (full view only). */

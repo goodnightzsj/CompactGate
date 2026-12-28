@@ -502,11 +502,11 @@ describe("RequestLogger stats", () => {
       expect(usage.by_model).toEqual(full.by_model.map(({
         model, requests, error_requests, usage_observed_requests, input_tokens, output_tokens,
         cache_read_tokens, cache_creation_tokens, reasoning_tokens, total_tokens,
-        average_duration_ms, average_first_token_ms, average_post_first_token_ms
+        average_duration_ms, average_first_token_ms, average_post_first_token_ms, average_generation_tps
       }) => ({
         model, requests, error_requests, usage_observed_requests, input_tokens, output_tokens,
         cache_read_tokens, cache_creation_tokens, reasoning_tokens, total_tokens,
-        average_duration_ms, average_first_token_ms, average_post_first_token_ms
+        average_duration_ms, average_first_token_ms, average_post_first_token_ms, average_generation_tps
       })));
       // The token composition stays in the usage view; only percentiles and samples are stripped.
       expect(usage.by_model.map((row) => [
@@ -541,11 +541,12 @@ describe("RequestLogger stats", () => {
         expect(row).not.toHaveProperty("post_first_token_samples");
       }
       for (const field of ["by_host", "by_route", "by_status", "by_credential", "by_outcome", "by_error", "duration_histogram", "first_token_histogram", "post_first_token_histogram", "slowest_requests", "slowest_first_token_requests", "slowest_post_first_token_requests", "model_mappings"]) expect(usage).not.toHaveProperty(field);
-      for (const field of ["duration_p50_ms", "duration_p95_ms", "first_token_p50_ms", "first_token_p95_ms", "post_first_token_p50_ms", "post_first_token_p95_ms", "duration_samples", "first_token_samples", "post_first_token_samples"]) {
+      for (const field of ["duration_p50_ms", "duration_p95_ms", "first_token_p50_ms", "first_token_p95_ms", "post_first_token_p50_ms", "post_first_token_p95_ms", "generation_p50_tps", "generation_p95_tps", "duration_samples", "first_token_samples", "post_first_token_samples", "generation_samples"]) {
         expect(usage.summary).not.toHaveProperty(field);
       }
       // Averages stay in the usage summary, like average_duration_ms and average_first_token_ms.
       expect(usage.summary).toHaveProperty("average_post_first_token_ms", null);
+      expect(usage.summary).toHaveProperty("average_generation_tps", null);
       expect(usage.overview).toBeNull();
     } finally {
       await logger.close();

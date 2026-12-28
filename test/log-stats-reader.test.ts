@@ -359,6 +359,51 @@ describe("log statistics reader", () => {
     ]);
   });
 
+  it("derives generation throughput from valid samples and ignores malformed ones", async () => {
+    const { writer } = await fixture();
+    writer.exec("DELETE FROM request_logs");
+    writer.exec(`
+      INSERT INTO request_logs(time, route, method, path, status, duration_ms, upstream_host, request_id, response_model, response_model_source, generation_sample)
+      VALUES
+        ('2026-08-07T00:00:00.000Z', 'primary', 'POST', '/v1/responses', 200, 1000, 'fixture.invalid', 'g-1', 'alpha', 'upstream', '{"first_output_ms":100,"duration_ms":500,"output_tokens":100}'),
+        ('2026-08-07T00:01:00.000Z', 'primary', 'POST', '/v1/responses', 200, 1000, 'fixture.invalid', 'g-2', 'alpha', 'upstream', '{"first_output_ms":50,"duration_ms":250,"output_tokens":50}'),
+        ('2026-08-07T00:02:00.000Z', 'primary', 'POST', '/v1/responses', 200, 1000, 'fixture.invalid', 'g-3', 'alpha', 'upstream', '{"first_output_ms":0,"duration_ms":1000,"output_tokens":100}'),
+        ('2026-08-07T00:03:00.000Z', 'primary', 'POST', '/v1/responses', 200, 1000, 'fixture.invalid', 'g-4', 'beta', 'upstream', '{"first_output_ms":20,"duration_ms":200,"output_tokens":80}'),
+        ('2026-08-07T00:04:00.000Z', 'primary', 'POST', '/v1/responses', 200, 1000, 'fixture.invalid', 'g-5', 'beta', 'upstream', '{"first_output_ms":0,"duration_ms":50,"output_tokens":100}'),
+        ('2026-08-07T00:05:00.000Z', 'primary', 'POST', '/v1/responses', 200, 1000, 'fixture.invalid', 'g-6', 'beta', 'upstream', 'not json'),
+        ('2026-08-07T00:06:00.000Z', 'primary', 'POST', '/v1/responses', 200, 1000, 'fixture.invalid', 'g-7', 'gamma', 'upstream', '{"first_output_ms":0,"duration_ms":500,"output_tokens":true}'),
+        ('2026-08-07T00:07:00.000Z', 'primary', 'POST', '/v1/responses', 200, 1000, 'fixture.invalid', 'g-8', 'gamma', 'upstream', '{"first_output_ms":0,"duration_ms":"500","output_tokens":100}'),
+        ('2026-08-07T00:08:00.000Z', 'primary', 'POST', '/v1/responses', 200, 1000, 'fixture.invalid', 'g-9', 'gamma', 'upstream', NULL),
+        ('2026-08-07T00:09:00.000Z', 'primary', 'POST', '/v1/responses', 200, 1000, 'fixture.invalid', 'g-10', 'gamma', 'upstream', '{"first_output_ms":0,"duration_ms":500,"output_tokens":-1}'),
+        ('2026-08-07T00:10:00.000Z', 'primary', 'POST', '/v1/responses', 200, 1000, 'fixture.invalid', 'g-11', 'gamma', 'upstream', '{"first_output_ms":-1,"duration_ms":500,"output_tokens":100}'),
+        ('2026-08-07T00:11:00.000Z', 'primary', 'POST', '/v1/responses', 200, 1000, 'fixture.invalid', 'g-12', 'gamma', 'upstream', '{"duration_ms":500,"output_tokens":100}'),
+        ('2026-08-07T00:12:00.000Z', 'primary', 'POST', '/v1/responses', 200, 1000, 'fixture.invalid', 'g-13', 'gamma', 'upstream', '{"first_output_ms":0,"duration_ms":500,"output_tokens":100.5}')
+    `);
+    const rounded = (value: number | null) => value === null ? null : Math.round(value * 100) / 100;
+    const full = readLogStats(writer, range);
+    expect(full.summary.average_generation_tps).toBeCloseTo(225);
+    expect(full.summary.generation_p50_tps).toBe(200);
+    expect(full.summary.generation_p95_tps).toBe(400);
+    expect(full.summary.generation_samples).toBe(4);
+    expect(full.trend[0].average_generation_tps).toBeCloseTo(225);
+    expect(full.by_model.map((row) => [row.model, rounded(row.average_generation_tps)])).toEqual([
+      ["gamma", null],
+      ["alpha", 166.67],
+      ["beta", 400]
+    ]);
+    const usage = readLogStats(writer, { ...range, view: "usage" });
+    expect(usage.summary.average_generation_tps).toBeCloseTo(225);
+    expect(usage.summary).not.toHaveProperty("generation_p50_tps");
+    expect(usage.summary).not.toHaveProperty("generation_p95_tps");
+    expect(usage.summary).not.toHaveProperty("generation_samples");
+    expect(usage.trend[0].average_generation_tps).toBeCloseTo(225);
+    expect(usage.by_model.map((row) => [row.model, rounded(row.average_generation_tps)])).toEqual([
+      ["gamma", null],
+      ["alpha", 166.67],
+      ["beta", 400]
+    ]);
+  });
+
   it("returns the per-model token composition in both views", async () => {
     const { writer } = await fixture();
     writer.exec("DELETE FROM request_logs");

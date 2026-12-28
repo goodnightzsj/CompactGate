@@ -43,7 +43,7 @@ const MODEL_PATH_SORT_KEYS: readonly ModelPathSortKey[] = [
 const ENDPOINT_SORT_KEYS: readonly EndpointSortKey[] = MODEL_SORT_KEYS;
 const USAGE_MODEL_SORT_KEYS: readonly UsageModelSortKey[] = [
   "requests", "error_requests", "input_tokens", "output_tokens", "cache_read_tokens",
-  "cache_creation_tokens", "cache_hit_rate", "total_tokens", "average_duration_ms"
+  "cache_creation_tokens", "cache_hit_rate", "total_tokens", "average_duration_ms", "average_generation_tps"
 ];
 const DEFAULT_USAGE_MODEL_SORT: SortPreference<UsageModelSortKey> = { key: "requests", direction: "descending" };
 const GRANULARITIES: readonly AnalyticsGranularity[] = ["hour", "day"];

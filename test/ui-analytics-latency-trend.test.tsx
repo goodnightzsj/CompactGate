@@ -20,6 +20,7 @@ function metric(overrides: Partial<LogStatsMetric> = {}): LogStatsMetric {
     input_tokens: 0, output_tokens: 0, cache_read_tokens: 0, cache_creation_tokens: 0,
     reasoning_tokens: 0, total_tokens: 0, average_duration_ms: null, average_first_token_ms: null,
     average_post_first_token_ms: null,
+    average_generation_tps: null,
     ...overrides
   };
 }
@@ -29,7 +30,8 @@ function snapshot(): LogStatsSnapshot {
     ...metric({ requests: 2 }),
     duration_p50_ms: null, duration_p95_ms: null, first_token_p50_ms: null, first_token_p95_ms: null,
     post_first_token_p50_ms: null, post_first_token_p95_ms: null,
-    duration_samples: 0, first_token_samples: 0, post_first_token_samples: 0,
+    generation_p50_tps: null, generation_p95_tps: null,
+    duration_samples: 0, first_token_samples: 0, post_first_token_samples: 0, generation_samples: 0,
     average_rpm: 0, average_tpm: 0
   };
   return {

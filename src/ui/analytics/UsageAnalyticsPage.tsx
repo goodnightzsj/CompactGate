@@ -24,6 +24,7 @@ import {
   defaultUsageDates,
   downloadUsageCsv,
   downloadUsageModelCsv,
+  formatGenerationSpeed,
   groupTrend,
   inputDate,
   nextSort,
@@ -48,7 +49,8 @@ export type UsageModelSortKey =
   | "cache_creation_tokens"
   | "cache_hit_rate"
   | "total_tokens"
-  | "average_duration_ms";
+  | "average_duration_ms"
+  | "average_generation_tps";
 
 export interface UsagePreferences {
   from: string;
@@ -297,7 +299,7 @@ export function UsageAnalyticsPage({ preferences, onPreferencesChange, onNavigat
           <AnalyticsPanel
             title="模型用量"
             className="usage-model-usage-panel"
-            meta="请求量 Top 12 · Token 构成 / 缓存命中率 / 平均耗时 · 点击表头排序 · 点击模型查看日志"
+            meta="请求量 Top 12 · Token 构成 / 缓存命中率 / 平均耗时 / 生成速度 · 点击表头排序 · 点击模型查看日志"
             actions={stats.data.by_model.length === 0 ? undefined : (
               <button type="button" className="btn btn-sm" aria-label="导出模型用量 CSV"
                 onClick={() => downloadUsageModelCsv(sortedModels)}>导出 CSV</button>
@@ -320,6 +322,7 @@ export function UsageAnalyticsPage({ preferences, onPreferencesChange, onNavigat
                       <SortableHeader label="缓存命中率" sortKey="cache_hit_rate" sort={modelSort} onSort={toggleModelSort} />
                       <SortableHeader label="总 Token" sortKey="total_tokens" sort={modelSort} onSort={toggleModelSort} />
                       <SortableHeader label="平均耗时" sortKey="average_duration_ms" sort={modelSort} onSort={toggleModelSort} />
+                      <SortableHeader label="生成速度" sortKey="average_generation_tps" sort={modelSort} onSort={toggleModelSort} />
                     </tr>
                   </thead>
                   <tbody>
@@ -341,6 +344,7 @@ export function UsageAnalyticsPage({ preferences, onPreferencesChange, onNavigat
                         <td>{cacheHitRate(row.input_tokens, row.cache_read_tokens)}</td>
                         <td><strong>{formatMetricNumber(row.total_tokens)}</strong></td>
                         <td>{formatDurationMs(roundMetric(row.average_duration_ms))}</td>
+                        <td>{formatGenerationSpeed(row.average_generation_tps)}</td>
                       </tr>
                     ))}
                   </tbody>
@@ -397,5 +401,6 @@ function usageModelSortValue(row: LogStatsSnapshot["by_model"][number], key: Usa
     case "cache_hit_rate": return cacheHitRateValue(row.input_tokens, row.cache_read_tokens);
     case "total_tokens": return row.total_tokens;
     case "average_duration_ms": return row.average_duration_ms;
+    case "average_generation_tps": return row.average_generation_tps;
   }
 }

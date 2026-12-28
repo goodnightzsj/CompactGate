@@ -10,7 +10,7 @@ import {
   formatMetricNumber,
   formatShortDateTime
 } from "../shared/format.js";
-import { cacheHitRate, durationBucketLabel, type AnalyticsTrendPoint, type HourlyProfileBucket, type SortPreference } from "./analytics-data.js";
+import { cacheHitRate, durationBucketLabel, formatGenerationSpeed, type AnalyticsTrendPoint, type HourlyProfileBucket, type SortPreference } from "./analytics-data.js";
 
 export function AnalyticsMetricGrid({
   items
@@ -823,4 +823,8 @@ export { cacheHitRate } from "./analytics-data.js";
 
 export function durationPair(p50: number | null, p95: number | null): string {
   return `${formatDurationMs(p50)} / ${formatDurationMs(p95)}`;
+}
+
+export function speedPair(p50: number | null, p95: number | null): string {
+  return `${formatGenerationSpeed(p50)} / ${formatGenerationSpeed(p95)}`;
 }

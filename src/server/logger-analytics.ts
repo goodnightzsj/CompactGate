@@ -1,5 +1,6 @@
 import type { DatabaseSync } from "node:sqlite";
 import { DAY_MS } from "../shared/log-range.js";
+import { MIN_GENERATION_DURATION_MS } from "../shared/generation-metrics.js";
 import { isStreamOutcome, STREAM_OUTCOMES } from "../shared/stream-outcome.js";
 import type {
   LogDurationBucket,
@@ -71,6 +72,27 @@ const EFFECTIVE_TOTAL = `CASE WHEN ${USAGE_OBSERVED}
   THEN MAX(COALESCE(${TOTAL}, 0), ${TOTAL_TOKEN_FLOOR})
 END`;
 
+// Generation throughput in output tokens per second, mirroring
+// readGenerationSample / generationTokensPerSecond in
+// shared/generation-metrics.ts: valid JSON whose first_output_ms is a
+// non-negative number, duration_ms reaches MIN_GENERATION_DURATION_MS and
+// output_tokens is a non-negative safe integer. json_extract/json_type throw
+// on malformed JSON, so json_valid guards them inside CASE, which
+// short-circuits; an AND chain does not guarantee evaluation order.
+const generationField = (path: string) => `json_extract(generation_sample, '${path}')`;
+const generationType = (path: string) => `json_type(generation_sample, '${path}')`;
+const GENERATION_TPS_SQL = `CASE WHEN json_valid(generation_sample) THEN
+  CASE WHEN ${generationType("$.first_output_ms")} IN ('integer', 'real')
+      AND ${generationField("$.first_output_ms")} >= 0
+      AND ${generationType("$.duration_ms")} IN ('integer', 'real')
+      AND ${generationField("$.duration_ms")} >= ${MIN_GENERATION_DURATION_MS}
+      AND ${generationType("$.output_tokens")} = 'integer'
+      AND ${generationField("$.output_tokens")} >= 0
+      AND ${generationField("$.output_tokens")} <= ${Number.MAX_SAFE_INTEGER}
+    THEN ${generationField("$.output_tokens")} * 1000.0 / ${generationField("$.duration_ms")}
+  END
+END`;
+
 const ANALYTICS_ROWS_SQL = `
     SELECT
       request_id,
@@ -96,7 +118,8 @@ const ANALYTICS_ROWS_SQL = `
       -- Writes are a breakdown in both dialects; only TOTAL_INPUT decides whether they are additive.
       ${CACHE_CREATION} AS cache_creation_tokens,
       ${REASONING} AS reasoning_tokens,
-      ${EFFECTIVE_TOTAL} AS total_tokens
+      ${EFFECTIVE_TOTAL} AS total_tokens,
+      ${GENERATION_TPS_SQL} AS generation_tps
     FROM request_logs
     WHERE time >= ? AND time < ?
 `;
@@ -114,7 +137,8 @@ const METRIC_SQL = `
   COALESCE(SUM(total_tokens), 0) AS total_tokens,
   AVG(duration_ms) AS average_duration_ms,
   AVG(first_token_ms) AS average_first_token_ms,
-  AVG(post_first_token_ms) AS average_post_first_token_ms
+  AVG(post_first_token_ms) AS average_post_first_token_ms,
+  AVG(generation_tps) AS average_generation_tps
 `;
 
 // Ascending total-duration buckets; the SQL CASE keys and the response rows
@@ -294,7 +318,8 @@ function readStatsSnapshot(db: DatabaseSync, options: LogStatsOptions): LogAnaly
       total_tokens: readNumber(row.total_tokens),
       average_duration_ms: readFiniteNumber(row.average_duration_ms),
       average_first_token_ms: readFiniteNumber(row.average_first_token_ms),
-      average_post_first_token_ms: readFiniteNumber(row.average_post_first_token_ms)
+      average_post_first_token_ms: readFiniteNumber(row.average_post_first_token_ms),
+      average_generation_tps: readFiniteNumber(row.average_generation_tps)
     })),
     by_endpoint: endpoints.map(endpointBase),
   };
@@ -528,6 +553,7 @@ function readSummary(db: DatabaseSync, options: LogStatsOptions, metric?: LogSta
   const duration = readPercentiles(db, "duration_ms", options);
   const firstToken = readPercentiles(db, "first_token_ms", options);
   const postFirstToken = readPercentiles(db, "post_first_token_ms", options);
+  const generation = readPercentiles(db, "generation_tps", options);
   return {
     ...readUsageSummary(db, options, metric),
     duration_p50_ms: duration.p50,
@@ -536,9 +562,12 @@ function readSummary(db: DatabaseSync, options: LogStatsOptions, metric?: LogSta
     first_token_p95_ms: firstToken.p95,
     post_first_token_p50_ms: postFirstToken.p50,
     post_first_token_p95_ms: postFirstToken.p95,
+    generation_p50_tps: generation.p50,
+    generation_p95_tps: generation.p95,
     duration_samples: duration.samples,
     first_token_samples: firstToken.samples,
-    post_first_token_samples: postFirstToken.samples
+    post_first_token_samples: postFirstToken.samples,
+    generation_samples: generation.samples
   };
 }
 
@@ -576,7 +605,8 @@ function readMetric(row: Record<string, unknown>): LogStatsMetric {
     total_tokens: readNumber(row.total_tokens),
     average_duration_ms: readFiniteNumber(row.average_duration_ms),
     average_first_token_ms: readFiniteNumber(row.average_first_token_ms),
-    average_post_first_token_ms: readFiniteNumber(row.average_post_first_token_ms)
+    average_post_first_token_ms: readFiniteNumber(row.average_post_first_token_ms),
+    average_generation_tps: readFiniteNumber(row.average_generation_tps)
   };
 }
 
@@ -593,11 +623,13 @@ function endpointBase(row: Record<string, unknown>): LogStatsSnapshot["by_endpoi
   };
 }
 
-type PercentileColumn = "duration_ms" | "first_token_ms" | "post_first_token_ms";
+type PercentileColumn = "duration_ms" | "first_token_ms" | "post_first_token_ms" | "generation_tps";
 
 // Each latency percentile reads one closed set of columns: the two stored
 // samples plus the derived post-first-token tail, which reuses the shared
-// filter expression so its valid rows match the log filter exactly.
+// filter expression so its valid rows match the log filter exactly. The
+// generation rate derives from the stored generation sample under the same
+// validity rules as the per-log label.
 const PERCENTILE_SOURCE_SQL: Record<PercentileColumn, { value: string; valid: string }> = {
   duration_ms: {
     value: "duration_ms",
@@ -610,6 +642,10 @@ const PERCENTILE_SOURCE_SQL: Record<PercentileColumn, { value: string; valid: st
   post_first_token_ms: {
     value: LOG_POST_FIRST_TOKEN_MS_SQL,
     valid: `${LOG_POST_FIRST_TOKEN_MS_SQL} IS NOT NULL`
+  },
+  generation_tps: {
+    value: GENERATION_TPS_SQL,
+    valid: `(${GENERATION_TPS_SQL}) IS NOT NULL`
   }
 };
 

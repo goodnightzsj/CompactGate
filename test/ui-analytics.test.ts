@@ -11,6 +11,7 @@ import {
   durationBucketLabel,
   endpointLatencyCsv,
   fetchLogStats,
+  formatGenerationSpeed,
   groupTrend,
   hourlyProfile,
   hourProfileCsv,
@@ -31,7 +32,8 @@ import {
   AnalyticsRefreshStatus,
   AnalyticsTokenBreakdownChart,
   AnalyticsTrendChart,
-  cacheHitRate
+  cacheHitRate,
+  speedPair
 } from "../src/ui/analytics/AnalyticsShared.js";
 import { AnalyticsDashboardPage } from "../src/ui/analytics/AnalyticsDashboardPage.js";
 import { UsageAnalyticsPage } from "../src/ui/analytics/UsageAnalyticsPage.js";
@@ -171,6 +173,15 @@ describe("analytics data helpers", () => {
     expect(formatCompactMetricNumber(999)).toBe("999");
     expect(formatCompactMetricNumber(1_900_000)).toBe("1.9M");
     expect(formatCompactMetricNumber(2_360_000_000)).toBe("2.4B");
+  });
+
+  it("formats generation speed in tokens per second with one decimal and a null dash", () => {
+    expect(formatGenerationSpeed(null)).toBe("-");
+    expect(formatGenerationSpeed(0)).toBe("0.0 tok/s");
+    expect(formatGenerationSpeed(42.5)).toBe("42.5 tok/s");
+    expect(formatGenerationSpeed(1_234.56)).toBe("1,234.6 tok/s");
+    expect(speedPair(null, null)).toBe("- / -");
+    expect(speedPair(40, 55.2)).toBe("40.0 tok/s / 55.2 tok/s");
   });
 
   it("uses the shared cache rate formula for overall and model metrics", () => {
@@ -552,9 +563,13 @@ describe("analytics data helpers", () => {
     stats.summary.post_first_token_p50_ms = 90;
     stats.summary.post_first_token_p95_ms = 300;
     stats.summary.average_post_first_token_ms = 140;
+    stats.summary.generation_p50_tps = 45.5;
+    stats.summary.generation_p95_tps = 60;
+    stats.summary.average_generation_tps = 50;
     stats.summary.duration_samples = 2;
     stats.summary.first_token_samples = 2;
     stats.summary.post_first_token_samples = 2;
+    stats.summary.generation_samples = 2;
     stats.overview = {
       recent: {
         one_minute: metric({ requests: 3, total_tokens: 21_200 }),
@@ -572,10 +587,14 @@ describe("analytics data helpers", () => {
           first_token_p95_ms: 80,
           post_first_token_p50_ms: 50,
           post_first_token_p95_ms: 90,
+          generation_p50_tps: 30.5,
+          generation_p95_tps: 50,
           average_post_first_token_ms: 70,
+          average_generation_tps: 40.5,
           duration_samples: 3,
           first_token_samples: 3,
           post_first_token_samples: 3,
+          generation_samples: 3,
           average_rpm: 2.4,
           average_tpm: 18_400
         }
@@ -610,7 +629,7 @@ describe("analytics data helpers", () => {
     expect(markup).toContain("近 5 分钟总耗时 P50 / P95");
     expect(markup).not.toContain("99.00 RPM");
     const latency = markup.match(/<section class="analytics-metric-section analytics-latency-metrics"[^>]*>(.*?)<\/section>/)?.[1] ?? "";
-    expect(latency.match(/<article /g)).toHaveLength(6);
+    expect(latency.match(/<article /g)).toHaveLength(8);
     expect(latency).toContain("近 5 分钟与所选范围 · P50 / P95、平均值与上期变化");
     expect(latency).toContain("30ms / 80ms");
     expect(latency).toContain("200ms / 500ms");
@@ -618,6 +637,12 @@ describe("analytics data helpers", () => {
     expect(latency).toContain("平均 40ms");
     expect(latency).toContain("平均 70ms");
     expect(latency).toContain("近 5 分钟首响应后 P50 / P95");
+    expect(latency).toContain("近 5 分钟生成速度 P50 / P95");
+    expect(latency).toContain("30.5 tok/s / 50.0 tok/s");
+    expect(latency).toContain("样本 3 · 平均 40.5 tok/s · 首个输出至终态");
+    expect(latency).toContain("24 小时生成速度 P50 / P95");
+    expect(latency).toContain("45.5 tok/s / 60.0 tok/s");
+    expect(latency).toContain("样本 2 · 平均 50.0 tok/s · 首个输出至终态");
     expect(latency).toContain("24 小时首响应 P50 / P95");
     expect(latency).toContain("24 小时总耗时 P50 / P95");
     expect(latency).toContain("24 小时首响应后 P50 / P95");
@@ -632,7 +657,7 @@ describe("analytics data helpers", () => {
     expect(latency).toContain("样本 2 · 平均 180ms");
     expect(latency).toContain("样本 2 · 平均 140ms · 总耗时 − 首响应");
     expect(latency).toContain("总耗时 − 首响应");
-    expect(latency).toContain('<h3 id="analytics-latency-heading">响应耗时</h3>');
+    expect(latency).toContain('<h3 id="analytics-latency-heading">响应耗时与生成速度</h3>');
     expect(markup.slice(0, markup.indexOf('<section class="analytics-metric-section analytics-latency-metrics"')).match(/<article /g)).toHaveLength(5);
     expect(markup).toContain("24 小时错误");
     expect(markup).not.toContain("<details");
@@ -723,7 +748,9 @@ describe("analytics data helpers", () => {
       first_token_p50_ms: 40,
       first_token_p95_ms: 200,
       post_first_token_p50_ms: 90,
-      post_first_token_p95_ms: 300
+      post_first_token_p95_ms: 300,
+      generation_p50_tps: 40,
+      generation_p95_tps: 80
     };
     stats.previous = {
       from: "2026-08-06T21:00:00.000Z",
@@ -735,7 +762,9 @@ describe("analytics data helpers", () => {
         first_token_p50_ms: 50,
         first_token_p95_ms: 200,
         post_first_token_p50_ms: 0,
-        post_first_token_p95_ms: null
+        post_first_token_p95_ms: null,
+        generation_p50_tps: 32,
+        generation_p95_tps: 100
       }
     };
     vi.spyOn(analyticsData, "useLogStats").mockReturnValue({ data: stats, preset: null, loading: false, error: null, refresh: vi.fn() });
@@ -744,8 +773,10 @@ describe("analytics data helpers", () => {
     const latency = markup.match(/<section class="analytics-metric-section analytics-latency-metrics"[^>]*>(.*?)<\/section>/)?.[1] ?? "";
     expect(latency).toContain("较上一周期 P50 -20.0% · P95 持平");
     expect(latency).toContain("较上一周期 P50 +20.0% · P95 -25.0%");
+    expect(latency).toContain("较上一周期 P50 +25.0% · P95 -20.0%");
+    expect(latency).toContain("40.0 tok/s / 80.0 tok/s");
     // The post-first-token baseline is zero and its P95 is missing: no delta line is drawn.
-    expect(latency.match(/较上一周期/g)).toHaveLength(2);
+    expect(latency.match(/较上一周期/g)).toHaveLength(3);
 
     stats.previous = null;
     const withoutPrevious = renderToStaticMarkup(createElement(AnalyticsDashboardPage, pageProps));
@@ -841,7 +872,7 @@ describe("analytics data helpers", () => {
       {
         model: "gpt-a", requests: 3, error_requests: 1, usage_observed_requests: 0,
         input_tokens: 0, output_tokens: 0, cache_read_tokens: 0, cache_creation_tokens: 0, reasoning_tokens: 0, total_tokens: 0,
-        average_duration_ms: 1200, average_first_token_ms: 300, average_post_first_token_ms: 900,
+        average_duration_ms: 1200, average_first_token_ms: 300, average_post_first_token_ms: 900, average_generation_tps: null,
         duration_p50_ms: 1000, duration_p95_ms: 2500, first_token_p50_ms: 250, first_token_p95_ms: 500,
         post_first_token_p50_ms: 800, post_first_token_p95_ms: 2000,
         duration_samples: 3, first_token_samples: 2, post_first_token_samples: 2
@@ -849,7 +880,7 @@ describe("analytics data helpers", () => {
       {
         model: null, requests: 1, error_requests: 0, usage_observed_requests: 0,
         input_tokens: 0, output_tokens: 0, cache_read_tokens: 0, cache_creation_tokens: 0, reasoning_tokens: 0, total_tokens: 0,
-        average_duration_ms: null, average_first_token_ms: null, average_post_first_token_ms: null
+        average_duration_ms: null, average_first_token_ms: null, average_post_first_token_ms: null, average_generation_tps: null
       }
     ]);
     expect(latency.startsWith("﻿")).toBe(true);
@@ -883,20 +914,20 @@ describe("analytics data helpers", () => {
         model: "gpt-a,quoted", requests: 3, error_requests: 1, usage_observed_requests: 3,
         input_tokens: 100, output_tokens: 20, cache_read_tokens: 40, cache_creation_tokens: 5,
         reasoning_tokens: 3, total_tokens: 125,
-        average_duration_ms: 1200, average_first_token_ms: 300, average_post_first_token_ms: 900
+        average_duration_ms: 1200, average_first_token_ms: 300, average_post_first_token_ms: 900, average_generation_tps: 42.5
       },
       {
         model: null, requests: 1, error_requests: 0, usage_observed_requests: 0,
         input_tokens: 0, output_tokens: 0, cache_read_tokens: 0, cache_creation_tokens: 0,
         reasoning_tokens: 0, total_tokens: 0,
-        average_duration_ms: null, average_first_token_ms: null, average_post_first_token_ms: null
+        average_duration_ms: null, average_first_token_ms: null, average_post_first_token_ms: null, average_generation_tps: null
       }
     ]);
     expect(csv.startsWith("﻿")).toBe(true);
     const lines = csv.trim().split("\n");
-    expect(lines[0]).toBe("model,requests,error_requests,input_tokens,output_tokens,cache_read_tokens,cache_creation_tokens,cache_hit_rate,total_tokens,average_duration_ms");
-    expect(lines[1]).toBe("\"gpt-a,quoted\",3,1,100,20,40,5,40.0%,125,1200");
-    expect(lines[2]).toBe("未识别模型,1,0,0,0,0,0,-,0,");
+    expect(lines[0]).toBe("model,requests,error_requests,input_tokens,output_tokens,cache_read_tokens,cache_creation_tokens,cache_hit_rate,total_tokens,average_duration_ms,average_generation_tps");
+    expect(lines[1]).toBe("\"gpt-a,quoted\",3,1,100,20,40,5,40.0%,125,1200,42.5");
+    expect(lines[2]).toBe("未识别模型,1,0,0,0,0,0,-,0,,");
   });
 
   it("exports endpoint latency CSV with raw values, samples and escaped endpoints", () => {
@@ -949,9 +980,12 @@ function snapshot(trend: LogStatsSnapshot["trend"]): LogStatsSnapshot {
     first_token_p95_ms: null,
     post_first_token_p50_ms: null,
     post_first_token_p95_ms: null,
+    generation_p50_tps: null,
+    generation_p95_tps: null,
     duration_samples: 0,
     first_token_samples: 0,
     post_first_token_samples: 0,
+    generation_samples: 0,
     average_rpm: 0,
     average_tpm: 0
   };
@@ -998,6 +1032,7 @@ function metric(overrides: Partial<LogStatsMetric> = {}): LogStatsMetric {
     average_duration_ms: null,
     average_first_token_ms: null,
     average_post_first_token_ms: null,
+    average_generation_tps: null,
     ...overrides
   };
 }

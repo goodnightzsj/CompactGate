@@ -21,6 +21,7 @@ function metric(overrides: Partial<LogStatsMetric> = {}): LogStatsMetric {
     input_tokens: 0, output_tokens: 0, cache_read_tokens: 0, cache_creation_tokens: 0,
     reasoning_tokens: 0, total_tokens: 0, average_duration_ms: null, average_first_token_ms: null,
     average_post_first_token_ms: null,
+    average_generation_tps: null,
     ...overrides
   };
 }
@@ -30,7 +31,8 @@ function snapshot(): LogStatsSnapshot {
     ...metric({ requests: 3, normal_requests: 1, error_requests: 2 }),
     duration_p50_ms: null, duration_p95_ms: null, first_token_p50_ms: null, first_token_p95_ms: null,
     post_first_token_p50_ms: null, post_first_token_p95_ms: null,
-    duration_samples: 0, first_token_samples: 0, post_first_token_samples: 0,
+    generation_p50_tps: null, generation_p95_tps: null,
+    duration_samples: 0, first_token_samples: 0, post_first_token_samples: 0, generation_samples: 0,
     average_rpm: 0, average_tpm: 0
   };
   return {
@@ -347,7 +349,7 @@ describe("dashboard secondary breakdowns", () => {
       {
         model: "gpt-a", requests: 3, error_requests: 1, usage_observed_requests: 3,
         input_tokens: 100, output_tokens: 0, cache_read_tokens: 40, cache_creation_tokens: 0, reasoning_tokens: 0, total_tokens: 120,
-        average_duration_ms: 400.4, average_first_token_ms: 150.4, average_post_first_token_ms: 250.6,
+        average_duration_ms: 400.4, average_first_token_ms: 150.4, average_post_first_token_ms: 250.6, average_generation_tps: null,
         duration_p50_ms: 300, duration_p95_ms: 900,
         first_token_p50_ms: 200, first_token_p95_ms: 600,
         post_first_token_p50_ms: 100, post_first_token_p95_ms: 400,
@@ -356,7 +358,7 @@ describe("dashboard secondary breakdowns", () => {
       {
         model: null, requests: 1, error_requests: 0, usage_observed_requests: 0,
         input_tokens: 0, output_tokens: 0, cache_read_tokens: 0, cache_creation_tokens: 0, reasoning_tokens: 0, total_tokens: 0,
-        average_duration_ms: null, average_first_token_ms: null, average_post_first_token_ms: null,
+        average_duration_ms: null, average_first_token_ms: null, average_post_first_token_ms: null, average_generation_tps: null,
         duration_p50_ms: null, duration_p95_ms: null,
         first_token_p50_ms: null, first_token_p95_ms: null,
         post_first_token_p50_ms: null, post_first_token_p95_ms: null
@@ -421,21 +423,21 @@ describe("dashboard secondary breakdowns", () => {
       {
         model: "alpha", requests: 5, error_requests: 0, usage_observed_requests: 0,
         input_tokens: 0, output_tokens: 0, cache_read_tokens: 0, cache_creation_tokens: 0, reasoning_tokens: 0, total_tokens: 0,
-        average_duration_ms: 100, average_first_token_ms: 50, average_post_first_token_ms: 100,
+        average_duration_ms: 100, average_first_token_ms: 50, average_post_first_token_ms: 100, average_generation_tps: null,
         duration_p50_ms: 100, duration_p95_ms: 900, first_token_p50_ms: 50, first_token_p95_ms: 100,
         post_first_token_p50_ms: 50, post_first_token_p95_ms: 100
       },
       {
         model: "beta", requests: 2, error_requests: 0, usage_observed_requests: 0,
         input_tokens: 0, output_tokens: 0, cache_read_tokens: 0, cache_creation_tokens: 0, reasoning_tokens: 0, total_tokens: 0,
-        average_duration_ms: 300, average_first_token_ms: 200, average_post_first_token_ms: 500,
+        average_duration_ms: 300, average_first_token_ms: 200, average_post_first_token_ms: 500, average_generation_tps: null,
         duration_p50_ms: 300, duration_p95_ms: 300, first_token_p50_ms: 200, first_token_p95_ms: 200,
         post_first_token_p50_ms: 500, post_first_token_p95_ms: 500
       },
       {
         model: "gamma", requests: 1, error_requests: 0, usage_observed_requests: 0,
         input_tokens: 0, output_tokens: 0, cache_read_tokens: 0, cache_creation_tokens: 0, reasoning_tokens: 0, total_tokens: 0,
-        average_duration_ms: null, average_first_token_ms: null, average_post_first_token_ms: null,
+        average_duration_ms: null, average_first_token_ms: null, average_post_first_token_ms: null, average_generation_tps: null,
         duration_p50_ms: null, duration_p95_ms: null, first_token_p50_ms: null, first_token_p95_ms: null,
         post_first_token_p50_ms: null, post_first_token_p95_ms: null
       }
@@ -774,7 +776,7 @@ describe("dashboard secondary breakdowns", () => {
       {
         model: "alpha", requests: 3, error_requests: 0, usage_observed_requests: 0,
         input_tokens: 0, output_tokens: 0, cache_read_tokens: 0, cache_creation_tokens: 0, reasoning_tokens: 0, total_tokens: 0,
-        average_duration_ms: 100, average_first_token_ms: 50, average_post_first_token_ms: 100,
+        average_duration_ms: 100, average_first_token_ms: 50, average_post_first_token_ms: 100, average_generation_tps: null,
         duration_p50_ms: 100, duration_p95_ms: 900, first_token_p50_ms: 50, first_token_p95_ms: 100,
         post_first_token_p50_ms: 50, post_first_token_p95_ms: 100,
         duration_samples: 3, first_token_samples: 3, post_first_token_samples: 3
@@ -782,7 +784,7 @@ describe("dashboard secondary breakdowns", () => {
       {
         model: "beta", requests: 2, error_requests: 0, usage_observed_requests: 0,
         input_tokens: 0, output_tokens: 0, cache_read_tokens: 0, cache_creation_tokens: 0, reasoning_tokens: 0, total_tokens: 0,
-        average_duration_ms: 300, average_first_token_ms: 200, average_post_first_token_ms: 500,
+        average_duration_ms: 300, average_first_token_ms: 200, average_post_first_token_ms: 500, average_generation_tps: null,
         duration_p50_ms: 300, duration_p95_ms: 300, first_token_p50_ms: 200, first_token_p95_ms: 200,
         post_first_token_p50_ms: 500, post_first_token_p95_ms: 500,
         duration_samples: 2, first_token_samples: 2, post_first_token_samples: 2
@@ -1005,13 +1007,13 @@ describe("usage model table", () => {
         model: "gpt-a", requests: 3, error_requests: 1, usage_observed_requests: 3,
         input_tokens: 100, output_tokens: 20, cache_read_tokens: 40, cache_creation_tokens: 5,
         reasoning_tokens: 3, total_tokens: 125,
-        average_duration_ms: 400.4, average_first_token_ms: 150, average_post_first_token_ms: 250
+        average_duration_ms: 400.4, average_first_token_ms: 150, average_post_first_token_ms: 250, average_generation_tps: 42.5
       },
       {
         model: null, requests: 1, error_requests: 0, usage_observed_requests: 0,
         input_tokens: 0, output_tokens: 0, cache_read_tokens: 0, cache_creation_tokens: 0,
         reasoning_tokens: 0, total_tokens: 0,
-        average_duration_ms: null, average_first_token_ms: null, average_post_first_token_ms: null
+        average_duration_ms: null, average_first_token_ms: null, average_post_first_token_ms: null, average_generation_tps: null
       }
     ]);
     vi.spyOn(analyticsData, "useLogStats").mockReturnValue({ data, preset: null, loading: false, error: null, refresh: vi.fn() });
@@ -1032,17 +1034,17 @@ describe("usage model table", () => {
         .find((element) => element.querySelector("h3")?.textContent === "模型用量")!;
       expect(panel).not.toBeUndefined();
       expect(panel.querySelector(".analytics-panel-meta")?.textContent)
-        .toBe("请求量 Top 12 · Token 构成 / 缓存命中率 / 平均耗时 · 点击表头排序 · 点击模型查看日志");
+        .toBe("请求量 Top 12 · Token 构成 / 缓存命中率 / 平均耗时 / 生成速度 · 点击表头排序 · 点击模型查看日志");
       expect([...panel.querySelectorAll("thead th")].map((cell) => cell.textContent))
         .toEqual([
           "响应模型", "请求↓", "错误↕", "输入↕", "输出↕", "缓存读取↕", "缓存创建↕",
-          "缓存命中率↕", "总 Token↕", "平均耗时↕"
+          "缓存命中率↕", "总 Token↕", "平均耗时↕", "生成速度↕"
         ]);
       const rows = [...panel.querySelectorAll("tbody tr")];
       expect(rows.map((row) => [...row.querySelectorAll("td")].map((cell) => cell.textContent)))
         .toEqual([
-          ["gpt-a ↗", "3", "1", "100", "20", "40", "5", "40.0%", "125", "400ms"],
-          ["未识别模型 ↗", "1", "0", "0", "0", "0", "0", "-", "0", "-"]
+          ["gpt-a ↗", "3", "1", "100", "20", "40", "5", "40.0%", "125", "400ms", "42.5 tok/s"],
+          ["未识别模型 ↗", "1", "0", "0", "0", "0", "0", "-", "0", "-", "-"]
         ]);
       expect(rows[0].querySelector("td.is-error")).not.toBeNull();
       expect(rows[1].querySelector("td.is-error")).toBeNull();
@@ -1065,19 +1067,19 @@ describe("usage model table", () => {
         model: "alpha", requests: 5, error_requests: 0, usage_observed_requests: 5,
         input_tokens: 100, output_tokens: 10, cache_read_tokens: 50, cache_creation_tokens: 5,
         reasoning_tokens: 1, total_tokens: 200,
-        average_duration_ms: 100, average_first_token_ms: 50, average_post_first_token_ms: 50
+        average_duration_ms: 100, average_first_token_ms: 50, average_post_first_token_ms: 50, average_generation_tps: 80.5
       },
       {
         model: "beta", requests: 2, error_requests: 1, usage_observed_requests: 2,
         input_tokens: 100, output_tokens: 30, cache_read_tokens: 10, cache_creation_tokens: 0,
         reasoning_tokens: 0, total_tokens: 300,
-        average_duration_ms: 300, average_first_token_ms: 100, average_post_first_token_ms: 200
+        average_duration_ms: 300, average_first_token_ms: 100, average_post_first_token_ms: 200, average_generation_tps: 20.5
       },
       {
         model: "gamma", requests: 1, error_requests: 0, usage_observed_requests: 0,
         input_tokens: 0, output_tokens: 0, cache_read_tokens: 0, cache_creation_tokens: 0,
         reasoning_tokens: 0, total_tokens: 0,
-        average_duration_ms: null, average_first_token_ms: null, average_post_first_token_ms: null
+        average_duration_ms: null, average_first_token_ms: null, average_post_first_token_ms: null, average_generation_tps: null
       }
     ]);
     vi.spyOn(analyticsData, "useLogStats").mockReturnValue({ data, preset: null, loading: false, error: null, refresh: vi.fn() });
@@ -1131,6 +1133,12 @@ describe("usage model table", () => {
       expect(order()).toEqual(["alpha ↗", "beta ↗", "gamma ↗"]);
       await clickHeader("总 Token");
       expect(order()).toEqual(["beta ↗", "alpha ↗", "gamma ↗"]);
+      await clickHeader("生成速度");
+      expect(order()).toEqual(["alpha ↗", "beta ↗", "gamma ↗"]);
+      expect(header("生成速度").getAttribute("aria-sort")).toBe("descending");
+      await clickHeader("生成速度");
+      expect(order()).toEqual(["beta ↗", "alpha ↗", "gamma ↗"]);
+      expect(header("生成速度").getAttribute("aria-sort")).toBe("ascending");
     } finally {
       await act(async () => root.unmount());
     }
@@ -1144,13 +1152,13 @@ describe("usage model table", () => {
         model: "alpha", requests: 5, error_requests: 0, usage_observed_requests: 5,
         input_tokens: 100, output_tokens: 10, cache_read_tokens: 50, cache_creation_tokens: 5,
         reasoning_tokens: 1, total_tokens: 200,
-        average_duration_ms: 100, average_first_token_ms: 50, average_post_first_token_ms: 50
+        average_duration_ms: 100, average_first_token_ms: 50, average_post_first_token_ms: 50, average_generation_tps: null
       },
       {
         model: "beta", requests: 2, error_requests: 1, usage_observed_requests: 2,
         input_tokens: 100, output_tokens: 30, cache_read_tokens: 10, cache_creation_tokens: 0,
         reasoning_tokens: 0, total_tokens: 300,
-        average_duration_ms: 300, average_first_token_ms: 100, average_post_first_token_ms: 200
+        average_duration_ms: 300, average_first_token_ms: 100, average_post_first_token_ms: 200, average_generation_tps: null
       }
     ]);
     const download = vi.spyOn(analyticsData, "downloadUsageModelCsv").mockImplementation(() => undefined);

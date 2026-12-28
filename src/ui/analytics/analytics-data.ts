@@ -435,7 +435,7 @@ export function usageModelCsv(rows: LogStatsSnapshot["by_model"]): string {
   const header = [
     "model", "requests", "error_requests",
     "input_tokens", "output_tokens", "cache_read_tokens", "cache_creation_tokens",
-    "cache_hit_rate", "total_tokens", "average_duration_ms"
+    "cache_hit_rate", "total_tokens", "average_duration_ms", "average_generation_tps"
   ];
   return csvDocument(header, rows.map((row) => [
     row.model ?? "未识别模型",
@@ -447,7 +447,8 @@ export function usageModelCsv(rows: LogStatsSnapshot["by_model"]): string {
     row.cache_creation_tokens,
     cacheHitRate(row.input_tokens, row.cache_read_tokens),
     row.total_tokens,
-    row.average_duration_ms
+    row.average_duration_ms,
+    row.average_generation_tps
   ]));
 }
 
@@ -612,6 +613,13 @@ export function nextSort<K extends string>(
 
 export function roundMetric(value: number | null): number | null {
   return value === null ? null : Math.round(value);
+}
+
+const GENERATION_SPEED_FORMAT = new Intl.NumberFormat("en-US", { minimumFractionDigits: 1, maximumFractionDigits: 1 });
+
+/** One decimal like the per-log 生成速度 label; null renders as "-". */
+export function formatGenerationSpeed(value: number | null): string {
+  return value === null ? "-" : `${GENERATION_SPEED_FORMAT.format(value)} tok/s`;
 }
 
 export function averageDurationMeta(average: number | null): string | null {

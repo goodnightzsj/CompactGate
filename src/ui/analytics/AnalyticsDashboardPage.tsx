@@ -25,6 +25,7 @@ import {
   SortableHeader,
   cacheHitRate,
   durationPair,
+  speedPair,
   RetainedRange
 } from "./AnalyticsShared.js";
 import {
@@ -37,6 +38,7 @@ import {
   downloadHourProfileCsv,
   downloadModelLatencyCsv,
   downloadModelPathCsv,
+  formatGenerationSpeed,
   groupTrend,
   hourlyProfile,
   nextSort,
@@ -221,6 +223,10 @@ export function AnalyticsDashboardPage({ preferences, onPreferencesChange, onNav
     summary?.post_first_token_p50_ms, summary?.post_first_token_p95_ms,
     previous?.post_first_token_p50_ms, previous?.post_first_token_p95_ms
   );
+  const generationDelta = latencyDeltaLabel(
+    summary?.generation_p50_tps, summary?.generation_p95_tps,
+    previous?.generation_p50_tps, previous?.generation_p95_tps
+  );
   const oneMinute = stats.data?.overview?.recent.one_minute;
   const fiveMinutes = stats.data?.overview?.recent.five_minutes;
   // A failed refresh may leave yesterday's sample visible after midnight.
@@ -386,7 +392,7 @@ export function AnalyticsDashboardPage({ preferences, onPreferencesChange, onNav
 
             <section className="analytics-metric-section analytics-latency-metrics" aria-labelledby="analytics-latency-heading">
               <div className="analytics-metric-section-header">
-                <h3 id="analytics-latency-heading">响应耗时</h3>
+                <h3 id="analytics-latency-heading">响应耗时与生成速度</h3>
                 <span>近 5 分钟与所选范围 · P50 / P95、平均值与上期变化</span>
               </div>
               <AnalyticsMetricGrid items={[
@@ -450,6 +456,27 @@ export function AnalyticsDashboardPage({ preferences, onPreferencesChange, onNav
                     <>
                       <span>{`样本 ${stats.data.summary.post_first_token_samples} · 平均 ${formatDurationMs(roundMetric(stats.data.summary.average_post_first_token_ms))} · 总耗时 − 首响应`}</span>
                       {postFirstTokenDelta !== null && <span className="analytics-metric-delta">{postFirstTokenDelta}</span>}
+                    </>
+                  )
+                },
+                {
+                  label: "近 5 分钟生成速度 P50 / P95",
+                  value: speedPair(
+                    fiveMinutes?.generation_p50_tps ?? null,
+                    fiveMinutes?.generation_p95_tps ?? null
+                  ),
+                  meta: `样本 ${fiveMinutes?.generation_samples ?? 0} · 平均 ${formatGenerationSpeed(fiveMinutes?.average_generation_tps ?? null)} · 首个输出至终态`
+                },
+                {
+                  label: `${rangeLabel}生成速度 P50 / P95`,
+                  value: speedPair(
+                    stats.data.summary.generation_p50_tps,
+                    stats.data.summary.generation_p95_tps
+                  ),
+                  meta: (
+                    <>
+                      <span>{`样本 ${stats.data.summary.generation_samples} · 平均 ${formatGenerationSpeed(stats.data.summary.average_generation_tps)} · 首个输出至终态`}</span>
+                      {generationDelta !== null && <span className="analytics-metric-delta">{generationDelta}</span>}
                     </>
                   )
                 }

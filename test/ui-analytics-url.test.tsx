@@ -195,6 +195,10 @@ it("reads and serializes the usage model table sort with defaults omitted", () =
     ...defaults, granularity: "day", endpointMeasure: "requests",
     modelSort: { key: "cache_hit_rate", direction: "ascending" }
   });
+  expect(readUsagePreferencesFromHash("#usage?model_sort=average_generation_tps&model_dir=asc")).toEqual({
+    ...defaults, granularity: "day", endpointMeasure: "requests",
+    modelSort: { key: "average_generation_tps", direction: "ascending" }
+  });
   expect(readUsagePreferencesFromHash("#usage?model_dir=asc")).toEqual({
     ...defaults, granularity: "day", endpointMeasure: "requests",
     modelSort: { key: "requests", direction: "ascending" }
@@ -214,6 +218,12 @@ it("reads and serializes the usage model table sort with defaults omitted", () =
     ...defaults, granularity: "day", endpointMeasure: "requests",
     modelSort: { key: "requests", direction: "ascending" }
   })).toBe("model_sort=requests&model_dir=asc");
+  const bySpeed = {
+    ...defaults, granularity: "day" as const, endpointMeasure: "requests" as const,
+    modelSort: { key: "average_generation_tps" as const, direction: "descending" as const }
+  };
+  expect(usagePreferencesQuery(bySpeed)).toBe("model_sort=average_generation_tps");
+  expect(readUsagePreferencesFromHash(usagePreferencesHash(bySpeed, "#usage")!)).toEqual(bySpeed);
 });
 
 it("writes preferences with replaceState and leaves other pages alone", () => {
