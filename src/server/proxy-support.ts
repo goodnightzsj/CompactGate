@@ -2,6 +2,7 @@ import type { IncomingHttpHeaders, IncomingMessage } from "node:http";
 import type { CaptureRecord, DebugCaptureWriter } from "./debug-capture.js";
 import type { RequestLogger } from "./logger.js";
 import type {
+  ClaudeScene,
   CompactResponseNormalizeReason,
   CompactResponseSyntheticSource,
   CompactionDiagnostics,
@@ -99,6 +100,7 @@ export function addLog(
     errorSummary: string | null;
     providerStatePortability?: ProviderStatePortabilityLog | null;
     webSearchRecovery?: WebSearchRecoveryLog | null;
+    claudeScene?: ClaudeScene | null;
     decisionTrace?: RequestDecisionTrace | null;
     compactResponseNormalized: boolean;
     compactResponseNormalizeReason: CompactResponseNormalizeReason | null;
@@ -127,6 +129,7 @@ export function addLog(
     time: input.startedAtIso,
     completed_at: input.completedAtIso,
     route: input.route,
+    claude_scene: input.claudeScene ?? null,
     compaction_mode: input.compactionMode ?? null,
     compaction_detection_source: input.compactionDetectionSource ?? null,
     method: input.req.method ?? "GET",

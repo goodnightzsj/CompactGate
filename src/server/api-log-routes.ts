@@ -18,7 +18,8 @@ import { LogStatsBusyError } from "./log-stats-reader.js";
 import type { CaptureReadResult, DebugCaptureWriter } from "./debug-capture.js";
 import type { StudioEventBroadcaster } from "./studio-events.js";
 import type { ServerRuntime } from "./server-runtime.js";
-import type { LogDrilldownFilter, LogSearchRecoveryFilter, StreamOutcome } from "../shared/types.js";
+import type { ClaudeScene, LogDrilldownFilter, LogSearchRecoveryFilter, StreamOutcome } from "../shared/types.js";
+import { isClaudeScene } from "../shared/claude-scheduling.js";
 import { DAY_MS, MAX_LOG_RANGE_DAYS } from "../shared/log-range.js";
 import { isStreamOutcome } from "../shared/stream-outcome.js";
 import { isLogSearchRecoveryFilter } from "../shared/web-search-recovery.js";
@@ -368,6 +369,14 @@ function readLogPageQuery(url: URL, configStore: ConfigStore) {
     }
     errorSummary = trimmed;
   }
+  const sceneParam = url.searchParams.get("scene");
+  let claudeScene: ClaudeScene | undefined;
+  if (sceneParam !== null) {
+    if (!isClaudeScene(sceneParam)) {
+      throw new ConfigError("Log scene must be default, long_context, background, web_search, thinking or image.");
+    }
+    claudeScene = sceneParam;
+  }
   const searchRecoveryParam = url.searchParams.get("search_recovery");
   let searchRecovery: LogSearchRecoveryFilter | undefined;
   if (searchRecoveryParam !== null) {
@@ -415,6 +424,7 @@ function readLogPageQuery(url: URL, configStore: ConfigStore) {
     ...(statusCode !== undefined ? { statusCode } : {}),
     ...(errorSummary !== undefined ? { errorSummary } : {}),
     ...(searchRecovery !== undefined ? { searchRecovery } : {}),
+    ...(claudeScene !== undefined ? { claudeScene } : {}),
     limit, offset, beforeSequence
   };
 }

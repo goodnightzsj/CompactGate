@@ -7,7 +7,8 @@ import {
   webSearchRecoveryOutcomeLabel,
   webSearchRecoveryReasonLabel
 } from "../../shared/web-search-recovery.js";
-import type { LogSearchRecoveryFilter, RequestLogEntry, StreamOutcome } from "../../shared/types.js";
+import type { ClaudeScene, LogSearchRecoveryFilter, RequestLogEntry, StreamOutcome } from "../../shared/types.js";
+import { CLAUDE_SCENE_LABELS } from "../../shared/claude-scheduling.js";
 import { formatDateTime, formatDurationMs, formatMetricNumber } from "../shared/format.js";
 import { errorSummary } from "../shared/api.js";
 import {
@@ -133,7 +134,7 @@ function DetailField({ label, children }: { label: string; children: ReactNode }
   return <div className="log-detail-field"><dt>{label}</dt><dd>{children}</dd></div>;
 }
 
-export function LogDetailPanel({ entry, onCollapse, onFilterHost, onFilterModel, onFilterKeyName, onFilterOutcome, onFilterEndpoint, onFilterStatus, onFilterErrorSummary, onFilterSearchRecovery, onPreviewRoute }: {
+export function LogDetailPanel({ entry, onCollapse, onFilterHost, onFilterModel, onFilterKeyName, onFilterOutcome, onFilterEndpoint, onFilterStatus, onFilterErrorSummary, onFilterSearchRecovery, onFilterScene, onPreviewRoute }: {
   entry: RequestLogEntry;
   onCollapse?: () => void;
   onFilterHost?: (host: string) => void;
@@ -151,6 +152,8 @@ export function LogDetailPanel({ entry, onCollapse, onFilterHost, onFilterModel,
   onFilterErrorSummary?: (errorSummary: string) => void;
   /** Filters the log list to this request's search fallback trigger reason. */
   onFilterSearchRecovery?: (filter: LogSearchRecoveryFilter) => void;
+  /** Filters the log list to this request's Claude scene. */
+  onFilterScene?: (scene: ClaudeScene) => void;
   /** Prefills the route test form with this request and opens the routes page. */
   onPreviewRoute?: () => void;
 }) {
@@ -254,6 +257,16 @@ export function LogDetailPanel({ entry, onCollapse, onFilterHost, onFilterModel,
               筛同错误
             </button>
           )}
+          {onFilterScene && entry.claude_scene && (
+            <button
+              type="button"
+              className="btn btn-sm log-detail-filter-scene"
+              onClick={() => onFilterScene(entry.claude_scene!)}
+              aria-label={`筛选同 Claude 场景 ${CLAUDE_SCENE_LABELS[entry.claude_scene]}`}
+            >
+              筛同场景
+            </button>
+          )}
           <CurlCopyButton entry={entry} />
           <LinkCopyButton requestId={entry.request_id} />
           <DiagnosticsCopyButton entry={entry} />
@@ -342,6 +355,9 @@ export function LogDetailPanel({ entry, onCollapse, onFilterHost, onFilterModel,
           </DetailField>
           <DetailField label="上游 Host">{entry.upstream_host}</DetailField>
           <DetailField label="上游凭据标签">{entry.key_name ?? "—"}</DetailField>
+          {entry.claude_scene && <DetailField label="Claude 场景">
+            <span className="protocol-chip">{CLAUDE_SCENE_LABELS[entry.claude_scene]}</span>
+          </DetailField>}
           <DetailField label="端点">{entry.endpoint}</DetailField>
           <DetailField label="推理强度">{entry.reasoning_effort ?? "无"}</DetailField>
           {entry.compaction_mode && <DetailField label="压缩模式">

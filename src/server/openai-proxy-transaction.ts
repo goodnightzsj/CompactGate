@@ -1,5 +1,6 @@
 import type { IncomingHttpHeaders, IncomingMessage, ServerResponse } from "node:http";
 import type {
+  ClaudeScene,
   ClientDisconnectPhase,
   GenerationSample,
   CompactResponseNormalizeReason,
@@ -137,6 +138,7 @@ export interface OpenAiProxyTransactionInput {
   errorSummary: string | null;
   providerStatePortability?: ProviderStatePortabilityLog | null;
   webSearchRecovery?: WebSearchRecoveryLog | null;
+  claudeScene?: ClaudeScene | null;
   decisionTrace?: RequestDecisionTrace | null;
   compactBridgeReplacements: number;
   rawBody: Buffer;
@@ -452,6 +454,7 @@ export async function finalizeOpenAiProxyTransaction(input: OpenAiProxyTransacti
     errorSummary: input.errorSummary,
     providerStatePortability: input.providerStatePortability ?? null,
     webSearchRecovery: input.webSearchRecovery ?? null,
+    claudeScene: input.claudeScene ?? null,
     decisionTrace: input.decisionTrace ?? null,
     compactResponseNormalized: input.compactResponseNormalized,
     compactResponseNormalizeReason: input.compactResponseNormalizeReason,

@@ -540,6 +540,8 @@ export interface RequestLogEntry {
   time: string;
   completed_at: string;
   route: RouteKind;
+  /** Detected Claude scene for Claude requests; null on other routes and legacy rows. */
+  claude_scene?: ClaudeScene | null;
   compaction_mode?: OpenAiCompactionMode | null;
   compaction_detection_source?: OpenAiRequestDetectionSource | null;
   method: string;

@@ -1689,7 +1689,13 @@
   padding: 14px 12px;
 }
 
-.logs-mobile-list .log-detail-header { flex-wrap: wrap; gap: 8px; }
+.logs-mobile-list .log-detail-header { flex-wrap: wrap; gap: 8px; min-width: 0; }
+.logs-mobile-list .log-detail-actions {
+  flex: 1 1 100%;
+  justify-content: flex-start;
+  min-width: 0;
+  max-width: 100%;
+}
 .logs-mobile-list .log-detail-close,
 .logs-mobile-list .log-copy-button { min-height: 44px; }
 .logs-mobile-list .log-detail-metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }

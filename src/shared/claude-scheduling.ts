@@ -10,6 +10,10 @@ export const CLAUDE_SCENES: readonly ClaudeScene[] = [
   "image"
 ];
 
+export function isClaudeScene(value: unknown): value is ClaudeScene {
+  return typeof value === "string" && (CLAUDE_SCENES as readonly string[]).includes(value);
+}
+
 export const CLAUDE_SCENE_LABELS: Record<ClaudeScene, string> = {
   default: "默认对话",
   long_context: "长上下文",

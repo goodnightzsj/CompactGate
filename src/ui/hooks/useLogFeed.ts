@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type {
+  ClaudeScene,
   HealthResponse,
   LogSearchRecoveryFilter,
   LogStatusKind,
@@ -89,7 +90,8 @@ export async function fetchPendingLogPage(
     query.maxPostFirstTokenMs,
     query.minGenerationTps,
     query.maxGenerationTps,
-    query.searchRecovery
+    query.searchRecovery,
+    query.scene
   );
 }
 
@@ -106,7 +108,7 @@ export async function fetchMoreLogPage(
   // pending. Start from its original window and grow it before replaying.
   const merged = replayLiveLogEvents({
     ...appendLogPage(baseline, next), limit: baseline.logs.length + query.limit
-  }, pending.liveEvents, query.route, query.status, query.host, query.search, query.drilldown, query.responseModel, query.keyName, query.minDurationMs, query.maxDurationMs, query.outcome, query.endpoint, query.statusCode, query.errorSummary, query.minFirstTokenMs, query.maxFirstTokenMs, query.minPostFirstTokenMs, query.maxPostFirstTokenMs, query.minGenerationTps, query.maxGenerationTps, query.searchRecovery);
+  }, pending.liveEvents, query.route, query.status, query.host, query.search, query.drilldown, query.responseModel, query.keyName, query.minDurationMs, query.maxDurationMs, query.outcome, query.endpoint, query.statusCode, query.errorSummary, query.minFirstTokenMs, query.maxFirstTokenMs, query.minPostFirstTokenMs, query.maxPostFirstTokenMs, query.minGenerationTps, query.maxGenerationTps, query.searchRecovery, query.scene);
   return { ...merged, limit: query.limit };
 }
 
@@ -165,6 +167,7 @@ export function useLogFeed({
   const [minGenerationTps, setMinGenerationTps] = useState<number | undefined>(initialFilters.minGenerationTps);
   const [maxGenerationTps, setMaxGenerationTps] = useState<number | undefined>(initialFilters.maxGenerationTps);
   const [searchRecoveryFilter, setSearchRecoveryFilter] = useState<LogSearchRecoveryFilter | undefined>(initialFilters.searchRecovery);
+  const [sceneFilter, setSceneFilter] = useState<ClaudeScene | undefined>(initialFilters.scene);
   const [drilldown, setDrilldown] = useState<LogDrilldownFilter | undefined>(initialFilters.drilldown);
   const [requestError, setRequestError] = useState<LogRequestError | null>(null);
   const [streamError, setStreamError] = useState<string | null>(null);
@@ -201,6 +204,7 @@ export function useLogFeed({
     minGenerationTps: initialFilters.minGenerationTps,
     maxGenerationTps: initialFilters.maxGenerationTps,
     searchRecovery: initialFilters.searchRecovery,
+    scene: initialFilters.scene,
     drilldown: initialFilters.drilldown,
     limit: DEFAULT_LOG_PAGE_LIMIT
   });
@@ -209,10 +213,10 @@ export function useLogFeed({
   // hash there so a refresh or shared link restores the same investigation.
   useEffect(() => {
     if (!filterLogs) return;
-    writeLogFiltersToHash({ route: routeFilter, status: statusFilter, host: hostFilter, search: searchFilter, responseModel: responseModelFilter, keyName: keyNameFilter, outcome: outcomeFilter, endpoint: endpointFilter, statusCode: statusCodeFilter, errorSummary: errorSummaryFilter, minDurationMs, maxDurationMs, minFirstTokenMs, maxFirstTokenMs, minPostFirstTokenMs, maxPostFirstTokenMs, minGenerationTps, maxGenerationTps, searchRecovery: searchRecoveryFilter, drilldown });
-  }, [filterLogs, routeFilter, statusFilter, hostFilter, searchFilter, responseModelFilter, keyNameFilter, outcomeFilter, endpointFilter, statusCodeFilter, errorSummaryFilter, minDurationMs, maxDurationMs, minFirstTokenMs, maxFirstTokenMs, minPostFirstTokenMs, maxPostFirstTokenMs, minGenerationTps, maxGenerationTps, searchRecoveryFilter, drilldown]);
+    writeLogFiltersToHash({ route: routeFilter, status: statusFilter, host: hostFilter, search: searchFilter, responseModel: responseModelFilter, keyName: keyNameFilter, outcome: outcomeFilter, endpoint: endpointFilter, statusCode: statusCodeFilter, errorSummary: errorSummaryFilter, minDurationMs, maxDurationMs, minFirstTokenMs, maxFirstTokenMs, minPostFirstTokenMs, maxPostFirstTokenMs, minGenerationTps, maxGenerationTps, searchRecovery: searchRecoveryFilter, scene: sceneFilter, drilldown });
+  }, [filterLogs, routeFilter, statusFilter, hostFilter, searchFilter, responseModelFilter, keyNameFilter, outcomeFilter, endpointFilter, statusCodeFilter, errorSummaryFilter, minDurationMs, maxDurationMs, minFirstTokenMs, maxFirstTokenMs, minPostFirstTokenMs, maxPostFirstTokenMs, minGenerationTps, maxGenerationTps, searchRecoveryFilter, sceneFilter, drilldown]);
   const requestedQuery = logQueryForView({
-    route: routeFilter, status: statusFilter, host: hostFilter, search: searchFilter, responseModel: responseModelFilter, keyName: keyNameFilter, outcome: outcomeFilter, endpoint: endpointFilter, statusCode: statusCodeFilter, errorSummary: errorSummaryFilter, minDurationMs, maxDurationMs, minFirstTokenMs, maxFirstTokenMs, minPostFirstTokenMs, maxPostFirstTokenMs, minGenerationTps, maxGenerationTps, searchRecovery: searchRecoveryFilter, drilldown, limit: logPageLimit
+    route: routeFilter, status: statusFilter, host: hostFilter, search: searchFilter, responseModel: responseModelFilter, keyName: keyNameFilter, outcome: outcomeFilter, endpoint: endpointFilter, statusCode: statusCodeFilter, errorSummary: errorSummaryFilter, minDurationMs, maxDurationMs, minFirstTokenMs, maxFirstTokenMs, minPostFirstTokenMs, maxPostFirstTokenMs, minGenerationTps, maxGenerationTps, searchRecovery: searchRecoveryFilter, scene: sceneFilter, drilldown, limit: logPageLimit
   }, filterLogs);
   const hasStaleLogs = (requestError !== null && requestError.operation !== "more") || pageQueryKey !== logPageQueryKey(requestedQuery);
 
@@ -265,6 +269,7 @@ export function useLogFeed({
       minGenerationTps: requestedQuery.minGenerationTps,
       maxGenerationTps: requestedQuery.maxGenerationTps,
       searchRecovery: requestedQuery.searchRecovery,
+      scene: requestedQuery.scene,
       drilldown: requestedQuery.drilldown,
       limit: logPageLimit
     };
@@ -327,7 +332,7 @@ export function useLogFeed({
       pendingRefreshRef.current?.controller.abort();
       pendingRefreshRef.current = null;
     };
-  }, [requestedQuery.route, requestedQuery.status, requestedQuery.host, requestedQuery.search, requestedQuery.responseModel, requestedQuery.keyName, requestedQuery.outcome, requestedQuery.endpoint, requestedQuery.statusCode, requestedQuery.errorSummary, requestedQuery.minDurationMs, requestedQuery.maxDurationMs, requestedQuery.minFirstTokenMs, requestedQuery.maxFirstTokenMs, requestedQuery.minPostFirstTokenMs, requestedQuery.maxPostFirstTokenMs, requestedQuery.minGenerationTps, requestedQuery.maxGenerationTps, requestedQuery.searchRecovery, requestedQuery.drilldown, enabled, hasConfig, logPageLimit, reloadToken]);
+  }, [requestedQuery.route, requestedQuery.status, requestedQuery.host, requestedQuery.search, requestedQuery.responseModel, requestedQuery.keyName, requestedQuery.outcome, requestedQuery.endpoint, requestedQuery.statusCode, requestedQuery.errorSummary, requestedQuery.minDurationMs, requestedQuery.maxDurationMs, requestedQuery.minFirstTokenMs, requestedQuery.maxFirstTokenMs, requestedQuery.minPostFirstTokenMs, requestedQuery.maxPostFirstTokenMs, requestedQuery.minGenerationTps, requestedQuery.maxGenerationTps, requestedQuery.searchRecovery, requestedQuery.scene, requestedQuery.drilldown, enabled, hasConfig, logPageLimit, reloadToken]);
 
   useEffect(() => {
     setKeyActivity([]);
@@ -522,7 +527,8 @@ export function useLogFeed({
             appliedQuery.maxPostFirstTokenMs,
             appliedQuery.minGenerationTps,
             appliedQuery.maxGenerationTps,
-            appliedQuery.searchRecovery
+            appliedQuery.searchRecovery,
+            appliedQuery.scene
           );
           const existing = previous.page.logs.some(
             (entry) => entry.request_id === payload.entry.request_id
@@ -691,6 +697,8 @@ export function useLogFeed({
     setMaxGenerationTps,
     searchRecoveryFilter,
     setSearchRecoveryFilter,
+    sceneFilter,
+    setSceneFilter,
     drilldown,
     setDrilldown,
     hostOptions,

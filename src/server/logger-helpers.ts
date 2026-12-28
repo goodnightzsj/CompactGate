@@ -1,3 +1,4 @@
+import { isClaudeScene } from "../shared/claude-scheduling.js";
 import { routeProvider } from "../shared/route-meta.js";
 import { isStreamOutcome } from "../shared/stream-outcome.js";
 import {
@@ -7,6 +8,7 @@ import {
   WEB_SEARCH_RECOVERY_REASONS
 } from "../shared/web-search-recovery.js";
 import type {
+  ClaudeScene,
   CompactResponseNormalizeReason,
   CompactResponseSyntheticSource,
   CompactionDiagnostics,
@@ -85,6 +87,8 @@ export interface LogPageOptions {
   errorSummary?: string;
   /** Search fallback filter: any record, a fallback outcome, or a trigger reason. */
   searchRecovery?: LogSearchRecoveryFilter;
+  /** Exact Claude scene recorded for Claude requests. */
+  claudeScene?: ClaudeScene;
   drilldown?: LogDrilldownFilter;
   limit: number;
   offset: number;
@@ -305,6 +309,11 @@ export function buildWhereClause(options: Omit<LogPageOptions, "limit" | "offset
     params.push(options.errorSummary);
   }
 
+  if (options.claudeScene !== undefined) {
+    conditions.push("claude_scene = ?");
+    params.push(options.claudeScene);
+  }
+
   if (options.searchRecovery !== undefined) {
     // Every branch requires a fully valid record, matching readWebSearchRecovery:
     // a known reason or outcome alone does not make a malformed record visible.
@@ -371,6 +380,7 @@ export function rowToLogEntry(row: Record<string, unknown>): RequestLogEntry {
     time: String(row.time),
     completed_at: readCompletedAt(row.completed_at, row.time),
     route: normalizeRoute(row.route),
+    claude_scene: readClaudeScene(row.claude_scene),
     compaction_mode: readCompactionMode(row.compaction_mode),
     compaction_detection_source: readCompactionDetectionSource(row.compaction_detection_source),
     method: String(row.method),
@@ -444,6 +454,10 @@ function readStoredGenerationSample(value: unknown): RequestLogEntry["generation
   } catch {
     return null;
   }
+}
+
+function readClaudeScene(value: unknown): ClaudeScene | null {
+  return isClaudeScene(value) ? value : null;
 }
 
 export function normalizeLogStatus(value: unknown): LogStatusKind {

@@ -1,4 +1,4 @@
-import type { LogDrilldownFilter, LogSearchRecoveryFilter, LogStatusKind, RouteKind, StreamOutcome } from "../../shared/types.js";
+import type { ClaudeScene, LogDrilldownFilter, LogSearchRecoveryFilter, LogStatusKind, RouteKind, StreamOutcome } from "../../shared/types.js";
 import { ALL_HOSTS_FILTER } from "./log-utils.js";
 
 export interface LogPageQuery {
@@ -36,6 +36,8 @@ export interface LogPageQuery {
   maxGenerationTps?: number;
   /** Search fallback filter: any record, a fallback outcome, or a trigger reason. */
   searchRecovery?: LogSearchRecoveryFilter;
+  /** Exact Claude scene recorded for Claude requests. */
+  scene?: ClaudeScene;
   drilldown?: LogDrilldownFilter;
   limit: number;
 }
@@ -54,7 +56,7 @@ export function isUnfilteredQuery(query: LogPageQuery): boolean {
     query.minFirstTokenMs === undefined && query.maxFirstTokenMs === undefined &&
     query.minPostFirstTokenMs === undefined && query.maxPostFirstTokenMs === undefined &&
     query.minGenerationTps === undefined && query.maxGenerationTps === undefined &&
-    query.searchRecovery === undefined && !query.drilldown;
+    query.searchRecovery === undefined && query.scene === undefined && !query.drilldown;
 }
 
 export function logPageQueryKey(query: LogPageQuery): string {
@@ -74,6 +76,7 @@ export function logPageQueryKey(query: LogPageQuery): string {
     query.minGenerationTps === undefined ? [] : [query.minGenerationTps],
     query.maxGenerationTps === undefined ? [] : [query.maxGenerationTps],
     query.searchRecovery === undefined ? [] : [query.searchRecovery],
+    query.scene === undefined ? [] : [query.scene],
     query.drilldown?.from, query.drilldown?.to, query.drilldown?.calendar_tz,
     query.drilldown?.model === undefined ? [] : [query.drilldown.model]]);
 }

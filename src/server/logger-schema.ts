@@ -60,7 +60,8 @@ export const LOG_TABLE_SQL = `
     web_search_recovery TEXT,
     decision_trace TEXT,
     capture_path TEXT,
-    capture_status TEXT NOT NULL DEFAULT 'none'
+    capture_status TEXT NOT NULL DEFAULT 'none',
+    claude_scene TEXT
   );
   CREATE INDEX IF NOT EXISTS idx_request_logs_id ON request_logs(id DESC);
   CREATE INDEX IF NOT EXISTS idx_request_logs_route_id ON request_logs(route, id DESC);
@@ -157,6 +158,7 @@ export const RECENT_LOG_FIELDS = `
   time,
   completed_at,
   route,
+  claude_scene,
   compaction_mode,
   compaction_detection_source,
   method,
@@ -255,5 +257,6 @@ export const MIGRATION_COLUMNS: Record<string, string> = {
   user_agent: "TEXT",
   key_name: "TEXT",
   capture_path: "TEXT",
-  capture_status: "TEXT NOT NULL DEFAULT 'none'"
+  capture_status: "TEXT NOT NULL DEFAULT 'none'",
+  claude_scene: "TEXT"
 };

@@ -275,7 +275,8 @@ export class RequestLogger extends EventTarget {
           entry.request_id,
           entry.error_summary,
           entry.capture_path,
-          entry.capture_status
+          entry.capture_status,
+          entry.claude_scene ?? null
       );
       if (entry.provider_state_portability || entry.web_search_recovery || entry.decision_trace) {
         this.recoveryStatement().run(
@@ -362,7 +363,8 @@ export class RequestLogger extends EventTarget {
         request_id,
         error_summary,
         capture_path,
-        capture_status
+        capture_status,
+        claude_scene
       ) VALUES (
         ?, ?, ?, ?, ?, ?,
         ?, ?, ?, ?, ?,
@@ -374,7 +376,7 @@ export class RequestLogger extends EventTarget {
         ?, ?, ?, ?, ?,
         ?, ?, ?, ?, ?,
         ?, ?, ?, ?, ?,
-        ?, ?, ?, ?
+        ?, ?, ?, ?, ?
       )
     `);
     return this.cachedAddStatement;
@@ -415,7 +417,7 @@ export class RequestLogger extends EventTarget {
   async pageAsync(options: LogPageOptions, signal?: AbortSignal): Promise<RequestLogPage> {
     if (signal?.aborted) throw signal.reason;
     if (this.closed) throw new Error("Request logger is closed.");
-    if (!options.search && !options.drilldown && !options.host && !options.status && options.responseModel === undefined && options.keyName === undefined && options.minDurationMs === undefined && options.maxDurationMs === undefined && options.minFirstTokenMs === undefined && options.maxFirstTokenMs === undefined && options.minPostFirstTokenMs === undefined && options.maxPostFirstTokenMs === undefined && options.minGenerationTps === undefined && options.maxGenerationTps === undefined && options.outcome === undefined && options.endpoint === undefined && options.statusCode === undefined && options.errorSummary === undefined && options.searchRecovery === undefined) return this.page(options);
+    if (!options.search && !options.drilldown && !options.host && !options.status && options.responseModel === undefined && options.keyName === undefined && options.minDurationMs === undefined && options.maxDurationMs === undefined && options.minFirstTokenMs === undefined && options.maxFirstTokenMs === undefined && options.minPostFirstTokenMs === undefined && options.maxPostFirstTokenMs === undefined && options.minGenerationTps === undefined && options.maxGenerationTps === undefined && options.outcome === undefined && options.endpoint === undefined && options.statusCode === undefined && options.errorSummary === undefined && options.searchRecovery === undefined && options.claudeScene === undefined) return this.page(options);
     this.statsReader ??= new LogStatsReader(this.databasePath);
     return this.statsReader.readPage(options, signal);
   }

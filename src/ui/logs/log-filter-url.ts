@@ -1,4 +1,5 @@
-import type { LogDrilldownFilter, LogSearchRecoveryFilter, LogStatusKind, RouteKind, StreamOutcome } from "../../shared/types.js";
+import type { ClaudeScene, LogDrilldownFilter, LogSearchRecoveryFilter, LogStatusKind, RouteKind, StreamOutcome } from "../../shared/types.js";
+import { isClaudeScene } from "../../shared/claude-scheduling.js";
 import { isStreamOutcome } from "../../shared/stream-outcome.js";
 import { isLogSearchRecoveryFilter } from "../../shared/web-search-recovery.js";
 import { ALL_HOSTS_FILTER } from "./log-utils.js";
@@ -39,6 +40,8 @@ export interface LogFilterState {
   maxGenerationTps?: number;
   /** Search fallback filter: any record, a fallback outcome, or a trigger reason. */
   searchRecovery?: LogSearchRecoveryFilter;
+  /** Exact Claude scene recorded for Claude requests. */
+  scene?: ClaudeScene;
   drilldown?: LogDrilldownFilter;
 }
 
@@ -139,6 +142,8 @@ export function readLogFiltersFromHash(hash: string): LogFilterState {
   }
   const searchRecovery = params.get("search_recovery");
   if (searchRecovery && isLogSearchRecoveryFilter(searchRecovery)) state.searchRecovery = searchRecovery;
+  const scene = params.get("scene");
+  if (scene && isClaudeScene(scene)) state.scene = scene;
   const from = params.get("from");
   const to = params.get("to");
   if (from && to) {
@@ -178,6 +183,7 @@ export function logFiltersToQuery(filters: LogFilterState): string {
   if (filters.minGenerationTps !== undefined) params.set("min_generation_tps", String(filters.minGenerationTps));
   if (filters.maxGenerationTps !== undefined) params.set("max_generation_tps", String(filters.maxGenerationTps));
   if (filters.searchRecovery !== undefined) params.set("search_recovery", filters.searchRecovery);
+  if (filters.scene !== undefined) params.set("scene", filters.scene);
   if (filters.drilldown) {
     params.set("from", filters.drilldown.from);
     params.set("to", filters.drilldown.to);

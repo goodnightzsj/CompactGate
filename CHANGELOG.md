@@ -1,5 +1,14 @@
 # 变更与验证记录
 
+## 2026-12-29 · Claude 场景进入请求日志（持久化列、筛选/视图/导出、日志详情）
+
+把 Claude 场景路由的检测结果持久化到请求日志，并让日志筛选、保存视图、导出与详情完整支持场景维度。详见本地报告 `docs/2026-12-29-claude-scene-log-filter.md`。
+
+- 存储与迁移：`request_logs` 新增可空列 `claude_scene`（`logger-schema.ts` 表定义、`RECENT_LOG_FIELDS`、`MIGRATION_COLUMNS` 自动迁移旧库）；`logger.ts` INSERT 与 `proxy-support.ts` / `openai-proxy-transaction.ts` 透传 `claudeScene`；`claude-proxy.ts` 在最终日志写入 `routing?.scene ?? null`，非 Claude 请求为 null；`rowToLogEntry` 读取并校验 `claude_scene`。
+- API：`GET /api/logs/recent?scene=…` 支持 `default|long_context|background|web_search|thinking|image` 精确筛选（非法值 400 `Log scene must be default, long_context, background, web_search, thinking or image.`）；`LogPageOptions.claudeScene` 进入 `buildWhereClause`、过滤 facet 路径与 `pageAsync` 快路径判断；共享 `src/shared/claude-scheduling.ts` 导出 `isClaudeScene`。
+- 日志页：新增“Claude 场景”`CustomSelect`、筛选摘要、chip 与清除；筛选状态进入 `LogFilterState` / `LogPageQuery` / URL 深链（`#logs?scene=…`）/ 保存视图 / 导出 JSON；`log-utils` 的实时合并与重放按 `claude_scene` 精确匹配；`LogDetailPanel` 显示 Claude 场景并提供“筛同场景”按钮，移动卡片透传；`logs.css` 修复移动端日志详情操作区窄屏横向溢出。
+- 测试：新增 `test/server-log-scene-filter.scenarios.ts`（四场景落盘与 scene 筛选、非法值 400、旧库迁移 null 不匹配场景）与 `test/ui-log-scene-filter.test.tsx`（实时过滤、下拉/chip、API 参数、URL/视图/导出、详情展示与筛选按钮）。
+
 ## 2026-12-29 · 路由试算调度结果补全（档案名称、调度密钥、Claude 场景与文本字节）
 
 让 `/api/test-route` 与路由页“路由试算”展示实际调度目标。详见本地报告 `docs/2026-12-29-route-preview-scheduling.md`。

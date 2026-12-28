@@ -36,7 +36,8 @@ function readPageSnapshot(db: DatabaseSync, options: LogPageOptions): RequestLog
     options.minPostFirstTokenMs !== undefined || options.maxPostFirstTokenMs !== undefined ||
     options.minGenerationTps !== undefined || options.maxGenerationTps !== undefined ||
     options.outcome !== undefined || options.endpoint !== undefined || options.statusCode !== undefined ||
-    options.errorSummary !== undefined || options.searchRecovery !== undefined
+    options.errorSummary !== undefined || options.searchRecovery !== undefined ||
+    options.claudeScene !== undefined
     ? readFilteredFacets(db, options)
     : null;
   const total = filtered ? filtered.total : readFacetTotal(db, options);
@@ -78,7 +79,8 @@ function readFilteredFacets(db: DatabaseSync, options: LogPageOptions): Pick<Req
     endpoint: options.endpoint,
     statusCode: options.statusCode,
     errorSummary: options.errorSummary,
-    searchRecovery: options.searchRecovery
+    searchRecovery: options.searchRecovery,
+    claudeScene: options.claudeScene
   });
   const total = buildFacetWhereClause(options);
   const routes = buildFacetWhereClause({ status: options.status, host: options.host });

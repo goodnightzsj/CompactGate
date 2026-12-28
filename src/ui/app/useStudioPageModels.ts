@@ -155,6 +155,7 @@ export function useStudioPageModels({
     logFeed.setMinGenerationTps(undefined);
     logFeed.setMaxGenerationTps(undefined);
     logFeed.setSearchRecoveryFilter(undefined);
+    logFeed.setSceneFilter(undefined);
     logFeed.setDrilldown(undefined);
   };
 
@@ -165,7 +166,7 @@ export function useStudioPageModels({
       healthMode,
       pageError: displayedPageError,
       onRetry: pageError || !configActions.exportError ? retryBootstrap : () => { void configActions.retryExport(); },
-      onLogDrilldown: ({ host, search, keyName, outcome, endpoint, statusCode, errorSummary, minDurationMs, maxDurationMs, minFirstTokenMs, maxFirstTokenMs, minPostFirstTokenMs, maxPostFirstTokenMs, minGenerationTps, maxGenerationTps, searchRecovery, route, ...filter }) => {
+      onLogDrilldown: ({ host, search, keyName, outcome, endpoint, statusCode, errorSummary, minDurationMs, maxDurationMs, minFirstTokenMs, maxFirstTokenMs, minPostFirstTokenMs, maxPostFirstTokenMs, minGenerationTps, maxGenerationTps, searchRecovery, scene, route, ...filter }) => {
         logFeed.setRouteFilter(route ?? "all");
         logFeed.setStatusFilter("all");
         logFeed.setHostFilter(host ?? ALL_HOSTS_FILTER);
@@ -185,6 +186,7 @@ export function useStudioPageModels({
         logFeed.setMinGenerationTps(minGenerationTps);
         logFeed.setMaxGenerationTps(maxGenerationTps);
         logFeed.setSearchRecoveryFilter(searchRecovery);
+        logFeed.setSceneFilter(scene);
         logFeed.setDrilldown(filter);
       },
       onLogErrorFilter: () => {
@@ -315,6 +317,7 @@ export function useStudioPageModels({
         minGenerationTps: logFeed.minGenerationTps,
         maxGenerationTps: logFeed.maxGenerationTps,
         searchRecoveryFilter: logFeed.searchRecoveryFilter,
+        sceneFilter: logFeed.sceneFilter,
         drilldown: logFeed.drilldown,
         onDrilldownChange: logFeed.setDrilldown,
         onRouteFilterChange: logFeed.setRouteFilter,
@@ -336,6 +339,7 @@ export function useStudioPageModels({
         onMinGenerationTpsChange: logFeed.setMinGenerationTps,
         onMaxGenerationTpsChange: logFeed.setMaxGenerationTps,
         onSearchRecoveryFilterChange: logFeed.setSearchRecoveryFilter,
+        onSceneFilterChange: logFeed.setSceneFilter,
         onLoadMore: logFeed.loadMoreLogs,
         onRetryLogs: logFeed.retryLogs,
         error: logFeed.logError

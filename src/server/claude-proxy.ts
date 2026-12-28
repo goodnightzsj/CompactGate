@@ -520,6 +520,7 @@ export async function proxyClaudeRequest(
         ? transaction.upstreamBody
         : transaction.rawBody,
       decisionTrace: trace.finish(),
+      claudeScene: routing?.scene ?? null,
       persistBody: config.logging.persist_body,
       keyName
     });

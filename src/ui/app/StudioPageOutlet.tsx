@@ -1,6 +1,6 @@
 import { Component, lazy, Suspense, useRef, useState, type ComponentProps, type ReactNode } from "react";
 import type { StudioPage } from "../app-types.js";
-import type { LogDrilldownFilter, LogSearchRecoveryFilter, RequestLogEntry, RouteKind, StreamOutcome } from "../../shared/types.js";
+import type { ClaudeScene, LogDrilldownFilter, LogSearchRecoveryFilter, RequestLogEntry, RouteKind, StreamOutcome } from "../../shared/types.js";
 import type { LogSampleGroupTarget } from "../logs/LogSampleGroups.js";
 import { DashboardPage } from "../dashboard/DashboardPage.js";
 import type { ConfigDisplayScope } from "../config/ConfigPage.js";
@@ -39,6 +39,7 @@ type LogDrilldownTarget = LogDrilldownFilter & {
   minGenerationTps?: number;
   maxGenerationTps?: number;
   searchRecovery?: LogSearchRecoveryFilter;
+  scene?: ClaudeScene;
   route?: RouteKind;
 };
 
