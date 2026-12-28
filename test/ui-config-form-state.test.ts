@@ -6,8 +6,10 @@ import {
   changedConfigAreas,
   emptyForm,
   formAfterConfigImport,
+  formAfterConfigWrite,
   formFromConfig,
   formToPatch,
+  formToProfilePatch,
   isFormDirty
 } from "../src/ui/config/config-form-state.js";
 import { makeConfigDir } from "./helpers/config-test-utils.js";
@@ -392,5 +394,85 @@ describe("UI key pool form state", () => {
     expect(form.codexPrimaryRotationOptOut).toBe(false);
     expect(form.codexPrimaryStickyReserveSeconds).toBe(0);
     expect(formToPatch(form).primary.api_keys).toEqual([]);
+  });
+
+  it("round-trips Claude scene routing and the long-context threshold through drafts", async () => {
+    const dir = await makeConfigDir();
+    const store = await ConfigStore.load(path.join(dir, "compactgate.json"));
+    const saved = await store.saveProfile("claude", "Claude Main", {
+      claude: { primary: { base_url: "http://127.0.0.1:9301" } }
+    });
+    const profileId = saved.profile_scopes?.claude?.profiles?.[0]?.id ?? "";
+    const config = store.toPublicConfig();
+    const form = formFromConfig(config);
+    expect(form.claudeSceneMap.background).toEqual({ profile_id: "", model: "" });
+    expect(form.claudeLongContextBytes).toBe(0);
+
+    const draft = {
+      ...form,
+      claudeSceneMap: {
+        ...form.claudeSceneMap,
+        background: { profile_id: profileId, model: "haiku-draft" },
+        thinking: { profile_id: "", model: "think-draft" }
+      },
+      claudeLongContextBytes: 4096
+    };
+    expect(changedConfigAreas(config, draft)).toEqual(["Claude"]);
+    expect(isFormDirty(config, draft)).toBe(true);
+    expect(formToPatch(draft).claude).toMatchObject({
+      scene_map: {
+        background: { profile_id: profileId, model: "haiku-draft" },
+        thinking: { profile_id: "", model: "think-draft" },
+        default: { profile_id: "", model: "" }
+      },
+      long_context_bytes: 4096
+    });
+    expect(formToProfilePatch(draft, "claude")).toMatchObject({
+      claude: {
+        scene_map: { background: { profile_id: profileId, model: "haiku-draft" } },
+        long_context_bytes: 4096
+      }
+    });
+    const exported = applyDraftToConfigExport(store.get(), draft);
+    expect(exported.claude.scene_map.background).toEqual({ profile_id: profileId, model: "haiku-draft" });
+    expect(exported.claude.long_context_bytes).toBe(4096);
+    expect(formToPatch({ ...draft, claudeLongContextBytes: "" }).claude.long_context_bytes).toBe(0);
+    expect(formToPatch({ ...draft, claudeLongContextBytes: 999_999_999 }).claude.long_context_bytes).toBe(104_857_600);
+    expect(formToPatch({ ...draft, claudeLongContextBytes: -5 }).claude.long_context_bytes).toBe(0);
+  });
+
+  it("merges Claude scene edits per field after a concurrent config write", async () => {
+    const dir = await makeConfigDir();
+    const store = await ConfigStore.load(path.join(dir, "compactgate.json"));
+    const config = store.toPublicConfig();
+    const form = formFromConfig(config);
+    const submitted = {
+      ...form,
+      claudeSceneMap: {
+        ...form.claudeSceneMap,
+        background: { profile_id: "", model: "submitted-model" }
+      }
+    };
+    const draft = {
+      ...submitted,
+      claudeSceneMap: {
+        ...submitted.claudeSceneMap,
+        thinking: { profile_id: "", model: "draft-think" }
+      },
+      claudeLongContextBytes: 2048
+    };
+    await store.patch({
+      claude: {
+        scene_map: {
+          background: { profile_id: "", model: "server-model" },
+          web_search: { profile_id: "", model: "saved-search" }
+        }
+      }
+    });
+    const after = formAfterConfigWrite(draft, submitted, store.toPublicConfig(), "save");
+    expect(after.claudeSceneMap.background).toEqual({ profile_id: "", model: "server-model" });
+    expect(after.claudeSceneMap.web_search).toEqual({ profile_id: "", model: "saved-search" });
+    expect(after.claudeSceneMap.thinking).toEqual({ profile_id: "", model: "draft-think" });
+    expect(after.claudeLongContextBytes).toBe(2048);
   });
 });

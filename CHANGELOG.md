@@ -1,5 +1,13 @@
 # 变更与验证记录
 
+## 2026-12-29 · Claude 场景路由编辑（Studio 配置页 Claude 路由）
+
+在 Studio 配置页 Claude 作用域的“路由”页签新增“Claude 场景路由”编辑面板，把此前只能通过 PATCH/导入配置的 `claude.scene_map` 与 `long_context_bytes` 纳入草稿保存流程。详见本地报告 `docs/2026-12-29-claude-scene-editor.md`。
+
+- 表单状态：新增 `src/ui/config/claude-scene-map.ts`（`CLAUDE_SCENE_HINTS`、`emptyClaudeSceneMap`、`normalizeClaudeSceneMap`）；`ConfigFormState` 新增 `claudeSceneMap` 与 `claudeLongContextBytes`；`emptyForm`、`formFromConfig`、`formToPatch` / `formToProfilePatch`（`claude.scene_map` 与 `long_context_bytes`）、`draftComparisonState`、`SCOPED_PROFILE_FORM_FIELDS.claude`、`IMPORT_INDEPENDENT_FIELDS` 与 `formAfterConfigWrite`（场景字段级合并 `mergeSceneMapDraft`）全部覆盖；`boundedLongContextBytes` 将空值保存为 0、取整并夹取到 0–104857600。
+- 界面：新增 `src/ui/config/ClaudeSceneRoutingPanel.tsx`（六个场景行：场景标签/说明、`CustomSelect` 档案选择（跟随当前档案 / 已保存 Claude 档案 / 未知档案显示“档案不存在”）、模型覆盖输入；长上下文阈值数字输入；已指定计数 `N/6`）；`RouteConfigPanel.tsx` 在 Claude 作用域主路由字段与说明之后渲染；`config.css` 新增 `.claude-scene-routing*` 样式与 980px/600px 折叠。
+- 测试：`test/ui-config-form-state.test.ts` 新增场景路由草稿回环、保存载荷、长上下文夹取与并发写入字段级合并用例；新增 `test/ui-claude-scene-routing.test.tsx`（六场景渲染、Claude/Codex 作用域、档案选择/模型/阈值交互、未知档案提示）。
+
 ## 2026-12-29 · Claude 调度状态（健康快照 claude_scheduling、健康页“Claude 调度”区块）
 
 把 Claude 场景路由与密钥池运行态暴露到健康快照与健康页。详见本地报告 `docs/2026-12-29-claude-scheduling-health.md`。

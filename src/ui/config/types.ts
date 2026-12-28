@@ -1,5 +1,6 @@
 import type {
   ClaudeModelMap,
+  ClaudeSceneMap,
   ConfigProfileScope,
   PrimaryKeyStrategy,
   PrimaryReasoningEffort,
@@ -93,6 +94,8 @@ export type ConfigFormState = {
   claudePrimaryRotationOptOut: boolean;
   claudePrimaryStickyReserveSeconds: number;
   claudeModelMap: ClaudeModelMap;
+  claudeSceneMap: ClaudeSceneMap;
+  claudeLongContextBytes: number | "";
   claudeCompactBaseUrl: string;
   claudeCompactOAuthAccountId: string;
   claudeCompactApiKey: string;

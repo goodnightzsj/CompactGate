@@ -747,6 +747,8 @@ npx tsx scripts/upstream-latency.ts https://example.com/ http://127.0.0.1:7897
 UTF-8 文本字节数判断，图片 base64 不计入。优先级固定为：显式请求 profile、
 长上下文、后台任务、Web 搜索、思考、图片、默认。
 
+Studio 配置页 Claude 作用域的“路由”页签提供“Claude 场景路由”面板：六个场景可分别选择已保存的 Claude 档案（或跟随当前档案）并填写模型覆盖，同时可编辑 `long_context_bytes`（0–104857600，0 或留空关闭）。草稿进入现有配置保存范围、脏检查与导入冲突保留（场景字段按字段合并），随 `PATCH /api/config` 或“保存到当前档案并应用”写入；保存后健康页“Claude 调度”区块同步反映生效档案与模型。
+
 Codex 与 Claude 请求都可携带 `x-compactgate-profile: PROFILE_ID` 做单次精确选择；
 非 ASCII ID 使用 `x-compactgate-profile-encoded`，值为原 ID 的 JSON 字符串按 UTF-8 转成无填充 base64url；两个选择头不能同时使用。仅 loopback 客户端可用，转发前会删除，且不会修改 active profile。Codex 显式选择绕过自动调度及其健康、粘性更新；Claude 仍在指定档案内选择密钥并结算密钥健康和会话绑定。
 

@@ -12,6 +12,7 @@ import {
 } from "./RouteCredentialFields.js";
 import type { ConfigFormState } from "./types.js";
 import { formWithOAuthAccount } from "./config-form-state.js";
+import { ClaudeSceneRoutingPanel } from "./ClaudeSceneRoutingPanel.js";
 import { useOAuthAccounts } from "./useOAuthAccounts.js";
 import { hasRedactedRouteUrl, normalizeRouteUrl } from "../../shared/route-url.js";
 
@@ -147,6 +148,7 @@ export function RouteConfigPanel({
       {scope === "claude" && <div className="route-config-stack">
         {primaryFields}
         <p className="field-hint">普通请求、手动 compact 和重连请求统一使用 Claude 主路由。旧备份中的独立压缩字段仍会保留，但不参与请求分流。</p>
+        <ClaudeSceneRoutingPanel config={config} form={form} onFormChange={onFormChange} />
       </div>}
       {scope === "codex" && <details className="config-advanced-settings">
         <summary>高级路由策略 · 状态域、旧会话恢复与错误调度</summary>

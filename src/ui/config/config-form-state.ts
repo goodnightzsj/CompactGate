@@ -4,6 +4,7 @@ import type {
   RouteUrlPresetKind
 } from "../../shared/types.js";
 import { emptyClaudeModelMap, normalizeClaudeModelMap } from "./model-map.js";
+import { emptyClaudeSceneMap, normalizeClaudeSceneMap } from "./claude-scene-map.js";
 import type { ConfigFormState, FormKeyPoolEntry, WebSearchFallbackEndpointFormState, WebSearchFallbackFormState } from "./types.js";
 import type { OAuthAccountView } from "../../shared/oauth.js";
 import { isApiKeyPriority, MAX_API_KEY_PRIORITY } from "../../shared/api-key-priority.js";
@@ -15,6 +16,7 @@ const GIBIBYTE = 1024 * 1024 * 1024;
 const IMPORT_INDEPENDENT_FIELDS: ReadonlyArray<keyof ConfigFormState> = [
   "primaryModelOverride", "primaryReasoningEffort", "primaryStateDomainId", "primaryStatePortability",
   "upstreamMode", "modelMode", "modelTemplate", "modelOverride", "claudeModelMap",
+  "claudeSceneMap", "claudeLongContextBytes",
   "claudeCompactModelOverride", "claudeCompactUpstreamMode", "autoSchedulePrimaryFailover",
   "loggingPersistBody", "loggingKeepRecent", "loggingCaptureDir", "loggingCaptureBodyMaxMiB",
   "loggingCaptureDirMaxGiB", "loggingMaxDatabaseMiB", "webSearchFallback"
@@ -78,6 +80,10 @@ export function formAfterConfigWrite(
       ) };
       continue;
     }
+    if (field === "claudeSceneMap") {
+      next.claudeSceneMap = mergeSceneMapDraft(saved.claudeSceneMap, draft.claudeSceneMap, submittedDraft.claudeSceneMap);
+      continue;
+    }
     if (kind === "save" && (field === "codexPrimaryApiKeys" || field === "claudePrimaryApiKeys")) {
       next[field] = replayPoolEdits(draft[field], submittedDraft[field], saved[field]);
       continue;
@@ -112,6 +118,24 @@ function replayPoolEdits(draft: FormKeyPoolEntry[], original: FormKeyPoolEntry[]
       enabled: row.enabled === base.enabled ? current.enabled : row.enabled,
       priority: row.priority === base.priority ? current.priority : row.priority };
   });
+}
+
+function mergeSceneMapDraft(
+  saved: ConfigFormState["claudeSceneMap"],
+  draft: ConfigFormState["claudeSceneMap"],
+  submitted: ConfigFormState["claudeSceneMap"]
+): ConfigFormState["claudeSceneMap"] {
+  const merged = emptyClaudeSceneMap();
+  for (const scene of Object.keys(merged) as Array<keyof typeof merged>) {
+    const savedTarget = saved[scene] ?? { profile_id: "", model: "" };
+    const draftTarget = draft[scene] ?? { profile_id: "", model: "" };
+    const submittedTarget = submitted[scene] ?? { profile_id: "", model: "" };
+    merged[scene] = {
+      profile_id: draftTarget.profile_id === submittedTarget.profile_id ? savedTarget.profile_id : draftTarget.profile_id,
+      model: draftTarget.model === submittedTarget.model ? savedTarget.model : draftTarget.model
+    };
+  }
+  return merged;
 }
 
 export function adoptImportedConnections(draft: ConfigFormState, config: PublicConfig): ConfigFormState {
@@ -177,6 +201,8 @@ const SCOPED_PROFILE_FORM_FIELDS: Record<ConfigProfileScope, ReadonlyArray<keyof
     "claudePrimaryRotationOptOut",
     "claudePrimaryStickyReserveSeconds",
     "claudeModelMap",
+    "claudeSceneMap",
+    "claudeLongContextBytes",
     "claudeCompactBaseUrl",
     "claudeCompactOAuthAccountId",
     "claudeCompactApiKey",
@@ -248,6 +274,8 @@ export function emptyForm(): ConfigFormState {
     claudePrimaryRotationOptOut: false,
     claudePrimaryStickyReserveSeconds: 0,
     claudeModelMap: emptyClaudeModelMap(),
+    claudeSceneMap: emptyClaudeSceneMap(),
+    claudeLongContextBytes: 0,
     claudeCompactBaseUrl: "",
     claudeCompactOAuthAccountId: "",
     claudeCompactApiKey: "",
@@ -323,6 +351,8 @@ export function formFromConfig(config: PublicConfig): ConfigFormState {
     claudePrimaryRotationOptOut: config.claude.primary.rotation_opt_out,
     claudePrimaryStickyReserveSeconds: config.claude.primary.sticky_reserve_seconds ?? 0,
     claudeModelMap: normalizeClaudeModelMap(config.claude.model_map),
+    claudeSceneMap: normalizeClaudeSceneMap(config.claude.scene_map),
+    claudeLongContextBytes: config.claude.long_context_bytes,
     claudeCompactBaseUrl: config.claude.compact.base_url,
     claudeCompactOAuthAccountId: config.claude.compact.oauth_account_id ?? "",
     claudeCompactApiKey: "",
@@ -436,6 +466,8 @@ function claudeProfilePatch(form: ConfigFormState) {
       }))
     },
     model_map: claudeModelMap,
+    scene_map: normalizeClaudeSceneMap(form.claudeSceneMap),
+    long_context_bytes: boundedLongContextBytes(form.claudeLongContextBytes),
     compact: {
       base_url: form.claudeCompactBaseUrl,
       ...credentialPresetPatch(form.claudeCompactCredentialPresetId),
@@ -501,6 +533,8 @@ function draftComparisonState(form: ConfigFormState) {
       entry.tail
     ]),
     claudeModelMap: normalizeClaudeModelMap(form.claudeModelMap),
+    claudeSceneMap: normalizeClaudeSceneMap(form.claudeSceneMap),
+    claudeLongContextBytes: form.claudeLongContextBytes === "" ? 0 : form.claudeLongContextBytes,
     claudeCompactApiKey: normalizedApiKey(form.claudeCompactApiKey),
     loggingCaptureDir: normalizedCaptureDir(form.loggingCaptureDir),
     webSearchFallback: normalizedWebSearchFallback(form.webSearchFallback)
@@ -608,6 +642,12 @@ function boundedKeepRecent(value: number): number | undefined {
  * sticky zone outright. Silently turning a feature off is not what clearing a box
  * means, so the field is omitted and the stored value stands.
  */
+function boundedLongContextBytes(value: number | ""): number {
+  return typeof value === "number" && Number.isFinite(value)
+    ? Math.min(104_857_600, Math.max(0, Math.round(value)))
+    : 0;
+}
+
 function boundedStickyReserve(value: number): number | undefined {
   return Number.isFinite(value) && value >= 0
     ? Math.min(86_400, Math.round(value))
