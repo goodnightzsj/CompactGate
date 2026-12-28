@@ -1,7 +1,18 @@
 import type { IncomingHttpHeaders } from "node:http";
 import { createHash } from "node:crypto";
-import type { CompactGateConfig, StreamOutcome } from "../shared/types.js";
+import type {
+  CompactGateConfig,
+  HealthClaudeKey,
+  HealthClaudeKeyState,
+  HealthClaudeProfile,
+  HealthClaudeScheduling,
+  HealthClaudeScene,
+  PrimaryKeyStrategy,
+  StreamOutcome
+} from "../shared/types.js";
+import { CLAUDE_SCENES } from "../shared/claude-scheduling.js";
 import { credentialCandidateId, DIRECT_API_KEY_ID, enabledApiKeyPool } from "./credentials.js";
+import { profileConfigToRuntime } from "./config-profile-scope.js";
 import { readTrimmedString } from "./http-utils.js";
 import { enforceMaxEntries, rememberMapEntry } from "./primary-failover-limits.js";
 import { firstRecoveringCandidate } from "./primary-failover-health.js";
@@ -27,6 +38,12 @@ const MAX_STICKY_ENTRIES = 2_048;
 
 interface ClaudeKeyHealth {
   version: number;
+  inFlight: number;
+  successes: number;
+  failures: number;
+  authFailures: number;
+  quotaFailures: number;
+  rateLimitFailures: number;
   transientFailures: number;
   quarantineUntil: number;
   rateLimitUntil: number;
@@ -36,6 +53,8 @@ interface ClaudeKeyHealth {
    * clears, the key still serves its own pinned sessions and takes no new ones.
    */
   stickyOnlyUntil: number;
+  lastResultAt: number | null;
+  lastFirstTokenMs: number | null;
 }
 
 export type ClaudeKeySelectionReason =
@@ -166,6 +185,7 @@ export class ClaudeKeyPoolState {
   ): ClaudeKeySelection {
     const composite = credentialCandidateId(profileId, key.id);
     const health = this.healthFor(composite);
+    health.inFlight += 1;
     // The reservation WeakMap is keyed by this exact object; never copy it.
     const selection: ClaudeKeySelection = { keyId: key.id, apiKey: key.api_key, reason };
     this.reservations.set(selection, {
@@ -186,6 +206,7 @@ export class ClaudeKeyPoolState {
     if (!reservation) return;
     this.reservations.delete(selection);
     const { health, composite, sessionKey, reserveMs, version } = reservation;
+    health.inFlight = Math.max(0, health.inFlight - 1);
     // Even A -> B -> A creates a different health instance. Settle the original
     // reservation exactly once, never a newly enabled instance with the same ID.
     if (!result || this.health.get(composite) !== health) return;
@@ -196,9 +217,15 @@ export class ClaudeKeyPoolState {
       (result.streamOutcome != null && result.streamOutcome !== "success");
 
     if (status >= 200 && status < 300 && !streamFailed) {
+      health.successes += 1;
+      health.lastResultAt = now;
+      health.lastFirstTokenMs = result.firstTokenMs ?? health.lastFirstTokenMs;
       if (version !== health.version) return;
       // A success is direct proof the key is whole again — it ends the
       // quarantine, clears the transient window and refreshes the session pin.
+      health.authFailures = 0;
+      health.quotaFailures = 0;
+      health.rateLimitFailures = 0;
       health.transientFailures = 0;
       health.quarantineUntil = 0;
       health.rateLimitUntil = 0;
@@ -216,6 +243,10 @@ export class ClaudeKeyPoolState {
 
     const accountFailure = status === 400 || status === 422 || status === 429 ? null : result.accountFailure;
     if (status === 401 || status === 402 || status === 403 || accountFailure) {
+      health.failures += 1;
+      health.lastResultAt = now;
+      if (status === 401 || accountFailure === "auth") health.authFailures += 1;
+      else health.quotaFailures += 1;
       health.version += 1;
       // Self-describing: the upstream says this credential — or its budget, in
       // one-api's "Budget pool quota has been exhausted" 402 — is no good.
@@ -230,6 +261,9 @@ export class ClaudeKeyPoolState {
     }
 
     if (status === 429) {
+      health.failures += 1;
+      health.rateLimitFailures += 1;
+      health.lastResultAt = now;
       health.version += 1;
       health.rateLimitUntil = Math.max(
         health.rateLimitUntil,
@@ -245,8 +279,10 @@ export class ClaudeKeyPoolState {
     }
 
     if ((status >= 300 && status < 400) || status === 408 || status >= 500 || (status >= 200 && status < 300 && streamFailed)) {
-      health.version += 1;
+      health.failures += 1;
       health.transientFailures += 1;
+      health.lastResultAt = now;
+      health.version += 1;
       if (health.transientFailures >= TRANSIENT_THRESHOLD) {
         const multiplier = Math.max(1, health.transientFailures - TRANSIENT_THRESHOLD + 1);
         health.cooldownUntil = Math.max(
@@ -276,6 +312,112 @@ export class ClaudeKeyPoolState {
     this.signatures.set(profileId, next);
   }
 
+  /**
+   * Read-only scheduling view for the health page: active profile, scene
+   * targets, and each profile's enabled key pool with derived health. Never
+   * mutates health or stickiness; elapsed-clock deadlines become wall-clock ISO.
+   */
+  snapshot(config: CompactGateConfig): HealthClaudeScheduling {
+    const profiles = config.profile_scopes?.claude?.profiles ?? [];
+    const activeProfileId = config.profile_scopes?.claude?.active_profile_id ?? null;
+    const profileNames = new Map(profiles.map((profile) => [profile.id, profile.name]));
+    const activeProfileName = activeProfileId ? profileNames.get(activeProfileId) ?? null : null;
+    const elapsed = this.elapsedNow();
+    const wall = this.now();
+    const toWall = (value: number) => new Date(wall + (value - elapsed)).toISOString();
+    const future = (value: number) => value > elapsed ? toWall(value) : null;
+    const stickyCounts = this.activeSessionCounts(wall);
+
+    const groups: Array<{
+      profileId: string | null;
+      profileName: string | null;
+      active: boolean;
+      primary: CompactGateConfig["claude"]["primary"];
+    }> = profiles.map((profile) => ({
+      profileId: profile.id,
+      profileName: profile.name,
+      active: profile.id === activeProfileId,
+      primary: profileConfigToRuntime(profile.config).claude.primary
+    }));
+    if (!activeProfileId) {
+      groups.unshift({
+        profileId: null,
+        profileName: null,
+        active: true,
+        primary: config.claude.primary
+      });
+    }
+
+    const schedulingProfiles: HealthClaudeProfile[] = groups.map((group) => {
+      const keys: HealthClaudeKey[] = enabledApiKeyPool(group.primary).map((entry) => {
+        const composite = credentialCandidateId(group.profileId, entry.id);
+        const health = this.health.get(composite);
+        return {
+          key_id: entry.id,
+          key_label: entry.label,
+          is_direct: entry.id === DIRECT_API_KEY_ID,
+          priority: entry.priority ?? 0,
+          state: claudeKeyState(health, elapsed),
+          in_flight: health?.inFlight ?? 0,
+          sticky_sessions: stickyCounts.get(composite) ?? 0,
+          successes: health?.successes ?? 0,
+          failures: health?.failures ?? 0,
+          auth_failures: health?.authFailures ?? 0,
+          quota_failures: health?.quotaFailures ?? 0,
+          rate_limit_failures: health?.rateLimitFailures ?? 0,
+          transient_failures: health?.transientFailures ?? 0,
+          cooldown_until: future(health?.cooldownUntil ?? 0),
+          quarantine_until: future(health?.quarantineUntil ?? 0),
+          rate_limit_until: future(health?.rateLimitUntil ?? 0),
+          sticky_only_until: future(health?.stickyOnlyUntil ?? 0),
+          last_result_at: health?.lastResultAt != null ? toWall(health.lastResultAt) : null,
+          last_first_token_ms: health?.lastFirstTokenMs ?? null
+        };
+      });
+      return {
+        profile_id: group.profileId,
+        profile_name: group.profileName,
+        active: group.active,
+        key_strategy: group.primary.key_strategy as PrimaryKeyStrategy,
+        rotation_opt_out: group.primary.rotation_opt_out,
+        sticky_reserve_seconds: group.primary.sticky_reserve_seconds,
+        keys
+      };
+    });
+
+    const scenes: HealthClaudeScene[] = CLAUDE_SCENES.map((scene) => {
+      const target = config.claude.scene_map[scene];
+      const configuredId = target?.profile_id?.trim() || null;
+      const effectiveId = configuredId ?? activeProfileId;
+      return {
+        scene,
+        profile_id: configuredId,
+        profile_name: configuredId ? profileNames.get(configuredId) ?? null : null,
+        model: target?.model?.trim() || null,
+        effective_profile_id: effectiveId,
+        effective_profile_name: effectiveId ? profileNames.get(effectiveId) ?? null : null
+      };
+    });
+
+    return {
+      active_profile_id: activeProfileId,
+      active_profile_name: activeProfileName,
+      long_context_bytes: config.claude.long_context_bytes,
+      scenes,
+      profiles: schedulingProfiles
+    };
+  }
+
+  private activeSessionCounts(now: number): Map<string, number> {
+    const counts = new Map<string, number>();
+    for (const pin of this.sessionStickiness.values()) {
+      if (pin.expiresAt > now) {
+        counts.set(pin.keyId, (counts.get(pin.keyId) ?? 0) + 1);
+      }
+    }
+    return counts;
+  }
+
   /** Test seam: proves expired pins are evicted rather than accumulating. */
   stickinessSize(): number {
     return this.sessionStickiness.size;
@@ -297,11 +439,19 @@ export class ClaudeKeyPoolState {
     }
     const created: ClaudeKeyHealth = {
       version: 0,
+      inFlight: 0,
+      successes: 0,
+      failures: 0,
+      authFailures: 0,
+      quotaFailures: 0,
+      rateLimitFailures: 0,
       transientFailures: 0,
       quarantineUntil: 0,
       rateLimitUntil: 0,
       cooldownUntil: 0,
-      stickyOnlyUntil: 0
+      stickyOnlyUntil: 0,
+      lastResultAt: null,
+      lastFirstTokenMs: null
     };
     this.health.set(composite, created);
     return created;
@@ -340,6 +490,15 @@ export class ClaudeKeyPoolState {
     }
     return Math.max(health.quarantineUntil, health.rateLimitUntil, health.cooldownUntil);
   }
+}
+
+function claudeKeyState(health: ClaudeKeyHealth | null | undefined, now: number): HealthClaudeKeyState {
+  if (!health) return "healthy";
+  if (health.quarantineUntil > now) return "quarantined";
+  if (health.cooldownUntil > now) return "cooling";
+  if (health.rateLimitUntil > now) return "rate_limited";
+  if (health.stickyOnlyUntil > now) return "sticky_only";
+  return "healthy";
 }
 
 function keySignature(config: CompactGateConfig, apiKey: string): string {

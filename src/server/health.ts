@@ -14,6 +14,7 @@ import { CODEX_PROTOCOL_LOG_LIMIT } from "./codex-version.js";
 import type { CodexVersionMonitor } from "./codex-version.js";
 import type { ClientIdentityStore } from "./client-identity-store.js";
 import type { PrimaryFailoverState } from "./primary-failover.js";
+import type { ClaudeKeyPoolState } from "./claude-key-pool.js";
 import { isValidBaseUrl } from "./config-internals.js";
 import type { OAuthStore } from "./oauth-store.js";
 import { publicRouteUrl } from "../shared/route-url.js";
@@ -32,6 +33,7 @@ export function healthForConfig(
   codexVersionMonitor: CodexVersionMonitor,
   clientIdentity: ClientIdentityStore,
   primaryFailover: PrimaryFailoverState,
+  claudeKeyPool: ClaudeKeyPoolState,
   oauth?: OAuthStore
 ): HealthResponse {
   const routeState = (
@@ -69,6 +71,7 @@ export function healthForConfig(
     ),
     client_identity: clientIdentity.status(),
     primary_failover: primaryFailover.snapshot(config),
+    claude_scheduling: claudeKeyPool.snapshot(config),
     search_fallback: searchFallbackHealth(config, logger),
     primary: routeState("primary", config.primary),
     compact: {

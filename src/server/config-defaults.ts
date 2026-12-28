@@ -2,10 +2,10 @@ import type {
   ClaudeModelMap,
   ClaudeModelMapRole,
   ClaudeSceneMap,
-  ClaudeScene,
   ClientIdentityKind,
   CompactGateConfig
 } from "../shared/types.js";
+import { CLAUDE_SCENES } from "../shared/claude-scheduling.js";
 
 /**
  * Factory User-Agents for the version-tracked source, used until a real CLI
@@ -42,14 +42,7 @@ export const CLAUDE_MODEL_MAP_ROLES: ClaudeModelMapRole[] = [
   "subagent"
 ];
 
-export const CLAUDE_SCENES: ClaudeScene[] = [
-  "default",
-  "long_context",
-  "background",
-  "web_search",
-  "thinking",
-  "image"
-];
+export { CLAUDE_SCENES };
 
 export function emptyClaudeModelMap(): ClaudeModelMap {
   return {

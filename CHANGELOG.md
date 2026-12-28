@@ -1,5 +1,15 @@
 # 变更与验证记录
 
+## 2026-12-29 · Claude 调度状态（健康快照 claude_scheduling、健康页“Claude 调度”区块）
+
+把 Claude 场景路由与密钥池运行态暴露到健康快照与健康页。详见本地报告 `docs/2026-12-29-claude-scheduling-health.md`。
+
+- 共享场景：新增 `src/shared/claude-scheduling.ts`（`CLAUDE_SCENES` 顺序与 `CLAUDE_SCENE_LABELS` 中文标签），`config-defaults.ts` 改为复用并重导出 `CLAUDE_SCENES`；共享类型新增 `HealthSchedulingState`（`PrimaryFailoverCandidateState` 与 `HealthClaudeKeyState` 共用）、`HealthClaudeKey`、`HealthClaudeProfile`、`HealthClaudeScene`、`HealthClaudeScheduling` 与 `HealthResponse.claude_scheduling`。
+- Claude 密钥池：`ClaudeKeyHealth` 新增 `inFlight`、`successes`、`failures`、`authFailures`、`quotaFailures`、`rateLimitFailures`、`transientFailures`、`lastResultAt`、`lastFirstTokenMs`；`reserve` 递增 `inFlight`，`recordResult` 释放并计数（成功清除分类失败计数；401/402/403/账号失败按认证/配额计数；429 计限流；3xx/408/5xx/流失败计临时；客户端取消与请求形状错误不计数）。新增只读 `snapshot(config)`：按保存的 Claude 档案（无活动档案时含 `profile_id: null` 默认路由）列出启用密钥池的派生状态、粘性会话计数（`activeSessionCounts` 不清理）、wall-clock ISO 截止时间，并按 `CLAUDE_SCENES` 解析场景配置与实际生效档案；`claudeKeyState` 派生状态优先级与 Primary 一致。
+- 健康接口：`healthForConfig` 增加 `claudeKeyPool` 参数并输出 `claude_scheduling`；`createStudioSnapshot`、`server-runtime.ts`、`api-runtime-routes.ts` 透传；`server-lifecycle.ts` 将 `ClaudeKeyPoolState` 提前创建供日志裁剪与抓包清理快照复用。
+- 健康页：新增 `src/ui/health/HealthClaudeSchedulingSection.tsx`（摘要 4 格：当前档案/场景绑定/密钥池/冷却或隔离；场景路由列表含长上下文阈值、生效档案、模型覆盖与“指定档案/仅改模型”标签；密钥池按档案分组显示当前档案/不轮换/策略/仅粘性保留、每把密钥的标签/优先级/状态徽标/成功失败/进行中/粘性会话/首字/最近结果/冷却截止时间/失败构成；空态与“配置 Claude 路由”跳转）；抽取 `src/ui/health/scheduling-format.ts`（状态标签/色调、截止时间与失败构成格式化，Primary 区块同步复用）；`HealthPage` 在 Primary 调度与搜索回退之间渲染；`health.css` 新增 `.health-claude-scheduling*` 样式与 920/640px 折叠。
+- 测试：`test/claude-key-pool.test.ts` 新增 4 个 snapshot 用例；新增 `test/server-health-claude-scheduling.scenarios.ts`（默认负载、真实 Claude 请求后的密钥健康与不泄露密钥、保存档案与场景绑定）；新增 `test/ui-health-claude-scheduling.test.tsx`（等待/默认空态/详细场景与密钥状态/配置按钮）。
+
 ## 2026-12-29 · Primary 调度操作面（重置候选健康、清除粘性会话）
 
 在健康页“Primary 调度”区块为候选提供显式操作，并新增 `POST /api/primary-failover/reset`。详见本地报告 `docs/2026-12-29-primary-failover-controls.md`。

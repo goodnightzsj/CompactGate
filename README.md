@@ -540,6 +540,12 @@ Studio 健康页在“存储与客户端”与“搜索回退”之间渲染“P
 
 候选有失败、冷却/隔离或模型冷却时显示“重置健康”，有粘性会话时显示“清除粘性会话”，均需行内二次确认。`POST /api/primary-failover/reset` 接受 `{ "candidate_id": "…", "scope": "health" | "stickiness", "confirm": true }`：`health` 原地清除该候选的成功/失败计数、冷却/隔离、模型冷却与最近结果并保留在途计数（进行中的旧预留随后完成时按新状态结算）；`stickiness` 只删除该候选的 session/continuation/compaction 绑定并返回清除条数。未知候选返回 404，缺少 `candidate_id`、非法 `scope` 或未带 `confirm: true` 返回 400；成功后广播 Studio 快照并刷新健康。
 
+### Claude 调度状态
+
+`GET /api/health` 与 Studio 实时快照包含只读的 `claude_scheduling`：`active_profile_id` / `active_profile_name`、`long_context_bytes`，六个场景的映射（`scene`、配置的 `profile_id` / `profile_name` / `model`，以及实际生效的 `effective_profile_id` / `effective_profile_name`），以及每个 Claude 档案（无活动档案时为 `profile_id: null` 的默认路由）的 `key_strategy`、`rotation_opt_out`、`sticky_reserve_seconds` 与启用密钥列表。每把密钥包含 `key_id`、`key_label`、`is_direct`、`priority`、派生状态（`healthy` / `sticky_only` / `rate_limited` / `cooling` / `quarantined`）、`in_flight`、`sticky_sessions`、成功/失败与分类失败计数、wall-clock ISO 截止时间、`last_result_at` 与 `last_first_token_ms`；不包含密钥值。快照只读，不清理粘性或健康记录。
+
+Studio 健康页在“Primary 调度”与“搜索回退”之间渲染“Claude 调度”区块：当前档案、场景绑定数、密钥池总数与冷却/隔离数摘要；六个场景的实际生效档案与模型覆盖；各档案的密钥池状态、优先级、在途/粘性会话、首字耗时、最近结果、冷却截止时间与失败构成；“配置 Claude 路由”按钮跳到配置页路由页签（Claude 作用域）。
+
 ### `web_search_fallback`
 
 Codex Responses 与 Claude Messages 的原生搜索可共用自动回退，不按 host 白名单区分。默认策略（`on_error: "unsupported"`）下，客户端与上游协议一致时第一次仍发送原生搜索；只有明确的“不支持 web_search”错误才记忆该档案，并在本次请求内改用 MCP、由同一模型继续回答。以后同一连接与模型直接使用 MCP，切换档案再切回来或重启服务都保留记忆。认证、限流、配额、模糊 400 或仅拒绝 `external_web_access` 等工具参数时，后续请求仍可使用原生搜索。升级后，曾按旧规则记为不支持的连接会在下次同协议搜索时重新探测。

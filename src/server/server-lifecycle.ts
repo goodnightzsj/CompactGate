@@ -57,7 +57,8 @@ function createDebugCaptureWriter(
   studioEvents: StudioEventBroadcaster,
   codexVersionMonitor: CodexVersionMonitor,
   clientIdentity: ClientIdentityStore,
-  primaryFailover: PrimaryFailoverState
+  primaryFailover: PrimaryFailoverState,
+  claudeKeyPool: ClaudeKeyPoolState
 ): DebugCaptureWriter {
   const config = configStore.get();
   return DebugCaptureWriter.fromConfig(
@@ -69,7 +70,7 @@ function createDebugCaptureWriter(
       if (capturePaths.length > CAPTURE_PURGE_SNAPSHOT_THRESHOLD) {
         studioEvents.broadcastSnapshot({
           ...createStudioSnapshot(
-            configStore, studioEvents.listen, logger, codexVersionMonitor, clientIdentity, primaryFailover
+            configStore, studioEvents.listen, logger, codexVersionMonitor, clientIdentity, primaryFailover, claudeKeyPool
           ),
           logs_invalidated: true
         });
@@ -98,9 +99,10 @@ export async function createCompactGateServer(
   await clientIdentity.load();
   const actualLogger = logger ?? createRequestLogger(configStore);
   const primaryFailover = new PrimaryFailoverState();
+  const claudeKeyPool = new ClaudeKeyPoolState();
   const notifyLogPrune = () => studioEvents.broadcastSnapshot({
     ...createStudioSnapshot(
-      configStore, studioEvents.listen, actualLogger, codexVersionMonitor, clientIdentity, primaryFailover
+      configStore, studioEvents.listen, actualLogger, codexVersionMonitor, clientIdentity, primaryFailover, claudeKeyPool
     ),
     logs_invalidated: true
   });
@@ -109,7 +111,7 @@ export async function createCompactGateServer(
   try {
     actualLogger.providerStateRecovery.configureRetention(configStore.get().primary_failover.state_recovery_retention_hours ?? 0);
     pendingCaptureWriter = captureWriter ?? createDebugCaptureWriter(
-      configStore, actualLogger, studioEvents, codexVersionMonitor, clientIdentity, primaryFailover
+      configStore, actualLogger, studioEvents, codexVersionMonitor, clientIdentity, primaryFailover, claudeKeyPool
     );
     codexVersionMonitor.start();
   } catch (error) {
@@ -130,7 +132,6 @@ export async function createCompactGateServer(
   }
   const actualCaptureWriter = pendingCaptureWriter;
   const releaseUpstreamAgents = retainUpstreamProxyAgents();
-  const claudeKeyPool = new ClaudeKeyPoolState();
   const liveRequests = new LiveRequestTracker();
   const runtime: ServerRuntime = {
     configStore,

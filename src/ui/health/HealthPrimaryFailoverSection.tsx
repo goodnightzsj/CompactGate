@@ -2,7 +2,6 @@ import { useState } from "react";
 import type {
   HealthResponse,
   PrimaryFailoverCandidateHealth,
-  PrimaryFailoverCandidateState,
   PrimaryFailoverHealth,
   PrimaryFailoverMode,
   PrimaryFailoverResetResult,
@@ -10,22 +9,12 @@ import type {
 } from "../../shared/types.js";
 import { api, errorSummary } from "../shared/api.js";
 import { formatShortDateTime } from "../shared/format.js";
-
-const STATE_LABELS: Record<PrimaryFailoverCandidateState, string> = {
-  healthy: "正常",
-  sticky_only: "仅粘性会话",
-  rate_limited: "限流冷却",
-  cooling: "临时冷却",
-  quarantined: "已隔离"
-};
-
-const STATE_TONES: Record<PrimaryFailoverCandidateState, string> = {
-  healthy: "is-good",
-  sticky_only: "is-warn",
-  rate_limited: "is-warn",
-  cooling: "is-warn",
-  quarantined: "is-bad"
-};
+import {
+  SCHEDULING_STATE_LABELS as STATE_LABELS,
+  SCHEDULING_STATE_TONES as STATE_TONES,
+  schedulingDeadlines as deadlines,
+  schedulingFailureBreakdown as failureBreakdown
+} from "./scheduling-format.js";
 
 interface PendingReset {
   candidateId: string;
@@ -43,25 +32,6 @@ function modeLabel(mode: PrimaryFailoverMode): string {
   if (mode === "pinned") return "下一次请求强制指定";
   if (mode === "fixed") return "固定档案";
   return "自动调度";
-}
-
-function deadlines(candidate: PrimaryFailoverCandidateHealth): string[] {
-  const items: string[] = [];
-  if (candidate.quarantine_until) items.push(`隔离至 ${formatShortDateTime(candidate.quarantine_until)}`);
-  if (candidate.cooldown_until) items.push(`临时冷却至 ${formatShortDateTime(candidate.cooldown_until)}`);
-  if (candidate.rate_limit_until) items.push(`限流至 ${formatShortDateTime(candidate.rate_limit_until)}`);
-  if (candidate.sticky_only_until) items.push(`仅粘性会话至 ${formatShortDateTime(candidate.sticky_only_until)}`);
-  return items;
-}
-
-function failureBreakdown(candidate: PrimaryFailoverCandidateHealth): string[] {
-  const parts: string[] = [];
-  if (candidate.auth_failures > 0) parts.push(`认证 ${candidate.auth_failures}`);
-  if (candidate.quota_failures > 0) parts.push(`配额 ${candidate.quota_failures}`);
-  if (candidate.rate_limit_failures > 0) parts.push(`限流 ${candidate.rate_limit_failures}`);
-  if (candidate.transient_failures > 0) parts.push(`临时 ${candidate.transient_failures}`);
-  if (candidate.empty_stream_failures > 0) parts.push(`含空流 ${candidate.empty_stream_failures}`);
-  return parts;
 }
 
 /**

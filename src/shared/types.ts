@@ -1145,12 +1145,14 @@ export interface ClientIdentityStatus extends ClientIdentityState {
 
 export type PrimaryFailoverMode = "auto" | "fixed" | "pinned";
 
-export type PrimaryFailoverCandidateState =
+export type HealthSchedulingState =
   | "healthy"
   | "sticky_only"
   | "rate_limited"
   | "cooling"
   | "quarantined";
+
+export type PrimaryFailoverCandidateState = HealthSchedulingState;
 
 export interface PrimaryFailoverModelCooldown {
   model: string;
@@ -1199,6 +1201,60 @@ export interface PrimaryFailoverHealth {
 
 export type PrimaryFailoverResetScope = "health" | "stickiness";
 
+export type HealthClaudeKeyState = HealthSchedulingState;
+
+export interface HealthClaudeKey {
+  key_id: string;
+  key_label: string;
+  is_direct: boolean;
+  priority: number;
+  state: HealthClaudeKeyState;
+  in_flight: number;
+  sticky_sessions: number;
+  successes: number;
+  failures: number;
+  auth_failures: number;
+  quota_failures: number;
+  rate_limit_failures: number;
+  transient_failures: number;
+  /** ISO wall-clock deadlines; null once expired or never set. */
+  cooldown_until: string | null;
+  quarantine_until: string | null;
+  rate_limit_until: string | null;
+  sticky_only_until: string | null;
+  last_result_at: string | null;
+  last_first_token_ms: number | null;
+}
+
+export interface HealthClaudeProfile {
+  /** null for the runtime default route when no Claude profile is active. */
+  profile_id: string | null;
+  profile_name: string | null;
+  active: boolean;
+  key_strategy: PrimaryKeyStrategy;
+  rotation_opt_out: boolean;
+  sticky_reserve_seconds: number;
+  keys: HealthClaudeKey[];
+}
+
+export interface HealthClaudeScene {
+  scene: ClaudeScene;
+  /** Configured scene binding; null when the scene follows the active profile. */
+  profile_id: string | null;
+  profile_name: string | null;
+  model: string | null;
+  effective_profile_id: string | null;
+  effective_profile_name: string | null;
+}
+
+export interface HealthClaudeScheduling {
+  active_profile_id: string | null;
+  active_profile_name: string | null;
+  long_context_bytes: number;
+  scenes: HealthClaudeScene[];
+  profiles: HealthClaudeProfile[];
+}
+
 export interface PrimaryFailoverResetResult {
   candidate_id: string;
   scope: PrimaryFailoverResetScope;
@@ -1246,6 +1302,7 @@ export interface HealthResponse {
   codex: CodexVersionStatus;
   client_identity: ClientIdentityStatus;
   primary_failover: PrimaryFailoverHealth;
+  claude_scheduling: HealthClaudeScheduling;
   search_fallback: HealthSearchFallback;
   primary: {
     status: "configured" | "invalid";

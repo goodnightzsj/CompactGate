@@ -1,8 +1,9 @@
 import { describe, expect, it } from "vitest";
 import { DEFAULT_CONFIG } from "../src/server/config.js";
 import { ClaudeKeyPoolState } from "../src/server/claude-key-pool.js";
+import { profileConfigToRuntime } from "../src/server/config-profile-scope.js";
 import { DIRECT_API_KEY_ID } from "../src/server/credentials.js";
-import type { CompactGateConfig, UpstreamApiKey } from "../src/shared/types.js";
+import type { CompactGateConfig, SavedConfigProfile, UpstreamApiKey } from "../src/shared/types.js";
 
 const HEADERS = { "x-claude-code-session-id": "session-1" };
 
@@ -354,6 +355,185 @@ describe("Claude key pool selection", () => {
     expect(state.stickinessSize()).toBe(0);
   });
 });
+
+describe("ClaudeKeyPoolState.snapshot", () => {
+  it("reports the default route and healthy keys without creating state", () => {
+    const { state, config } = setup([key("k1", "sk-1"), key("k2", "sk-2")], 1_000);
+    const snapshot = state.snapshot(config);
+
+    expect(snapshot.active_profile_id).toBeNull();
+    expect(snapshot.active_profile_name).toBeNull();
+    expect(snapshot.long_context_bytes).toBe(0);
+    expect(snapshot.scenes).toHaveLength(6);
+    expect(snapshot.scenes[0]).toEqual({
+      scene: "default",
+      profile_id: null,
+      profile_name: null,
+      model: null,
+      effective_profile_id: null,
+      effective_profile_name: null
+    });
+    expect(snapshot.profiles).toHaveLength(1);
+    expect(snapshot.profiles[0]).toMatchObject({
+      profile_id: null,
+      profile_name: null,
+      active: true,
+      key_strategy: "fill_first",
+      rotation_opt_out: false,
+      sticky_reserve_seconds: 0
+    });
+    expect(snapshot.profiles[0].keys).toEqual([
+      {
+        key_id: "k1", key_label: "", is_direct: false, priority: 0, state: "healthy",
+        in_flight: 0, sticky_sessions: 0, successes: 0, failures: 0, auth_failures: 0,
+        quota_failures: 0, rate_limit_failures: 0, transient_failures: 0,
+        cooldown_until: null, quarantine_until: null, rate_limit_until: null, sticky_only_until: null,
+        last_result_at: null, last_first_token_ms: null
+      },
+      {
+        key_id: "k2", key_label: "", is_direct: false, priority: 0, state: "healthy",
+        in_flight: 0, sticky_sessions: 0, successes: 0, failures: 0, auth_failures: 0,
+        quota_failures: 0, rate_limit_failures: 0, transient_failures: 0,
+        cooldown_until: null, quarantine_until: null, rate_limit_until: null, sticky_only_until: null,
+        last_result_at: null, last_first_token_ms: null
+      }
+    ]);
+    expect(state.snapshot(config)).toEqual(snapshot);
+  });
+
+  it("tracks per-key health, sticky sessions, deadlines and in-flight load", () => {
+    const { state, config } = setup([key("k1", "sk-1"), key("k2", "sk-2")], 1_000);
+    const first = state.select(config, null, HEADERS)!;
+    expect(first.keyId).toBe("k1");
+    state.recordResult(first, { status: 401, responseHeaders: {} });
+
+    let snapshot = state.snapshot(config);
+    expect(snapshot.profiles[0].keys[0]).toMatchObject({
+      state: "quarantined",
+      failures: 1,
+      auth_failures: 1,
+      successes: 0,
+      last_result_at: new Date(1_000).toISOString(),
+      quarantine_until: new Date(1_000 + 30 * 60 * 1000).toISOString()
+    });
+    expect(snapshot.profiles[0].keys[1]).toMatchObject({ state: "healthy", failures: 0 });
+
+    const second = state.select(config, null, HEADERS)!;
+    expect(second.keyId).toBe("k2");
+    state.recordResult(second, { status: 200, responseHeaders: {}, firstTokenMs: 42 });
+    const pending = state.select(config, null, HEADERS)!;
+    expect(pending.keyId).toBe("k2");
+    snapshot = state.snapshot(config);
+    expect(snapshot.profiles[0].keys[1]).toMatchObject({
+      state: "healthy",
+      successes: 1,
+      failures: 0,
+      sticky_sessions: 1,
+      in_flight: 1,
+      last_first_token_ms: 42,
+      last_result_at: new Date(1_000).toISOString()
+    });
+    state.recordResult(pending, null);
+    expect(state.snapshot(config).profiles[0].keys[1].in_flight).toBe(0);
+  });
+
+  it("tracks rate-limit cooldowns and the sticky-only zone", () => {
+    const { state, config, advance } = setup([key("k1", "sk-1"), key("k2", "sk-2")], 1_000);
+    config.claude.primary.sticky_reserve_seconds = 60;
+    state.recordResult(state.select(config, null, HEADERS), {
+      status: 429,
+      responseHeaders: { "retry-after": "2" }
+    });
+
+    let k1 = state.snapshot(config).profiles[0].keys[0];
+    expect(k1).toMatchObject({
+      state: "rate_limited",
+      failures: 1,
+      rate_limit_failures: 1,
+      rate_limit_until: new Date(1_000 + 2_000).toISOString(),
+      sticky_only_until: new Date(1_000 + 2_000 + 60_000).toISOString()
+    });
+    advance(2_000);
+    k1 = state.snapshot(config).profiles[0].keys[0];
+    expect(k1.state).toBe("sticky_only");
+    expect(k1.rate_limit_until).toBeNull();
+    advance(60_000);
+    k1 = state.snapshot(config).profiles[0].keys[0];
+    expect(k1.state).toBe("healthy");
+    expect(k1.sticky_only_until).toBeNull();
+  });
+
+  it("lists Claude profiles, active flags and scene routing", () => {
+    const config = structuredClone(DEFAULT_CONFIG);
+    config.claude.long_context_bytes = 4096;
+    const profileA = claudeProfile("claude-a", "Claude A", [key("a1", "sk-a1")]);
+    const profileB = claudeProfile("claude-b", "Claude B", [key("b1", "sk-b1"), key("b2", "sk-b2")]);
+    config.profile_scopes = {
+      codex: { profiles: [], active_profile_id: null },
+      claude: { profiles: [profileA, profileB], active_profile_id: "claude-a" }
+    };
+    config.claude.scene_map.background = { profile_id: "claude-b", model: "haiku-model" };
+    config.claude.scene_map.thinking = { profile_id: "", model: "think-model" };
+    const state = new ClaudeKeyPoolState({ now: () => 1_000, random: () => 0.5 });
+
+    const snapshot = state.snapshot(config);
+    expect(snapshot.active_profile_id).toBe("claude-a");
+    expect(snapshot.active_profile_name).toBe("Claude A");
+    expect(snapshot.long_context_bytes).toBe(4096);
+    expect(snapshot.scenes.find((scene) => scene.scene === "default")).toEqual({
+      scene: "default",
+      profile_id: null,
+      profile_name: null,
+      model: null,
+      effective_profile_id: "claude-a",
+      effective_profile_name: "Claude A"
+    });
+    expect(snapshot.scenes.find((scene) => scene.scene === "background")).toEqual({
+      scene: "background",
+      profile_id: "claude-b",
+      profile_name: "Claude B",
+      model: "haiku-model",
+      effective_profile_id: "claude-b",
+      effective_profile_name: "Claude B"
+    });
+    expect(snapshot.scenes.find((scene) => scene.scene === "thinking")).toMatchObject({
+      profile_id: null,
+      model: "think-model",
+      effective_profile_id: "claude-a",
+      effective_profile_name: "Claude A"
+    });
+    expect(snapshot.profiles.map((profile) => ({
+      id: profile.profile_id,
+      name: profile.profile_name,
+      active: profile.active,
+      keys: profile.keys.map((item) => item.key_id)
+    }))).toEqual([
+      { id: "claude-a", name: "Claude A", active: true, keys: ["a1"] },
+      { id: "claude-b", name: "Claude B", active: false, keys: ["b1", "b2"] }
+    ]);
+
+    const runtimeB = profileConfigToRuntime(profileB.config);
+    state.recordResult(state.select(runtimeB, "claude-b", HEADERS), { status: 401, responseHeaders: {} });
+    const after = state.snapshot(config);
+    expect(after.profiles[0].keys[0].state).toBe("healthy");
+    expect(after.profiles[1].keys[0]).toMatchObject({ state: "quarantined", auth_failures: 1 });
+    expect(after.profiles[1].keys[1].state).toBe("healthy");
+  });
+});
+
+function claudeProfile(id: string, name: string, pool: UpstreamApiKey[]): SavedConfigProfile {
+  const claude = structuredClone(DEFAULT_CONFIG.claude);
+  claude.primary.api_key = "";
+  claude.primary.api_key_env = "";
+  claude.primary.api_keys = pool;
+  return {
+    id,
+    name,
+    created_at: "2026-12-29T00:00:00.000Z",
+    updated_at: "2026-12-29T00:00:00.000Z",
+    config: { claude }
+  };
+}
 
 function key(id: string, apiKey: string): UpstreamApiKey {
   return { id, label: "", api_key: apiKey, enabled: true };

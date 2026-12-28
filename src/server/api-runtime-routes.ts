@@ -26,7 +26,7 @@ export async function handleRuntimeApi(
   url: URL,
   runtime: ServerRuntime
 ): Promise<boolean> {
-  const { configStore, logger, studioEvents, primaryFailover, codexVersionMonitor, clientIdentity } = runtime;
+  const { configStore, logger, studioEvents, primaryFailover, claudeKeyPool, codexVersionMonitor, clientIdentity } = runtime;
   if (req.method === "GET" && url.pathname === "/api/client-identity") {
     sendJson(res, 200, clientIdentity.status());
     return true;
@@ -158,7 +158,8 @@ export async function handleRuntimeApi(
 
   if (req.method === "GET" && url.pathname === "/api/health") {
     sendJson(res, 200, healthForConfig(
-      configStore.get(), studioEvents.listen, logger, codexVersionMonitor, clientIdentity, primaryFailover, configStore.oauth
+      configStore.get(), studioEvents.listen, logger, codexVersionMonitor, clientIdentity,
+      primaryFailover, claudeKeyPool, configStore.oauth
     ));
     return true;
   }

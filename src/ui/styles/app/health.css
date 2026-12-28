@@ -783,6 +783,226 @@
 .health-primary-failover-feedback.is-success { color: var(--forest); }
 .health-primary-failover-feedback.is-error { color: var(--brick); }
 
+/* ---- Claude scheduling runtime ---- */
+
+.health-claude-scheduling {
+  display: grid;
+  gap: 12px;
+}
+
+.health-claude-scheduling-summary {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.health-claude-scheduling-summary span {
+  display: grid;
+  gap: 3px;
+  min-width: 0;
+  padding: 9px 11px;
+  border-left: 2px solid var(--hairline);
+  color: var(--muted);
+  font-size: 0.70rem;
+}
+
+.health-claude-scheduling-summary strong {
+  color: var(--ink);
+  font-size: 0.78rem;
+  overflow-wrap: anywhere;
+}
+
+.health-claude-scheduling-summary strong.is-good { color: var(--forest); }
+.health-claude-scheduling-summary strong.is-bad { color: var(--brick); }
+
+.health-claude-scheduling-block {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+  padding: 14px 16px;
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+  box-shadow: var(--shadow-md);
+}
+
+.health-claude-scheduling-block-head {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  align-items: baseline;
+  justify-content: space-between;
+}
+
+.health-claude-scheduling-block-head h3 {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: 0.95rem;
+  font-weight: 700;
+  color: var(--ink);
+}
+
+.health-claude-scheduling-block-head p {
+  margin: 0;
+  color: var(--muted);
+  font-size: 0.72rem;
+  line-height: 1.5;
+}
+
+.health-claude-scheduling-scenes {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0 18px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.health-claude-scheduling-scene {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  align-items: center;
+  justify-content: space-between;
+  min-width: 0;
+  padding: 8px 0;
+  border-top: 1px solid var(--hairline);
+}
+
+.health-claude-scheduling-scene-name {
+  color: var(--ink);
+  font-size: 0.76rem;
+  font-weight: 700;
+}
+
+.health-claude-scheduling-scene-target {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  align-items: baseline;
+  min-width: 0;
+}
+
+.health-claude-scheduling-scene-target strong {
+  color: var(--ink-soft);
+  font-size: 0.74rem;
+  overflow-wrap: anywhere;
+}
+
+.health-claude-scheduling-scene-target small {
+  color: var(--muted);
+  font-family: var(--font-mono);
+  font-size: 0.66rem;
+  overflow-wrap: anywhere;
+}
+
+.health-claude-scheduling-tag {
+  display: inline-flex;
+  min-height: 20px;
+  align-items: center;
+  padding: 0 7px;
+  border-radius: 999px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-family: var(--font-mono);
+  font-size: 0.62rem;
+  font-weight: 800;
+}
+
+.health-claude-scheduling-profiles {
+  display: grid;
+  gap: 12px;
+}
+
+.health-claude-scheduling-profile {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+}
+
+.health-claude-scheduling-profile + .health-claude-scheduling-profile {
+  padding-top: 12px;
+  border-top: 1px solid var(--hairline);
+}
+
+.health-claude-scheduling-profile-head {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.health-claude-scheduling-profile-head h4 {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: 0.86rem;
+  font-weight: 700;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+
+.health-claude-scheduling-badges {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+}
+
+.health-claude-scheduling-keys {
+  display: grid;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.health-claude-scheduling-key {
+  display: grid;
+  gap: 5px;
+  padding: 8px 0;
+  border-top: 1px solid var(--hairline);
+}
+
+.health-claude-scheduling-key-head {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.health-claude-scheduling-key-head strong {
+  color: var(--ink);
+  font-size: 0.78rem;
+  overflow-wrap: anywhere;
+}
+
+.health-claude-scheduling-key-meta,
+.health-claude-scheduling-breakdown {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  color: var(--muted);
+  font-size: 0.72rem;
+  line-height: 1.5;
+}
+
+.health-claude-scheduling-deadlines {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  color: var(--amber);
+  font-size: 0.72rem;
+  line-height: 1.5;
+}
+
+.health-claude-scheduling-empty {
+  margin: 0;
+  color: var(--muted);
+  font-size: 0.74rem;
+  line-height: 1.5;
+}
+
 /* ---- Search fallback runtime ---- */
 
 .health-search-fallback {
@@ -1029,8 +1249,13 @@
   }
 
   .health-search-fallback-summary,
-  .health-primary-failover-summary {
+  .health-primary-failover-summary,
+  .health-claude-scheduling-summary {
     grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .health-claude-scheduling-scenes {
+    grid-template-columns: minmax(0, 1fr);
   }
 
   .health-status-board {
@@ -1057,7 +1282,8 @@
   .health-entry-grid,
   .health-grid,
   .health-search-fallback-summary,
-  .health-primary-failover-summary {
+  .health-primary-failover-summary,
+  .health-claude-scheduling-summary {
     grid-template-columns: minmax(0, 1fr);
   }
 
