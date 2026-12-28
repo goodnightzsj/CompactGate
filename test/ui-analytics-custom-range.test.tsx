@@ -51,7 +51,8 @@ const BASE: AnalyticsPreferences = {
   preset: "24h", sourceDimension: "platform", sourceMeasure: "requests", modelMeasure: "requests", customRange: null,
   latencyTrend: "average",
   modelSort: { key: "requests", direction: "descending" },
-  modelPathSort: { key: "requests", direction: "descending" }
+  modelPathSort: { key: "requests", direction: "descending" },
+  endpointSort: { key: "requests", direction: "descending" }
 };
 
 describe("dashboard custom range controls", () => {

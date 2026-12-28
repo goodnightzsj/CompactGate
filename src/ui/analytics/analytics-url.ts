@@ -2,6 +2,7 @@ import { useEffect } from "react";
 import type { StudioPage } from "../app-types.js";
 import type {
   AnalyticsPreferences,
+  EndpointSortKey,
   ModelPathSortKey,
   ModelSortKey,
   SortDirection,
@@ -23,7 +24,8 @@ const DEFAULT_ANALYTICS_PREFERENCES: AnalyticsPreferences = {
   customRange: null,
   latencyTrend: "average",
   modelSort: { key: "requests", direction: "descending" },
-  modelPathSort: { key: "requests", direction: "descending" }
+  modelPathSort: { key: "requests", direction: "descending" },
+  endpointSort: { key: "requests", direction: "descending" }
 };
 
 const PRESETS: readonly AnalyticsPreset[] = ["24h", "7d", "30d"];
@@ -38,6 +40,7 @@ const MODEL_SORT_KEYS: readonly ModelSortKey[] = [
 const MODEL_PATH_SORT_KEYS: readonly ModelPathSortKey[] = [
   "requests", "error_requests", "cache_hit_rate", "total_tokens", "average_duration_ms"
 ];
+const ENDPOINT_SORT_KEYS: readonly EndpointSortKey[] = MODEL_SORT_KEYS;
 const GRANULARITIES: readonly AnalyticsGranularity[] = ["hour", "day"];
 
 function hashPage(hash: string): string {
@@ -129,6 +132,8 @@ export function readAnalyticsPreferencesFromHash(hash: string): AnalyticsPrefere
   if (modelSort) { preferences.modelSort = modelSort; found = true; }
   const modelPathSort = readSortPreference(params, "path_sort", "path_dir", MODEL_PATH_SORT_KEYS, DEFAULT_ANALYTICS_PREFERENCES.modelPathSort);
   if (modelPathSort) { preferences.modelPathSort = modelPathSort; found = true; }
+  const endpointSort = readSortPreference(params, "endpoint_sort", "endpoint_dir", ENDPOINT_SORT_KEYS, DEFAULT_ANALYTICS_PREFERENCES.endpointSort);
+  if (endpointSort) { preferences.endpointSort = endpointSort; found = true; }
   return found ? preferences : null;
 }
 
@@ -155,6 +160,7 @@ export function analyticsPreferencesQuery(preferences: AnalyticsPreferences): st
   }
   writeSortPreference(params, "sort", "dir", preferences.modelSort, DEFAULT_ANALYTICS_PREFERENCES.modelSort);
   writeSortPreference(params, "path_sort", "path_dir", preferences.modelPathSort, DEFAULT_ANALYTICS_PREFERENCES.modelPathSort);
+  writeSortPreference(params, "endpoint_sort", "endpoint_dir", preferences.endpointSort, DEFAULT_ANALYTICS_PREFERENCES.endpointSort);
   return params.toString();
 }
 

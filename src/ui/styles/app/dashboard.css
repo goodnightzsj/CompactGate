@@ -1059,6 +1059,12 @@
 .analytics-model-path-panel .analytics-table td { padding: 9px 6px; }
 .analytics-model-path-panel .analytics-sort-button { gap: 2px; }
 
+/* The endpoint latency table mirrors the twelve-column model latency table but
+   carries longer endpoint names; slightly tighter cells keep it inside the
+   full-width panel at 1440px without horizontal scrolling. */
+.analytics-endpoint-latency-panel .analytics-table th,
+.analytics-endpoint-latency-panel .analytics-table td { padding: 9px 8px; }
+
 .analytics-table td {
   color: var(--ink-soft);
   font-variant-numeric: tabular-nums;

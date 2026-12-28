@@ -293,13 +293,7 @@ function readStatsSnapshot(db: DatabaseSync, options: LogStatsOptions): LogAnaly
       average_first_token_ms: readFiniteNumber(row.average_first_token_ms),
       average_post_first_token_ms: readFiniteNumber(row.average_post_first_token_ms)
     })),
-    by_endpoint: endpoints.map((row) => ({
-      endpoint: readString(row.key1) ?? "未知端点",
-      requests: readNumber(row.requests),
-      error_requests: readNumber(row.error_requests),
-      total_tokens: readNumber(row.total_tokens),
-      average_duration_ms: readFiniteNumber(row.average_duration_ms)
-    }))
+    by_endpoint: endpoints.map(endpointBase),
   };
   if (options.view === "usage") {
     return {
@@ -313,6 +307,9 @@ function readStatsSnapshot(db: DatabaseSync, options: LogStatsOptions): LogAnaly
   const modelDuration = readModelPercentiles(db, options, "duration_ms");
   const modelFirstToken = readModelPercentiles(db, options, "first_token_ms");
   const modelPostFirstToken = readModelPercentiles(db, options, "post_first_token_ms");
+  const endpointDuration = readEndpointPercentiles(db, options, "duration_ms");
+  const endpointFirstToken = readEndpointPercentiles(db, options, "first_token_ms");
+  const endpointPostFirstToken = readEndpointPercentiles(db, options, "post_first_token_ms");
   return {
     ...common,
     by_model: common.by_model.map((row) => {
@@ -321,6 +318,24 @@ function readStatsSnapshot(db: DatabaseSync, options: LogStatsOptions): LogAnaly
       const postFirstToken = modelPostFirstToken.get(row.model);
       return {
         ...row,
+        duration_p50_ms: duration?.p50 ?? null,
+        duration_p95_ms: duration?.p95 ?? null,
+        first_token_p50_ms: firstToken?.p50 ?? null,
+        first_token_p95_ms: firstToken?.p95 ?? null,
+        post_first_token_p50_ms: postFirstToken?.p50 ?? null,
+        post_first_token_p95_ms: postFirstToken?.p95 ?? null,
+        duration_samples: duration?.samples ?? 0,
+        first_token_samples: firstToken?.samples ?? 0,
+        post_first_token_samples: postFirstToken?.samples ?? 0
+      };
+    }),
+    by_endpoint: endpoints.map((row) => {
+      const key = readString(row.key1);
+      const duration = endpointDuration.get(key);
+      const firstToken = endpointFirstToken.get(key);
+      const postFirstToken = endpointPostFirstToken.get(key);
+      return {
+        ...endpointBase(row),
         duration_p50_ms: duration?.p50 ?? null,
         duration_p95_ms: duration?.p95 ?? null,
         first_token_p50_ms: firstToken?.p50 ?? null,
@@ -562,6 +577,19 @@ function readMetric(row: Record<string, unknown>): LogStatsMetric {
   };
 }
 
+/** Base `by_endpoint` row shared by both views; the full view adds percentiles and samples. */
+function endpointBase(row: Record<string, unknown>): LogStatsSnapshot["by_endpoint"][number] {
+  return {
+    endpoint: readString(row.key1) ?? "未知端点",
+    requests: readNumber(row.requests),
+    error_requests: readNumber(row.error_requests),
+    total_tokens: readNumber(row.total_tokens),
+    average_duration_ms: readFiniteNumber(row.average_duration_ms),
+    average_first_token_ms: readFiniteNumber(row.average_first_token_ms),
+    average_post_first_token_ms: readFiniteNumber(row.average_post_first_token_ms)
+  };
+}
+
 type PercentileColumn = "duration_ms" | "first_token_ms" | "post_first_token_ms";
 
 // Each latency percentile reads one closed set of columns: the two stored
@@ -612,41 +640,61 @@ function readPercentiles(
   };
 }
 
-// Per-model latency percentiles use the same rank formula as readPercentiles,
-// partitioned by the effective response model that keys by_model, so a model's
-// P50/P95 matches the range percentiles when it is the only model. Rows
-// without a valid sample for the closed-set latency column are excluded.
-function readModelPercentiles(
+// Per-partition latency percentiles use the same rank formula as
+// readPercentiles, partitioned by the dimension's grouping expression so a
+// partition's P50/P95 matches the range percentiles when it is the only
+// partition. Rows without a valid sample for the closed-set latency column are
+// excluded. The model and endpoint wrappers share this SQL shape.
+function readPartitionedPercentiles(
   db: DatabaseSync,
   options: LogStatsOptions,
-  column: PercentileColumn
+  column: PercentileColumn,
+  partitionSql: string
 ): Map<string | null, { p50: number | null; p95: number | null; samples: number }> {
   const source = PERCENTILE_SOURCE_SQL[column];
   const rows = db.prepare(`
     WITH ranked AS (
       SELECT
-        (${LOG_EFFECTIVE_MODEL_SQL}) AS model,
+        (${partitionSql}) AS partition_key,
         ${source.value} AS value,
-        ROW_NUMBER() OVER (PARTITION BY (${LOG_EFFECTIVE_MODEL_SQL}) ORDER BY ${source.value}) AS row_number,
-        COUNT(*) OVER (PARTITION BY (${LOG_EFFECTIVE_MODEL_SQL})) AS row_count
+        ROW_NUMBER() OVER (PARTITION BY (${partitionSql}) ORDER BY ${source.value}) AS row_number,
+        COUNT(*) OVER (PARTITION BY (${partitionSql})) AS row_count
       FROM request_logs
       WHERE time >= ? AND time < ?
         AND ${source.valid}
     )
     SELECT
-      model,
+      partition_key,
       MAX(CASE WHEN row_number = CAST(row_count * 0.50 + 0.999999 AS INTEGER) THEN value END) AS p50,
       MAX(CASE WHEN row_number = CAST(row_count * 0.95 + 0.999999 AS INTEGER) THEN value END) AS p95,
       MAX(row_count) AS samples
     FROM ranked
-    GROUP BY model
+    GROUP BY partition_key
   `).all(options.from, options.to) as Array<Record<string, unknown>>;
 
-  return new Map(rows.map((row) => [readString(row.model), {
+  return new Map(rows.map((row) => [readString(row.partition_key), {
     p50: readNullableNumber(row.p50),
     p95: readNullableNumber(row.p95),
     samples: readNumber(row.samples)
   }]));
+}
+
+function readModelPercentiles(
+  db: DatabaseSync,
+  options: LogStatsOptions,
+  column: PercentileColumn
+): Map<string | null, { p50: number | null; p95: number | null; samples: number }> {
+  return readPartitionedPercentiles(db, options, column, LOG_EFFECTIVE_MODEL_SQL);
+}
+
+// Endpoints partition by the same displayed path expression that keys
+// by_endpoint and the exact log filter.
+function readEndpointPercentiles(
+  db: DatabaseSync,
+  options: LogStatsOptions,
+  column: PercentileColumn
+): Map<string | null, { p50: number | null; p95: number | null; samples: number }> {
+  return readPartitionedPercentiles(db, options, column, LOG_DISPLAY_ENDPOINT_SQL);
 }
 
 // Per-bucket latency percentiles use the same closed-set columns and rank

@@ -41,7 +41,10 @@ function snapshot(): LogStatsSnapshot {
     by_route: [],
     by_host: [],
     by_model: [],
-    by_endpoint: [{ endpoint: "/responses", requests: 3, error_requests: 2, total_tokens: 0, average_duration_ms: 1_200 }],
+    by_endpoint: [{
+      endpoint: "/responses", requests: 3, error_requests: 2, total_tokens: 0,
+      average_duration_ms: 1_200, average_first_token_ms: null, average_post_first_token_ms: null
+    }],
     by_status: [
       { status: 502, requests: 2, error_requests: 2, total_tokens: 0, average_duration_ms: 800 },
       { status: 200, requests: 1, error_requests: 0, total_tokens: 0, average_duration_ms: 300 }
@@ -475,6 +478,155 @@ describe("dashboard secondary breakdowns", () => {
     }
   });
 
+  it("renders the endpoint latency table with averages, P50 / P95 and opens logs by exact endpoint", async () => {
+    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+    vi.stubGlobal("ResizeObserver", Observer);
+    const data = snapshot();
+    data.by_endpoint = [
+      {
+        endpoint: "/v1/responses", requests: 3, error_requests: 1, total_tokens: 0,
+        average_duration_ms: 400.4, average_first_token_ms: 150.4, average_post_first_token_ms: 250.6,
+        duration_p50_ms: 300, duration_p95_ms: 900,
+        first_token_p50_ms: 200, first_token_p95_ms: 600,
+        post_first_token_p50_ms: 100, post_first_token_p95_ms: 400,
+        duration_samples: 3, first_token_samples: 2, post_first_token_samples: 2
+      },
+      {
+        endpoint: "/v1/messages", requests: 1, error_requests: 0, total_tokens: 0,
+        average_duration_ms: null, average_first_token_ms: null, average_post_first_token_ms: null,
+        duration_p50_ms: null, duration_p95_ms: null,
+        first_token_p50_ms: null, first_token_p95_ms: null,
+        post_first_token_p50_ms: null, post_first_token_p95_ms: null
+      }
+    ];
+    vi.spyOn(analyticsData, "useLogStats").mockReturnValue({ data, preset: null, loading: false, error: null, refresh: vi.fn() });
+    const onOpenLogs = vi.fn();
+    const container = document.createElement("div");
+    document.body.append(container);
+    const root = createRoot(container);
+    try {
+      await act(async () => root.render(
+        <AnalyticsDashboardPage
+          preferences={null}
+          onPreferencesChange={() => undefined}
+          onNavigate={() => undefined}
+          onOpenLogs={onOpenLogs}
+        />
+      ));
+      const panel = [...container.querySelectorAll(".analytics-panel")]
+        .find((element) => element.querySelector("h3")?.textContent === "端点耗时")!;
+      expect(panel).not.toBeUndefined();
+      expect(panel.querySelector(".analytics-panel-meta")?.textContent)
+        .toBe("请求量 Top 8 · 平均 / P50 / P95（总耗时 / 首响应 / 首响应后）· 点击表头排序 · 点击端点查看日志");
+      expect([...panel.querySelectorAll("thead th")].map((cell) => cell.textContent))
+        .toEqual([
+          "端点", "请求↓", "错误↕", "平均总耗时↕", "平均首响应↕", "平均首响应后↕",
+          "总耗时 P50↕", "总耗时 P95↕", "首响应 P50↕", "首响应 P95↕", "首响应后 P50↕", "首响应后 P95↕"
+        ]);
+      const rows = [...panel.querySelectorAll("tbody tr")];
+      expect(rows.map((row) => [...row.querySelectorAll("td")].slice(1).map((cell) => cell.textContent)))
+        .toEqual([
+          ["3", "1", "400ms", "150ms", "251ms", "300ms", "900ms", "200ms", "600ms", "100ms", "400ms"],
+          ["1", "0", "-", "-", "-", "-", "-", "-", "-", "-", "-"]
+        ]);
+      expect(rows[0].querySelector("td.is-error")).not.toBeNull();
+      expect(rows[1].querySelector("td.is-error")).toBeNull();
+      expect([...rows[0].querySelectorAll("td")].slice(6).map((cell) => cell.getAttribute("title"))).toEqual([
+        "总耗时样本 3", "总耗时样本 3", "首响应样本 2", "首响应样本 2", "首响应后样本 2", "首响应后样本 2"
+      ]);
+      expect([...rows[1].querySelectorAll("td")].slice(6).map((cell) => cell.getAttribute("title"))).toEqual([
+        "总耗时样本 0", "总耗时样本 0", "首响应样本 0", "首响应样本 0", "首响应后样本 0", "首响应后样本 0"
+      ]);
+      const buttons = rows.map((row) => row.querySelector<HTMLButtonElement>(".analytics-drilldown")!);
+      expect(buttons[0].textContent).toBe("/v1/responses ↗");
+      expect(buttons[1].textContent).toBe("/v1/messages ↗");
+      expect(buttons[0].getAttribute("aria-label")).toBe("查看 /v1/responses 的请求日志");
+      await act(async () => { buttons[0].click(); });
+      expect(onOpenLogs).toHaveBeenLastCalledWith({ ...data.range, endpoint: "/v1/responses" });
+      await act(async () => { buttons[1].click(); });
+      expect(onOpenLogs).toHaveBeenLastCalledWith({ ...data.range, endpoint: "/v1/messages" });
+    } finally {
+      await act(async () => root.unmount());
+    }
+  });
+
+  it("sorts the endpoint latency table by any column with nulls last and keeps aria-sort in sync", async () => {
+    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+    vi.stubGlobal("ResizeObserver", Observer);
+    const data = snapshot();
+    data.by_endpoint = [
+      {
+        endpoint: "/v1/responses", requests: 5, error_requests: 0, total_tokens: 0,
+        average_duration_ms: 100, average_first_token_ms: 50, average_post_first_token_ms: 100,
+        duration_p50_ms: 100, duration_p95_ms: 900, first_token_p50_ms: 50, first_token_p95_ms: 100,
+        post_first_token_p50_ms: 50, post_first_token_p95_ms: 100
+      },
+      {
+        endpoint: "/v1/messages", requests: 2, error_requests: 0, total_tokens: 0,
+        average_duration_ms: 300, average_first_token_ms: 200, average_post_first_token_ms: 500,
+        duration_p50_ms: 300, duration_p95_ms: 300, first_token_p50_ms: 200, first_token_p95_ms: 200,
+        post_first_token_p50_ms: 500, post_first_token_p95_ms: 500
+      },
+      {
+        endpoint: "/v1/models", requests: 1, error_requests: 0, total_tokens: 0,
+        average_duration_ms: null, average_first_token_ms: null, average_post_first_token_ms: null,
+        duration_p50_ms: null, duration_p95_ms: null, first_token_p50_ms: null, first_token_p95_ms: null,
+        post_first_token_p50_ms: null, post_first_token_p95_ms: null
+      }
+    ];
+    vi.spyOn(analyticsData, "useLogStats").mockReturnValue({ data, preset: null, loading: false, error: null, refresh: vi.fn() });
+    const container = document.createElement("div");
+    document.body.append(container);
+    const root = createRoot(container);
+    try {
+      function Harness() {
+        const [preferences, setPreferences] = useState<AnalyticsPreferences | null>(null);
+        return (
+          <AnalyticsDashboardPage
+            preferences={preferences}
+            onPreferencesChange={setPreferences}
+            onNavigate={() => undefined}
+            onOpenLogs={() => undefined}
+          />
+        );
+      }
+      await act(async () => root.render(<Harness />));
+      const panel = [...container.querySelectorAll(".analytics-panel")]
+        .find((element) => element.querySelector("h3")?.textContent === "端点耗时")!;
+      const order = () => [...panel.querySelectorAll("tbody .analytics-drilldown")].map((button) => button.textContent);
+      const header = (label: string) => [...panel.querySelectorAll("thead th")]
+        .find((cell) => cell.querySelector("button")?.textContent?.startsWith(label))!;
+      const clickHeader = async (label: string) => {
+        await act(async () => { header(label).querySelector<HTMLButtonElement>("button")!.click(); });
+      };
+
+      expect(order()).toEqual(["/v1/responses ↗", "/v1/messages ↗", "/v1/models ↗"]);
+      expect(header("请求").getAttribute("aria-sort")).toBe("descending");
+      expect(header("总耗时 P95").getAttribute("aria-sort")).toBeNull();
+
+      await clickHeader("总耗时 P95");
+      expect(order()).toEqual(["/v1/responses ↗", "/v1/messages ↗", "/v1/models ↗"]);
+      expect(header("总耗时 P95").getAttribute("aria-sort")).toBe("descending");
+      expect(header("请求").getAttribute("aria-sort")).toBeNull();
+      expect(header("总耗时 P95").textContent).toBe("总耗时 P95↓");
+
+      await clickHeader("总耗时 P95");
+      expect(order()).toEqual(["/v1/messages ↗", "/v1/responses ↗", "/v1/models ↗"]);
+      expect(header("总耗时 P95").getAttribute("aria-sort")).toBe("ascending");
+      expect(header("总耗时 P95").textContent).toBe("总耗时 P95↑");
+
+      await clickHeader("平均首响应后");
+      expect(order()).toEqual(["/v1/messages ↗", "/v1/responses ↗", "/v1/models ↗"]);
+      expect(header("平均首响应后").getAttribute("aria-sort")).toBe("descending");
+
+      await clickHeader("平均首响应后");
+      expect(order()).toEqual(["/v1/responses ↗", "/v1/messages ↗", "/v1/models ↗"]);
+      expect(header("平均首响应后").getAttribute("aria-sort")).toBe("ascending");
+    } finally {
+      await act(async () => root.unmount());
+    }
+  });
+
   it("shows average duration on the model path table", async () => {
     vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
     vi.stubGlobal("ResizeObserver", Observer);
@@ -583,10 +735,26 @@ describe("dashboard secondary breakdowns", () => {
     }
   });
 
-  it("exports the displayed model tables and hour profile as CSV", async () => {
+  it("exports the displayed model, endpoint tables and hour profile as CSV", async () => {
     vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
     vi.stubGlobal("ResizeObserver", Observer);
     const data = snapshot();
+    data.by_endpoint = [
+      {
+        endpoint: "/v1/responses", requests: 3, error_requests: 0, total_tokens: 0,
+        average_duration_ms: 100, average_first_token_ms: 50, average_post_first_token_ms: 100,
+        duration_p50_ms: 100, duration_p95_ms: 900, first_token_p50_ms: 50, first_token_p95_ms: 100,
+        post_first_token_p50_ms: 50, post_first_token_p95_ms: 100,
+        duration_samples: 3, first_token_samples: 3, post_first_token_samples: 3
+      },
+      {
+        endpoint: "/v1/messages", requests: 1, error_requests: 0, total_tokens: 0,
+        average_duration_ms: 300, average_first_token_ms: 200, average_post_first_token_ms: 500,
+        duration_p50_ms: 300, duration_p95_ms: 300, first_token_p50_ms: 200, first_token_p95_ms: 200,
+        post_first_token_p50_ms: 500, post_first_token_p95_ms: 500,
+        duration_samples: 1, first_token_samples: 1, post_first_token_samples: 1
+      }
+    ];
     data.by_model = [
       {
         model: "alpha", requests: 3, error_requests: 0, usage_observed_requests: 0,
@@ -611,6 +779,7 @@ describe("dashboard secondary breakdowns", () => {
     }];
     const latencyDownload = vi.spyOn(analyticsData, "downloadModelLatencyCsv").mockImplementation(() => undefined);
     const pathDownload = vi.spyOn(analyticsData, "downloadModelPathCsv").mockImplementation(() => undefined);
+    const endpointDownload = vi.spyOn(analyticsData, "downloadEndpointLatencyCsv").mockImplementation(() => undefined);
     const hourDownload = vi.spyOn(analyticsData, "downloadHourProfileCsv").mockImplementation(() => undefined);
     vi.spyOn(analyticsData, "useLogStats").mockReturnValue({ data, preset: null, loading: false, error: null, refresh: vi.fn() });
     const container = document.createElement("div");
@@ -628,6 +797,7 @@ describe("dashboard secondary breakdowns", () => {
       const button = (label: string) => container.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`)!;
       expect(button("导出模型耗时 CSV").textContent).toBe("导出 CSV");
       expect(button("导出模型路径 CSV").textContent).toBe("导出 CSV");
+      expect(button("导出端点耗时 CSV").textContent).toBe("导出 CSV");
       expect(button("导出时段分布 CSV").textContent).toBe("导出 CSV");
 
       await act(async () => { button("导出模型耗时 CSV").click(); });
@@ -637,6 +807,10 @@ describe("dashboard secondary breakdowns", () => {
       await act(async () => { button("导出模型路径 CSV").click(); });
       expect(pathDownload).toHaveBeenCalledTimes(1);
       expect(pathDownload.mock.calls[0][0].map((row) => row.response_model)).toEqual(["gpt-a"]);
+
+      await act(async () => { button("导出端点耗时 CSV").click(); });
+      expect(endpointDownload).toHaveBeenCalledTimes(1);
+      expect(endpointDownload.mock.calls[0][0].map((row) => row.endpoint)).toEqual(["/v1/responses", "/v1/messages"]);
 
       await act(async () => { button("导出时段分布 CSV").click(); });
       expect(hourDownload).toHaveBeenCalledTimes(1);

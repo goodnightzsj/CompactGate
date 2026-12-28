@@ -245,6 +245,22 @@ describe("RequestLogger stats", () => {
         expect.objectContaining({ endpoint: "/responses", requests: 1 }),
         expect.objectContaining({ endpoint: "/v1/messages", requests: 1 })
       ]));
+      expect(stats.by_endpoint.map((row) => [
+        row.endpoint, row.requests, row.duration_p50_ms, row.duration_p95_ms,
+        row.first_token_p50_ms, row.first_token_p95_ms, row.post_first_token_p50_ms, row.post_first_token_p95_ms
+      ])).toEqual([
+        ["/responses", 1, 200, 200, null, null, null, null],
+        ["/v1/messages", 1, 300, 300, 100, 100, 200, 200],
+        ["/v1/responses", 1, 101, 101, 51, 51, 50, 50]
+      ]);
+      expect(stats.by_endpoint.map((row) => [
+        row.endpoint, row.average_duration_ms, row.average_first_token_ms, row.average_post_first_token_ms,
+        row.duration_samples, row.first_token_samples, row.post_first_token_samples
+      ])).toEqual([
+        ["/responses", 200, null, null, 1, 0, 0],
+        ["/v1/messages", 300, 100, 200, 1, 1, 1],
+        ["/v1/responses", 101, 51, 50, 1, 1, 1]
+      ]);
       expect(stats.by_outcome).toEqual([
         { outcome: "success", requests: 2, error_requests: 0, total_tokens: 185, average_duration_ms: 200.5 },
         { outcome: "upstream_http_error", requests: 1, error_requests: 1, total_tokens: 0, average_duration_ms: 200 }
@@ -493,7 +509,22 @@ describe("RequestLogger stats", () => {
         expect(row).not.toHaveProperty("first_token_samples");
         expect(row).not.toHaveProperty("post_first_token_samples");
       }
-      expect(usage.by_endpoint).toEqual(full.by_endpoint);
+      expect(usage.by_endpoint).toEqual(full.by_endpoint.map(({
+        endpoint, requests, error_requests, total_tokens, average_duration_ms, average_first_token_ms, average_post_first_token_ms
+      }) => ({
+        endpoint, requests, error_requests, total_tokens, average_duration_ms, average_first_token_ms, average_post_first_token_ms
+      })));
+      for (const row of usage.by_endpoint) {
+        expect(row).not.toHaveProperty("duration_p50_ms");
+        expect(row).not.toHaveProperty("duration_p95_ms");
+        expect(row).not.toHaveProperty("first_token_p50_ms");
+        expect(row).not.toHaveProperty("first_token_p95_ms");
+        expect(row).not.toHaveProperty("post_first_token_p50_ms");
+        expect(row).not.toHaveProperty("post_first_token_p95_ms");
+        expect(row).not.toHaveProperty("duration_samples");
+        expect(row).not.toHaveProperty("first_token_samples");
+        expect(row).not.toHaveProperty("post_first_token_samples");
+      }
       for (const field of ["by_host", "by_route", "by_status", "by_credential", "by_outcome", "by_error", "duration_histogram", "first_token_histogram", "post_first_token_histogram", "slowest_requests", "slowest_first_token_requests", "slowest_post_first_token_requests", "model_mappings"]) expect(usage).not.toHaveProperty(field);
       for (const field of ["duration_p50_ms", "duration_p95_ms", "first_token_p50_ms", "first_token_p95_ms", "post_first_token_p50_ms", "post_first_token_p95_ms", "duration_samples", "first_token_samples", "post_first_token_samples"]) {
         expect(usage.summary).not.toHaveProperty(field);

@@ -30,6 +30,7 @@ import {
   cacheHitRateValue,
   dateInputsToRange,
   defaultUsageDates,
+  downloadEndpointLatencyCsv,
   downloadHourProfileCsv,
   downloadModelLatencyCsv,
   downloadModelPathCsv,
@@ -86,6 +87,8 @@ export type ModelSortKey =
   | "first_token_p95_ms"
   | "post_first_token_p50_ms"
   | "post_first_token_p95_ms";
+/** Endpoint latency rows expose the same numeric columns as the model latency table. */
+export type EndpointSortKey = ModelSortKey;
 export type ModelPathSortKey = "requests" | "error_requests" | "cache_hit_rate" | "total_tokens" | "average_duration_ms";
 
 export interface AnalyticsPreferences {
@@ -101,6 +104,8 @@ export interface AnalyticsPreferences {
   modelSort: SortPreference<ModelSortKey>;
   /** Sort state of the model path table; mirrored into `#analytics?path_sort=&path_dir=`. */
   modelPathSort: SortPreference<ModelPathSortKey>;
+  /** Sort state of the endpoint latency table; mirrored into `#analytics?endpoint_sort=&endpoint_dir=`. */
+  endpointSort: SortPreference<EndpointSortKey>;
 }
 
 const DEFAULT_PREFERENCES: AnalyticsPreferences = {
@@ -111,7 +116,8 @@ const DEFAULT_PREFERENCES: AnalyticsPreferences = {
   customRange: null,
   latencyTrend: "average",
   modelSort: { key: "requests", direction: "descending" },
-  modelPathSort: { key: "requests", direction: "descending" }
+  modelPathSort: { key: "requests", direction: "descending" },
+  endpointSort: { key: "requests", direction: "descending" }
 };
 
 export function AnalyticsDashboardPage({ preferences, onPreferencesChange, onNavigate, onOpenLogs, onOpenLog, snapshot }: {
@@ -123,7 +129,7 @@ export function AnalyticsDashboardPage({ preferences, onPreferencesChange, onNav
   snapshot?: RefObject<AnalyticsSnapshotCache | null>;
 }) {
   const current: AnalyticsPreferences = preferences ? { ...DEFAULT_PREFERENCES, ...preferences } : DEFAULT_PREFERENCES;
-  const { preset, sourceDimension, sourceMeasure, modelMeasure, latencyTrend, modelSort, modelPathSort } = current;
+  const { preset, sourceDimension, sourceMeasure, modelMeasure, latencyTrend, modelSort, modelPathSort, endpointSort } = current;
   const defaultDates = useMemo(() => defaultUsageDates(), []);
   const [rangeError, setRangeError] = useState<string | null>(null);
   const customFrom = current.customRange?.from ?? null;
@@ -181,6 +187,19 @@ export function AnalyticsDashboardPage({ preferences, onPreferencesChange, onNav
       ))
       .map(({ row }) => row);
   }, [modelPathSort, stats.data]);
+  const sortedEndpoints = useMemo(() => {
+    if (!stats.data) return [];
+    return stats.data.by_endpoint
+      .map((row, index) => ({ row, index }))
+      .sort((left, right) => compareSortValues(
+        endpointSortValue(left.row, endpointSort.key),
+        endpointSortValue(right.row, endpointSort.key),
+        endpointSort.direction,
+        left.index,
+        right.index
+      ))
+      .map(({ row }) => row);
+  }, [endpointSort, stats.data]);
   const rangeLabel = displayedPreset !== null
     ? PRESETS.find((item) => item.value === displayedPreset)?.label ?? "所选范围"
     : customRange ? customRangeLabel(customRange.from, customRange.to) : "所选范围";
@@ -222,6 +241,10 @@ export function AnalyticsDashboardPage({ preferences, onPreferencesChange, onNav
 
   function toggleModelPathSort(key: ModelPathSortKey) {
     onPreferencesChange({ ...current, modelPathSort: nextSort(current.modelPathSort, key) });
+  }
+
+  function toggleEndpointSort(key: EndpointSortKey) {
+    onPreferencesChange({ ...current, endpointSort: nextSort(current.endpointSort, key) });
   }
 
   return (
@@ -622,6 +645,65 @@ export function AnalyticsDashboardPage({ preferences, onPreferencesChange, onNav
                 </div>
               )}
             </AnalyticsPanel>
+
+            <AnalyticsPanel
+              title="端点耗时"
+              className="analytics-endpoint-latency-panel"
+              meta="请求量 Top 8 · 平均 / P50 / P95（总耗时 / 首响应 / 首响应后）· 点击表头排序 · 点击端点查看日志"
+              actions={stats.data.by_endpoint.length === 0 ? undefined : (
+                <button type="button" className="btn btn-sm" aria-label="导出端点耗时 CSV"
+                  onClick={() => downloadEndpointLatencyCsv(sortedEndpoints)}>导出 CSV</button>
+              )}
+            >
+              {stats.data.by_endpoint.length === 0 ? (
+                <div className="analytics-inline-empty">暂无端点耗时数据</div>
+              ) : (
+                <div className="analytics-table-scroll">
+                  <table className="analytics-table">
+                    <thead>
+                      <tr>
+                        <th scope="col">端点</th>
+                        <SortableHeader label="请求" sortKey="requests" sort={endpointSort} onSort={toggleEndpointSort} />
+                        <SortableHeader label="错误" sortKey="error_requests" sort={endpointSort} onSort={toggleEndpointSort} />
+                        <SortableHeader label="平均总耗时" sortKey="average_duration_ms" sort={endpointSort} onSort={toggleEndpointSort} />
+                        <SortableHeader label="平均首响应" sortKey="average_first_token_ms" sort={endpointSort} onSort={toggleEndpointSort} />
+                        <SortableHeader label="平均首响应后" sortKey="average_post_first_token_ms" sort={endpointSort} onSort={toggleEndpointSort} />
+                        <SortableHeader label="总耗时 P50" sortKey="duration_p50_ms" sort={endpointSort} onSort={toggleEndpointSort} />
+                        <SortableHeader label="总耗时 P95" sortKey="duration_p95_ms" sort={endpointSort} onSort={toggleEndpointSort} />
+                        <SortableHeader label="首响应 P50" sortKey="first_token_p50_ms" sort={endpointSort} onSort={toggleEndpointSort} />
+                        <SortableHeader label="首响应 P95" sortKey="first_token_p95_ms" sort={endpointSort} onSort={toggleEndpointSort} />
+                        <SortableHeader label="首响应后 P50" sortKey="post_first_token_p50_ms" sort={endpointSort} onSort={toggleEndpointSort} />
+                        <SortableHeader label="首响应后 P95" sortKey="post_first_token_p95_ms" sort={endpointSort} onSort={toggleEndpointSort} />
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {sortedEndpoints.map((row, index) => (
+                        <tr key={`${row.endpoint}-${index}`}>
+                          <td><button type="button" className="analytics-drilldown"
+                            aria-label={`查看 ${row.endpoint} 的请求日志`}
+                            onClick={() => onOpenLogs({ ...stats.data!.range, endpoint: row.endpoint })}>
+                            <code title={row.endpoint}>{row.endpoint} ↗</code>
+                          </button></td>
+                          <td>{formatMetricNumber(row.requests)}</td>
+                          <td className={row.error_requests > 0 ? "is-error" : undefined}>
+                            {formatMetricNumber(row.error_requests)}
+                          </td>
+                          <td>{formatDurationMs(roundMetric(row.average_duration_ms))}</td>
+                          <td>{formatDurationMs(roundMetric(row.average_first_token_ms))}</td>
+                          <td>{formatDurationMs(roundMetric(row.average_post_first_token_ms))}</td>
+                          <td title={`总耗时样本 ${row.duration_samples ?? 0}`}>{formatDurationMs(roundMetric(row.duration_p50_ms ?? null))}</td>
+                          <td title={`总耗时样本 ${row.duration_samples ?? 0}`}>{formatDurationMs(roundMetric(row.duration_p95_ms ?? null))}</td>
+                          <td title={`首响应样本 ${row.first_token_samples ?? 0}`}>{formatDurationMs(roundMetric(row.first_token_p50_ms ?? null))}</td>
+                          <td title={`首响应样本 ${row.first_token_samples ?? 0}`}>{formatDurationMs(roundMetric(row.first_token_p95_ms ?? null))}</td>
+                          <td title={`首响应后样本 ${row.post_first_token_samples ?? 0}`}>{formatDurationMs(roundMetric(row.post_first_token_p50_ms ?? null))}</td>
+                          <td title={`首响应后样本 ${row.post_first_token_samples ?? 0}`}>{formatDurationMs(roundMetric(row.post_first_token_p95_ms ?? null))}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </AnalyticsPanel>
             </div>}
 
             {stats.data.summary.requests > 0 && (
@@ -869,6 +951,22 @@ function modelPathSortValue(row: LogStatsSnapshot["model_mappings"][number], key
 }
 
 function modelSortValue(row: LogStatsSnapshot["by_model"][number], key: ModelSortKey): number | null {
+  switch (key) {
+    case "requests": return row.requests;
+    case "error_requests": return row.error_requests;
+    case "average_duration_ms": return row.average_duration_ms;
+    case "average_first_token_ms": return row.average_first_token_ms;
+    case "average_post_first_token_ms": return row.average_post_first_token_ms;
+    case "duration_p50_ms": return row.duration_p50_ms ?? null;
+    case "duration_p95_ms": return row.duration_p95_ms ?? null;
+    case "first_token_p50_ms": return row.first_token_p50_ms ?? null;
+    case "first_token_p95_ms": return row.first_token_p95_ms ?? null;
+    case "post_first_token_p50_ms": return row.post_first_token_p50_ms ?? null;
+    case "post_first_token_p95_ms": return row.post_first_token_p95_ms ?? null;
+  }
+}
+
+function endpointSortValue(row: LogStatsSnapshot["by_endpoint"][number], key: EndpointSortKey): number | null {
   switch (key) {
     case "requests": return row.requests;
     case "error_requests": return row.error_requests;

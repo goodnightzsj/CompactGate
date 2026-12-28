@@ -917,6 +917,28 @@ export interface LogStatsSnapshot {
     error_requests: number;
     total_tokens: number;
     average_duration_ms: number | null;
+    /** Per-endpoint average first-token latency over rows with a first-token sample. */
+    average_first_token_ms: number | null;
+    /** Per-endpoint average post-first-token latency over rows with both samples. */
+    average_post_first_token_ms: number | null;
+    /** Per-endpoint total-duration P50 over rows with a duration sample (full view only). */
+    duration_p50_ms?: number | null;
+    /** Per-endpoint total-duration P95 over rows with a duration sample (full view only). */
+    duration_p95_ms?: number | null;
+    /** Per-endpoint first-token P50 over rows with a first-token sample (full view only). */
+    first_token_p50_ms?: number | null;
+    /** Per-endpoint first-token P95 over rows with a first-token sample (full view only). */
+    first_token_p95_ms?: number | null;
+    /** Per-endpoint post-first-token P50 over rows with both samples (full view only). */
+    post_first_token_p50_ms?: number | null;
+    /** Per-endpoint post-first-token P95 over rows with both samples (full view only). */
+    post_first_token_p95_ms?: number | null;
+    /** Per-endpoint valid total-duration samples (full view only). */
+    duration_samples?: number;
+    /** Per-endpoint valid first-token samples (full view only). */
+    first_token_samples?: number;
+    /** Per-endpoint valid post-first-token samples (full view only). */
+    post_first_token_samples?: number;
   }>;
   /** Top HTTP status codes by request count (full view only). */
   by_status: LogStatusBucket[];

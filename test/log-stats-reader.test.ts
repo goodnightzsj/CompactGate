@@ -359,6 +359,59 @@ describe("log statistics reader", () => {
     ]);
   });
 
+  it("adds per-endpoint duration, first-token and post-first-token percentiles to the full view only", async () => {
+    const { writer } = await fixture();
+    writer.exec("DELETE FROM request_logs");
+    writer.exec(`
+      INSERT INTO request_logs(time, route, method, path, status, duration_ms, first_token_ms, upstream_host, request_id)
+      VALUES
+        ('2026-08-07T00:00:00.000Z', 'primary', 'POST', '/v1/responses', 200, 100, 40, 'fixture.invalid', 'e-1'),
+        ('2026-08-07T00:01:00.000Z', 'primary', 'POST', '/v1/responses', 200, 500, 60, 'fixture.invalid', 'e-2'),
+        ('2026-08-07T00:02:00.000Z', 'primary', 'POST', '/v1/responses', 200, 300, 80, 'fixture.invalid', 'e-3'),
+        ('2026-08-07T00:03:00.000Z', 'primary', 'POST', '/v1/responses', 200, 200, 100, 'fixture.invalid', 'e-4'),
+        ('2026-08-07T00:04:00.000Z', 'primary', 'POST', '/v1/responses', 200, 400, 120, 'fixture.invalid', 'e-5'),
+        ('2026-08-07T00:05:00.000Z', 'primary', 'POST', '/v1/responses?trace=1', 200, 600, 130, 'fixture.invalid', 'e-6'),
+        ('2026-08-07T00:06:00.000Z', 'claude', 'POST', '/v1/messages?beta=true', 200, 20, 15, 'fixture.invalid', 'e-7'),
+        ('2026-08-07T00:07:00.000Z', 'claude', 'POST', '/v1/messages?beta=true', 200, 10, 25, 'fixture.invalid', 'e-8'),
+        ('2026-08-07T00:08:00.000Z', 'primary', 'GET', '/v1/models', 200, -5, -3, 'fixture.invalid', 'e-9')
+    `);
+    const full = readLogStats(writer, range);
+    expect(full.by_endpoint.map((row) => [
+      row.endpoint, row.requests, row.duration_p50_ms, row.duration_p95_ms,
+      row.first_token_p50_ms, row.first_token_p95_ms, row.post_first_token_p50_ms, row.post_first_token_p95_ms
+    ])).toEqual([
+      ["/v1/responses", 6, 300, 600, 80, 130, 220, 470],
+      ["/v1/messages", 2, 10, 20, 15, 25, 5, 5],
+      ["/v1/models", 1, null, null, null, null, null, null]
+    ]);
+    expect(full.by_endpoint.map((row) => [
+      row.endpoint, row.average_duration_ms, row.average_first_token_ms, row.average_post_first_token_ms
+    ])).toEqual([
+      ["/v1/responses", 350, 530 / 6, 1570 / 6],
+      ["/v1/messages", 15, 20, 5],
+      ["/v1/models", null, null, null]
+    ]);
+    expect(full.by_endpoint.map((row) => [
+      row.endpoint, row.duration_samples, row.first_token_samples, row.post_first_token_samples
+    ])).toEqual([
+      ["/v1/responses", 6, 6, 6],
+      ["/v1/messages", 2, 2, 1],
+      ["/v1/models", 0, 0, 0]
+    ]);
+    const usage = readLogStats(writer, { ...range, view: "usage" });
+    expect(usage.by_endpoint.every((row) =>
+      !("duration_p50_ms" in row) && !("duration_p95_ms" in row) &&
+      !("first_token_p50_ms" in row) && !("first_token_p95_ms" in row) &&
+      !("post_first_token_p50_ms" in row) && !("post_first_token_p95_ms" in row) &&
+      !("duration_samples" in row) && !("first_token_samples" in row) && !("post_first_token_samples" in row)
+    )).toBe(true);
+    expect(usage.by_endpoint.map((row) => [row.endpoint, row.average_first_token_ms, row.average_post_first_token_ms])).toEqual([
+      ["/v1/responses", 530 / 6, 1570 / 6],
+      ["/v1/messages", 20, 5],
+      ["/v1/models", null, null]
+    ]);
+  });
+
   it("adds hourly and calendar-day latency percentiles to trend rows in both views", async () => {
     const { writer } = await fixture();
     writer.exec("DELETE FROM request_logs");

@@ -9,6 +9,7 @@ import type {
 import {
   dateInputsToRange,
   durationBucketLabel,
+  endpointLatencyCsv,
   fetchLogStats,
   groupTrend,
   hourlyProfile,
@@ -648,7 +649,8 @@ describe("analytics data helpers", () => {
       modelMeasure: "requests" as const,
       latencyTrend: "average" as const,
       modelSort: { key: "requests" as const, direction: "descending" as const },
-      modelPathSort: { key: "requests" as const, direction: "descending" as const }
+      modelPathSort: { key: "requests" as const, direction: "descending" as const },
+      endpointSort: { key: "requests" as const, direction: "descending" as const }
     };
     const options = { includeOverview: true, transitionUpdates: true, snapshot: undefined, compare: "previous" };
 
@@ -692,7 +694,8 @@ describe("analytics data helpers", () => {
       modelMeasure: "requests" as const,
       customRange: null,
       modelSort: { key: "requests" as const, direction: "descending" as const },
-      modelPathSort: { key: "requests" as const, direction: "descending" as const }
+      modelPathSort: { key: "requests" as const, direction: "descending" as const },
+      endpointSort: { key: "requests" as const, direction: "descending" as const }
     };
     const markup = renderToStaticMarkup(createElement(AnalyticsDashboardPage, {
       ...pageProps,
@@ -871,6 +874,27 @@ describe("analytics data helpers", () => {
     const localHour = new Date("2026-08-07T00:00:00.000Z").getHours();
     expect(hourLines).toContain(`${localHour},2,1,30`);
     expect(hourLines.filter((line) => line.endsWith(",0,0,0"))).toHaveLength(23);
+  });
+
+  it("exports endpoint latency CSV with raw values, samples and escaped endpoints", () => {
+    const csv = endpointLatencyCsv([
+      {
+        endpoint: "/v1/responses", requests: 3, error_requests: 1, total_tokens: 0,
+        average_duration_ms: 1200, average_first_token_ms: 300, average_post_first_token_ms: 900,
+        duration_p50_ms: 1000, duration_p95_ms: 2500, first_token_p50_ms: 250, first_token_p95_ms: 500,
+        post_first_token_p50_ms: 800, post_first_token_p95_ms: 2000,
+        duration_samples: 3, first_token_samples: 2, post_first_token_samples: 2
+      },
+      {
+        endpoint: "/v1/messages,quoted", requests: 1, error_requests: 0, total_tokens: 0,
+        average_duration_ms: null, average_first_token_ms: null, average_post_first_token_ms: null
+      }
+    ]);
+    expect(csv.startsWith("﻿")).toBe(true);
+    const lines = csv.trim().split("\n");
+    expect(lines[0]).toBe("endpoint,requests,error_requests,average_duration_ms,average_first_token_ms,average_post_first_token_ms,duration_samples,first_token_samples,post_first_token_samples,duration_p50_ms,duration_p95_ms,first_token_p50_ms,first_token_p95_ms,post_first_token_p50_ms,post_first_token_p95_ms");
+    expect(lines[1]).toBe("/v1/responses,3,1,1200,300,900,3,2,2,1000,2500,250,500,800,2000");
+    expect(lines[2]).toBe("\"/v1/messages,quoted\",1,0,,,,0,0,0,,,,,,");
   });
 
   it("formats a month of occupied and empty hours with the current browser timezone on each pass", () => {

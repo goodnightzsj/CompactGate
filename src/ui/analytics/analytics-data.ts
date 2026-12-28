@@ -475,6 +475,35 @@ export function modelLatencyCsv(rows: LogStatsSnapshot["by_model"]): string {
   ]));
 }
 
+/** Endpoint latency rows as displayed (already sorted); raw milliseconds and sample counts. */
+export function endpointLatencyCsv(rows: LogStatsSnapshot["by_endpoint"]): string {
+  const header = [
+    "endpoint", "requests", "error_requests",
+    "average_duration_ms", "average_first_token_ms", "average_post_first_token_ms",
+    "duration_samples", "first_token_samples", "post_first_token_samples",
+    "duration_p50_ms", "duration_p95_ms",
+    "first_token_p50_ms", "first_token_p95_ms",
+    "post_first_token_p50_ms", "post_first_token_p95_ms"
+  ];
+  return csvDocument(header, rows.map((row) => [
+    row.endpoint,
+    row.requests,
+    row.error_requests,
+    row.average_duration_ms,
+    row.average_first_token_ms,
+    row.average_post_first_token_ms,
+    row.duration_samples ?? 0,
+    row.first_token_samples ?? 0,
+    row.post_first_token_samples ?? 0,
+    row.duration_p50_ms ?? null,
+    row.duration_p95_ms ?? null,
+    row.first_token_p50_ms ?? null,
+    row.first_token_p95_ms ?? null,
+    row.post_first_token_p50_ms ?? null,
+    row.post_first_token_p95_ms ?? null
+  ]));
+}
+
 /** Model path rows as displayed (already sorted); cache hit rate uses the table's formatted value. */
 export function modelPathCsv(rows: LogStatsSnapshot["model_mappings"]): string {
   const header = [
@@ -514,6 +543,10 @@ export function downloadModelLatencyCsv(rows: LogStatsSnapshot["by_model"]): voi
 
 export function downloadModelPathCsv(rows: LogStatsSnapshot["model_mappings"]): void {
   downloadCsv(`compactgate-model-path-${inputDate(new Date())}.csv`, modelPathCsv(rows));
+}
+
+export function downloadEndpointLatencyCsv(rows: LogStatsSnapshot["by_endpoint"]): void {
+  downloadCsv(`compactgate-endpoint-latency-${inputDate(new Date())}.csv`, endpointLatencyCsv(rows));
 }
 
 export function downloadHourProfileCsv(buckets: HourlyProfileBucket[]): void {

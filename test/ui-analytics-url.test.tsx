@@ -33,7 +33,8 @@ const DEFAULT_ANALYTICS = {
   customRange: null,
   latencyTrend: "average" as const,
   modelSort: { key: "requests" as const, direction: "descending" as const },
-  modelPathSort: { key: "requests" as const, direction: "descending" as const }
+  modelPathSort: { key: "requests" as const, direction: "descending" as const },
+  endpointSort: { key: "requests" as const, direction: "descending" as const }
 };
 
 it("reads dashboard preferences only from the analytics hash", () => {
@@ -128,6 +129,13 @@ it("reads and serializes model table sort preferences with defaults omitted", ()
   expect(readAnalyticsPreferencesFromHash("#analytics?preset=7d&sort=unknown")).toEqual({
     ...DEFAULT_ANALYTICS, preset: "7d"
   });
+  expect(readAnalyticsPreferencesFromHash("#analytics?endpoint_sort=duration_p95_ms&endpoint_dir=asc")).toEqual({
+    ...DEFAULT_ANALYTICS, endpointSort: { key: "duration_p95_ms", direction: "ascending" }
+  });
+  expect(readAnalyticsPreferencesFromHash("#analytics?endpoint_sort=average_first_token_ms")).toEqual({
+    ...DEFAULT_ANALYTICS, endpointSort: { key: "average_first_token_ms", direction: "descending" }
+  });
+  expect(readAnalyticsPreferencesFromHash("#analytics?endpoint_sort=nope&endpoint_dir=sideways")).toBeNull();
 
   const sorted = {
     ...DEFAULT_ANALYTICS,
@@ -139,6 +147,14 @@ it("reads and serializes model table sort preferences with defaults omitted", ()
   expect(readAnalyticsPreferencesFromHash(analyticsPreferencesHash(sorted, "#analytics")!)).toEqual(sorted);
   expect(analyticsPreferencesQuery({ ...DEFAULT_ANALYTICS, modelSort: { key: "requests", direction: "ascending" } })).toBe("sort=requests&dir=asc");
   expect(analyticsPreferencesQuery({ ...DEFAULT_ANALYTICS, modelPathSort: { key: "requests", direction: "ascending" } })).toBe("path_sort=requests&path_dir=asc");
+  expect(analyticsPreferencesQuery({ ...DEFAULT_ANALYTICS, endpointSort: { key: "requests", direction: "ascending" } })).toBe("endpoint_sort=requests&endpoint_dir=asc");
+  const withEndpoints = {
+    ...DEFAULT_ANALYTICS,
+    modelPathSort: { key: "cache_hit_rate" as const, direction: "ascending" as const },
+    endpointSort: { key: "duration_p95_ms" as const, direction: "ascending" as const }
+  };
+  expect(analyticsPreferencesQuery(withEndpoints)).toBe("path_sort=cache_hit_rate&path_dir=asc&endpoint_sort=duration_p95_ms&endpoint_dir=asc");
+  expect(readAnalyticsPreferencesFromHash(analyticsPreferencesHash(withEndpoints, "#analytics")!)).toEqual(withEndpoints);
   const withTrend = {
     ...DEFAULT_ANALYTICS,
     latencyTrend: "p95" as const,
