@@ -30,6 +30,7 @@ function snapshot(): LogStatsSnapshot {
     ...metric({ requests: 2 }),
     duration_p50_ms: null, duration_p95_ms: null, first_token_p50_ms: null, first_token_p95_ms: null,
     post_first_token_p50_ms: null, post_first_token_p95_ms: null,
+    duration_samples: 0, first_token_samples: 0, post_first_token_samples: 0,
     average_rpm: 0, average_tpm: 0
   };
   return {

@@ -326,7 +326,10 @@ function readStatsSnapshot(db: DatabaseSync, options: LogStatsOptions): LogAnaly
         first_token_p50_ms: firstToken?.p50 ?? null,
         first_token_p95_ms: firstToken?.p95 ?? null,
         post_first_token_p50_ms: postFirstToken?.p50 ?? null,
-        post_first_token_p95_ms: postFirstToken?.p95 ?? null
+        post_first_token_p95_ms: postFirstToken?.p95 ?? null,
+        duration_samples: duration?.samples ?? 0,
+        first_token_samples: firstToken?.samples ?? 0,
+        post_first_token_samples: postFirstToken?.samples ?? 0
       };
     }),
     range: options,
@@ -514,7 +517,10 @@ function readSummary(db: DatabaseSync, options: LogStatsOptions, metric?: LogSta
     first_token_p50_ms: firstToken.p50,
     first_token_p95_ms: firstToken.p95,
     post_first_token_p50_ms: postFirstToken.p50,
-    post_first_token_p95_ms: postFirstToken.p95
+    post_first_token_p95_ms: postFirstToken.p95,
+    duration_samples: duration.samples,
+    first_token_samples: firstToken.samples,
+    post_first_token_samples: postFirstToken.samples
   };
 }
 
@@ -580,7 +586,7 @@ function readPercentiles(
   db: DatabaseSync,
   column: PercentileColumn,
   options: LogStatsOptions
-): { p50: number | null; p95: number | null } {
+): { p50: number | null; p95: number | null; samples: number } {
   const source = PERCENTILE_SOURCE_SQL[column];
   const row = db.prepare(`
     WITH ranked AS (
@@ -594,13 +600,15 @@ function readPercentiles(
     )
     SELECT
       MAX(CASE WHEN row_number = CAST(row_count * 0.50 + 0.999999 AS INTEGER) THEN value END) AS p50,
-      MAX(CASE WHEN row_number = CAST(row_count * 0.95 + 0.999999 AS INTEGER) THEN value END) AS p95
+      MAX(CASE WHEN row_number = CAST(row_count * 0.95 + 0.999999 AS INTEGER) THEN value END) AS p95,
+      MAX(row_count) AS samples
     FROM ranked
   `).get(options.from, options.to) as Record<string, unknown>;
 
   return {
     p50: readNullableNumber(row.p50),
-    p95: readNullableNumber(row.p95)
+    p95: readNullableNumber(row.p95),
+    samples: readNumber(row.samples)
   };
 }
 
@@ -612,7 +620,7 @@ function readModelPercentiles(
   db: DatabaseSync,
   options: LogStatsOptions,
   column: PercentileColumn
-): Map<string | null, { p50: number | null; p95: number | null }> {
+): Map<string | null, { p50: number | null; p95: number | null; samples: number }> {
   const source = PERCENTILE_SOURCE_SQL[column];
   const rows = db.prepare(`
     WITH ranked AS (
@@ -628,14 +636,16 @@ function readModelPercentiles(
     SELECT
       model,
       MAX(CASE WHEN row_number = CAST(row_count * 0.50 + 0.999999 AS INTEGER) THEN value END) AS p50,
-      MAX(CASE WHEN row_number = CAST(row_count * 0.95 + 0.999999 AS INTEGER) THEN value END) AS p95
+      MAX(CASE WHEN row_number = CAST(row_count * 0.95 + 0.999999 AS INTEGER) THEN value END) AS p95,
+      MAX(row_count) AS samples
     FROM ranked
     GROUP BY model
   `).all(options.from, options.to) as Array<Record<string, unknown>>;
 
   return new Map(rows.map((row) => [readString(row.model), {
     p50: readNullableNumber(row.p50),
-    p95: readNullableNumber(row.p95)
+    p95: readNullableNumber(row.p95),
+    samples: readNumber(row.samples)
   }]));
 }
 

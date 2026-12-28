@@ -10,7 +10,7 @@ import {
   formatMetricNumber,
   formatShortDateTime
 } from "../shared/format.js";
-import { durationBucketLabel, type AnalyticsTrendPoint, type HourlyProfileBucket } from "./analytics-data.js";
+import { cacheHitRate, durationBucketLabel, type AnalyticsTrendPoint, type HourlyProfileBucket } from "./analytics-data.js";
 
 export function AnalyticsMetricGrid({
   items
@@ -799,11 +799,7 @@ export function cacheRate(stats: { summary: Pick<LogStatsSnapshot["summary"], "i
   return cacheHitRate(stats.summary.input_tokens, stats.summary.cache_read_tokens);
 }
 
-export function cacheHitRate(inputTokens: number, cacheReadTokens: number): string {
-  return inputTokens === 0
-    ? "-"
-    : `${Math.min(100, (cacheReadTokens / inputTokens) * 100).toFixed(1)}%`;
-}
+export { cacheHitRate } from "./analytics-data.js";
 
 export function durationPair(p50: number | null, p95: number | null): string {
   return `${formatDurationMs(p50)} / ${formatDurationMs(p95)}`;

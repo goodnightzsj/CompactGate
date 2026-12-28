@@ -328,11 +328,27 @@ describe("log statistics reader", () => {
       ["delta", 70, 70, 0],
       ["gamma", null, null, null]
     ]);
+    expect(full.by_model.map((row) => [
+      row.model, row.duration_samples, row.first_token_samples, row.post_first_token_samples
+    ])).toEqual([
+      ["alpha", 5, 5, 5],
+      ["beta", 2, 2, 1],
+      [null, 1, 0, 0],
+      ["delta", 1, 1, 1],
+      ["gamma", 0, 0, 0]
+    ]);
+    expect([
+      full.summary.duration_samples, full.summary.first_token_samples, full.summary.post_first_token_samples
+    ]).toEqual([9, 8, 7]);
     const usage = readLogStats(writer, { ...range, view: "usage" });
+    expect(usage.summary).not.toHaveProperty("duration_samples");
+    expect(usage.summary).not.toHaveProperty("first_token_samples");
+    expect(usage.summary).not.toHaveProperty("post_first_token_samples");
     expect(usage.by_model.every((row) =>
       !("duration_p50_ms" in row) && !("duration_p95_ms" in row) &&
       !("first_token_p50_ms" in row) && !("first_token_p95_ms" in row) &&
-      !("post_first_token_p50_ms" in row) && !("post_first_token_p95_ms" in row)
+      !("post_first_token_p50_ms" in row) && !("post_first_token_p95_ms" in row) &&
+      !("duration_samples" in row) && !("first_token_samples" in row) && !("post_first_token_samples" in row)
     )).toBe(true);
     expect(usage.by_model.map((row) => [row.model, row.average_first_token_ms, row.average_post_first_token_ms])).toEqual([
       ["alpha", 80, 220],

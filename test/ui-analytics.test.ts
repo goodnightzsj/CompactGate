@@ -12,6 +12,9 @@ import {
   fetchLogStats,
   groupTrend,
   hourlyProfile,
+  hourProfileCsv,
+  modelLatencyCsv,
+  modelPathCsv,
   percentChangeLabel,
   periodDeltaLabel,
   platformBreakdown,
@@ -547,6 +550,9 @@ describe("analytics data helpers", () => {
     stats.summary.post_first_token_p50_ms = 90;
     stats.summary.post_first_token_p95_ms = 300;
     stats.summary.average_post_first_token_ms = 140;
+    stats.summary.duration_samples = 2;
+    stats.summary.first_token_samples = 2;
+    stats.summary.post_first_token_samples = 2;
     stats.overview = {
       recent: {
         one_minute: metric({ requests: 3, total_tokens: 21_200 }),
@@ -565,6 +571,9 @@ describe("analytics data helpers", () => {
           post_first_token_p50_ms: 50,
           post_first_token_p95_ms: 90,
           average_post_first_token_ms: 70,
+          duration_samples: 3,
+          first_token_samples: 3,
+          post_first_token_samples: 3,
           average_rpm: 2.4,
           average_tpm: 18_400
         }
@@ -616,6 +625,10 @@ describe("analytics data helpers", () => {
     expect(latency).toContain("平均 60ms");
     expect(latency).toContain("平均 180ms");
     expect(latency).toContain("平均 140ms");
+    expect(latency).toContain("样本 3 · 平均 40ms · 首个响应数据块，非首个生成 Token");
+    expect(latency).toContain("样本 2 · 平均 60ms · 首个响应数据块，非首个生成 Token");
+    expect(latency).toContain("样本 2 · 平均 180ms");
+    expect(latency).toContain("样本 2 · 平均 140ms · 总耗时 − 首响应");
     expect(latency).toContain("总耗时 − 首响应");
     expect(latency).toContain('<h3 id="analytics-latency-heading">响应耗时</h3>');
     expect(markup.slice(0, markup.indexOf('<section class="analytics-metric-section analytics-latency-metrics"')).match(/<article /g)).toHaveLength(5);
@@ -815,6 +828,47 @@ describe("analytics data helpers", () => {
     expect(usageCsv(points)).toContain("2026-08-07T01:00:00.000Z,0,0,0");
   });
 
+  it("exports model latency, model path and hour profile CSV with raw values and escaped fields", () => {
+    const latency = modelLatencyCsv([
+      {
+        model: "gpt-a", requests: 3, error_requests: 1, usage_observed_requests: 0,
+        input_tokens: 0, cache_read_tokens: 0, total_tokens: 0,
+        average_duration_ms: 1200, average_first_token_ms: 300, average_post_first_token_ms: 900,
+        duration_p50_ms: 1000, duration_p95_ms: 2500, first_token_p50_ms: 250, first_token_p95_ms: 500,
+        post_first_token_p50_ms: 800, post_first_token_p95_ms: 2000,
+        duration_samples: 3, first_token_samples: 2, post_first_token_samples: 2
+      },
+      {
+        model: null, requests: 1, error_requests: 0, usage_observed_requests: 0,
+        input_tokens: 0, cache_read_tokens: 0, total_tokens: 0,
+        average_duration_ms: null, average_first_token_ms: null, average_post_first_token_ms: null
+      }
+    ]);
+    expect(latency.startsWith("﻿")).toBe(true);
+    const latencyLines = latency.trim().split("\n");
+    expect(latencyLines[0]).toBe("model,requests,error_requests,average_duration_ms,average_first_token_ms,average_post_first_token_ms,duration_samples,first_token_samples,post_first_token_samples,duration_p50_ms,duration_p95_ms,first_token_p50_ms,first_token_p95_ms,post_first_token_p50_ms,post_first_token_p95_ms");
+    expect(latencyLines[1]).toBe("gpt-a,3,1,1200,300,900,3,2,2,1000,2500,250,500,800,2000");
+    expect(latencyLines[2].split(",")).toEqual(["未识别模型", "1", "0", "", "", "", "0", "0", "0", "", "", "", "", "", ""]);
+
+    const path = modelPathCsv([{
+      host: "api.example.test", source_model: "gpt-a,quoted", target_model: null, response_model: "gpt-a \"mini\"",
+      ...metric({ requests: 2, error_requests: 0, input_tokens: 100, cache_read_tokens: 50, total_tokens: 40, average_duration_ms: 1200 })
+    }]);
+    const pathLines = path.trim().split("\n");
+    expect(pathLines[0]).toBe("host,source_model,target_model,response_model,requests,error_requests,cache_hit_rate,input_tokens,cache_read_tokens,total_tokens,average_duration_ms");
+    expect(pathLines[1]).toBe("api.example.test,\"gpt-a,quoted\",,\"gpt-a \"\"mini\"\"\",2,0,50.0%,100,50,40,1200");
+
+    const hours = hourProfileCsv(hourlyProfile([
+      { bucket_start: "2026-08-07T00:00:00.000Z", ...metric({ requests: 2, error_requests: 1, total_tokens: 30 }) }
+    ]));
+    const hourLines = hours.trim().split("\n");
+    expect(hourLines).toHaveLength(25);
+    expect(hourLines[0]).toBe("hour,requests,error_requests,total_tokens");
+    const localHour = new Date("2026-08-07T00:00:00.000Z").getHours();
+    expect(hourLines).toContain(`${localHour},2,1,30`);
+    expect(hourLines.filter((line) => line.endsWith(",0,0,0"))).toHaveLength(23);
+  });
+
   it("formats a month of occupied and empty hours with the current browser timezone on each pass", () => {
     const range = { from: "2026-10-15T00:00:00.000Z", to: "2026-11-15T00:00:00.000Z" };
     const stats = { range, trend: [{ bucket_start: range.from, ...metric({ requests: 1 }) }] };
@@ -844,6 +898,9 @@ function snapshot(trend: LogStatsSnapshot["trend"]): LogStatsSnapshot {
     first_token_p95_ms: null,
     post_first_token_p50_ms: null,
     post_first_token_p95_ms: null,
+    duration_samples: 0,
+    first_token_samples: 0,
+    post_first_token_samples: 0,
     average_rpm: 0,
     average_tpm: 0
   };

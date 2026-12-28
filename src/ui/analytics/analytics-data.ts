@@ -422,13 +422,112 @@ export function usageCsv(points: AnalyticsTrendPoint[]): string {
 }
 
 export function downloadUsageCsv(points: AnalyticsTrendPoint[]): void {
-  const blob = new Blob([usageCsv(points)], { type: "text/csv;charset=utf-8" });
+  downloadCsv(`compactgate-usage-${inputDate(new Date())}.csv`, usageCsv(points));
+}
+
+/** RFC 4180 field: quote only when the text carries a delimiter, quote or newline. */
+function csvField(value: string | number | null): string {
+  if (value === null) return "";
+  const text = String(value);
+  return /[",\r\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
+}
+
+function csvDocument(header: string[], rows: Array<Array<string | number | null>>): string {
+  return `﻿${[header, ...rows].map((row) => row.map(csvField).join(",")).join("\n")}\n`;
+}
+
+function downloadCsv(filename: string, content: string): void {
+  const blob = new Blob([content], { type: "text/csv;charset=utf-8" });
   const url = URL.createObjectURL(blob);
   const link = document.createElement("a");
   link.href = url;
-  link.download = `compactgate-usage-${inputDate(new Date())}.csv`;
+  link.download = filename;
   link.click();
   URL.revokeObjectURL(url);
+}
+
+/** Model latency rows as displayed (already sorted); raw milliseconds and sample counts. */
+export function modelLatencyCsv(rows: LogStatsSnapshot["by_model"]): string {
+  const header = [
+    "model", "requests", "error_requests",
+    "average_duration_ms", "average_first_token_ms", "average_post_first_token_ms",
+    "duration_samples", "first_token_samples", "post_first_token_samples",
+    "duration_p50_ms", "duration_p95_ms",
+    "first_token_p50_ms", "first_token_p95_ms",
+    "post_first_token_p50_ms", "post_first_token_p95_ms"
+  ];
+  return csvDocument(header, rows.map((row) => [
+    row.model ?? "未识别模型",
+    row.requests,
+    row.error_requests,
+    row.average_duration_ms,
+    row.average_first_token_ms,
+    row.average_post_first_token_ms,
+    row.duration_samples ?? 0,
+    row.first_token_samples ?? 0,
+    row.post_first_token_samples ?? 0,
+    row.duration_p50_ms ?? null,
+    row.duration_p95_ms ?? null,
+    row.first_token_p50_ms ?? null,
+    row.first_token_p95_ms ?? null,
+    row.post_first_token_p50_ms ?? null,
+    row.post_first_token_p95_ms ?? null
+  ]));
+}
+
+/** Model path rows as displayed (already sorted); cache hit rate uses the table's formatted value. */
+export function modelPathCsv(rows: LogStatsSnapshot["model_mappings"]): string {
+  const header = [
+    "host", "source_model", "target_model", "response_model",
+    "requests", "error_requests", "cache_hit_rate", "input_tokens", "cache_read_tokens",
+    "total_tokens", "average_duration_ms"
+  ];
+  return csvDocument(header, rows.map((row) => [
+    row.host,
+    row.source_model,
+    row.target_model,
+    row.response_model,
+    row.requests,
+    row.error_requests,
+    cacheHitRate(row.input_tokens, row.cache_read_tokens),
+    row.input_tokens,
+    row.cache_read_tokens,
+    row.total_tokens,
+    row.average_duration_ms
+  ]));
+}
+
+/** Local-hour profile rows (hour 0-23) with the same totals the chart tooltips show. */
+export function hourProfileCsv(buckets: HourlyProfileBucket[]): string {
+  const header = ["hour", "requests", "error_requests", "total_tokens"];
+  return csvDocument(header, buckets.map((bucket) => [
+    bucket.hour,
+    bucket.requests,
+    bucket.error_requests,
+    bucket.total_tokens
+  ]));
+}
+
+export function downloadModelLatencyCsv(rows: LogStatsSnapshot["by_model"]): void {
+  downloadCsv(`compactgate-model-latency-${inputDate(new Date())}.csv`, modelLatencyCsv(rows));
+}
+
+export function downloadModelPathCsv(rows: LogStatsSnapshot["model_mappings"]): void {
+  downloadCsv(`compactgate-model-path-${inputDate(new Date())}.csv`, modelPathCsv(rows));
+}
+
+export function downloadHourProfileCsv(buckets: HourlyProfileBucket[]): void {
+  downloadCsv(`compactgate-hour-profile-${inputDate(new Date())}.csv`, hourProfileCsv(buckets));
+}
+
+/** Cache hit percentage used for sorting; null when there is no input to divide by. */
+export function cacheHitRateValue(inputTokens: number, cacheReadTokens: number): number | null {
+  return inputTokens === 0 ? null : Math.min(100, (cacheReadTokens / inputTokens) * 100);
+}
+
+export function cacheHitRate(inputTokens: number, cacheReadTokens: number): string {
+  const value = cacheHitRateValue(inputTokens, cacheReadTokens);
+  return value === null ? "-" : `${value.toFixed(1)}%`;
 }
 
 function filledHours(

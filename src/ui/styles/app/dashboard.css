@@ -1053,6 +1053,12 @@
 .analytics-table th[aria-sort] .analytics-sort-button { color: var(--ink); }
 .analytics-table th[aria-sort] .analytics-sort-arrow { color: var(--accent); }
 
+/* The model path panel shares the narrow 2fr column; slightly tighter cells
+   keep all nine columns and their sort arrows visible at 1440px. */
+.analytics-model-path-panel .analytics-table th,
+.analytics-model-path-panel .analytics-table td { padding: 9px 6px; }
+.analytics-model-path-panel .analytics-sort-button { gap: 2px; }
+
 .analytics-table td {
   color: var(--ink-soft);
   font-variant-numeric: tabular-nums;

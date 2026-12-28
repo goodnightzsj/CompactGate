@@ -29,6 +29,7 @@ function snapshot(): LogStatsSnapshot {
     ...metric({ requests: 3, normal_requests: 1, error_requests: 2 }),
     duration_p50_ms: null, duration_p95_ms: null, first_token_p50_ms: null, first_token_p95_ms: null,
     post_first_token_p50_ms: null, post_first_token_p95_ms: null,
+    duration_samples: 0, first_token_samples: 0, post_first_token_samples: 0,
     average_rpm: 0, average_tpm: 0
   };
   return {
@@ -331,7 +332,8 @@ describe("dashboard secondary breakdowns", () => {
         average_duration_ms: 400.4, average_first_token_ms: 150.4, average_post_first_token_ms: 250.6,
         duration_p50_ms: 300, duration_p95_ms: 900,
         first_token_p50_ms: 200, first_token_p95_ms: 600,
-        post_first_token_p50_ms: 100, post_first_token_p95_ms: 400
+        post_first_token_p50_ms: 100, post_first_token_p95_ms: 400,
+        duration_samples: 3, first_token_samples: 2, post_first_token_samples: 2
       },
       {
         model: null, requests: 1, error_requests: 0, usage_observed_requests: 0,
@@ -373,6 +375,13 @@ describe("dashboard secondary breakdowns", () => {
         ]);
       expect(rows[0].querySelector("td.is-error")).not.toBeNull();
       expect(rows[1].querySelector("td.is-error")).toBeNull();
+      // P50/P95 cells carry the valid sample count behind each latency column.
+      expect([...rows[0].querySelectorAll("td")].slice(6).map((cell) => cell.getAttribute("title"))).toEqual([
+        "总耗时样本 3", "总耗时样本 3", "首响应样本 2", "首响应样本 2", "首响应后样本 2", "首响应后样本 2"
+      ]);
+      expect([...rows[1].querySelectorAll("td")].slice(6).map((cell) => cell.getAttribute("title"))).toEqual([
+        "总耗时样本 0", "总耗时样本 0", "首响应样本 0", "首响应样本 0", "首响应后样本 0", "首响应后样本 0"
+      ]);
       const buttons = rows.map((row) => row.querySelector<HTMLButtonElement>(".analytics-drilldown")!);
       expect(buttons[0].textContent).toBe("gpt-a ↗");
       expect(buttons[1].textContent).toBe("未识别模型 ↗");
@@ -486,9 +495,144 @@ describe("dashboard secondary breakdowns", () => {
       const panel = [...container.querySelectorAll(".analytics-panel")]
         .find((element) => element.querySelector("h3")?.textContent === "模型路径")!;
       expect([...panel.querySelectorAll("thead th")].map((cell) => cell.textContent))
-        .toEqual(["Host", "请求模型", "上游模型", "响应模型", "请求", "错误", "缓存命中率", "总 Token", "平均耗时"]);
+        .toEqual(["Host", "请求模型", "上游模型", "响应模型", "请求↓", "错误↕", "缓存命中率↕", "总 Token↕", "平均耗时↕"]);
       const cells = [...panel.querySelectorAll("tbody td")].map((cell) => cell.textContent);
       expect(cells.slice(4)).toEqual(["2", "0", "50.0%", "40", "1.20s"]);
+    } finally {
+      await act(async () => root.unmount());
+    }
+  });
+
+  it("sorts the model path table by any numeric column with nulls last", async () => {
+    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+    vi.stubGlobal("ResizeObserver", Observer);
+    const data = snapshot();
+    data.model_mappings = [
+      {
+        host: "a.example", source_model: "s-a", target_model: "t-a", response_model: "m-a",
+        ...metric({ requests: 4, error_requests: 0, input_tokens: 100, cache_read_tokens: 50, total_tokens: 80, average_duration_ms: 1_000 })
+      },
+      {
+        host: "b.example", source_model: "s-b", target_model: "t-b", response_model: "m-b",
+        ...metric({ requests: 2, error_requests: 1, input_tokens: 100, cache_read_tokens: 10, total_tokens: 200, average_duration_ms: null })
+      },
+      {
+        host: "c.example", source_model: null, target_model: null, response_model: null,
+        ...metric({ requests: 1, error_requests: 0, input_tokens: 0, cache_read_tokens: 0, total_tokens: 5, average_duration_ms: 3_000 })
+      }
+    ];
+    vi.spyOn(analyticsData, "useLogStats").mockReturnValue({ data, preset: null, loading: false, error: null, refresh: vi.fn() });
+    const container = document.createElement("div");
+    document.body.append(container);
+    const root = createRoot(container);
+    try {
+      await act(async () => root.render(
+        <AnalyticsDashboardPage
+          preferences={null}
+          onPreferencesChange={() => undefined}
+          onNavigate={() => undefined}
+          onOpenLogs={() => undefined}
+        />
+      ));
+      const panel = [...container.querySelectorAll(".analytics-panel")]
+        .find((element) => element.querySelector("h3")?.textContent === "模型路径")!;
+      const order = () => [...panel.querySelectorAll("tbody .analytics-drilldown")].map((button) => button.textContent);
+      const header = (label: string) => [...panel.querySelectorAll("thead th")]
+        .find((cell) => cell.querySelector("button")?.textContent?.startsWith(label))!;
+      const clickHeader = async (label: string) => {
+        await act(async () => { header(label).querySelector<HTMLButtonElement>("button")!.click(); });
+      };
+
+      expect(order()).toEqual(["m-a ↗", "m-b ↗", "未识别模型 ↗"]);
+      expect(header("请求").getAttribute("aria-sort")).toBe("descending");
+      expect(header("平均耗时").getAttribute("aria-sort")).toBeNull();
+
+      await clickHeader("平均耗时");
+      expect(order()).toEqual(["未识别模型 ↗", "m-a ↗", "m-b ↗"]);
+      expect(header("平均耗时").getAttribute("aria-sort")).toBe("descending");
+      expect(header("请求").getAttribute("aria-sort")).toBeNull();
+
+      await clickHeader("平均耗时");
+      expect(order()).toEqual(["m-a ↗", "未识别模型 ↗", "m-b ↗"]);
+      expect(header("平均耗时").getAttribute("aria-sort")).toBe("ascending");
+
+      await clickHeader("缓存命中率");
+      expect(order()).toEqual(["m-a ↗", "m-b ↗", "未识别模型 ↗"]);
+      expect(header("缓存命中率").getAttribute("aria-sort")).toBe("descending");
+      await clickHeader("缓存命中率");
+      expect(order()).toEqual(["m-b ↗", "m-a ↗", "未识别模型 ↗"]);
+      expect(header("缓存命中率").getAttribute("aria-sort")).toBe("ascending");
+
+      await clickHeader("错误");
+      expect(order()).toEqual(["m-b ↗", "m-a ↗", "未识别模型 ↗"]);
+      await clickHeader("总 Token");
+      expect(order()).toEqual(["m-b ↗", "m-a ↗", "未识别模型 ↗"]);
+      await clickHeader("请求");
+      expect(order()).toEqual(["m-a ↗", "m-b ↗", "未识别模型 ↗"]);
+      expect(header("请求").getAttribute("aria-sort")).toBe("descending");
+    } finally {
+      await act(async () => root.unmount());
+    }
+  });
+
+  it("exports the displayed model tables and hour profile as CSV", async () => {
+    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+    vi.stubGlobal("ResizeObserver", Observer);
+    const data = snapshot();
+    data.by_model = [
+      {
+        model: "alpha", requests: 3, error_requests: 0, usage_observed_requests: 0,
+        input_tokens: 0, cache_read_tokens: 0, total_tokens: 0,
+        average_duration_ms: 100, average_first_token_ms: 50, average_post_first_token_ms: 100,
+        duration_p50_ms: 100, duration_p95_ms: 900, first_token_p50_ms: 50, first_token_p95_ms: 100,
+        post_first_token_p50_ms: 50, post_first_token_p95_ms: 100,
+        duration_samples: 3, first_token_samples: 3, post_first_token_samples: 3
+      },
+      {
+        model: "beta", requests: 2, error_requests: 0, usage_observed_requests: 0,
+        input_tokens: 0, cache_read_tokens: 0, total_tokens: 0,
+        average_duration_ms: 300, average_first_token_ms: 200, average_post_first_token_ms: 500,
+        duration_p50_ms: 300, duration_p95_ms: 300, first_token_p50_ms: 200, first_token_p95_ms: 200,
+        post_first_token_p50_ms: 500, post_first_token_p95_ms: 500,
+        duration_samples: 2, first_token_samples: 2, post_first_token_samples: 2
+      }
+    ];
+    data.model_mappings = [{
+      host: "api.example.test", source_model: "gpt-a", target_model: null, response_model: "gpt-a",
+      ...metric({ requests: 2, error_requests: 0, input_tokens: 10, cache_read_tokens: 5, total_tokens: 40, average_duration_ms: 1_200 })
+    }];
+    const latencyDownload = vi.spyOn(analyticsData, "downloadModelLatencyCsv").mockImplementation(() => undefined);
+    const pathDownload = vi.spyOn(analyticsData, "downloadModelPathCsv").mockImplementation(() => undefined);
+    const hourDownload = vi.spyOn(analyticsData, "downloadHourProfileCsv").mockImplementation(() => undefined);
+    vi.spyOn(analyticsData, "useLogStats").mockReturnValue({ data, preset: null, loading: false, error: null, refresh: vi.fn() });
+    const container = document.createElement("div");
+    document.body.append(container);
+    const root = createRoot(container);
+    try {
+      await act(async () => root.render(
+        <AnalyticsDashboardPage
+          preferences={null}
+          onPreferencesChange={() => undefined}
+          onNavigate={() => undefined}
+          onOpenLogs={() => undefined}
+        />
+      ));
+      const button = (label: string) => container.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`)!;
+      expect(button("导出模型耗时 CSV").textContent).toBe("导出 CSV");
+      expect(button("导出模型路径 CSV").textContent).toBe("导出 CSV");
+      expect(button("导出时段分布 CSV").textContent).toBe("导出 CSV");
+
+      await act(async () => { button("导出模型耗时 CSV").click(); });
+      expect(latencyDownload).toHaveBeenCalledTimes(1);
+      expect(latencyDownload.mock.calls[0][0].map((row) => row.model)).toEqual(["alpha", "beta"]);
+
+      await act(async () => { button("导出模型路径 CSV").click(); });
+      expect(pathDownload).toHaveBeenCalledTimes(1);
+      expect(pathDownload.mock.calls[0][0].map((row) => row.response_model)).toEqual(["gpt-a"]);
+
+      await act(async () => { button("导出时段分布 CSV").click(); });
+      expect(hourDownload).toHaveBeenCalledTimes(1);
+      expect(hourDownload.mock.calls[0][0]).toHaveLength(24);
     } finally {
       await act(async () => root.unmount());
     }

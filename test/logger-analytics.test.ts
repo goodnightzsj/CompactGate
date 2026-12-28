@@ -173,7 +173,10 @@ describe("RequestLogger stats", () => {
         first_token_p95_ms: 100,
         post_first_token_p50_ms: 50,
         post_first_token_p95_ms: 200,
-        average_post_first_token_ms: 125
+        average_post_first_token_ms: 125,
+        duration_samples: 3,
+        first_token_samples: 2,
+        post_first_token_samples: 2
       });
       expect(stats.trend.map((point) => [
         point.bucket_start,
@@ -229,6 +232,13 @@ describe("RequestLogger stats", () => {
         [null, 200, null, null],
         ["claude-target", 300, 100, 200],
         ["upstream-model", 101, 51, 50]
+      ]);
+      expect(stats.by_model.map((row) => [
+        row.model, row.duration_samples, row.first_token_samples, row.post_first_token_samples
+      ])).toEqual([
+        [null, 1, 0, 0],
+        ["claude-target", 1, 1, 1],
+        ["upstream-model", 1, 1, 1]
       ]);
       expect(stats.by_endpoint).toEqual(expect.arrayContaining([
         expect.objectContaining({ endpoint: "/v1/responses", requests: 1 }),
@@ -386,7 +396,10 @@ describe("RequestLogger stats", () => {
         first_token_p95_ms: 50,
         post_first_token_p50_ms: 180,
         post_first_token_p95_ms: 450,
-        average_post_first_token_ms: 247.5
+        average_post_first_token_ms: 247.5,
+        duration_samples: 4,
+        first_token_samples: 4,
+        post_first_token_samples: 4
       });
     } finally {
       logger.close();
@@ -476,10 +489,13 @@ describe("RequestLogger stats", () => {
         expect(row).not.toHaveProperty("first_token_p95_ms");
         expect(row).not.toHaveProperty("post_first_token_p50_ms");
         expect(row).not.toHaveProperty("post_first_token_p95_ms");
+        expect(row).not.toHaveProperty("duration_samples");
+        expect(row).not.toHaveProperty("first_token_samples");
+        expect(row).not.toHaveProperty("post_first_token_samples");
       }
       expect(usage.by_endpoint).toEqual(full.by_endpoint);
       for (const field of ["by_host", "by_route", "by_status", "by_credential", "by_outcome", "by_error", "duration_histogram", "first_token_histogram", "post_first_token_histogram", "slowest_requests", "slowest_first_token_requests", "slowest_post_first_token_requests", "model_mappings"]) expect(usage).not.toHaveProperty(field);
-      for (const field of ["duration_p50_ms", "duration_p95_ms", "first_token_p50_ms", "first_token_p95_ms", "post_first_token_p50_ms", "post_first_token_p95_ms"]) {
+      for (const field of ["duration_p50_ms", "duration_p95_ms", "first_token_p50_ms", "first_token_p95_ms", "post_first_token_p50_ms", "post_first_token_p95_ms", "duration_samples", "first_token_samples", "post_first_token_samples"]) {
         expect(usage.summary).not.toHaveProperty(field);
       }
       // Averages stay in the usage summary, like average_duration_ms and average_first_token_ms.

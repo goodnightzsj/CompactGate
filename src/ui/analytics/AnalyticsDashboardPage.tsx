@@ -26,8 +26,12 @@ import {
   RetainedRange
 } from "./AnalyticsShared.js";
 import {
+  cacheHitRateValue,
   dateInputsToRange,
   defaultUsageDates,
+  downloadHourProfileCsv,
+  downloadModelLatencyCsv,
+  downloadModelPathCsv,
   groupTrend,
   hourlyProfile,
   parseInputDate,
@@ -132,18 +136,34 @@ export function AnalyticsDashboardPage({ preferences, onPreferencesChange, onNav
   });
   const sortedModels = useMemo(() => {
     if (!stats.data) return [];
-    const indexed = stats.data.by_model.map((row, index) => ({ row, index }));
-    return indexed.sort((left, right) => {
-      const a = modelSortValue(left.row, modelSort.key);
-      const b = modelSortValue(right.row, modelSort.key);
-      if (a === null && b === null) return left.index - right.index;
-      if (a === null) return 1;
-      if (b === null) return -1;
-      if (a === b) return left.index - right.index;
-      const order = a < b ? -1 : 1;
-      return modelSort.direction === "ascending" ? order : -order;
-    }).map(({ row }) => row);
+    return stats.data.by_model
+      .map((row, index) => ({ row, index }))
+      .sort((left, right) => compareSortValues(
+        modelSortValue(left.row, modelSort.key),
+        modelSortValue(right.row, modelSort.key),
+        modelSort.direction,
+        left.index,
+        right.index
+      ))
+      .map(({ row }) => row);
   }, [modelSort, stats.data]);
+  const [modelPathSort, setModelPathSort] = useState<{ key: ModelPathSortKey; direction: SortDirection }>({
+    key: "requests",
+    direction: "descending"
+  });
+  const sortedModelMappings = useMemo(() => {
+    if (!stats.data) return [];
+    return stats.data.model_mappings
+      .map((row, index) => ({ row, index }))
+      .sort((left, right) => compareSortValues(
+        modelPathSortValue(left.row, modelPathSort.key),
+        modelPathSortValue(right.row, modelPathSort.key),
+        modelPathSort.direction,
+        left.index,
+        right.index
+      ))
+      .map(({ row }) => row);
+  }, [modelPathSort, stats.data]);
   const rangeLabel = displayedPreset !== null
     ? PRESETS.find((item) => item.value === displayedPreset)?.label ?? "所选范围"
     : customRange ? customRangeLabel(customRange.from, customRange.to) : "所选范围";
@@ -180,10 +200,11 @@ export function AnalyticsDashboardPage({ preferences, onPreferencesChange, onNav
   }
 
   function toggleModelSort(key: ModelSortKey) {
-    setModelSort((previous) => ({
-      key,
-      direction: previous.key === key && previous.direction === "descending" ? "ascending" : "descending"
-    }));
+    setModelSort((previous) => nextSort(previous, key));
+  }
+
+  function toggleModelPathSort(key: ModelPathSortKey) {
+    setModelPathSort((previous) => nextSort(previous, key));
   }
 
   return (
@@ -326,7 +347,7 @@ export function AnalyticsDashboardPage({ preferences, onPreferencesChange, onNav
                     fiveMinutes?.first_token_p50_ms ?? null,
                     fiveMinutes?.first_token_p95_ms ?? null
                   ),
-                  meta: `平均 ${formatDurationMs(roundMetric(fiveMinutes?.average_first_token_ms ?? null))} · 首个响应数据块，非首个生成 Token`
+                  meta: `样本 ${fiveMinutes?.first_token_samples ?? 0} · 平均 ${formatDurationMs(roundMetric(fiveMinutes?.average_first_token_ms ?? null))} · 首个响应数据块，非首个生成 Token`
                 },
                 {
                   label: "近 5 分钟总耗时 P50 / P95",
@@ -334,7 +355,7 @@ export function AnalyticsDashboardPage({ preferences, onPreferencesChange, onNav
                     fiveMinutes?.duration_p50_ms ?? null,
                     fiveMinutes?.duration_p95_ms ?? null
                   ),
-                  meta: `平均 ${formatDurationMs(roundMetric(fiveMinutes?.average_duration_ms ?? null))}`
+                  meta: `样本 ${fiveMinutes?.duration_samples ?? 0} · 平均 ${formatDurationMs(roundMetric(fiveMinutes?.average_duration_ms ?? null))}`
                 },
                 {
                   label: "近 5 分钟首响应后 P50 / P95",
@@ -342,7 +363,7 @@ export function AnalyticsDashboardPage({ preferences, onPreferencesChange, onNav
                     fiveMinutes?.post_first_token_p50_ms ?? null,
                     fiveMinutes?.post_first_token_p95_ms ?? null
                   ),
-                  meta: `平均 ${formatDurationMs(roundMetric(fiveMinutes?.average_post_first_token_ms ?? null))} · 总耗时 − 首响应`
+                  meta: `样本 ${fiveMinutes?.post_first_token_samples ?? 0} · 平均 ${formatDurationMs(roundMetric(fiveMinutes?.average_post_first_token_ms ?? null))} · 总耗时 − 首响应`
                 },
                 {
                   label: `${rangeLabel}首响应 P50 / P95`,
@@ -352,7 +373,7 @@ export function AnalyticsDashboardPage({ preferences, onPreferencesChange, onNav
                   ),
                   meta: (
                     <>
-                      <span>{`平均 ${formatDurationMs(roundMetric(stats.data.summary.average_first_token_ms))} · 首个响应数据块，非首个生成 Token`}</span>
+                      <span>{`样本 ${stats.data.summary.first_token_samples} · 平均 ${formatDurationMs(roundMetric(stats.data.summary.average_first_token_ms))} · 首个响应数据块，非首个生成 Token`}</span>
                       {firstTokenDelta !== null && <span className="analytics-metric-delta">{firstTokenDelta}</span>}
                     </>
                   )
@@ -365,7 +386,7 @@ export function AnalyticsDashboardPage({ preferences, onPreferencesChange, onNav
                   ),
                   meta: (
                     <>
-                      <span>{`平均 ${formatDurationMs(roundMetric(stats.data.summary.average_duration_ms))}`}</span>
+                      <span>{`样本 ${stats.data.summary.duration_samples} · 平均 ${formatDurationMs(roundMetric(stats.data.summary.average_duration_ms))}`}</span>
                       {durationDelta !== null && <span className="analytics-metric-delta">{durationDelta}</span>}
                     </>
                   )
@@ -378,7 +399,7 @@ export function AnalyticsDashboardPage({ preferences, onPreferencesChange, onNav
                   ),
                   meta: (
                     <>
-                      <span>{`平均 ${formatDurationMs(roundMetric(stats.data.summary.average_post_first_token_ms))} · 总耗时 − 首响应`}</span>
+                      <span>{`样本 ${stats.data.summary.post_first_token_samples} · 平均 ${formatDurationMs(roundMetric(stats.data.summary.average_post_first_token_ms))} · 总耗时 − 首响应`}</span>
                       {postFirstTokenDelta !== null && <span className="analytics-metric-delta">{postFirstTokenDelta}</span>}
                     </>
                   )
@@ -465,7 +486,15 @@ export function AnalyticsDashboardPage({ preferences, onPreferencesChange, onNav
               </AnalyticsPanel>
             </div>
 
-            <AnalyticsPanel title="模型路径" meta="请求量 Top 20 · 请求 → 上游 → 响应；点击响应模型查看该 Host 日志">
+            <AnalyticsPanel
+              title="模型路径"
+              className="analytics-model-path-panel"
+              meta="请求量 Top 20 · 请求 → 上游 → 响应 · 点击表头排序 · 点击响应模型查看该 Host 日志"
+              actions={stats.data.model_mappings.length === 0 ? undefined : (
+                <button type="button" className="btn btn-sm" aria-label="导出模型路径 CSV"
+                  onClick={() => downloadModelPathCsv(sortedModelMappings)}>导出 CSV</button>
+              )}
+            >
               {stats.data.model_mappings.length === 0 ? (
                 <div className="analytics-inline-empty">暂无模型映射数据</div>
               ) : (
@@ -477,15 +506,15 @@ export function AnalyticsDashboardPage({ preferences, onPreferencesChange, onNav
                         <th scope="col">请求模型</th>
                         <th scope="col">上游模型</th>
                         <th scope="col">响应模型</th>
-                        <th scope="col">请求</th>
-                        <th scope="col">错误</th>
-                        <th scope="col">缓存命中率</th>
-                        <th scope="col">总 Token</th>
-                        <th scope="col">平均耗时</th>
+                        <SortableHeader label="请求" sortKey="requests" sort={modelPathSort} onSort={toggleModelPathSort} />
+                        <SortableHeader label="错误" sortKey="error_requests" sort={modelPathSort} onSort={toggleModelPathSort} />
+                        <SortableHeader label="缓存命中率" sortKey="cache_hit_rate" sort={modelPathSort} onSort={toggleModelPathSort} />
+                        <SortableHeader label="总 Token" sortKey="total_tokens" sort={modelPathSort} onSort={toggleModelPathSort} />
+                        <SortableHeader label="平均耗时" sortKey="average_duration_ms" sort={modelPathSort} onSort={toggleModelPathSort} />
                       </tr>
                     </thead>
                     <tbody>
-                      {stats.data.model_mappings.map((row, index) => (
+                      {sortedModelMappings.map((row, index) => (
                         <tr key={`${row.host}-${row.source_model}-${row.target_model}-${row.response_model}-${index}`}>
                           <td><code>{row.host}</code></td>
                           <td><code>{row.source_model ?? "-"}</code></td>
@@ -514,6 +543,10 @@ export function AnalyticsDashboardPage({ preferences, onPreferencesChange, onNav
               title="模型耗时"
               className="analytics-model-latency-panel"
               meta="请求量 Top 12 · 平均 / P50 / P95（总耗时 / 首响应 / 首响应后）· 点击表头排序 · 点击模型查看日志"
+              actions={stats.data.by_model.length === 0 ? undefined : (
+                <button type="button" className="btn btn-sm" aria-label="导出模型耗时 CSV"
+                  onClick={() => downloadModelLatencyCsv(sortedModels)}>导出 CSV</button>
+              )}
             >
               {stats.data.by_model.length === 0 ? (
                 <div className="analytics-inline-empty">暂无模型耗时数据</div>
@@ -551,12 +584,12 @@ export function AnalyticsDashboardPage({ preferences, onPreferencesChange, onNav
                           <td>{formatDurationMs(roundMetric(row.average_duration_ms))}</td>
                           <td>{formatDurationMs(roundMetric(row.average_first_token_ms))}</td>
                           <td>{formatDurationMs(roundMetric(row.average_post_first_token_ms))}</td>
-                          <td>{formatDurationMs(roundMetric(row.duration_p50_ms ?? null))}</td>
-                          <td>{formatDurationMs(roundMetric(row.duration_p95_ms ?? null))}</td>
-                          <td>{formatDurationMs(roundMetric(row.first_token_p50_ms ?? null))}</td>
-                          <td>{formatDurationMs(roundMetric(row.first_token_p95_ms ?? null))}</td>
-                          <td>{formatDurationMs(roundMetric(row.post_first_token_p50_ms ?? null))}</td>
-                          <td>{formatDurationMs(roundMetric(row.post_first_token_p95_ms ?? null))}</td>
+                          <td title={`总耗时样本 ${row.duration_samples ?? 0}`}>{formatDurationMs(roundMetric(row.duration_p50_ms ?? null))}</td>
+                          <td title={`总耗时样本 ${row.duration_samples ?? 0}`}>{formatDurationMs(roundMetric(row.duration_p95_ms ?? null))}</td>
+                          <td title={`首响应样本 ${row.first_token_samples ?? 0}`}>{formatDurationMs(roundMetric(row.first_token_p50_ms ?? null))}</td>
+                          <td title={`首响应样本 ${row.first_token_samples ?? 0}`}>{formatDurationMs(roundMetric(row.first_token_p95_ms ?? null))}</td>
+                          <td title={`首响应后样本 ${row.post_first_token_samples ?? 0}`}>{formatDurationMs(roundMetric(row.post_first_token_p50_ms ?? null))}</td>
+                          <td title={`首响应后样本 ${row.post_first_token_samples ?? 0}`}>{formatDurationMs(roundMetric(row.post_first_token_p95_ms ?? null))}</td>
                         </tr>
                       ))}
                     </tbody>
@@ -711,7 +744,14 @@ export function AnalyticsDashboardPage({ preferences, onPreferencesChange, onNav
             )}
 
             {stats.data.summary.requests > 0 && (
-              <AnalyticsPanel title="时段分布" meta="按本地小时 · 请求与错误">
+              <AnalyticsPanel
+                title="时段分布"
+                meta="按本地小时 · 请求与错误"
+                actions={(
+                  <button type="button" className="btn btn-sm" aria-label="导出时段分布 CSV"
+                    onClick={() => downloadHourProfileCsv(hourProfile)}>导出 CSV</button>
+                )}
+              >
                 <AnalyticsHourProfile buckets={hourProfile} />
               </AnalyticsPanel>
             )}
@@ -780,6 +820,45 @@ type ModelSortKey =
   | "post_first_token_p95_ms";
 type SortDirection = "ascending" | "descending";
 
+/** Nulls always sort last; ties keep their source order in both directions. */
+function compareSortValues(
+  a: number | null,
+  b: number | null,
+  direction: SortDirection,
+  leftIndex: number,
+  rightIndex: number
+): number {
+  if (a === null && b === null) return leftIndex - rightIndex;
+  if (a === null) return 1;
+  if (b === null) return -1;
+  if (a === b) return leftIndex - rightIndex;
+  const order = a < b ? -1 : 1;
+  return direction === "ascending" ? order : -order;
+}
+
+/** Clicking the active descending column flips it; any other column starts descending. */
+function nextSort<K extends string>(
+  previous: { key: K; direction: SortDirection },
+  key: K
+): { key: K; direction: SortDirection } {
+  return {
+    key,
+    direction: previous.key === key && previous.direction === "descending" ? "ascending" : "descending"
+  };
+}
+
+type ModelPathSortKey = "requests" | "error_requests" | "cache_hit_rate" | "total_tokens" | "average_duration_ms";
+
+function modelPathSortValue(row: LogStatsSnapshot["model_mappings"][number], key: ModelPathSortKey): number | null {
+  switch (key) {
+    case "requests": return row.requests;
+    case "error_requests": return row.error_requests;
+    case "cache_hit_rate": return cacheHitRateValue(row.input_tokens, row.cache_read_tokens);
+    case "total_tokens": return row.total_tokens;
+    case "average_duration_ms": return row.average_duration_ms;
+  }
+}
+
 function modelSortValue(row: LogStatsSnapshot["by_model"][number], key: ModelSortKey): number | null {
   switch (key) {
     case "requests": return row.requests;
@@ -796,11 +875,11 @@ function modelSortValue(row: LogStatsSnapshot["by_model"][number], key: ModelSor
   }
 }
 
-function SortableHeader({ label, sortKey, sort, onSort }: {
+function SortableHeader<K extends string>({ label, sortKey, sort, onSort }: {
   label: string;
-  sortKey: ModelSortKey;
-  sort: { key: ModelSortKey; direction: SortDirection };
-  onSort: (key: ModelSortKey) => void;
+  sortKey: K;
+  sort: { key: K; direction: SortDirection };
+  onSort: (key: K) => void;
 }) {
   const active = sort.key === sortKey;
   return (
