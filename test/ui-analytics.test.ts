@@ -123,6 +123,17 @@ describe("analytics data helpers", () => {
     expect(queries[1].has("route")).toBe(false);
   });
 
+  it("adds the Claude scene scope only when the filter is set", async () => {
+    const fetcher = vi.spyOn(globalThis, "fetch").mockImplementation(async () => Response.json(snapshot([])));
+    await fetchLogStats("24h", true, undefined, undefined, "previous", "claude", "background");
+    await fetchLogStats("24h", true);
+    const queries = fetcher.mock.calls.map(([url]) => new URL(String(url), "https://synthetic.example").searchParams);
+    expect(queries[0].get("scene")).toBe("background");
+    expect(queries[0].get("route")).toBe("claude");
+    expect(queries[0].get("overview")).toBe("1");
+    expect(queries[1].has("scene")).toBe(false);
+  });
+
   it("labels the previous-period delta and requests it only when asked", async () => {
     expect(periodDeltaLabel(10, undefined)).toBeNull();
     expect(periodDeltaLabel(0, 0)).toBe("较上一周期持平");

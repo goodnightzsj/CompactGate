@@ -1154,7 +1154,7 @@
   position: relative;
   z-index: 1;
   display: grid;
-  grid-template-columns: minmax(260px, 340px) max-content max-content;
+  grid-template-columns: minmax(260px, 340px) max-content max-content max-content;
   align-items: end;
   gap: 10px;
   margin-bottom: 16px;
@@ -1446,6 +1446,8 @@
 
 .usage-filter-bar .analytics-segmented { min-height: 34px; }
 .usage-route-field .analytics-segmented { min-height: 34px; }
+.analytics-filter-bar .custom-select-trigger,
+.usage-filter-bar .custom-select-trigger { min-height: 34px; }
 
 .analytics-header-actions .btn:disabled {
   cursor: not-allowed;

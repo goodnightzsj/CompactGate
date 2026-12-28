@@ -925,6 +925,8 @@ export interface LogStatsSnapshot {
     includeOverview?: boolean;
     /** Route scope echoed back when the stats request filtered by route. */
     route?: RouteKind;
+    /** Claude scene scope echoed back when the stats request filtered by scene. */
+    scene?: ClaudeScene;
   };
   retained_range: {
     oldest_at: string | null;

@@ -7,12 +7,14 @@ import type {
   ModelSortKey
 } from "./AnalyticsDashboardPage.js";
 import type { UsagePreferences, UsageModelSortKey } from "./UsageAnalyticsPage.js";
+import { CLAUDE_SCENES } from "../../shared/claude-scheduling.js";
 import {
   dateInputsToRange,
   defaultUsageDates,
   type AnalyticsGranularity,
   type AnalyticsPreset,
   type AnalyticsRouteFilter,
+  type AnalyticsSceneFilter,
   type SortDirection,
   type SortPreference
 } from "./analytics-data.js";
@@ -51,6 +53,7 @@ const USAGE_MODEL_SORT_KEYS: readonly UsageModelSortKey[] = [
 const DEFAULT_USAGE_MODEL_SORT: SortPreference<UsageModelSortKey> = { key: "requests", direction: "descending" };
 const GRANULARITIES: readonly AnalyticsGranularity[] = ["hour", "day"];
 const ROUTE_FILTERS: readonly AnalyticsRouteFilter[] = ["all", "primary", "compact", "claude"];
+const SCENE_FILTERS: readonly AnalyticsSceneFilter[] = ["all", ...CLAUDE_SCENES];
 
 function hashPage(hash: string): string {
   return hash.replace(/^#/, "").split("?")[0];
@@ -141,6 +144,8 @@ export function readAnalyticsPreferencesFromHash(hash: string): AnalyticsPrefere
   if (speedTrend) { preferences.speedTrend = speedTrend; found = true; }
   const routeFilter = pick(params.get("route"), ROUTE_FILTERS);
   if (routeFilter) { preferences.routeFilter = routeFilter; found = true; }
+  const sceneFilter = pick(params.get("scene"), SCENE_FILTERS);
+  if (sceneFilter) { preferences.sceneFilter = sceneFilter; found = true; }
   const modelSort = readSortPreference(params, "sort", "dir", MODEL_SORT_KEYS, DEFAULT_ANALYTICS_PREFERENCES.modelSort);
   if (modelSort) { preferences.modelSort = modelSort; found = true; }
   const modelPathSort = readSortPreference(params, "path_sort", "path_dir", MODEL_PATH_SORT_KEYS, DEFAULT_ANALYTICS_PREFERENCES.modelPathSort);
@@ -177,6 +182,9 @@ export function analyticsPreferencesQuery(preferences: AnalyticsPreferences): st
   if (preferences.routeFilter !== DEFAULT_ANALYTICS_PREFERENCES.routeFilter) {
     params.set("route", preferences.routeFilter);
   }
+  if (preferences.sceneFilter && preferences.sceneFilter !== "all") {
+    params.set("scene", preferences.sceneFilter);
+  }
   writeSortPreference(params, "sort", "dir", preferences.modelSort, DEFAULT_ANALYTICS_PREFERENCES.modelSort);
   writeSortPreference(params, "path_sort", "path_dir", preferences.modelPathSort, DEFAULT_ANALYTICS_PREFERENCES.modelPathSort);
   writeSortPreference(params, "endpoint_sort", "endpoint_dir", preferences.endpointSort, DEFAULT_ANALYTICS_PREFERENCES.endpointSort);
@@ -190,8 +198,9 @@ export function readUsagePreferencesFromHash(hash: string): UsagePreferences | n
   if (!params) return null;
   const modelSort = readSortPreference(params, "model_sort", "model_dir", USAGE_MODEL_SORT_KEYS, DEFAULT_USAGE_MODEL_SORT);
   const routeFilter = pick(params.get("route"), ROUTE_FILTERS);
+  const sceneFilter = pick(params.get("scene"), SCENE_FILTERS);
   const hasAny = params.has("from") || params.has("to") || params.has("granularity") ||
-    params.has("endpoint") || modelSort !== null || routeFilter !== undefined;
+    params.has("endpoint") || modelSort !== null || routeFilter !== undefined || sceneFilter !== undefined;
   if (!hasAny) return null;
   const defaults = defaultUsageDates();
   const from = params.get("from") ?? defaults.from;
@@ -207,7 +216,8 @@ export function readUsagePreferencesFromHash(hash: string): UsagePreferences | n
     granularity: pick(params.get("granularity"), GRANULARITIES) ?? "day",
     endpointMeasure: pick(params.get("endpoint"), MEASURES) ?? "requests",
     modelSort: modelSort ?? DEFAULT_USAGE_MODEL_SORT,
-    routeFilter: routeFilter ?? "all"
+    routeFilter: routeFilter ?? "all",
+    ...(sceneFilter !== undefined ? { sceneFilter } : {})
   };
 }
 
@@ -220,6 +230,7 @@ export function usagePreferencesQuery(preferences: UsagePreferences): string {
   if (preferences.granularity !== "day") params.set("granularity", preferences.granularity);
   if (preferences.endpointMeasure !== "requests") params.set("endpoint", preferences.endpointMeasure);
   if (preferences.routeFilter !== "all") params.set("route", preferences.routeFilter);
+  if (preferences.sceneFilter && preferences.sceneFilter !== "all") params.set("scene", preferences.sceneFilter);
   writeSortPreference(params, "model_sort", "model_dir", preferences.modelSort, DEFAULT_USAGE_MODEL_SORT);
   return params.toString();
 }

@@ -9,6 +9,7 @@ import {
   WEB_SEARCH_RECOVERY_REASONS
 } from "../shared/web-search-recovery.js";
 import type {
+  ClaudeScene,
   LogDurationBucket,
   LogSearchRecoveryStats,
   LogSpeedBucket,
@@ -40,20 +41,30 @@ export type LogStatsOptions = LogStatsSnapshot["range"] & {
 };
 
 /**
- * Route scoping shared by every stats query: an empty suffix when no route
- * filter is set, otherwise one bound parameter appended after the range
- * placeholders. Keeping it in one helper keeps the filter identical across
- * the aggregate, percentile, trend and slowest statements.
+ * Route and Claude scene scoping shared by every stats query: an empty suffix
+ * when no scope filter is set, otherwise bound parameters appended after the
+ * range placeholders. Keeping it in one helper keeps the filter identical
+ * across the aggregate, percentile, trend and slowest statements.
  */
-interface StatsRouteFilter {
+interface StatsScopeFilter {
   sql: string;
-  params: RouteKind[];
+  params: Array<RouteKind | ClaudeScene>;
 }
 
-const NO_ROUTE_FILTER: StatsRouteFilter = { sql: "", params: [] };
+const NO_SCOPE_FILTER: StatsScopeFilter = { sql: "", params: [] };
 
-function statsRouteFilter(route?: RouteKind): StatsRouteFilter {
-  return route ? { sql: " AND route = ?", params: [route] } : NO_ROUTE_FILTER;
+function statsScopeFilter(route?: RouteKind, scene?: ClaudeScene): StatsScopeFilter {
+  const conditions: string[] = [];
+  const params: Array<RouteKind | ClaudeScene> = [];
+  if (route) {
+    conditions.push("route = ?");
+    params.push(route);
+  }
+  if (scene) {
+    conditions.push("claude_scene = ?");
+    params.push(scene);
+  }
+  return conditions.length ? { sql: ` AND ${conditions.join(" AND ")}`, params } : NO_SCOPE_FILTER;
 }
 
 const validToken = (column: string) =>
@@ -104,7 +115,7 @@ END`;
 // filter and the stats aggregation share one definition (LOG_GENERATION_TPS_SQL).
 
 // The row projection every stats query shares; `filterSql` appends the route
-// scope right after the two range placeholders (see statsRouteFilter).
+// scope right after the two range placeholders (see statsScopeFilter).
 const analyticsRowsSql = (filterSql: string) => `
     SELECT
       request_id,
@@ -212,7 +223,7 @@ export function readLogStats(db: DatabaseSync, options: LogStatsOptions): LogAna
 }
 
 function readStatsSnapshot(db: DatabaseSync, options: LogStatsOptions): LogAnalyticsSnapshot {
-  const filter = statsRouteFilter(options.route);
+  const filter = statsScopeFilter(options.route, options.scene);
   const calendar = options.calendar_tz ? calendarGroups(options.from, options.to, options.calendar_tz) : null;
   const generatedAt = new Date().toISOString();
   const retained = db.prepare(
@@ -334,7 +345,8 @@ function readStatsSnapshot(db: DatabaseSync, options: LogStatsOptions): LogAnaly
       from: options.from,
       to: options.to,
       ...(options.calendar_tz ? { calendar_tz: options.calendar_tz } : {}),
-      ...(options.route ? { route: options.route } : {})
+      ...(options.route ? { route: options.route } : {}),
+      ...(options.scene ? { scene: options.scene } : {})
     },
     retained_range: {
       oldest_at: readString(retained.oldest_at),
@@ -489,7 +501,7 @@ function readStatsSnapshot(db: DatabaseSync, options: LogStatsOptions): LogAnaly
       response_model: readString(row.key4),
       ...readMetric(row)
     })),
-    overview: options.includeOverview ? readOverview(db, options.to, generatedAt, options.calendar_tz, options.route) : null
+    overview: options.includeOverview ? readOverview(db, options.to, generatedAt, options.calendar_tz, options.route, options.scene) : null
   };
 }
 
@@ -544,7 +556,8 @@ function readOverview(
   to: string,
   generatedAt: string,
   timeZone?: string,
-  route?: RouteKind
+  route?: RouteKind,
+  scene?: ClaudeScene
 ): NonNullable<LogStatsSnapshot["overview"]> {
   const end = new Date(to);
   const today = new Date(end);
@@ -562,7 +575,7 @@ function readOverview(
     }
   } else today.setHours(0, 0, 0, 0);
   const generatedAtMs = Date.parse(generatedAt);
-  const filter = statsRouteFilter(route);
+  const filter = statsScopeFilter(route, scene);
   return {
     recent: {
       one_minute: readSummaryMetric(
@@ -574,7 +587,8 @@ function readOverview(
       five_minutes: readSummary(db, {
         from: new Date(generatedAtMs - 5 * 60_000).toISOString(),
         to: generatedAt,
-        ...(route ? { route } : {})
+        ...(route ? { route } : {}),
+        ...(scene ? { scene } : {})
       })
     },
     today: {
@@ -609,8 +623,8 @@ function readPreviousPeriod(
     ...range,
     summary: readSummary(
       db,
-      { ...range, ...(options.route ? { route: options.route } : {}) },
-      readSummaryMetric(db, range.from, range.to, statsRouteFilter(options.route))
+      { ...range, ...(options.route ? { route: options.route } : {}), ...(options.scene ? { scene: options.scene } : {}) },
+      readSummaryMetric(db, range.from, range.to, statsScopeFilter(options.route, options.scene))
     )
   };
 }
@@ -624,8 +638,8 @@ function readPreviousUsagePeriod(
     ...range,
     summary: readUsageSummary(
       db,
-      { ...range, ...(options.route ? { route: options.route } : {}) },
-      readSummaryMetric(db, range.from, range.to, statsRouteFilter(options.route))
+      { ...range, ...(options.route ? { route: options.route } : {}), ...(options.scene ? { scene: options.scene } : {}) },
+      readSummaryMetric(db, range.from, range.to, statsScopeFilter(options.route, options.scene))
     )
   };
 }
@@ -653,7 +667,7 @@ function readSummary(db: DatabaseSync, options: LogStatsOptions, metric?: LogSta
 }
 
 function readUsageSummary(db: DatabaseSync, options: LogStatsOptions,
-  summaryMetric = readSummaryMetric(db, options.from, options.to, statsRouteFilter(options.route))
+  summaryMetric = readSummaryMetric(db, options.from, options.to, statsScopeFilter(options.route, options.scene))
 ): LogUsageStatsSnapshot["summary"] {
   const rangeMinutes = (Date.parse(options.to) - Date.parse(options.from)) / 60_000;
   return {
@@ -667,7 +681,7 @@ function readSummaryMetric(
   db: DatabaseSync,
   from: string,
   to: string,
-  filter: StatsRouteFilter = NO_ROUTE_FILTER
+  filter: StatsScopeFilter = NO_SCOPE_FILTER
 ): LogStatsMetric {
   const statement = db.prepare(
     `WITH analytics_rows AS (${analyticsRowsSql(filter.sql)}) SELECT ${METRIC_SQL} FROM analytics_rows`
@@ -682,7 +696,7 @@ function readSummaryMetric(
  * The SQL validity rules mirror readWebSearchRecovery: malformed JSON, non-object
  * values and unknown reasons/outcomes are ignored instead of forming buckets.
  */
-function readSearchRecoveryStats(db: DatabaseSync, options: LogStatsOptions, filter: StatsRouteFilter): LogSearchRecoveryStats {
+function readSearchRecoveryStats(db: DatabaseSync, options: LogStatsOptions, filter: StatsScopeFilter): LogSearchRecoveryStats {
   const statement = db.prepare(`
     WITH valid AS (
       SELECT CASE WHEN json_valid(web_search_recovery) THEN
@@ -816,7 +830,7 @@ function readPercentiles(
   options: LogStatsOptions
 ): { p50: number | null; p95: number | null; samples: number } {
   const source = PERCENTILE_SOURCE_SQL[column];
-  const filter = statsRouteFilter(options.route);
+  const filter = statsScopeFilter(options.route, options.scene);
   const row = db.prepare(`
     WITH ranked AS (
       SELECT
@@ -853,7 +867,7 @@ function readPartitionedPercentiles(
   partitionSql: string
 ): Map<string | null, { p50: number | null; p95: number | null; samples: number }> {
   const source = PERCENTILE_SOURCE_SQL[column];
-  const filter = statsRouteFilter(options.route);
+  const filter = statsScopeFilter(options.route, options.scene);
   const rows = db.prepare(`
     WITH ranked AS (
       SELECT
@@ -915,7 +929,7 @@ function readTrendPercentiles(
   daily: Map<string, { p50: number | null; p95: number | null }>;
 } {
   const source = PERCENTILE_SOURCE_SQL[column];
-  const filter = statsRouteFilter(options.route);
+  const filter = statsScopeFilter(options.route, options.scene);
   // calendar.offsetSql placeholders appear in the SELECT list before the
   // WHERE placeholders, so its params are bound first; the route scope binds
   // after the range placeholders.
@@ -1002,7 +1016,7 @@ function readSpeedHistogram(rows: Array<Record<string, unknown>>): LogSpeedBucke
 }
 
 function readSlowestRequests(db: DatabaseSync, options: LogStatsOptions): LogStatsSnapshot["slowest_requests"] {
-  const filter = statsRouteFilter(options.route);
+  const filter = statsScopeFilter(options.route, options.scene);
   const statement = db.prepare(`
     WITH analytics_rows AS MATERIALIZED (${analyticsRowsSql(filter.sql)})
     SELECT request_id, time, status, route, endpoint, response_model, is_error, duration_ms, first_token_ms
@@ -1019,7 +1033,7 @@ function readSlowestFirstTokenRequests(
   db: DatabaseSync,
   options: LogStatsOptions
 ): LogStatsSnapshot["slowest_first_token_requests"] {
-  const filter = statsRouteFilter(options.route);
+  const filter = statsScopeFilter(options.route, options.scene);
   const statement = db.prepare(`
     WITH analytics_rows AS MATERIALIZED (${analyticsRowsSql(filter.sql)})
     SELECT request_id, time, status, route, endpoint, response_model, is_error, duration_ms, first_token_ms
@@ -1036,7 +1050,7 @@ function readSlowestPostFirstTokenRequests(
   db: DatabaseSync,
   options: LogStatsOptions
 ): LogStatsSnapshot["slowest_post_first_token_requests"] {
-  const filter = statsRouteFilter(options.route);
+  const filter = statsScopeFilter(options.route, options.scene);
   const statement = db.prepare(`
     WITH analytics_rows AS MATERIALIZED (${analyticsRowsSql(filter.sql)})
     SELECT request_id, time, status, route, endpoint, response_model, is_error, duration_ms, first_token_ms
@@ -1053,7 +1067,7 @@ function readSlowestGenerationRequests(
   db: DatabaseSync,
   options: LogStatsOptions
 ): LogStatsSnapshot["slowest_generation_requests"] {
-  const filter = statsRouteFilter(options.route);
+  const filter = statsScopeFilter(options.route, options.scene);
   const statement = db.prepare(`
     WITH analytics_rows AS MATERIALIZED (${analyticsRowsSql(filter.sql)})
     SELECT request_id, time, status, route, endpoint, response_model, is_error, duration_ms, first_token_ms, generation_tps

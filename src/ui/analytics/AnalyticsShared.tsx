@@ -9,6 +9,7 @@ import type {
   LogStatsSummary
 } from "../../shared/types.js";
 import { routeLabel } from "../../shared/route-meta.js";
+import { CLAUDE_SCENES, CLAUDE_SCENE_LABELS } from "../../shared/claude-scheduling.js";
 import {
   WEB_SEARCH_RECOVERY_PROVIDER_LABELS,
   webSearchRecoveryReasonLabel
@@ -22,7 +23,7 @@ import {
   formatMetricNumber,
   formatShortDateTime
 } from "../shared/format.js";
-import { cacheHitRate, durationBucketLabel, formatGenerationSpeed, speedBucketLabel, type AnalyticsRouteFilter, type AnalyticsTrendPoint, type HourlyProfileBucket, type SortPreference } from "./analytics-data.js";
+import { cacheHitRate, durationBucketLabel, formatGenerationSpeed, speedBucketLabel, type AnalyticsRouteFilter, type AnalyticsSceneFilter, type AnalyticsTrendPoint, type HourlyProfileBucket, type SortPreference } from "./analytics-data.js";
 
 /** Route scope choices shared by the dashboard and usage filter bars. */
 export const ROUTE_FILTER_OPTIONS: ReadonlyArray<{ value: AnalyticsRouteFilter; label: string }> = [
@@ -30,6 +31,12 @@ export const ROUTE_FILTER_OPTIONS: ReadonlyArray<{ value: AnalyticsRouteFilter; 
   { value: "primary", label: routeLabel("primary") },
   { value: "compact", label: routeLabel("compact") },
   { value: "claude", label: routeLabel("claude") }
+];
+
+/** Claude scene scope choices shared by the dashboard and usage filter bars. */
+export const SCENE_FILTER_OPTIONS: ReadonlyArray<{ value: AnalyticsSceneFilter; label: string; meta?: string }> = [
+  { value: "all", label: "全部场景" },
+  ...CLAUDE_SCENES.map((scene) => ({ value: scene, label: CLAUDE_SCENE_LABELS[scene], meta: scene }))
 ];
 
 export function AnalyticsMetricGrid({

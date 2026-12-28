@@ -1,5 +1,14 @@
 # 变更与验证记录
 
+## 2026-12-29 · 统计按 Claude 场景筛选（API、仪表盘、用量页、URL 与下钻）
+
+让 `/api/logs/stats` 与仪表盘/用量页支持按 Claude 场景限定统计，并复用日志页既有场景筛选下钻。详见本地报告 `docs/2026-12-29-claude-scene-stats-filter.md`。
+
+- 共享类型与统计：`LogStatsSnapshot["range"]` 增加可选 `scene`；`logger-analytics.ts` 以 `statsScopeFilter(route, scene)` 生成 `AND route = ? AND claude_scene = ?`，覆盖聚合、分位、趋势、直方图、最慢列表、`search_recovery`、`previous` 与 `overview`，响应 `range` 回显 `scene`。
+- API：`GET /api/logs/stats?scene=` 接受六个 Claude 场景（`isClaudeScene`），未知或空值 400 `logs stats scene must be default, long_context, background, web_search, thinking or image.`，与 `route` 独立叠加。
+- 前端：`fetchLogStats`/`useLogStats` 增加 `scene` 参数与缓存键；`AnalyticsShared.tsx` 新增 `SCENE_FILTER_OPTIONS`；仪表盘与用量页筛选栏新增 `CustomSelect`“Claude 场景”，偏好 `sceneFilter` 写入 `#analytics?scene=` / `#usage?scene=`；仪表盘提示支持仅通道、仅场景与通道 + 场景组合；用量页范围提示与导出、表键纳入场景；下钻日志自动带上场景筛选；`dashboard.css`/`responsive.css` 调整用量筛选栏四列与中屏两列布局。
+- 测试：`test/log-stats-reader.test.ts`、`test/server-log-analytics.scenarios.ts`、`test/ui-analytics-scene-filter.test.tsx`、`test/ui-analytics-url.test.tsx`、`test/ui-analytics.test.ts`。
+
 ## 2026-12-29 · Claude 场景统计维度与仪表盘面板（`by_scene`）
 
 在 `/api/logs/stats` 完整视图与仪表盘补齐 Claude 场景统计，并复用第 49 轮的 `scene` 日志筛选下钻。详见本地报告 `docs/2026-12-29-claude-scene-analytics.md`。

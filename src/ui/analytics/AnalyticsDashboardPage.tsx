@@ -1,7 +1,7 @@
 import { useMemo, useState, type RefObject } from "react";
 import type { StudioPage } from "../app-types.js";
 import type { ClaudeScene, LogDrilldownFilter, LogSearchRecoveryFilter, LogStatsSnapshot, RouteKind, StreamOutcome } from "../../shared/types.js";
-import { CLAUDE_SCENE_LABELS } from "../../shared/claude-scheduling.js";
+import { CLAUDE_SCENE_LABELS, isClaudeScene } from "../../shared/claude-scheduling.js";
 import { streamOutcomeLabel } from "../../shared/stream-outcome.js";
 import { routeLabel } from "../../shared/route-meta.js";
 import { DAY_MS } from "../../shared/log-range.js";
@@ -12,6 +12,7 @@ import {
 } from "../shared/format.js";
 import { DateRangePicker } from "./DateRangePicker.js";
 import { CopyActionButton } from "../shared/CopyActionButton.js";
+import { CustomSelect } from "../shared/CustomSelect.js";
 import {
   AnalyticsDistribution,
   AnalyticsDurationHistogram,
@@ -32,7 +33,8 @@ import {
   durationPair,
   speedPair,
   RetainedRange,
-  ROUTE_FILTER_OPTIONS
+  ROUTE_FILTER_OPTIONS,
+  SCENE_FILTER_OPTIONS
 } from "./AnalyticsShared.js";
 import {
   averageDurationMeta,
@@ -57,6 +59,7 @@ import {
   type AnalyticsPreset,
   type AnalyticsRange,
   type AnalyticsRouteFilter,
+  type AnalyticsSceneFilter,
   type AnalyticsSnapshotCache,
   type SortPreference,
   useLogStats
@@ -120,6 +123,8 @@ export interface AnalyticsPreferences {
   endpointSort: SortPreference<EndpointSortKey>;
   /** Route scope applied to every statistics query; mirrored into `#analytics?route=`. */
   routeFilter: AnalyticsRouteFilter;
+  /** Claude scene scope applied to every statistics query; mirrored into `#analytics?scene=`. */
+  sceneFilter?: AnalyticsSceneFilter;
 }
 
 const DEFAULT_PREFERENCES: AnalyticsPreferences = {
@@ -147,6 +152,15 @@ export function AnalyticsDashboardPage({ preferences, onPreferencesChange, onNav
   const current: AnalyticsPreferences = preferences ? { ...DEFAULT_PREFERENCES, ...preferences } : DEFAULT_PREFERENCES;
   const { preset, sourceDimension, sourceMeasure, modelMeasure, latencyTrend, speedTrend, modelSort, modelPathSort, endpointSort, routeFilter } = current;
   const statsRoute = routeFilter === "all" ? undefined : routeFilter;
+  const sceneFilter = current.sceneFilter ?? "all";
+  const statsScene = sceneFilter === "all" ? undefined : sceneFilter;
+  const scopeHint = statsRoute && statsScene
+    ? `仅统计 ${routeLabel(statsRoute)} 通道 · Claude 场景：${CLAUDE_SCENE_LABELS[statsScene]} · 下钻日志自动带上筛选`
+    : statsRoute
+      ? `仅统计 ${routeLabel(statsRoute)} 通道 · 下钻日志自动带上通道筛选`
+      : statsScene
+        ? `仅统计 Claude 场景：${CLAUDE_SCENE_LABELS[statsScene]} · 下钻日志自动带上场景筛选`
+        : null;
   const defaultDates = useMemo(() => defaultUsageDates(), []);
   const [rangeError, setRangeError] = useState<string | null>(null);
   const customFrom = current.customRange?.from ?? null;
@@ -159,7 +173,7 @@ export function AnalyticsDashboardPage({ preferences, onPreferencesChange, onNav
       return null;
     }
   }, [customFrom, customTo]);
-  const stats = useLogStats(customRange?.range ?? preset, { includeOverview: true, transitionUpdates: true, snapshot, compare: "previous", route: statsRoute });
+  const stats = useLogStats(customRange?.range ?? preset, { includeOverview: true, transitionUpdates: true, snapshot, compare: "previous", route: statsRoute, scene: statsScene });
   const displayedPreset = stats.preset ?? (customRange ? null : preset);
   const granularity: AnalyticsGranularity = displayedPreset === "24h"
     ? "hour"
@@ -325,9 +339,15 @@ export function AnalyticsDashboardPage({ preferences, onPreferencesChange, onNav
             onChange={(routeFilter) => onPreferencesChange({ ...current, routeFilter })}
           />
         </div>
-        {statsRoute && (
+        <CustomSelect
+          label="Claude 场景"
+          value={sceneFilter}
+          options={[...SCENE_FILTER_OPTIONS]}
+          onChange={(value) => onPreferencesChange({ ...current, sceneFilter: isClaudeScene(value) ? value : "all" })}
+        />
+        {scopeHint && (
           <p className="analytics-filter-hint" role="status">
-            仅统计 {routeLabel(statsRoute)} 通道 · 下钻日志自动带上通道筛选
+            {scopeHint}
           </p>
         )}
       </div>

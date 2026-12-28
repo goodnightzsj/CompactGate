@@ -98,6 +98,42 @@ describe("log stats API", () => {
     }
   });
 
+  it("scopes statistics to one Claude scene and rejects unknown scene values", async () => {
+    const app = await startApp();
+    const from = "2026-08-07T00:00:00.000Z";
+    const to = "2026-08-08T00:00:00.000Z";
+    const db = new DatabaseSync(path.join(app.dir, "compactgate-logs.sqlite"));
+    try {
+      const insert = db.prepare(`INSERT INTO request_logs (time, route, method, path, status, duration_ms, upstream_host, request_id, total_tokens, claude_scene)
+        VALUES (?, ?, 'POST', ?, 200, 10, 'synthetic.invalid', ?, 10, ?)`);
+      insert.run(from, "claude", "/v1/messages", "sf-default-1", "default");
+      insert.run(from, "claude", "/v1/messages", "sf-background-1", "background");
+      insert.run(from, "claude", "/v1/messages", "sf-background-2", "background");
+      insert.run(from, "primary", "/v1/responses", "sf-primary-1", null);
+    } finally { db.close(); }
+    const base = `${app.url}/api/logs/stats?${new URLSearchParams({ from, to })}`;
+    const full = await (await fetch(`${base}&scene=background`)).json();
+    expect(full.range).toMatchObject({ from, to, scene: "background" });
+    expect(full.summary.requests).toBe(2);
+    expect(full.by_scene).toEqual([expect.objectContaining({ scene: "background", requests: 2 })]);
+    expect((await (await fetch(`${base}&scene=background&route=claude`)).json()).summary.requests).toBe(2);
+    expect((await (await fetch(`${base}&scene=background&route=primary`)).json()).summary.requests).toBe(0);
+    const usage = await fetch(`${base}&view=usage&scene=background&compare=previous`);
+    expect(usage.status).toBe(200);
+    const usageBody = await usage.json();
+    expect(usageBody).toMatchObject({
+      view: "usage", range: expect.objectContaining({ from, to, scene: "background" }), summary: { requests: 2 }
+    });
+    expect(usageBody).not.toHaveProperty("by_scene");
+    for (const invalid of ["scene=unknown", "scene="]) {
+      const response = await fetch(`${base}&${invalid}`);
+      expect(response.status).toBe(400);
+      await expect(response.json()).resolves.toMatchObject({
+        error: "logs stats scene must be default, long_context, background, web_search, thinking or image."
+      });
+    }
+  });
+
   it("reports search fallback activity in the full stats view only", async () => {
     const app = await startApp();
     const from = "2026-08-07T00:00:00.000Z";

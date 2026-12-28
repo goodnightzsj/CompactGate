@@ -489,12 +489,20 @@ function readLogStatsQuery(url: URL): LogStatsOptions {
   if (routeParam !== null && route === undefined) {
     throw new ConfigError("logs stats route must be primary, compact or claude.");
   }
+  const sceneParam = url.searchParams.get("scene");
+  const scene = sceneParam !== null && isClaudeScene(sceneParam) ? sceneParam : undefined;
+  if (sceneParam !== null && scene === undefined) {
+    throw new ConfigError(
+      "logs stats scene must be default, long_context, background, web_search, thinking or image."
+    );
+  }
   return {
     ...range,
     includeOverview: url.searchParams.get("overview") === "1",
     ...(view === "usage" ? { view } : {}),
     ...(compare === "previous" ? { compare } : {}),
-    ...(route !== undefined ? { route } : {})
+    ...(route !== undefined ? { route } : {}),
+    ...(scene !== undefined ? { scene } : {})
   };
 }
 

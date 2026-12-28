@@ -1,6 +1,7 @@
 import { useMemo, useState, type RefObject } from "react";
 import type { StudioPage } from "../app-types.js";
-import type { LogDrilldownFilter, LogStatsSnapshot, RouteKind } from "../../shared/types.js";
+import type { ClaudeScene, LogDrilldownFilter, LogStatsSnapshot, RouteKind } from "../../shared/types.js";
+import { isClaudeScene } from "../../shared/claude-scheduling.js";
 import { formatCompactMetricNumber, formatDurationMs, formatMetricNumber } from "../shared/format.js";
 import {
   AnalyticsDistribution,
@@ -15,7 +16,8 @@ import {
   SortableHeader,
   cacheHitRate,
   cacheRate,
-  ROUTE_FILTER_OPTIONS
+  ROUTE_FILTER_OPTIONS,
+  SCENE_FILTER_OPTIONS
 } from "./AnalyticsShared.js";
 import {
   averageDurationMeta,
@@ -33,12 +35,14 @@ import {
   roundMetric,
   type AnalyticsGranularity,
   type AnalyticsRouteFilter,
+  type AnalyticsSceneFilter,
   type AnalyticsSnapshotCache,
   type SortPreference,
   useLogStats
 } from "./analytics-data.js";
 import { DateRangePicker } from "./DateRangePicker.js";
 import { CopyActionButton } from "../shared/CopyActionButton.js";
+import { CustomSelect } from "../shared/CustomSelect.js";
 
 const TABLE_PAGE_SIZE = 24;
 
@@ -63,13 +67,15 @@ export interface UsagePreferences {
   modelSort: SortPreference<UsageModelSortKey>;
   /** Route scope applied to every statistics query; mirrored into `#usage?route=`. */
   routeFilter: AnalyticsRouteFilter;
+  /** Claude scene scope applied to every statistics query; mirrored into `#usage?scene=`. */
+  sceneFilter?: AnalyticsSceneFilter;
 }
 
 export function UsageAnalyticsPage({ preferences, onPreferencesChange, onNavigate, onOpenLogs, snapshot }: {
   preferences: UsagePreferences | null;
   onPreferencesChange: (preferences: UsagePreferences) => void;
   onNavigate: (page: StudioPage) => void;
-  onOpenLogs: (filter: LogDrilldownFilter & { host?: string; endpoint?: string; route?: RouteKind }) => void;
+  onOpenLogs: (filter: LogDrilldownFilter & { host?: string; endpoint?: string; scene?: ClaudeScene; route?: RouteKind }) => void;
   snapshot?: RefObject<AnalyticsSnapshotCache<"usage"> | null>;
 }) {
   const defaults = useMemo(() => defaultUsageDates(), []);
@@ -83,11 +89,14 @@ export function UsageAnalyticsPage({ preferences, onPreferencesChange, onNavigat
   const current: UsagePreferences = preferences ? { ...fallback, ...preferences } : fallback;
   const { from: fromDate, to: toDate, granularity, endpointMeasure, modelSort, routeFilter } = current;
   const statsRoute = routeFilter === "all" ? undefined : routeFilter;
+  const sceneFilter = current.sceneFilter ?? "all";
+  const statsScene = sceneFilter === "all" ? undefined : sceneFilter;
   const range = useMemo(() => dateInputsToRange(fromDate, toDate), [fromDate, toDate]);
   const [formError, setFormError] = useState<string | null>(null);
-  const stats = useLogStats(range, { view: "usage", snapshot, compare: "previous", route: statsRoute });
+  const stats = useLogStats(range, { view: "usage", snapshot, compare: "previous", route: statsRoute, scene: statsScene });
   const matchesSelectedRange = stats.data?.range.from === range.from && stats.data.range.to === range.to &&
-    stats.data.range.calendar_tz === range.calendar_tz && stats.data.range.route === statsRoute;
+    stats.data.range.calendar_tz === range.calendar_tz && stats.data.range.route === statsRoute &&
+    stats.data.range.scene === statsScene;
   const trend = useMemo(
     () => stats.data ? groupTrend(stats.data, granularity) : [],
     [granularity, stats.data]
@@ -105,7 +114,7 @@ export function UsageAnalyticsPage({ preferences, onPreferencesChange, onNavigat
       ))
       .map(({ row }) => row);
   }, [modelSort, stats.data]);
-  const tableKey = `${stats.data?.range.from}/${stats.data?.range.to}/${stats.data?.range.calendar_tz}/${granularity}/${statsRoute ?? "all"}`;
+  const tableKey = `${stats.data?.range.from}/${stats.data?.range.to}/${stats.data?.range.calendar_tz}/${granularity}/${statsRoute ?? "all"}/${statsScene ?? "all"}`;
   const previous = stats.data?.previous?.summary ?? null;
   const tokenDelta = periodDeltaLabel(stats.data?.summary.total_tokens ?? 0, previous?.total_tokens);
   const requestDelta = periodDeltaLabel(stats.data?.summary.requests ?? 0, previous?.requests);
@@ -190,6 +199,12 @@ export function UsageAnalyticsPage({ preferences, onPreferencesChange, onNavigat
             onChange={(routeFilter) => onPreferencesChange({ ...current, routeFilter })}
           />
         </div>
+        <CustomSelect
+          label="Claude 场景"
+          value={sceneFilter}
+          options={[...SCENE_FILTER_OPTIONS]}
+          onChange={(value) => onPreferencesChange({ ...current, sceneFilter: isClaudeScene(value) ? value : "all" })}
+        />
       </div>
 
       {formError && <div className="error-banner" role="alert">{formError}</div>}

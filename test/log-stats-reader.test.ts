@@ -151,6 +151,41 @@ describe("log statistics reader", () => {
     expect(readLogStats(writer, { ...range, view: "usage" })).not.toHaveProperty("by_scene");
   });
 
+  it("scopes the full and usage stats snapshots by Claude scene", async () => {
+    const { writer } = await fixture();
+    writer.exec(`
+      INSERT INTO request_logs(time, route, method, path, status, duration_ms, upstream_host, request_id, total_tokens, claude_scene, key_name, error_summary)
+      VALUES ('2026-08-07T00:00:00.000Z', 'claude', 'POST', '/v1/messages', 200, 10, 'fixture.invalid', 'ss-1', 5, 'default', 'claude-a', NULL),
+             ('2026-08-07T00:01:00.000Z', 'claude', 'POST', '/v1/messages', 200, 30, 'fixture.invalid', 'ss-2', 15, 'background', 'claude-a', NULL),
+             ('2026-08-07T00:02:00.000Z', 'claude', 'POST', '/v1/messages', 502, 20, 'fixture.invalid', 'ss-3', 0, 'background', 'claude-a', 'upstream down'),
+             ('2026-08-07T00:03:00.000Z', 'primary', 'POST', '/v1/responses', 200, 40, 'fixture.invalid', 'ss-4', 7, NULL, 'primary-a', NULL)
+    `);
+    const scoped = { ...range, scene: "background" as const };
+    const full = readLogStats(writer, { ...scoped, includeOverview: true });
+    expect(full.range).toMatchObject(scoped);
+    expect(full.summary).toMatchObject({ requests: 2, error_requests: 1, total_tokens: 15, average_duration_ms: 25 });
+    expect(full.by_route).toEqual([expect.objectContaining({ route: "claude", requests: 2 })]);
+    expect(full.by_scene).toEqual([
+      { scene: "background", requests: 2, error_requests: 1, total_tokens: 15, average_duration_ms: 25 }
+    ]);
+    expect(full.by_model).toEqual([expect.objectContaining({ requests: 2 })]);
+    expect(full.by_credential).toEqual([
+      { credential: "claude-a", requests: 2, error_requests: 1, total_tokens: 15, average_duration_ms: 25 }
+    ]);
+    expect(full.trend.reduce((sum, row) => sum + row.requests, 0)).toBe(2);
+    expect(full.slowest_requests.map((row) => row.request_id)).toEqual(["ss-2", "ss-3"]);
+    expect(full.overview?.retained.summary.requests).toBe(2);
+    expect(readLogStats(writer, { ...scoped, route: "claude" }).summary.requests).toBe(2);
+    expect(readLogStats(writer, { ...scoped, route: "primary" }).summary.requests).toBe(0);
+    expect(readLogStats(writer, { ...scoped, compare: "previous" }).previous).toMatchObject({
+      summary: { requests: 0 }
+    });
+    const usage = readLogStats(writer, { ...scoped, view: "usage" });
+    expect(usage.range).toMatchObject(scoped);
+    expect(usage.summary).toMatchObject({ requests: 2, total_tokens: 15 });
+    expect(usage).not.toHaveProperty("by_scene");
+  });
+
   it("buckets total duration and returns the slowest requests in the full view only", async () => {
     const { writer } = await fixture();
     writer.exec(`

@@ -299,6 +299,10 @@
   .model-control-cell {
     grid-template-columns: minmax(0, 1fr);
   }
+
+  .usage-filter-bar {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
 }
 
 @media (min-width: 721px) and (max-width: 1180px) {
