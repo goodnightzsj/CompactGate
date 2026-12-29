@@ -498,6 +498,85 @@ const MODEL_TAB_FIELDS: ReadonlySet<keyof ConfigFormState> = new Set([
   "claudeCompactModelOverride"
 ]);
 
+export const CONFIG_FIELD_LABELS: Record<keyof ConfigFormState, string> = {
+  importConnectionConflict: "导入连接冲突",
+  codexPrimaryBaseUrl: "Codex 主路由基础地址",
+  codexPrimaryOAuthAccountId: "Codex 主路由 OAuth 账号",
+  codexPrimaryApiKey: "Codex 主路由访问密钥",
+  codexPrimaryApiKeyPriority: "Codex 主路由凭据优先级",
+  clearCodexPrimaryApiKey: "清除 Codex 主路由已保存密钥",
+  codexPrimaryCredentialPresetId: "Codex 主路由凭据预设",
+  codexPrimaryUpstreamProtocol: "Codex 主路由上游格式",
+  primaryModelOverride: "Primary 模型覆盖",
+  primaryReasoningEffort: "Primary 推理强度",
+  primaryStateDomainId: "Primary 状态域 ID",
+  primaryStatePortability: "状态可移植策略",
+  codexPrimaryApiKeys: "Codex 主路由 API Key 池",
+  codexPrimaryKeyStrategy: "Codex 主路由轮转策略",
+  codexPrimaryRotationOptOut: "Codex 主路由固定首个密钥",
+  codexPrimaryStickyReserveSeconds: "Codex 主路由粘性保留秒数",
+  codexCompactBaseUrl: "Codex 压缩路由基础地址",
+  codexCompactOAuthAccountId: "Codex 压缩路由 OAuth 账号",
+  codexCompactApiKey: "Codex 压缩路由访问密钥",
+  clearCodexCompactApiKey: "清除 Codex 压缩路由已保存密钥",
+  codexCompactCredentialPresetId: "Codex 压缩路由凭据预设",
+  codexCompactUpstreamProtocol: "Codex 压缩路由上游格式",
+  claudePrimaryBaseUrl: "Claude 主路由基础地址",
+  claudePrimaryOAuthAccountId: "Claude 主路由 OAuth 账号",
+  claudePrimaryApiKey: "Claude 主路由访问密钥",
+  claudePrimaryApiKeyPriority: "Claude 主路由凭据优先级",
+  clearClaudePrimaryApiKey: "清除 Claude 主路由已保存密钥",
+  claudePrimaryCredentialPresetId: "Claude 主路由凭据预设",
+  claudePrimaryUpstreamProtocol: "Claude 主路由上游格式",
+  claudePrimaryApiKeys: "Claude 主路由 API Key 池",
+  claudePrimaryKeyStrategy: "Claude 主路由轮转策略",
+  claudePrimaryRotationOptOut: "Claude 主路由固定首个密钥",
+  claudePrimaryStickyReserveSeconds: "Claude 主路由粘性保留秒数",
+  claudeModelMap: "Claude 模型映射",
+  claudeSceneMap: "Claude 场景路由",
+  claudeLongContextBytes: "Claude 长上下文阈值",
+  claudeCompactBaseUrl: "Claude 压缩路由基础地址",
+  claudeCompactOAuthAccountId: "Claude 压缩路由 OAuth 账号",
+  claudeCompactApiKey: "Claude 压缩路由访问密钥",
+  clearClaudeCompactApiKey: "清除 Claude 压缩路由已保存密钥",
+  claudeCompactCredentialPresetId: "Claude 压缩路由凭据预设",
+  claudeCompactUpstreamProtocol: "Claude 压缩路由上游格式",
+  claudeCompactModelOverride: "Claude 压缩路由模型覆盖",
+  claudeCompactUpstreamMode: "Claude 压缩路由模式",
+  upstreamMode: "Codex 压缩模式",
+  modelMode: "压缩模型联动模式",
+  modelTemplate: "压缩模型联动模板",
+  modelOverride: "压缩目标模型",
+  autoSchedulePrimaryFailover: "Primary 自动故障转移",
+  loggingPersistBody: "日志存储模式",
+  loggingKeepRecent: "每页日志条数",
+  loggingCaptureDir: "抓包目录",
+  loggingCaptureBodyMaxMiB: "单段正文上限",
+  loggingCaptureDirMaxGiB: "抓包目录上限",
+  loggingMaxDatabaseMiB: "SQLite 上限",
+  webSearchFallback: "搜索回退配置"
+};
+
+export interface ConfigFieldChangeGroup {
+  tab: ConfigTab;
+  label: string;
+  fields: string[];
+}
+
+const CONFIG_CHANGE_TABS: ReadonlyArray<{ tab: ConfigTab; label: string }> = [
+  { tab: "routes", label: "连接与路由" },
+  { tab: "model", label: "模型" },
+  { tab: "search", label: "搜索回退" },
+  { tab: "logging", label: "日志存储" }
+];
+
+function configTabForField(key: keyof ConfigFormState): ConfigTab {
+  if (key === "webSearchFallback") return "search";
+  if (key.startsWith("logging")) return "logging";
+  if (MODEL_TAB_FIELDS.has(key)) return "model";
+  return "routes";
+}
+
 /**
  * Which config tabs currently hold unsaved draft edits. Profiles and portable
  * tabs manage their own flows; every changed form field maps to exactly one of
@@ -505,16 +584,29 @@ const MODEL_TAB_FIELDS: ReadonlySet<keyof ConfigFormState> = new Set([
  * routes so a future field cannot silently lose its indicator.
  */
 export function changedConfigTabs(config: PublicConfig, form: ConfigFormState): ConfigTab[] {
-  const changed = changedFormFields(config, form);
   const dirty = new Set<ConfigTab>();
-  for (const key of changed) {
+  for (const key of changedFormFields(config, form)) {
     if (key === "importConnectionConflict") continue;
-    if (key === "webSearchFallback") dirty.add("search");
-    else if (key.startsWith("logging")) dirty.add("logging");
-    else if (MODEL_TAB_FIELDS.has(key)) dirty.add("model");
-    else dirty.add("routes");
+    dirty.add(configTabForField(key));
   }
-  return (["routes", "model", "search", "logging"] as const).filter((tab) => dirty.has(tab));
+  return CONFIG_CHANGE_TABS.map((item) => item.tab).filter((tab) => dirty.has(tab));
+}
+
+/** Human-readable field labels grouped by the tab that owns each edit. */
+export function changedConfigFieldGroups(config: PublicConfig, form: ConfigFormState): ConfigFieldChangeGroup[] {
+  const fieldsByTab = new Map<ConfigTab, string[]>();
+  for (const key of changedFormFields(config, form)) {
+    if (key === "importConnectionConflict") continue;
+    const tab = configTabForField(key);
+    const labels = fieldsByTab.get(tab) ?? [];
+    const label = CONFIG_FIELD_LABELS[key] ?? String(key);
+    if (!labels.includes(label)) labels.push(label);
+    fieldsByTab.set(tab, labels);
+  }
+  return CONFIG_CHANGE_TABS.flatMap(({ tab, label }) => {
+    const fields = fieldsByTab.get(tab);
+    return fields ? [{ tab, label, fields }] : [];
+  });
 }
 
 export function changedConfigAreas(config: PublicConfig, form: ConfigFormState): string[] {

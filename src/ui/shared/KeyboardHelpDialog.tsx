@@ -1,14 +1,17 @@
 import { useEffect, useId, useRef, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import { createPortal } from "react-dom";
-import { commandPaletteShortcutLabel } from "./studio-commands.js";
+import { commandPaletteShortcutLabel, saveShortcutLabel } from "./studio-commands.js";
 
 export interface KeyboardShortcutGroup {
   title: string;
   items: Array<{ keys: string[]; label: string }>;
 }
 
-/** Shortcut reference shown by the `?` dialog; mirrors the handlers in StudioApp and LogsPage. */
-export function keyboardShortcutGroups(paletteLabel = commandPaletteShortcutLabel()): KeyboardShortcutGroup[] {
+/** Shortcut reference shown by the `?` dialog; mirrors the handlers in StudioApp, ConfigPage and LogsPage. */
+export function keyboardShortcutGroups(
+  paletteLabel = commandPaletteShortcutLabel(),
+  saveLabel = saveShortcutLabel()
+): KeyboardShortcutGroup[] {
   return [
     {
       title: "全局",
@@ -16,6 +19,12 @@ export function keyboardShortcutGroups(paletteLabel = commandPaletteShortcutLabe
         { keys: [paletteLabel], label: "打开或关闭命令面板" },
         { keys: ["?"], label: "显示或关闭快捷键" },
         { keys: ["Esc"], label: "关闭对话框" }
+      ]
+    },
+    {
+      title: "配置页",
+      items: [
+        { keys: [saveLabel], label: "保存未保存的配置草稿" }
       ]
     },
     {

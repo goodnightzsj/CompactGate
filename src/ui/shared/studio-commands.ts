@@ -11,6 +11,14 @@ export function isCommandPaletteShortcut(
   return (event.metaKey || event.ctrlKey) && !event.altKey && event.key.toLowerCase() === "k";
 }
 
+/** ⌘S / Ctrl+S saves the config draft; ignore Alt/Shift chords and repeats. */
+export function isConfigSaveShortcut(
+  event: Pick<KeyboardEvent, "key" | "metaKey" | "ctrlKey" | "altKey" | "shiftKey" | "repeat">
+): boolean {
+  return !event.repeat && !event.altKey && !event.shiftKey &&
+    (event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "s";
+}
+
 /** Text controls keep their own keys; page-level shortcuts stay out of them. */
 export function isEditableTarget(target: EventTarget | null): boolean {
   if (!(target instanceof HTMLElement)) return false;
@@ -22,8 +30,18 @@ export function isEditableTarget(target: EventTarget | null): boolean {
 export function commandPaletteShortcutLabel(
   navigatorLike: { platform?: string; userAgent?: string } = navigator
 ): string {
+  return shortcutLabel("K", navigatorLike);
+}
+
+export function saveShortcutLabel(
+  navigatorLike: { platform?: string; userAgent?: string } = navigator
+): string {
+  return shortcutLabel("S", navigatorLike);
+}
+
+function shortcutLabel(key: string, navigatorLike: { platform?: string; userAgent?: string }): string {
   const hint = `${navigatorLike.platform ?? ""} ${navigatorLike.userAgent ?? ""}`;
-  return /mac|iphone|ipad|ipod/i.test(hint) ? "⌘K" : "Ctrl K";
+  return /mac|iphone|ipad|ipod/i.test(hint) ? `⌘${key}` : `Ctrl ${key}`;
 }
 
 const PAGE_COMMANDS: Array<{ page: StudioPage; label: string; keywords: string }> = [
@@ -61,6 +79,7 @@ export function buildStudioCommands({
   themeMode,
   onThemeModeChange,
   onExport,
+  onSaveConfig,
   onRefreshHealth,
   onRefreshLogs,
   onShowShortcuts
@@ -72,6 +91,7 @@ export function buildStudioCommands({
   themeMode: ThemeMode;
   onThemeModeChange: (mode: ThemeMode) => void;
   onExport?: () => void | Promise<void>;
+  onSaveConfig?: () => void | Promise<void>;
   onRefreshHealth?: () => void;
   onRefreshLogs?: () => void;
   onShowShortcuts?: () => void;
@@ -117,6 +137,17 @@ export function buildStudioCommands({
       group: "操作",
       keywords: "export backup download 导出 备份",
       run: () => onExport()
+    });
+  }
+
+  if (onSaveConfig) {
+    commands.push({
+      id: "save-config-draft",
+      label: "保存配置草稿",
+      hint: saveShortcutLabel(),
+      group: "操作",
+      keywords: "save config draft apply 保存 配置 草稿 应用",
+      run: () => onSaveConfig()
     });
   }
 

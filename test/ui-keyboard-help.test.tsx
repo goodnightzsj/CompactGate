@@ -11,15 +11,16 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-it("lists the global and log page shortcuts", () => {
-  const groups = keyboardShortcutGroups("⌘K");
-  expect(groups.map((group) => group.title)).toEqual(["全局", "请求日志"]);
+it("lists the global, config and log page shortcuts", () => {
+  const groups = keyboardShortcutGroups("⌘K", "⌘S");
+  expect(groups.map((group) => group.title)).toEqual(["全局", "配置页", "请求日志"]);
   expect(groups[0].items).toEqual([
     { keys: ["⌘K"], label: "打开或关闭命令面板" },
     { keys: ["?"], label: "显示或关闭快捷键" },
     { keys: ["Esc"], label: "关闭对话框" }
   ]);
-  expect(groups[1].items.map((item) => item.keys.join(" "))).toEqual(["J K", "Enter 空格", "Esc", "/"]);
+  expect(groups[1].items).toEqual([{ keys: ["⌘S"], label: "保存未保存的配置草稿" }]);
+  expect(groups[2].items.map((item) => item.keys.join(" "))).toEqual(["J K", "Enter 空格", "Esc", "/"]);
 });
 
 it("renders an accessible dialog that closes via button, Escape and backdrop", async () => {

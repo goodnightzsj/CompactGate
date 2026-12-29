@@ -4,6 +4,7 @@ import { ConfigStore } from "../src/server/config.js";
 import { applyDraftToConfigExport } from "./helpers/draft-config-export.js";
 import {
   changedConfigAreas,
+  changedConfigFieldGroups,
   changedConfigTabs,
   emptyForm,
   formAfterConfigImport,
@@ -36,10 +37,12 @@ describe("UI config form state", () => {
     const form = formFromConfig(config);
     expect(changedConfigAreas(config, form)).toEqual([]);
     expect(changedConfigTabs(config, form)).toEqual([]);
+    expect(changedConfigFieldGroups(config, form)).toEqual([]);
     const reordered = Object.fromEntries(Object.entries(form).reverse()) as typeof form;
     expect(isFormDirty(config, reordered)).toBe(false);
     expect(changedConfigAreas(config, reordered)).toEqual([]);
     expect(changedConfigTabs(config, reordered)).toEqual([]);
+    expect(changedConfigFieldGroups(config, reordered)).toEqual([]);
     expect(changedConfigAreas(config, { ...form, codexPrimaryApiKey: "  " })).toEqual([]);
     expect(changedConfigTabs(config, { ...form, codexPrimaryApiKey: "  " })).toEqual([]);
 
@@ -52,8 +55,22 @@ describe("UI config form state", () => {
     };
     expect(changedConfigAreas(config, draft)).toEqual(["Codex", "Claude", "路由策略", "日志存储"]);
     expect(changedConfigTabs(config, draft)).toEqual(["routes", "model", "logging"]);
+    expect(changedConfigFieldGroups(config, draft)).toEqual([
+      { tab: "routes", label: "连接与路由", fields: ["Primary 自动故障转移"] },
+      { tab: "model", label: "模型", fields: ["Primary 模型覆盖", "Claude 模型映射"] },
+      { tab: "logging", label: "日志存储", fields: ["每页日志条数"] }
+    ]);
+    expect(changedConfigFieldGroups(config, {
+      ...form,
+      webSearchFallback: { ...form.webSearchFallback, enabled: !form.webSearchFallback.enabled }
+    })).toEqual([{ tab: "search", label: "搜索回退", fields: ["搜索回退配置"] }]);
     expect(changedConfigTabs(config, { ...form, claudeSceneMap: { ...form.claudeSceneMap, default: { ...form.claudeSceneMap.default, profile_id: "claude-a" } } })).toEqual(["routes"]);
+    expect(changedConfigFieldGroups(config, {
+      ...form,
+      claudeSceneMap: { ...form.claudeSceneMap, default: { ...form.claudeSceneMap.default, profile_id: "claude-a" } }
+    })).toEqual([{ tab: "routes", label: "连接与路由", fields: ["Claude 场景路由"] }]);
     expect(changedConfigTabs(config, { ...form, importConnectionConflict: true })).toEqual([]);
+    expect(changedConfigFieldGroups(config, { ...form, importConnectionConflict: true })).toEqual([]);
     expect(formToPatch(draft)).toMatchObject({
       primary: { model_override: "codex-draft" },
       claude: { model_map: { sonnet: "claude-draft" } },

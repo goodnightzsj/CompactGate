@@ -3,7 +3,7 @@ import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, expect, it, vi } from "vitest";
 import { CommandPalette, type CommandPaletteCommand } from "../src/ui/shared/CommandPalette.js";
-import { buildLogSearchCommand, buildStudioCommands, commandPaletteShortcutLabel, isCommandPaletteShortcut } from "../src/ui/shared/studio-commands.js";
+import { buildLogSearchCommand, buildStudioCommands, commandPaletteShortcutLabel, isCommandPaletteShortcut, isConfigSaveShortcut, saveShortcutLabel } from "../src/ui/shared/studio-commands.js";
 
 afterEach(() => { document.body.replaceChildren(); vi.unstubAllGlobals(); });
 
@@ -166,4 +166,30 @@ it("labels the shortcut with the platform modifier", () => {
   expect(commandPaletteShortcutLabel({ platform: "MacIntel", userAgent: "Mozilla/5.0" })).toBe("⌘K");
   expect(commandPaletteShortcutLabel({ platform: "Win32", userAgent: "Mozilla/5.0 (Windows NT 10.0)" })).toBe("Ctrl K");
   expect(commandPaletteShortcutLabel({ platform: "Linux x86_64", userAgent: "Mozilla/5.0 (X11; Linux)" })).toBe("Ctrl K");
+  expect(saveShortcutLabel({ platform: "MacIntel", userAgent: "Mozilla/5.0" })).toBe("⌘S");
+  expect(saveShortcutLabel({ platform: "Win32", userAgent: "Mozilla/5.0 (Windows NT 10.0)" })).toBe("Ctrl S");
+});
+
+it("adds a save-draft command and recognises the config save shortcut", () => {
+  const onSaveConfig = vi.fn();
+  const commands = buildStudioCommands({
+    onNavigate: () => undefined,
+    onClose: () => undefined,
+    health: null,
+    themeMode: "auto",
+    onThemeModeChange: () => undefined,
+    onSaveConfig
+  });
+  const save = commands.find((command) => command.id === "save-config-draft")!;
+  expect(save.label).toBe("保存配置草稿");
+  expect(save.hint).toBe(saveShortcutLabel());
+  save.run();
+  expect(onSaveConfig).toHaveBeenCalledOnce();
+
+  expect(isConfigSaveShortcut({ key: "s", metaKey: true, ctrlKey: false, altKey: false, shiftKey: false, repeat: false })).toBe(true);
+  expect(isConfigSaveShortcut({ key: "S", metaKey: false, ctrlKey: true, altKey: false, shiftKey: false, repeat: false })).toBe(true);
+  expect(isConfigSaveShortcut({ key: "s", metaKey: true, ctrlKey: false, altKey: true, shiftKey: false, repeat: false })).toBe(false);
+  expect(isConfigSaveShortcut({ key: "s", metaKey: true, ctrlKey: false, altKey: false, shiftKey: true, repeat: false })).toBe(false);
+  expect(isConfigSaveShortcut({ key: "s", metaKey: true, ctrlKey: false, altKey: false, shiftKey: false, repeat: true })).toBe(false);
+  expect(isConfigSaveShortcut({ key: "k", metaKey: true, ctrlKey: false, altKey: false, shiftKey: false, repeat: false })).toBe(false);
 });

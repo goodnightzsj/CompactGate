@@ -8,7 +8,7 @@ import {
   ConfigImportExportPanel
 } from "./ConfigImportExportPanel.js";
 import { CONFIG_TABS } from "./config-tabs.js";
-import { adoptImportedConnections, changedConfigAreas, changedConfigTabs, IMPORT_CONNECTION_CONFLICT_MESSAGE } from "./config-form-state.js";
+import { adoptImportedConnections, changedConfigAreas, changedConfigFieldGroups, changedConfigTabs, IMPORT_CONNECTION_CONFLICT_MESSAGE } from "./config-form-state.js";
 import { ConfigModelPanel } from "./ConfigModelPanel.js";
 import { ConfigProfilesPanel } from "./ConfigProfilesPanel.js";
 import { OAuthProfilesPanel } from "./OAuthProfilesPanel.js";
@@ -25,6 +25,7 @@ import {
 } from "./profile-utils.js";
 import type { ConfigFormState, ConfigTab } from "./types.js";
 import type { ConfigActions } from "../hooks/useConfigActions.js";
+import { isConfigSaveShortcut } from "../shared/studio-commands.js";
 
 export type ConfigDisplayScope = ConfigProfileScope | "all";
 
@@ -64,6 +65,8 @@ export function ConfigPage({
   const tab = CONFIG_TABS.find((item) => item.id === configTab)!;
   const changedAreas = config ? changedConfigAreas(config, form) : [];
   const dirtyTabs = config ? changedConfigTabs(config, form) : [];
+  const changedFieldGroups = config ? changedConfigFieldGroups(config, form) : [];
+  const changedFieldCount = changedFieldGroups.reduce((total, group) => total + group.fields.length, 0);
   const scopeState = config && visibleScope !== "all" ? profileScopeState(config, visibleScope) : null;
   const activeProfile = scopeState?.profiles.find((profile) => profile.id === scopeState.active_profile_id);
   const importWorkflow = actions.importWorkflow;
@@ -82,6 +85,19 @@ export function ConfigPage({
     target?.scrollIntoView({ block: "center", behavior: "auto" });
     setProfileToLocate(null);
   }, [profileToLocate]);
+
+  useEffect(() => {
+    if (!config || !hasPendingChanges) return undefined;
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (!isConfigSaveShortcut(event)) return;
+      if (document.querySelector('dialog[open], [role="dialog"][aria-modal="true"]')) return;
+      event.preventDefault();
+      if (actions.saveState === "saving") return;
+      void actions.saveConfig();
+    };
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [config, hasPendingChanges, actions.saveState, actions.saveConfig]);
 
   return (
     <>
@@ -109,9 +125,31 @@ export function ConfigPage({
               ))}
             </div>
           )}
-        <span className={`status-pill ${hasPendingChanges ? "is-warn" : ""}`}>
-          {!config ? "等待配置数据" : hasPendingChanges ? `待应用：${changedAreas.join(" / ") || "配置改动"}` : "与已保存配置一致"}
-        </span>
+        {hasPendingChanges && config ? (
+          <details className="config-draft-changes">
+            <summary className="status-pill is-warn">
+              待应用：{changedAreas.join(" / ") || "配置改动"}
+              <span className="config-draft-count">{changedFieldCount} 项</span>
+            </summary>
+            <div className="config-draft-panel">
+              <div className="config-draft-panel-head">
+                <strong>未保存改动</strong>
+                <span>{changedFieldCount} 项</span>
+              </div>
+              {changedFieldGroups.map((group) => (
+                <section key={group.tab} className="config-draft-group" aria-label={`${group.label} 改动`}>
+                  <h3>{group.label}</h3>
+                  <ul>{group.fields.map((field) => <li key={field}>{field}</li>)}</ul>
+                </section>
+              ))}
+              <p>保存后写入运行时与绑定档案。</p>
+            </div>
+          </details>
+        ) : (
+          <span className={`status-pill ${hasPendingChanges ? "is-warn" : ""}`}>
+            {!config ? "等待配置数据" : hasPendingChanges ? `待应用：${changedAreas.join(" / ") || "配置改动"}` : "与已保存配置一致"}
+          </span>
+        )}
         </div>
       </div>
 

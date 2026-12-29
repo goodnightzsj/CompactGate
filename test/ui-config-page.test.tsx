@@ -89,6 +89,23 @@ describe("configuration page context", () => {
       expect(markup).not.toMatch(/id="config-tab-search"[^>]*data-dirty="true"/);
       expect(markup.match(/class="config-tab-dirty"/g)).toHaveLength(2);
       expect(markup).toContain('title="此页签有未保存改动"');
+      expect(markup).toContain('class="config-draft-changes"');
+      expect(markup).toContain("待应用：Codex / 日志存储");
+      expect(markup).toContain("未保存改动");
+      expect(markup).toContain("Primary 模型覆盖");
+      expect(markup).toContain("每页日志条数");
+      expect(markup).toContain('<span class="config-draft-count">2 项</span>');
+      expect(markup).not.toContain("连接与路由改动");
+    } finally { store.oauth.close(); }
+  });
+
+  it("omits the draft change panel when the form is clean", async () => {
+    const store = await ConfigStore.load(path.join(await makeConfigDir(), "compactgate.json"));
+    try {
+      const config = store.toPublicConfig();
+      const markup = renderToStaticMarkup(<Page tab="routes" config={config} form={formFromConfig(config)} />);
+      expect(markup).not.toContain('class="config-draft-changes"');
+      expect(markup).toContain("与已保存配置一致");
     } finally { store.oauth.close(); }
   });
 

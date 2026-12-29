@@ -1,3 +1,13 @@
+## 2026-12-29 · 配置草稿审阅与快捷保存（改动明细、⌘S / Ctrl+S、命令面板保存）
+
+让配置页在保存前能看清具体改了什么，并支持编辑器习惯的快捷保存。
+
+- 字段改动分组：`src/ui/config/config-form-state.ts` 新增 `CONFIG_FIELD_LABELS`（覆盖全部 `ConfigFormState` 字段，新增字段会在类型检查时暴露缺失标签）与 `changedConfigFieldGroups(config, form)`，按 `连接与路由 / 模型 / 搜索回退 / 日志存储` 分组返回改动字段中文标签；`changedConfigTabs` 复用同一 `configTabForField` 映射，`importConnectionConflict` 仍不计入。
+- 页头改动面板：`ConfigPage.tsx` 有未保存改动时将状态胶囊渲染为 `<details class="config-draft-changes">`，显示“待应用：区域 · N 项”，展开列出各页签的具体改动字段与保存说明；干净状态仍显示“与已保存配置一致”。`config.css` 增加浮层与 ≤600px 静态展开样式。
+- 快捷保存：`studio-commands.ts` 新增 `isConfigSaveShortcut`（⌘S / Ctrl+S，忽略 Alt/Shift/重复按键）与 `saveShortcutLabel`；`ConfigPage` 在存在草稿时监听窗口 keydown，排除 `dialog[open]` / `role="dialog" aria-modal="true"` 与保存中状态后调用 `actions.saveConfig()`；`useConfigActions.saveConfig` 改为可选事件参数；保存按钮补充 `title` 与 `aria-keyshortcuts`。
+- 命令面板与快捷键帮助：`buildStudioCommands` 新增可选 `onSaveConfig`，`StudioApp` 仅在配置页有未保存草稿时传入“保存配置草稿”命令（hint 为平台保存快捷键）；`KeyboardHelpDialog` 新增“配置页”分组列出保存快捷键。
+- 测试：扩展 `test/ui-config-form-state.test.ts`（干净/跨页签/搜索回退/场景/导入冲突分组）、`test/ui-config-page.test.tsx`（改动面板与干净状态）、`test/ui-command-palette.test.tsx`（保存命令与快捷键识别）、`test/ui-keyboard-help.test.tsx`（配置页分组）；新增 `test/ui-config-save-shortcut.test.tsx` 覆盖 Meta/Ctrl+S、Alt/Shift/repeat 与对话框打开时不触发。
+
 ## 2026-12-29 · 日志搜索扩展到显示与筛选元数据
 
 补全日志搜索字段，使搜索框能命中界面已显示或可筛选的元数据，不再只覆盖请求 ID、源/目标模型、路径、端点、Host、摘要与状态码。

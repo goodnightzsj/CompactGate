@@ -193,8 +193,8 @@ export function useConfigActions({
     await refreshHealthAfterWrite();
   }
 
-  async function saveConfig(event: FormEvent) {
-    event.preventDefault();
+  async function saveConfig(event?: FormEvent) {
+    event?.preventDefault();
     // Pin the snapshot this form was built from — `formRevision`, not
     // `config.revision`: a snapshot broadcast by another tab refreshes the
     // baseline while this draft survives, and sending the refreshed value would

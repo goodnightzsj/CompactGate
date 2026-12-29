@@ -4,6 +4,7 @@ import type { ConfigProfileScope, PublicConfig } from "../../shared/types.js";
 import { ConfigSaveAsNewProfileDialog } from "./ConfigSaveAsNewProfileDialog.js";
 import { profileScopeState } from "./profile-utils.js";
 import { saveButtonLabel, saveLabel } from "./save-state.js";
+import { saveShortcutLabel } from "../shared/studio-commands.js";
 import type { SaveState } from "./types.js";
 
 export function ConfigSaveBar({
@@ -73,6 +74,8 @@ export function ConfigSaveBar({
           type="button"
           className="btn btn-primary"
           disabled={saveState === "saving" || !hasPendingChanges}
+          title={`保存配置（${saveShortcutLabel()}）`}
+          aria-keyshortcuts="Meta+S Control+S"
           onClick={onSaveConfig}
         >
           {saveButtonLabel(saveState, hasPendingChanges, applyTarget.savesActiveProfiles)}

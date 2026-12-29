@@ -35,6 +35,9 @@ export function StudioApp() {
     themeMode,
     onThemeModeChange: setThemeMode,
     onExport: pageModels.pageOutlet.dashboardPage.onExport,
+    onSaveConfig: pageModels.pageOutlet.currentPage === "config" && pageModels.hasPendingChanges
+      ? () => pageModels.pageOutlet.configPage.actions.saveConfig()
+      : undefined,
     onRefreshHealth: pageModels.pageOutlet.healthPage.onRefresh,
     onRefreshLogs: pageModels.pageOutlet.logsPage.onRetryLogs,
     onShowShortcuts: () => setKeyboardHelpOpen(true)
@@ -42,6 +45,9 @@ export function StudioApp() {
     navigation.navigateTo,
     navigation.navigateToConfigTab,
     pageModels.sidebarHealth,
+    pageModels.pageOutlet.currentPage,
+    pageModels.hasPendingChanges,
+    pageModels.pageOutlet.configPage.actions.saveConfig,
     pageModels.pageOutlet.dashboardPage.onExport,
     pageModels.pageOutlet.healthPage.onRefresh,
     pageModels.pageOutlet.logsPage.onRetryLogs,
