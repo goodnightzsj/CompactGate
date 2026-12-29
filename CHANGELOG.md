@@ -1,3 +1,12 @@
+## 2026-12-30 · 日志已存视图状态与一键更新
+
+让已保存的日志筛选视图显示当前匹配/已修改状态，并支持直接更新。
+
+- 匹配与规范化：`log-views.ts` 新增 `logViewQuery` / `logViewMatchesFilters`，用与 URL 相同的规范化查询比较视图与当前筛选。
+- 状态与更新：`LogSavedViews` 记录最近应用的视图；当前筛选与视图匹配时高亮 `.is-active`（`aria-pressed`），应用后继续修改筛选时该视图显示 `.is-modified` 与“更新”按钮（`aria-label="用当前筛选更新视图 X"`），点击原地覆盖筛选；同名保存保留原视图 ID，删除活动视图清空状态。
+- 样式：`logs.css` 增加 `.logs-saved-view.is-active`、`.is-modified`、`.logs-saved-view-update` 与触控 44px 高度。
+- 测试：新增 `test/ui-log-saved-view-state.test.tsx`（应用高亮、修改后更新、同名保存保留 ID）。
+
 ## 2026-12-30 · 配置页服务监听地址编辑
 
 在配置页“连接与路由”页签补上 `listen` 监听地址编辑，并明确“下次启动生效”边界。

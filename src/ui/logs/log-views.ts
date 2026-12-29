@@ -96,6 +96,15 @@ export function logViewHasFilters(filters: LogFilterState): boolean {
   return logFiltersToQuery(filters).length > 0;
 }
 
+/** Canonical query string used to compare a stored view with live filters. */
+export function logViewQuery(filters: LogFilterState): string {
+  return logFiltersToQuery(logViewFiltersFromState(filters));
+}
+
+export function logViewMatchesFilters(view: LogSavedView, filters: LogFilterState): boolean {
+  return logViewQuery(view.filters) === logViewQuery(filters);
+}
+
 export function parseLogViews(raw: string | null): LogSavedView[] {
   if (!raw) return [];
   try {
