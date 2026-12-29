@@ -201,7 +201,9 @@ export function LogsPage({
   const [linkedRetry, setLinkedRetry] = useState(0);
   const linkedLookupRef = useRef<string | null>(null);
   const [filtersOpen, setFiltersOpen] = useState(false);
+  const [filterPanelUp, setFilterPanelUp] = useState(false);
   const filterOptionsRef = useRef<HTMLDetailsElement>(null);
+  const filterPanelRef = useRef<HTMLDivElement>(null);
   const [showAllColumns, setShowAllColumns] = useState(true);
   const keyboardHintId = useId();
   const searchInputRef = useRef<HTMLInputElement>(null);
@@ -227,6 +229,40 @@ export function LogsPage({
     return () => {
       document.removeEventListener("keydown", handleKeyDown);
       document.removeEventListener("pointerdown", handlePointerDown);
+    };
+  }, [filtersOpen]);
+  // Keep the desktop popover inside short viewports: flip above the toolbar
+  // when there is not enough room below, and cap the panel height to the side
+  // it opens on. Mobile keeps its static in-flow panel untouched.
+  useLayoutEffect(() => {
+    if (!filtersOpen) {
+      setFilterPanelUp(false);
+      if (filterPanelRef.current) filterPanelRef.current.style.maxHeight = "";
+      return undefined;
+    }
+    const update = () => {
+      const panel = filterPanelRef.current;
+      const toolbar = filterOptionsRef.current?.closest<HTMLElement>(".logs-toolbar");
+      if (!panel || !toolbar) return;
+      const mobile = typeof window.matchMedia === "function" && window.matchMedia("(max-width: 760px)").matches;
+      if (mobile) {
+        panel.style.maxHeight = "";
+        setFilterPanelUp(false);
+        return;
+      }
+      const rect = toolbar.getBoundingClientRect();
+      const below = window.innerHeight - rect.bottom - 12;
+      const above = rect.top - 12;
+      const up = below < 220 && above > below;
+      setFilterPanelUp(up);
+      const limit = Math.min(560, window.innerHeight * 0.7, up ? above : below);
+      panel.style.maxHeight = `${Math.max(0, limit)}px`;
+    };
+    update();
+    window.addEventListener("resize", update);
+    return () => {
+      window.removeEventListener("resize", update);
+      if (filterPanelRef.current) filterPanelRef.current.style.maxHeight = "";
     };
   }, [filtersOpen]);
   const logGroups = useMemo(() => groupLogAnimations(logs), [logs]);
@@ -874,7 +910,7 @@ export function LogsPage({
 
         <details
           ref={filterOptionsRef}
-          className="logs-filter-options"
+          className={`logs-filter-options ${filterPanelUp ? "is-up" : ""}`}
           open={filtersOpen}
           onToggle={(event) => setFiltersOpen(event.currentTarget.open)}
         >
@@ -883,7 +919,7 @@ export function LogsPage({
             {activeFilterCount > 0 && <span className="logs-filter-count">{activeFilterCount}</span>}
             <span className="visually-hidden">{filterSummaryText}</span>
           </summary>
-          <div className="logs-filter-panel">
+          <div className="logs-filter-panel" ref={filterPanelRef}>
             <div className="logs-filter-panel-head">
               <strong>高级筛选</strong>
               <button type="button" className="btn btn-sm logs-filter-close" onClick={() => setFiltersOpen(false)}>收起</button>

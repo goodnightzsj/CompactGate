@@ -83,6 +83,35 @@ describe("logs filter toolbar", () => {
     }
   });
 
+  it("flips and height-clamps the desktop filter panel when there is no room below", async () => {
+    stubEnv();
+    const rectSpy = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+      const toolbar = this.classList.contains("logs-toolbar");
+      return {
+        x: 0, y: toolbar ? 690 : 0, top: toolbar ? 690 : 0, left: 0, right: 0,
+        bottom: toolbar ? 740 : 0, width: 0, height: toolbar ? 50 : 0, toJSON: () => ({})
+      } as DOMRect;
+    });
+    const container = document.createElement("div");
+    document.body.append(container);
+    const root = createRoot(container);
+    try {
+      await act(async () => root.render(<LogsPage {...logsProps([log("row-1")])} />));
+      const details = container.querySelector<HTMLDetailsElement>(".logs-filter-options")!;
+      await act(async () => {
+        details.open = true;
+        details.dispatchEvent(new Event("toggle"));
+      });
+      const panel = details.querySelector<HTMLElement>(".logs-filter-panel")!;
+      expect(details.classList.contains("is-up")).toBe(true);
+      expect(panel.style.maxHeight).not.toBe("");
+      expect(Number.parseFloat(panel.style.maxHeight)).toBeGreaterThan(160);
+    } finally {
+      rectSpy.mockRestore();
+      await act(async () => root.unmount());
+    }
+  });
+
   it("keeps route and status in the primary row and groups the remaining advanced filters", async () => {
     stubEnv();
     const container = document.createElement("div");

@@ -1,3 +1,4 @@
+import { useEffect, useState } from "react";
 import type { ConfigProfileScope, HealthResponse } from "../../shared/types.js";
 import { HealthClaudeSchedulingSection } from "./HealthClaudeSchedulingSection.js";
 import { HealthDetailGrid } from "./HealthDetailGrid.js";
@@ -11,6 +12,16 @@ import {
   overallHealthBadge,
   upstreamHealthBadge
 } from "./health-status.js";
+
+const HEALTH_SECTIONS = [
+  { id: "health-title", label: "概览" },
+  { id: "health-runtime-title", label: "存储与客户端" },
+  { id: "health-primary-failover-title", label: "Primary 调度" },
+  { id: "health-claude-scheduling-title", label: "Claude 调度" },
+  { id: "health-scheduling-events-title", label: "最近调度事件" },
+  { id: "health-search-fallback-title", label: "搜索回退" },
+  { id: "health-detail", label: "详情" }
+] as const;
 
 export function HealthPage({
   health,
@@ -43,6 +54,28 @@ export function HealthPage({
   const listenUrl = health?.listen ? `http://${health.listen}` : "等待监听地址";
   const openAiEndpoint = health?.listen ? `http://${health.listen}/v1` : "等待监听地址";
   const claudeEndpoint = health?.listen ? `http://${health.listen}/anthropic` : "等待监听地址";
+  const [activeSection, setActiveSection] = useState<string>(HEALTH_SECTIONS[0].id);
+
+  useEffect(() => {
+    const updateActive = () => {
+      const workspace = document.querySelector<HTMLElement>(".health-workspace");
+      const threshold = Math.max(workspace?.getBoundingClientRect().top ?? 0, 0) + 28;
+      let active: string = HEALTH_SECTIONS[0].id;
+      for (const section of HEALTH_SECTIONS) {
+        const element = document.getElementById(section.id);
+        if (element && element.getBoundingClientRect().top <= threshold) active = section.id;
+      }
+      setActiveSection(active);
+    };
+    updateActive();
+    // Capture catches scrolling from the workspace and the mobile main-content.
+    window.addEventListener("scroll", updateActive, true);
+    window.addEventListener("resize", updateActive);
+    return () => {
+      window.removeEventListener("scroll", updateActive, true);
+      window.removeEventListener("resize", updateActive);
+    };
+  }, []);
 
   return (
     <div className="health-page page-appear">
@@ -63,24 +96,21 @@ export function HealthPage({
       {error && <p className="error-banner" role="alert">{error} {health ? "以下为上次成功采样，当前状态尚未确认。" : "尚未取得健康数据。"}</p>}
 
       <nav className="health-section-nav" aria-label="健康页区块导航">
-        {[
-          { id: "health-title", label: "概览" },
-          { id: "health-runtime-title", label: "存储与客户端" },
-          { id: "health-primary-failover-title", label: "Primary 调度" },
-          { id: "health-claude-scheduling-title", label: "Claude 调度" },
-          { id: "health-scheduling-events-title", label: "最近调度事件" },
-          { id: "health-search-fallback-title", label: "搜索回退" },
-          { id: "health-detail", label: "详情" }
-        ].map((item) => (
-          <button
+        {HEALTH_SECTIONS.map((item) => {
+          const active = activeSection === item.id;
+          return <button
             key={item.id}
             type="button"
-            className="health-section-nav-item"
-            onClick={() => document.getElementById(item.id)?.scrollIntoView({ behavior: "smooth", block: "start" })}
+            className={`health-section-nav-item ${active ? "is-active" : ""}`}
+            aria-current={active ? "location" : undefined}
+            onClick={() => {
+              setActiveSection(item.id);
+              document.getElementById(item.id)?.scrollIntoView({ behavior: "smooth", block: "start" });
+            }}
           >
             {item.label}
-          </button>
-        ))}
+          </button>;
+        })}
       </nav>
 
       <div className="health-workspace" role="region" aria-label="健康检查详情" tabIndex={0}>

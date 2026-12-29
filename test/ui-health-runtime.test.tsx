@@ -47,6 +47,8 @@ it("renders one compact section navigation without repeated runtime eyebrows", (
   for (const label of ["概览", "存储与客户端", "Primary 调度", "Claude 调度", "最近调度事件", "搜索回退", "详情"]) {
     expect(markup).toContain(label);
   }
+  expect(markup).toContain('class="health-section-nav-item is-active"');
+  expect(markup).toContain('aria-current="location"');
 });
 
 it("shows a waiting state before the first health sample", () => {

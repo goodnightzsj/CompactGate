@@ -4,6 +4,7 @@ import type { StudioPage, ThemeMode } from "../app-types.js";
 import { upstreamHealthBadge } from "../health/health-status.js";
 import { StudioSidebarFooter } from "./StudioSidebarFooter.js";
 import { commandPaletteShortcutLabel } from "../shared/studio-commands.js";
+import { preloadStudioPage } from "../app/studio-page-chunks.js";
 
 const ICON_PROPS = {
   width: 16,
@@ -168,6 +169,8 @@ export function StudioSidebar({
             <button
               className={`sidebar-nav-item ${currentPage === item.page ? "is-active" : ""}`}
               aria-current={currentPage === item.page ? "page" : undefined}
+              onMouseEnter={() => preloadStudioPage(item.page)}
+              onFocus={() => preloadStudioPage(item.page)}
               onClick={() => onNavigate(item.page)}
             >
               <span className="sidebar-nav-icon">{item.icon}</span>

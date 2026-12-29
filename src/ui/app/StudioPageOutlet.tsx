@@ -1,4 +1,4 @@
-import { Component, lazy, Suspense, useRef, useState, type ComponentProps, type ReactNode } from "react";
+import { Component, Suspense, useRef, useState, type ComponentProps, type ReactNode } from "react";
 import type { StudioPage } from "../app-types.js";
 import type { ClaudeScene, LogDrilldownFilter, LogSearchRecoveryFilter, RequestLogEntry, RouteKind, StreamOutcome } from "../../shared/types.js";
 import type { LogSampleGroupTarget } from "../logs/LogSampleGroups.js";
@@ -13,14 +13,15 @@ import {
   readUsagePreferencesFromHash,
   useAnalyticsPreferencesUrl
 } from "../analytics/analytics-url.js";
-
-const AnalyticsDashboardPage = lazy(() => import("../analytics/AnalyticsDashboardPage.js").then((page) => ({ default: page.AnalyticsDashboardPage })));
-const UsageAnalyticsPage = lazy(() => import("../analytics/UsageAnalyticsPage.js").then((page) => ({ default: page.UsageAnalyticsPage })));
-const HealthPage = lazy(() => import("../health/HealthPage.js").then((page) => ({ default: page.HealthPage })));
-const LogsPage = lazy(() => import("../logs/LogsPage.js").then((page) => ({ default: page.LogsPage })));
-const LogSamplesPage = lazy(() => import("../logs/LogSamplesPage.js").then((page) => ({ default: page.LogSamplesPage })));
-const RoutesPage = lazy(() => import("../routes/RoutesPage.js").then((page) => ({ default: page.RoutesPage })));
-const ConfigPage = lazy(() => import("../config/ConfigPage.js").then((page) => ({ default: page.ConfigPage })));
+import {
+  AnalyticsDashboardPage,
+  ConfigPage,
+  HealthPage,
+  LogsPage,
+  LogSamplesPage,
+  RoutesPage,
+  UsageAnalyticsPage
+} from "./studio-page-chunks.js";
 
 /** Drilldown target shared by analytics clicks: a time range plus optional exact filters. */
 type LogDrilldownTarget = LogDrilldownFilter & {

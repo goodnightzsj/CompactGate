@@ -1,3 +1,10 @@
+## 2026-12-29 · Studio 交互流畅度（页面预取、健康导航定位、筛选浮层短视口适配）
+
+- 页面预取：新增 `src/ui/app/studio-page-chunks.ts` 集中声明懒加载页面与 `preloadStudioPage(page)`；`StudioPageOutlet.tsx` 改用集中导出，`StudioSidebar.tsx` 导航项在 `onMouseEnter` / `onFocus` 时预取对应 chunk（失败静默，等真实加载时再处理错误）。
+- 健康导航定位：`HealthPage.tsx` 将七个区块定义提为 `HEALTH_SECTIONS`，监听 `scroll`（捕获阶段，覆盖工作区与移动端主滚动区）与 `resize` 计算当前区块，导航按钮同步 `is-active` 与 `aria-current="location"`；`health.css` 增加激活态配色。
+- 筛选浮层视口适配：`LogsPage.tsx` 为 `.logs-filter-panel` 增加 ref 与 `useLayoutEffect`，桌面端测量工具栏上下可用空间，空间不足时加 `is-up` 并翻转到工具栏上方，最大高度限制在可用空间内（移动端静态流式面板不干预）；`logs.css` 增加 `.logs-filter-options.is-up .logs-filter-panel` 定位规则。
+- 测试：`test/ui-health-runtime.test.tsx` 增加初始激活锚点断言；`test/ui-log-filter-toolbar.test.tsx` 增加短视口翻转与高度限制断言。
+
 ## 2026-12-29 · 配置页签未保存改动标记
 
 在配置页六个页签上标出哪些页签包含未保存草稿字段，避免在长表单间切换后找不到改动位置。
