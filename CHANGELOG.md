@@ -1,3 +1,12 @@
+## 2026-12-29 · 日志搜索扩展到显示与筛选元数据
+
+补全日志搜索字段，使搜索框能命中界面已显示或可筛选的元数据，不再只覆盖请求 ID、源/目标模型、路径、端点、Host、摘要与状态码。
+
+- 服务端：`logger-helpers.ts` 的 `LOG_SEARCH_COLUMNS` 增加 `route`、`method`、`request_type`、`reasoning_effort`、`response_model`、`compaction_mode`、`stream_outcome`、`claude_scene`、`key_name`、`profile_id`、`profile_name`、`error_summary`；仍使用参数化 `LIKE ... ESCAPE '\'`，不改变字面匹配、通配符转义与 ASCII 大小写折叠规则。
+- 客户端实时合并：`log-utils.ts` 的 `logEntryMatchesSearch` 同步上述字段，保证 SSE 实时插入/快照与 SQLite 分页搜索结果一致。
+- 日志页：搜索框占位改为“模型 / 请求 ID / 档案 / 凭据 / 错误”，并补充可搜索字段的 `title` 提示。
+- 测试：`test/logger.test.ts` 新增跨字段搜索回归，逐项验证路由、方法、请求类型、推理强度、响应模型、压缩模式、结果分类、Claude 场景、Host、凭据、档案 ID/名称、错误摘要与请求 ID 在 SQLite 与实时合并中一致命中。
+
 ## 2026-12-29 · 日志正文检查器（JSON 格式化、SSE 事件流与正文查找）
 
 把抓包与 SQLite 正文从原始文本墙升级为可读检查器，不改变抓包存储、解码上限或 API 响应结构。

@@ -100,12 +100,24 @@ export interface LogPageOptions {
 /** Columns searched by the log search box, with SQL-side LIKE fragments. */
 export const LOG_SEARCH_COLUMNS = [
   "request_id",
+  "route",
+  "method",
+  "path",
+  "endpoint",
+  "request_type",
+  "reasoning_effort",
   "source_model",
   "target_model",
-  "endpoint",
-  "path",
-  "upstream_host",
+  "response_model",
+  "compaction_mode",
+  "stream_outcome",
+  "claude_scene",
   "request_summary",
+  "upstream_host",
+  "key_name",
+  "profile_id",
+  "profile_name",
+  "error_summary",
   "status"
 ] as const;
 

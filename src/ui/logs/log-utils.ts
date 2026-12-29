@@ -610,12 +610,24 @@ function logEntryMatchesSearch(entry: RequestLogEntry, searchFilter: string): bo
 
   return [
     entry.request_id,
+    entry.route,
+    entry.method,
+    entry.path,
+    entry.endpoint,
+    entry.request_type,
+    entry.reasoning_effort,
     entry.source_model,
     entry.target_model,
-    entry.endpoint,
-    entry.path,
-    entry.upstream_host,
+    entry.response_model,
+    entry.compaction_mode,
+    entry.stream_outcome,
+    entry.claude_scene,
     entry.request_summary,
+    entry.upstream_host,
+    entry.key_name,
+    entry.profile_id,
+    entry.profile_name,
+    entry.error_summary,
     String(entry.status)
   ].some((value) => value !== null && value !== undefined && foldSearchCase(value).includes(keyword));
 }

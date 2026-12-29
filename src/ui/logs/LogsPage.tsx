@@ -844,7 +844,8 @@ export function LogsPage({
             className="logs-search-input"
             type="search"
             value={searchFilter}
-            placeholder="模型名 / 请求 ID / 端点"
+            placeholder="模型 / 请求 ID / 档案 / 凭据 / 错误"
+            title="可搜索请求 ID、模型、通道、方法、端点、上游 Host、档案、凭据、错误摘要、状态码与结果"
             aria-label="搜索日志"
             onChange={(event) => onSearchFilterChange(event.target.value)}
           />

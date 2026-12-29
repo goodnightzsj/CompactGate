@@ -144,6 +144,48 @@ describe("RequestLogger", () => {
     } finally { logger.close(); }
   });
 
+  it("matches route, display and error metadata consistently in SQLite and live search", async () => {
+    const dir = await mkdtemp(path.join(os.tmpdir(), "compactgate-search-metadata-"));
+    cleanup.push(() => rm(dir, { recursive: true, force: true }));
+    const logger = new RequestLogger(20, path.join(dir, "logs.sqlite"));
+    const entry: RequestLogEntry = {
+      ...logEntry(0),
+      request_id: "request-id-marker",
+      route: "claude",
+      method: "PATCH",
+      request_type: "stream",
+      reasoning_effort: "high",
+      source_model: "source-model-marker",
+      target_model: "target-model-marker",
+      response_model: "declared-response-marker",
+      compaction_mode: "remote_v2",
+      stream_outcome: "upstream_http_error",
+      claude_scene: "web_search",
+      upstream_host: "host-marker.invalid",
+      key_name: "key-label-marker",
+      profile_id: "profile-id-marker",
+      profile_name: "Profile Name Marker",
+      error_summary: "unique-error-marker",
+      status: 502
+    };
+    try {
+      logger.add(entry);
+      for (const search of [
+        "PATCH", "stream", "high", "source-model-marker", "target-model-marker",
+        "declared-response-marker", "remote_v2", "upstream_http_error", "web_search",
+        "host-marker", "key-label-marker", "profile-id-marker", "Profile Name Marker",
+        "unique-error-marker", "request-id-marker"
+      ]) {
+        const page = logger.page({ limit: 20, offset: 0, search });
+        const live = mergeLiveLogPage(emptyLogPage(20), entry, "all", "all", ALL_HOSTS_FILTER, search);
+        expect(page.total, search).toBe(1);
+        expect(live.total, search).toBe(1);
+        expect(page.logs.map((item) => item.request_id), search).toEqual(["request-id-marker"]);
+      }
+      expect(logger.page({ limit: 20, offset: 0, search: "absent-marker" }).total).toBe(0);
+    } finally { logger.close(); }
+  });
+
   it("emits one storage-pruned event for a changed deferred pass and none for a no-op", async () => {
     const dir = await mkdtemp(path.join(os.tmpdir(), "compactgate-prune-event-"));
     cleanup.push(() => rm(dir, { recursive: true, force: true }));
