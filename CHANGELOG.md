@@ -1,3 +1,12 @@
+## 2026-12-30 · 样本概览按端点、状态码与结果分类分组
+
+样本概览的“分组明细”新增“分组方式”选择，除默认的上游/凭据/通道/模型/档案外，可按端点、状态码或结果分类重新聚合已加载记录。
+
+- 分组模型（`src/ui/logs/LogSampleGroups.tsx`）：`buildLogSampleGroups(logs, dimension)` 支持 `identity` / `endpoint` / `statusCode` / `outcome`；非默认维度保留调用数、失败数、成功率、耗时与首响应/生成速度画像及最近结果条，`LogSampleGroup` 显式携带维度字段；`serializeLogSampleGroupsCsv` 按维度输出列头（`endpoint` / `status_code` / `stream_outcome`），默认维度保持原 `LOG_SAMPLE_CSV_HEADER`。
+- 页面交互：`LogSampleGroups` 工具栏在排序后新增 `.log-sample-dimension`“分组方式”选择；查找占位符与底部说明随维度更新；每组显示维度标签与“按端点/状态码/结果分类聚合”。
+- 下钻：`LogSampleGroupTarget` 扩展为联合类型，端点/状态码/结果分组分别传递 `{ endpoint }` / `{ statusCode }` / `{ outcome }`；`useStudioPageModels.onLogSampleFilter` 清空其他筛选后写入对应精确筛选；默认分组仍传递 `{ host, model, route, profile_id }`。
+- 测试：扩展 `test/ui-log-sample-open-logs.test.tsx`（分组方式切换、标签与下钻目标）、`test/ui-log-status.test.ts`（非默认维度 CSV）、`test/ui-drilldown-route.test.tsx`（新目标写入筛选并清空旧条件）。
+
 ## 2026-12-30 · 命令面板应用日志视图
 
 命令面板现在列出浏览器本地保存的日志筛选视图，可按名称或筛选摘要搜索并直接应用。

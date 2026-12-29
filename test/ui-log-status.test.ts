@@ -47,6 +47,23 @@ describe("UI log status helpers", () => {
     expect(serializeLogSampleGroupsCsv([]).replace(/^﻿/, "").trim()).toBe(LOG_SAMPLE_CSV_HEADER.join(","));
   });
 
+  it("serializes endpoint, status-code and outcome sample groups with dimension-specific columns", () => {
+    const logs = [
+      requestLog({ request_id: "a", endpoint: "/responses", status: 200, stream_outcome: "success", duration_ms: 10 }),
+      requestLog({ request_id: "b", endpoint: "/responses", status: 502, stream_outcome: "timeout", duration_ms: 30 }),
+      requestLog({ request_id: "c", endpoint: "/messages", status: 200, stream_outcome: null, duration_ms: 20 })
+    ];
+    const endpointCsv = serializeLogSampleGroupsCsv(buildLogSampleGroups(logs, "endpoint")).replace(/^﻿/, "").trim().split("\n");
+    expect(endpointCsv[0]).toBe("endpoint,calls,failures,success_rate_pct,avg_duration_ms,avg_first_token_ms,avg_post_first_token_ms,avg_generation_tps,recent_pattern");
+    expect(endpointCsv[1]).toBe("/responses,2,1,50.0,20,,,,ERR OK");
+    const statusCsv = serializeLogSampleGroupsCsv(buildLogSampleGroups(logs, "statusCode")).replace(/^﻿/, "").trim().split("\n");
+    expect(statusCsv[0].startsWith("status_code,calls,")).toBe(true);
+    expect(statusCsv[1].startsWith("200,2,0,100.0,")).toBe(true);
+    const outcomeCsv = serializeLogSampleGroupsCsv(buildLogSampleGroups(logs, "outcome")).replace(/^﻿/, "").trim().split("\n");
+    expect(outcomeCsv[0].startsWith("stream_outcome,calls,")).toBe(true);
+    expect(outcomeCsv[1].startsWith("success,1,0,100.0,")).toBe(true);
+  });
+
   it("averages only valid first-token and post-first-token samples per sample group", () => {
     const groups = buildLogSampleGroups([
       requestLog({ request_id: "a", duration_ms: 10, first_token_ms: 5 }),

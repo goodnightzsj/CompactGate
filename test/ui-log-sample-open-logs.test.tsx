@@ -112,8 +112,73 @@ describe("sample group open in logs", () => {
     }
   });
 
-  it("hides the action when no handler is provided", async () => {
+  it("regroups samples by endpoint, status code and outcome with matching drilldown targets", async () => {
     vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+    const onOpenGroupInLogs = vi.fn();
+    const logs = [
+      log("a", { endpoint: "/responses", status: 200, stream_outcome: "success" }),
+      log("b", { endpoint: "/responses", status: 502, stream_outcome: "timeout" }),
+      log("c", { endpoint: "/messages", status: 200, stream_outcome: "timeout" }),
+      log("d", { endpoint: "/messages", status: 200, stream_outcome: null })
+    ];
+    const container = document.createElement("div");
+    document.body.append(container);
+    const root = createRoot(container);
+    try {
+      await act(async () => root.render(
+        <LogSamplesPage
+          logs={logs} totalLogCount={logs.length} hasMoreLogs={false}
+          isLoadingLogs={false} isLoadingMoreLogs={false} hasStaleLogs={false} error={null}
+          onRetryLogs={() => {}} onLoadMore={() => {}} onBack={() => {}}
+          drilldown={undefined} routeFilter="all" statusFilter="all" hostFilter={ALL_HOSTS_FILTER} searchFilter=""
+          onOpenGroupInLogs={onOpenGroupInLogs}
+        />
+      ));
+      const dimension = container.querySelector<HTMLSelectElement>(".log-sample-dimension")!;
+      expect([...dimension.options].map((option) => option.textContent)).toEqual([
+        "上游 · 凭据 · 通道 · 模型 · 档案", "端点", "状态码", "结果分类"
+      ]);
+      const choose = async (value: string) => {
+        await act(async () => {
+          dimension.value = value;
+          dimension.dispatchEvent(new Event("change", { bubbles: true }));
+        });
+      };
+      const item = (primary: string) => [...container.querySelectorAll(".log-sample-list li")]
+        .find((element) => element.querySelector(".log-sample-identity strong")?.textContent === primary)!;
+
+      await choose("endpoint");
+      expect(container.querySelectorAll(".log-sample-list li")).toHaveLength(2);
+      expect(item("/responses").querySelector(".log-sample-identity span")?.textContent).toBe("端点");
+      expect(item("/responses").querySelector(".log-sample-source")?.textContent).toContain("按端点聚合");
+      const endpointButton = item("/responses").querySelector<HTMLButtonElement>(".log-sample-open-logs")!;
+      expect(endpointButton.getAttribute("aria-label")).toBe("在日志中查看 端点 /responses");
+      await act(async () => endpointButton.click());
+      expect(onOpenGroupInLogs).toHaveBeenLastCalledWith({ endpoint: "/responses" });
+
+      await choose("statusCode");
+      expect(container.querySelectorAll(".log-sample-list li")).toHaveLength(2);
+      expect(item("200").querySelector(".log-sample-identity span")?.textContent).toBe("状态码");
+      const statusButton = item("502").querySelector<HTMLButtonElement>(".log-sample-open-logs")!;
+      expect(statusButton.getAttribute("aria-label")).toBe("在日志中查看 状态码 502");
+      await act(async () => statusButton.click());
+      expect(onOpenGroupInLogs).toHaveBeenLastCalledWith({ statusCode: 502 });
+
+      await choose("outcome");
+      expect(container.querySelectorAll(".log-sample-list li")).toHaveLength(3);
+      const timeoutButton = item("超时").querySelector<HTMLButtonElement>(".log-sample-open-logs")!;
+      expect(timeoutButton.getAttribute("aria-label")).toBe("在日志中查看 结果 超时");
+      await act(async () => timeoutButton.click());
+      expect(onOpenGroupInLogs).toHaveBeenLastCalledWith({ outcome: "timeout" });
+      const unknownButton = item("未记录结果").querySelector<HTMLButtonElement>(".log-sample-open-logs")!;
+      await act(async () => unknownButton.click());
+      expect(onOpenGroupInLogs).toHaveBeenLastCalledWith({ outcome: null });
+    } finally {
+      await act(async () => root.unmount());
+    }
+  });
+
+  it("hides the action when no handler is provided", async () => {    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
     const container = document.createElement("div");
     document.body.append(container);
     const root = createRoot(container);

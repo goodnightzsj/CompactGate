@@ -5,7 +5,7 @@ import { createRoot } from "react-dom/client";
 import { expect, it, vi } from "vitest";
 import { ConfigStore } from "../src/server/config.js";
 import { useStudioPageModels } from "../src/ui/app/useStudioPageModels.js";
-import { emptyLogPage } from "../src/ui/logs/log-utils.js";
+import { ALL_HOSTS_FILTER, emptyLogPage } from "../src/ui/logs/log-utils.js";
 import { makeConfigDir } from "./helpers/config-test-utils.js";
 
 it("carries a drilldown route into the log route filter and resets it when absent", async () => {
@@ -80,6 +80,18 @@ it("carries a drilldown route into the log route filter and resets it when absen
     expect(models.pageOutlet.logsPage.routeFilter).toBe("claude");
     expect(models.pageOutlet.logsPage.searchFilter).toBe("");
     expect(models.pageOutlet.logsPage.profileIdFilter).toBeNull();
+    await act(async () => models.pageOutlet.onLogSampleFilter({ endpoint: "/v1/messages" }));
+    expect(models.pageOutlet.logsPage.endpointFilter).toBe("/v1/messages");
+    expect(models.pageOutlet.logsPage.hostFilter).toBe(ALL_HOSTS_FILTER);
+    expect(models.pageOutlet.logsPage.routeFilter).toBe("all");
+    await act(async () => models.pageOutlet.onLogSampleFilter({ statusCode: 502 }));
+    expect(models.pageOutlet.logsPage.statusCodeFilter).toBe(502);
+    expect(models.pageOutlet.logsPage.endpointFilter).toBeUndefined();
+    await act(async () => models.pageOutlet.onLogSampleFilter({ outcome: null }));
+    expect(models.pageOutlet.logsPage.outcomeFilter).toBeNull();
+    expect(models.pageOutlet.logsPage.statusCodeFilter).toBeUndefined();
+    await act(async () => models.pageOutlet.onLogSampleFilter({ outcome: "timeout" }));
+    expect(models.pageOutlet.logsPage.outcomeFilter).toBe("timeout");
   } finally {
     await act(async () => root.unmount());
     host.remove();

@@ -224,10 +224,18 @@ export function useStudioPageModels({
       },
       onLogSampleFilter: (target: LogSampleGroupTarget) => {
         resetLogFilters();
-        logFeed.setRouteFilter(target.route);
-        logFeed.setHostFilter(target.host);
-        logFeed.setSearchFilter(target.model ?? "");
-        logFeed.setProfileIdFilter(target.profile_id);
+        if ("endpoint" in target) {
+          logFeed.setEndpointFilter(target.endpoint);
+        } else if ("statusCode" in target) {
+          logFeed.setStatusCodeFilter(target.statusCode);
+        } else if ("outcome" in target) {
+          logFeed.setOutcomeFilter(target.outcome);
+        } else {
+          logFeed.setRouteFilter(target.route);
+          logFeed.setHostFilter(target.host);
+          logFeed.setSearchFilter(target.model ?? "");
+          logFeed.setProfileIdFilter(target.profile_id);
+        }
       },
       onSearchRecoveryLogs: () => {
         resetLogFilters();

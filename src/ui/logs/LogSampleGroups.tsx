@@ -1,28 +1,70 @@
 import { useId, useMemo, useRef, useState } from "react";
-import type { RequestLogEntry } from "../../shared/types.js";
+import type { RequestLogEntry, StreamOutcome } from "../../shared/types.js";
 import { generationTokensPerSecond } from "../../shared/generation-metrics.js";
 import { routeLabel } from "../../shared/route-meta.js";
+import { streamOutcomeLabel } from "../../shared/stream-outcome.js";
 import { formatGenerationSpeed } from "../analytics/analytics-data.js";
 import { profileRowLabel, type AnalyticsProfileOption } from "../analytics/AnalyticsShared.js";
 import { formatDurationMs } from "../shared/format.js";
 import { csvDocument, downloadCsv } from "../shared/csv.js";
 import { logPostFirstTokenMs, logStatusKind } from "./log-utils.js";
 
-export function buildLogSampleGroups(logs: RequestLogEntry[]) {
-  const groups = new Map<string, { key: string; host: string; credential: string | null;
-    model: string | null; route: RequestLogEntry["route"]; profile_id: string | null; profile_name: string | null;
-    count: number; success: number; durationTotal: number;
-    firstTokenTotal: number; firstTokenCount: number; postFirstTokenTotal: number; postFirstTokenCount: number;
-    generationTotal: number; generationCount: number; recent: boolean[] }>();
+export type LogSampleGroupDimension = "identity" | "endpoint" | "statusCode" | "outcome";
+
+export interface LogSampleGroup {
+  key: string;
+  dimension: LogSampleGroupDimension;
+  host: string;
+  credential: string | null;
+  model: string | null;
+  route: RequestLogEntry["route"] | null;
+  profile_id: string | null;
+  profile_name: string | null;
+  endpoint: string | null;
+  status_code: number | null;
+  outcome: StreamOutcome | null;
+  count: number;
+  success: number;
+  durationTotal: number;
+  firstTokenTotal: number;
+  firstTokenCount: number;
+  postFirstTokenTotal: number;
+  postFirstTokenCount: number;
+  generationTotal: number;
+  generationCount: number;
+  recent: boolean[];
+}
+
+export function buildLogSampleGroups(
+  logs: RequestLogEntry[],
+  dimension: LogSampleGroupDimension = "identity"
+): LogSampleGroup[] {
+  const groups = new Map<string, LogSampleGroup>();
   for (const entry of logs) {
     const model = entry.target_model ?? entry.source_model;
     const profileId = entry.profile_id ?? null;
-    const key = JSON.stringify([entry.upstream_host, entry.key_name, entry.route, model, profileId]);
+    const endpoint = entry.endpoint?.trim() || null;
+    const key = dimension === "identity"
+      ? JSON.stringify([entry.upstream_host, entry.key_name, entry.route, model, profileId])
+      : dimension === "endpoint"
+        ? JSON.stringify(["endpoint", endpoint])
+        : dimension === "statusCode"
+          ? JSON.stringify(["statusCode", entry.status])
+          : JSON.stringify(["outcome", entry.stream_outcome ?? null]);
     let group = groups.get(key);
     if (!group) {
       group = {
-        key, host: entry.upstream_host, credential: entry.key_name, model, route: entry.route,
-        profile_id: profileId, profile_name: entry.profile_name ?? null,
+        key,
+        dimension,
+        host: dimension === "identity" ? entry.upstream_host : "",
+        credential: dimension === "identity" ? entry.key_name : null,
+        model: dimension === "identity" ? model : null,
+        route: dimension === "identity" ? entry.route : null,
+        profile_id: dimension === "identity" ? profileId : null,
+        profile_name: dimension === "identity" ? entry.profile_name ?? null : null,
+        endpoint: dimension === "endpoint" ? endpoint : null,
+        status_code: dimension === "statusCode" ? entry.status : null,
+        outcome: dimension === "outcome" ? entry.stream_outcome ?? null : null,
         count: 0, success: 0, durationTotal: 0, firstTokenTotal: 0, firstTokenCount: 0,
         postFirstTokenTotal: 0, postFirstTokenCount: 0, generationTotal: 0, generationCount: 0, recent: []
       };
@@ -54,7 +96,7 @@ export function buildLogSampleGroups(logs: RequestLogEntry[]) {
   return [...groups.values()].sort((a, b) => b.count - a.count);
 }
 
-function sampleGroupLatency(group: ReturnType<typeof buildLogSampleGroups>[number], order: string): number | null {
+function sampleGroupLatency(group: LogSampleGroup, order: string): number | null {
   if (order === "duration") return group.durationTotal / group.count;
   if (order === "firstToken") return group.firstTokenCount > 0 ? group.firstTokenTotal / group.firstTokenCount : null;
   if (order === "postFirstToken") return group.postFirstTokenCount > 0 ? group.postFirstTokenTotal / group.postFirstTokenCount : null;
@@ -79,29 +121,53 @@ export const LOG_SAMPLE_CSV_HEADER = [
   "recent_pattern"
 ] as const;
 
+const SAMPLE_METRIC_HEADERS = [
+  "calls",
+  "failures",
+  "success_rate_pct",
+  "avg_duration_ms",
+  "avg_first_token_ms",
+  "avg_post_first_token_ms",
+  "avg_generation_tps",
+  "recent_pattern"
+] as const;
+
+function sampleMetricCells(group: LogSampleGroup): Array<string | number> {
+  const failures = group.count - group.success;
+  const recent = [...group.recent].reverse().map((ok) => ok ? "OK" : "ERR").join(" ");
+  return [
+    group.count,
+    failures,
+    (group.success / group.count * 100).toFixed(1),
+    Math.round(group.durationTotal / group.count),
+    group.firstTokenCount > 0 ? Math.round(group.firstTokenTotal / group.firstTokenCount) : "",
+    group.postFirstTokenCount > 0 ? Math.round(group.postFirstTokenTotal / group.postFirstTokenCount) : "",
+    group.generationCount > 0 ? (group.generationTotal / group.generationCount).toFixed(1) : "",
+    recent
+  ];
+}
+
 /** Serialize the currently visible sample groups in their displayed order. */
-export function serializeLogSampleGroupsCsv(groups: ReturnType<typeof buildLogSampleGroups>): string {
-  const rows = groups.map((group) => {
-    const failures = group.count - group.success;
-    const recent = [...group.recent].reverse().map((ok) => ok ? "OK" : "ERR").join(" ");
-    return [
+export function serializeLogSampleGroupsCsv(groups: LogSampleGroup[]): string {
+  const dimension = groups[0]?.dimension ?? "identity";
+  if (dimension === "identity") {
+    const rows = groups.map((group) => [
       group.host,
       group.credential ?? "",
-      group.route,
+      group.route ?? "",
       group.profile_id ?? "",
       group.profile_name ?? "",
       group.model ?? "",
-      group.count,
-      failures,
-      (group.success / group.count * 100).toFixed(1),
-      Math.round(group.durationTotal / group.count),
-      group.firstTokenCount > 0 ? Math.round(group.firstTokenTotal / group.firstTokenCount) : "",
-      group.postFirstTokenCount > 0 ? Math.round(group.postFirstTokenTotal / group.postFirstTokenCount) : "",
-      group.generationCount > 0 ? (group.generationTotal / group.generationCount).toFixed(1) : "",
-      recent
-    ];
-  });
-  return csvDocument(LOG_SAMPLE_CSV_HEADER, rows);
+      ...sampleMetricCells(group)
+    ]);
+    return csvDocument(LOG_SAMPLE_CSV_HEADER, rows);
+  }
+  const keyHeader = dimension === "endpoint" ? "endpoint" : dimension === "statusCode" ? "status_code" : "stream_outcome";
+  const rows = groups.map((group) => [
+    dimension === "endpoint" ? group.endpoint ?? "" : dimension === "statusCode" ? group.status_code ?? "" : group.outcome ?? "",
+    ...sampleMetricCells(group)
+  ]);
+  return csvDocument([keyHeader, ...SAMPLE_METRIC_HEADERS], rows);
 }
 
 export function logSampleCsvFilename(now: Date = new Date()): string {
@@ -109,18 +175,67 @@ export function logSampleCsvFilename(now: Date = new Date()): string {
 }
 
 export function downloadLogSampleGroupsCsv(
-  groups: ReturnType<typeof buildLogSampleGroups>,
+  groups: LogSampleGroup[],
   now: Date = new Date()
 ): void {
   downloadCsv(logSampleCsvFilename(now), serializeLogSampleGroupsCsv(groups));
 }
 
-/** The host/route/model/profile identity of one sample group, used to reopen it in the logs page. */
-export interface LogSampleGroupTarget {
-  host: string;
-  model: string | null;
-  route: RequestLogEntry["route"];
-  profile_id: string | null;
+/** Identity/filter target of one sample group, used to reopen it in the logs page. */
+export type LogSampleGroupTarget =
+  | { host: string; model: string | null; route: RequestLogEntry["route"]; profile_id: string | null }
+  | { endpoint: string }
+  | { statusCode: number }
+  | { outcome: StreamOutcome | null };
+
+function sampleGroupView(group: LogSampleGroup, profileOptions?: readonly AnalyticsProfileOption[]) {
+  if (group.dimension === "endpoint") {
+    const label = group.endpoint ?? "未记录端点";
+    return {
+      primary: label,
+      secondary: "端点",
+      sourcePrimary: "按端点聚合",
+      sourceSecondary: "与请求日志共用筛选",
+      aria: `在日志中查看 端点 ${label}`,
+      searchText: `${label} 端点`,
+      target: group.endpoint ? { endpoint: group.endpoint } as LogSampleGroupTarget : null
+    };
+  }
+  if (group.dimension === "statusCode") {
+    const label = group.status_code !== null ? String(group.status_code) : "未知状态码";
+    return {
+      primary: label,
+      secondary: "状态码",
+      sourcePrimary: "按状态码聚合",
+      sourceSecondary: "与请求日志共用筛选",
+      aria: `在日志中查看 状态码 ${label}`,
+      searchText: `${label} 状态码`,
+      target: group.status_code !== null ? { statusCode: group.status_code } as LogSampleGroupTarget : null
+    };
+  }
+  if (group.dimension === "outcome") {
+    const label = streamOutcomeLabel(group.outcome);
+    return {
+      primary: label,
+      secondary: "结果分类",
+      sourcePrimary: "按结果分类聚合",
+      sourceSecondary: "与请求日志共用筛选",
+      aria: `在日志中查看 结果 ${label}`,
+      searchText: `${label} 结果分类 结果`,
+      target: { outcome: group.outcome } as LogSampleGroupTarget
+    };
+  }
+  const route = group.route ?? "primary";
+  const profileLabel = profileRowLabel(profileOptions, group.profile_id, group.profile_name);
+  return {
+    primary: group.host,
+    secondary: group.model ?? "未知模型",
+    sourcePrimary: group.credential ?? "未记录凭据",
+    sourceSecondary: `${routeLabel(route)} · ${profileLabel}`,
+    aria: `在日志中查看 ${group.host}${group.model ? ` ${group.model}` : ""} · ${profileLabel}`,
+    searchText: `${group.host} ${group.model ?? "未知模型"} ${group.credential ?? "未记录凭据"} ${routeLabel(route)} ${profileLabel}`,
+    target: { host: group.host, model: group.model, route, profile_id: group.profile_id } as LogSampleGroupTarget
+  };
 }
 
 export function LogSampleGroups({ logs, stale, onOpenInLogs, profileOptions }: {
@@ -132,12 +247,13 @@ export function LogSampleGroups({ logs, stale, onOpenInLogs, profileOptions }: {
   const headingId = useId();
   const descriptionId = useId();
   const searchRef = useRef<HTMLInputElement>(null);
-  const groups = useMemo(() => buildLogSampleGroups(logs), [logs]);
   const [query, setQuery] = useState("");
   const [order, setOrder] = useState("calls");
+  const [dimension, setDimension] = useState<LogSampleGroupDimension>("identity");
+  const groups = useMemo(() => buildLogSampleGroups(logs, dimension), [logs, dimension]);
   const terms = query.trim().toLocaleLowerCase().split(/\s+/).filter(Boolean);
   const visible = groups.filter((group) => {
-    const label = `${group.host} ${group.model ?? "未知模型"} ${group.credential ?? "未记录凭据"} ${routeLabel(group.route)} ${profileRowLabel(profileOptions, group.profile_id, group.profile_name)}`.toLocaleLowerCase();
+    const label = sampleGroupView(group, profileOptions).searchText.toLocaleLowerCase();
     return terms.every((term) => label.includes(term));
   }).sort((a, b) => {
     if (order === "failures") return (b.count - b.success) - (a.count - a.success) || b.count - a.count;
@@ -151,13 +267,24 @@ export function LogSampleGroups({ logs, stale, onOpenInLogs, profileOptions }: {
     // inverse metric, so its "slowest" order is ascending tokens per second.
     return (order === "generation" ? left - right : right - left) || b.count - a.count;
   });
+  const placeholder = dimension === "identity" ? "上游、模型或凭据标签"
+    : dimension === "endpoint" ? "端点"
+      : dimension === "statusCode" ? "状态码"
+        : "结果分类";
+  const note = dimension === "identity"
+    ? "按上游、凭据标签、通道、模型与档案分组；模型优先取目标模型。平均首响应与平均首响应后只统计带有效样本的调用，无样本显示“-”；平均生成速度只统计带有效生成样本的调用，无样本显示“-”；同名凭据无法区分，以上不代表上游健康状态。"
+    : dimension === "endpoint"
+      ? "按端点分组；平均首响应与平均首响应后只统计带有效样本的调用，无样本显示“-”；平均生成速度只统计带有效生成样本的调用，无样本显示“-”；以上不代表上游健康状态。"
+      : dimension === "statusCode"
+        ? "按 HTTP 状态码分组；平均首响应与平均首响应后只统计带有效样本的调用，无样本显示“-”；平均生成速度只统计带有效生成样本的调用，无样本显示“-”；以上不代表上游健康状态。"
+        : "按结果分类分组；平均首响应与平均首响应后只统计带有效样本的调用，无样本显示“-”；平均生成速度只统计带有效生成样本的调用，无样本显示“-”；以上不代表上游健康状态。";
   return <section className="log-sample-groups" aria-labelledby={headingId} aria-describedby={descriptionId}>
     <header className="log-sample-heading">
       <h3 id={headingId}>分组明细</h3>
       <p id={descriptionId}>{stale ? "上次结果" : "当前筛选"} · 已加载 {logs.length} 条 · {groups.length} 个分组 · 非全库</p>
     </header>
     <div className="log-sample-toolbar">
-      <label>查找分组<input ref={searchRef} type="search" value={query} placeholder="上游、模型或凭据标签" onChange={(event) => setQuery(event.target.value)} /></label>
+      <label>查找分组<input ref={searchRef} type="search" value={query} placeholder={placeholder} onChange={(event) => setQuery(event.target.value)} /></label>
       <label>排序<select className="input" value={order} onChange={(event) => setOrder(event.target.value)}>
         <option value="calls">调用最多</option>
         <option value="failures">失败最多</option>
@@ -165,6 +292,12 @@ export function LogSampleGroups({ logs, stale, onOpenInLogs, profileOptions }: {
         <option value="firstToken">平均首响应最慢</option>
         <option value="postFirstToken">平均首响应后最慢</option>
         <option value="generation">平均生成速度最低</option>
+      </select></label>
+      <label>分组方式<select className="input log-sample-dimension" value={dimension} onChange={(event) => setDimension(event.target.value as LogSampleGroupDimension)}>
+        <option value="identity">上游 · 凭据 · 通道 · 模型 · 档案</option>
+        <option value="endpoint">端点</option>
+        <option value="statusCode">状态码</option>
+        <option value="outcome">结果分类</option>
       </select></label>
       <span role="status">显示 {visible.length} / {groups.length} 组</span>
       <button
@@ -183,14 +316,16 @@ export function LogSampleGroups({ logs, stale, onOpenInLogs, profileOptions }: {
       <ul>{visible.map((group) => {
         const recent = [...group.recent].reverse();
         const failures = group.count - group.success;
+        const view = sampleGroupView(group, profileOptions);
+        const target = view.target;
         return <li key={group.key}>
           <div className="log-sample-identity">
-            <strong>{group.host}</strong>
-            <span>{group.model ?? "未知模型"}</span>
+            <strong>{view.primary}</strong>
+            <span>{view.secondary}</span>
           </div>
           <div className="log-sample-source">
-            <span>{group.credential ?? "未记录凭据"}</span>
-            <small>{routeLabel(group.route)} · {profileRowLabel(profileOptions, group.profile_id, group.profile_name)}</small>
+            <span>{view.sourcePrimary}</span>
+            <small>{view.sourceSecondary}</small>
           </div>
           <dl className="log-sample-metrics">
             <div><dt>调用</dt><dd>{group.count}</dd></div>
@@ -207,17 +342,17 @@ export function LogSampleGroups({ logs, stale, onOpenInLogs, profileOptions }: {
               {recent.map((ok, index) => <i key={index} className={ok ? "is-ok" : "is-err"} aria-hidden="true" />)}
             </span>
           </div>
-          {onOpenInLogs && <button
+          {onOpenInLogs && target && <button
             type="button"
             className="btn btn-sm log-sample-open-logs"
-            aria-label={`在日志中查看 ${group.host}${group.model ? ` ${group.model}` : ""} · ${profileRowLabel(profileOptions, group.profile_id, group.profile_name)}`}
-            onClick={() => onOpenInLogs({ host: group.host, model: group.model, route: group.route, profile_id: group.profile_id })}
+            aria-label={view.aria}
+            onClick={() => onOpenInLogs(target)}
           >
             在日志中查看
           </button>}
         </li>;
       })}</ul>
     </div>
-    <p className="log-sample-note">按上游、凭据标签、通道、模型与档案分组；模型优先取目标模型。平均首响应与平均首响应后只统计带有效样本的调用，无样本显示“-”；平均生成速度只统计带有效生成样本的调用，无样本显示“-”；同名凭据无法区分，以上不代表上游健康状态。</p>
+    <p className="log-sample-note">{note}</p>
   </section>;
 }
