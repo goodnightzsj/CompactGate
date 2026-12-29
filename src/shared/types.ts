@@ -1462,9 +1462,17 @@ export interface HealthSearchFallback {
   };
 }
 
+export interface HealthProcessRuntime {
+  pid: number;
+  node_version: string;
+  started_at: string;
+  uptime_ms: number;
+}
+
 export interface HealthResponse {
   status: "ok";
   time: string;
+  runtime: HealthProcessRuntime;
   /** Actual bound TCP endpoint; null if no TCP listener is available. */
   listen: string | null;
   logger: LogPersistenceHealth;

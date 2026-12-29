@@ -2,6 +2,7 @@ import type { HealthResponse } from "../../shared/types.js";
 import { compactionModeLabel } from "../logs/log-utils.js";
 import { formatShortDateTime } from "../shared/format.js";
 import { StorageUsageMeter } from "../shared/StorageUsageMeter.js";
+import { formatUptime } from "./health-status.js";
 
 function protocolLabel(protocol: HealthResponse["codex"]["observed_protocol"]): string {
   if (protocol === "mixed") return "混合协议";
@@ -36,6 +37,7 @@ export function HealthRuntimeSection({ health }: { health: HealthResponse | null
   const capture = health.capture ?? { directory: null, bytes: null, max_bytes: 0 };
   const codex = health.codex;
   const identity = health.client_identity;
+  const runtime = health.runtime ?? null;
   const loggerOk = logger.persist_error_count === 0;
   const localVersion = codex.local_client
     ? `${codex.local_client.name} ${codex.local_client.raw_version}${codex.local_client.variant ? ` · ${codex.local_client.variant}` : ""}`
@@ -129,6 +131,20 @@ export function HealthRuntimeSection({ health }: { health: HealthResponse | null
             })}
           </dl>
         </article>
+
+        {runtime && (
+          <article className="health-runtime-card">
+            <div className="health-runtime-card-head">
+              <h3>服务进程</h3>
+              <span className="health-runtime-badge">PID {runtime.pid}</span>
+            </div>
+            <dl>
+              <div><dt>Node.js</dt><dd>{runtime.node_version}</dd></div>
+              <div><dt>启动时间</dt><dd>{formatShortDateTime(runtime.started_at)}</dd></div>
+              <div><dt>运行时长</dt><dd>{formatUptime(runtime.uptime_ms)}</dd></div>
+            </dl>
+          </article>
+        )}
       </div>
     </section>
   );

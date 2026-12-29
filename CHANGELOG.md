@@ -1,3 +1,11 @@
+## 2026-12-30 · 健康页服务进程信息
+
+健康快照与健康页新增服务进程运行信息：PID、Node.js 版本、启动时间与运行时长。
+
+- 共享类型与服务端：`src/shared/types.ts` 新增 `HealthProcessRuntime` 与 `HealthResponse.runtime`；`healthForConfig` 返回 `pid`、`node_version`、`started_at`、`uptime_ms`（启动时间按进程 uptime 计算并保持稳定），`/api/health` 与 SSE `snapshot.health` 同步携带。
+- 健康页：`HealthRuntimeSection` 在“存储与客户端”网格新增“服务进程”卡片（PID 徽标、Node.js 版本、启动时间、`formatUptime` 运行时长）；`.health-runtime-grid` 改为 `repeat(auto-fit, minmax(240px, 1fr))` 自适应列，窄屏仍单列。
+- 测试：扩展 `test/health-storage.test.ts`（API 返回 runtime 字段）与 `test/ui-health-runtime.test.tsx`（服务进程卡片与运行时长格式）。
+
 ## 2026-12-30 · 健康页自动刷新暂停
 
 健康页每 4 秒自动刷新现在可以暂停与恢复，便于在巡检时固定当前采样；手动“刷新状态”仍可随时使用。

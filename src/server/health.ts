@@ -1,6 +1,7 @@
 import type {
   CompactGateConfig,
   CredentialScope,
+  HealthProcessRuntime,
   HealthResponse,
   HealthSearchFallback,
   HealthSearchFallbackEndpoint,
@@ -26,6 +27,17 @@ export function tcpListenAddress(server: Server): string | null {
   const bound = server.address();
   if (!bound || typeof bound === "string") return null;
   return `${bound.family === "IPv6" ? `[${bound.address}]` : bound.address}:${bound.port}`;
+}
+
+const PROCESS_STARTED_AT_MS = Date.now() - Math.round(process.uptime() * 1000);
+
+function processRuntime(): HealthProcessRuntime {
+  return {
+    pid: process.pid,
+    node_version: process.version,
+    started_at: new Date(PROCESS_STARTED_AT_MS).toISOString(),
+    uptime_ms: Math.max(0, Date.now() - PROCESS_STARTED_AT_MS)
+  };
 }
 
 export function healthForConfig(
@@ -72,6 +84,7 @@ export function healthForConfig(
   return {
     status: "ok",
     time: new Date().toISOString(),
+    runtime: processRuntime(),
     listen,
     logger: logger.getPersistenceHealth(),
     capture,

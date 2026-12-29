@@ -112,3 +112,17 @@ export function overallHealthBadge(health: HealthResponse | null): HealthBadge {
 
   return { label: "配置就绪", tone: "good" };
 }
+
+export function formatUptime(ms: number): string {
+  const totalSeconds = Math.max(0, Math.floor(ms / 1000));
+  const days = Math.floor(totalSeconds / 86400);
+  const hours = Math.floor((totalSeconds % 86400) / 3600);
+  const minutes = Math.floor((totalSeconds % 3600) / 60);
+  const seconds = totalSeconds % 60;
+  const parts: string[] = [];
+  if (days > 0) parts.push(`${days} 天`);
+  if (days > 0 || hours > 0) parts.push(`${hours} 小时`);
+  if (days > 0 || hours > 0 || minutes > 0) parts.push(`${minutes} 分`);
+  parts.push(`${seconds} 秒`);
+  return parts.join(" ");
+}

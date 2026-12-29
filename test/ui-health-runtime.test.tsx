@@ -10,8 +10,16 @@ function health(overrides: {
   capture?: Partial<HealthResponse["capture"]>;
   codex?: Partial<HealthResponse["codex"]>;
   identity?: Partial<HealthResponse["client_identity"]>;
+  runtime?: Partial<HealthResponse["runtime"]>;
 } = {}): HealthResponse {
   return {
+    runtime: {
+      pid: 4242,
+      node_version: "v22.15.0",
+      started_at: "2026-12-29T00:00:00.000Z",
+      uptime_ms: 90061000,
+      ...overrides.runtime
+    },
     logger: {
       database_path: "/synthetic/compactgate-logs.sqlite",
       database_bytes: 512 * 1024 * 1024,
@@ -81,6 +89,10 @@ it("renders log persistence, Codex client and client identity details", () => {
   expect(markup).toContain("codex_cli_rs/0.140.0");
   expect(markup).toContain("本机提取");
   expect(markup).toContain("未解析");
+  expect(markup).toContain("服务进程");
+  expect(markup).toContain("PID 4242");
+  expect(markup).toContain("v22.15.0");
+  expect(markup).toContain("1 天 1 小时 1 分 1 秒");
 });
 
 it("shows SQLite and capture storage usage against configured limits", () => {
