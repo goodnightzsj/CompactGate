@@ -1,3 +1,14 @@
+## 2026-12-30 · 配置档案查找筛选
+
+在配置页“档案”页签增加跨 Codex / Claude 的档案查找，档案较多时也能快速定位。
+
+- 查找栏：`ConfigProfilesPanel` 新增共享“查找档案”输入（`.profile-filter-bar`，`role="search"`）、当前展示范围计数（`role="status"`）与条件“清除查找”按钮；查找状态由 `ConfigPage` 持有，切换 Codex / Claude / 全部范围时保留。
+- 匹配规则：`profileMatchesQuery`（`profile-utils.ts`）对空白查询直接匹配；非空查询按空白分词并全部命中（AND），大小写不敏感，覆盖名称、ID、Host、URL、模型覆盖、Claude 模型映射、协议、压缩模式、凭据数量与 OAuth 连接。
+- 列表与排序：`ProfileScopeCard` 仅渲染匹配档案，状态条追加“匹配：N”；无匹配显示虚线空态与提示；查找期间禁用拖拽手柄与方向键排序（提示“清除档案查找后可调整顺序”），清除后恢复。当前运行时与选中档案仍从完整列表解析。
+- 定位联动：从厂商连接卡“定位档案”时先清空查找，避免目标卡片被过滤隐藏。
+- 样式：`config.css` 与 `responsive.css`（≤760px 输入占满行、清除按钮 44px）。
+- 测试：扩展 `test/ui-profile-utils.test.ts`；新增 `test/ui-config-profile-filter.test.tsx`（SSR 过滤/范围计数/空态，jsdom 输入、清除、禁用排序与状态保留）。
+
 ## 2026-12-30 · 日志诊断操作补全：错误复制、正文下载、分组 CSV 与清理回收反馈
 
 补全日志排查中最常用的几个动作。

@@ -46,6 +46,42 @@ export function profileSummary(profile: PublicConfig["profiles"][number]): strin
   ];
 }
 
+export function profileMatchesQuery(
+  profile: PublicConfig["profiles"][number],
+  query: string
+): boolean {
+  const terms = query.trim().toLocaleLowerCase().split(/\s+/).filter(Boolean);
+  if (terms.length === 0) {
+    return true;
+  }
+  const haystack = [
+    profile.name,
+    profile.id,
+    profile.scope,
+    profileSummary(profile).join(" "),
+    profile.primary_host,
+    profile.compact_host,
+    profile.claude_primary_host,
+    profile.claude_compact_host,
+    profile.primary_base_url,
+    profile.compact_base_url,
+    profile.claude_primary_base_url,
+    profile.claude_compact_base_url,
+    profile.primary_reasoning_effort,
+    profile.claude_primary_model_override,
+    profile.claude_compact_model_override,
+    profile.claude_model_map ? JSON.stringify(profile.claude_model_map) : "",
+    upstreamProtocolLabel(profile.primary_upstream_protocol),
+    upstreamProtocolLabel(profile.compact_upstream_protocol),
+    upstreamProtocolLabel(profile.claude_primary_upstream_protocol),
+    upstreamProtocolLabel(profile.claude_compact_upstream_protocol),
+    profile.oauth_account_id ? "OAuth 连接" : "",
+    profile.oauth_account_id,
+    profile.compact_oauth_account_id
+  ].filter(Boolean).join(" ").toLocaleLowerCase();
+  return terms.every((term) => haystack.includes(term));
+}
+
 export function upstreamProtocolLabel(protocol: UpstreamProtocol | null): string {
   switch (protocol) {
     case "openai_responses":

@@ -737,6 +737,13 @@
 
   .profile-card { --profile-handle-size: 44px; }
 
+  .profile-filter-field {
+    flex-basis: 100%;
+    max-width: none;
+  }
+
+  .profile-filter-clear { min-height: 44px; }
+
   .profile-item {
     gap: 10px;
     padding: 10px;

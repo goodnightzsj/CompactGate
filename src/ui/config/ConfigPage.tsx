@@ -64,6 +64,7 @@ export function ConfigPage({
 }) {
   const [crossScopeDraft, setCrossScopeDraft] = useState<CrossScopeProfileDraft | null>(null);
   const [profileToLocate, setProfileToLocate] = useState<{ scope: ConfigProfileScope; id: string } | null>(null);
+  const [profileFilterQuery, setProfileFilterQuery] = useState("");
   const [oauthExpanded, setOAuthExpanded] = useState(false);
   const visibleScope = configTab === "profiles" || displayScope !== "all" ? displayScope : "codex";
   const hasClientScope = configTab !== "logging" && configTab !== "portable" && configTab !== "search";
@@ -263,6 +264,8 @@ export function ConfigPage({
                   });
                 }}
                 onDeleteProfile={actions.requestDeleteSelectedProfile}
+                filterQuery={profileFilterQuery}
+                onFilterQueryChange={setProfileFilterQuery}
                 displayScope={displayScope}
               />
             )}
@@ -273,6 +276,7 @@ export function ConfigPage({
                 <summary>厂商授权与连接管理 · Codex / Claude 共享</summary>
                 <OAuthProfilesPanel config={config} onConfigChange={actions.receiveOAuthConfig}
                   onProfileLocate={(scope, id) => {
+                    setProfileFilterQuery("");
                     setDisplayScope(scope);
                     setProfileToLocate({ scope, id });
                   }} />

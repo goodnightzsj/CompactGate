@@ -8,6 +8,7 @@ import {
   nextUniqueProfileName,
   profileActionLabel,
   profileItemId,
+  profileMatchesQuery,
   profileScopeState,
   profileSummary
 } from "./profile-utils.js";
@@ -36,6 +37,7 @@ export function ProfileScopeCard({
   onDuplicateProfile,
   onCreateProfileForOtherScope,
   onDeleteProfile,
+  filterQuery = "",
   hidden = false
 }: {
   scope: ConfigProfileScope;
@@ -59,6 +61,7 @@ export function ProfileScopeCard({
   onDuplicateProfile: (scope: ConfigProfileScope, profileId?: string) => void | Promise<unknown>;
   onCreateProfileForOtherScope: (profile: PublicConfig["profiles"][number]) => void;
   onDeleteProfile: (scope: ConfigProfileScope, profileId?: string) => void | Promise<void>;
+  filterQuery?: string;
   hidden?: boolean;
 }) {
   const titleId = `${scope}-profile-card-title`;
@@ -75,6 +78,11 @@ export function ProfileScopeCard({
   }, [profileName]);
   const scopeState = config ? profileScopeState(config, scope) : { profiles: [], active_profile_id: null };
   const profiles = scopeState.profiles;
+  const trimmedFilterQuery = filterQuery.trim();
+  const filterActive = trimmedFilterQuery.length > 0;
+  const visibleProfiles = filterActive
+    ? profiles.filter((profile) => profileMatchesQuery(profile, trimmedFilterQuery))
+    : profiles;
   const activeProfile = profiles.find((profile) => profile.id === scopeState.active_profile_id) ?? null;
   const selectedProfile = profiles.find((profile) => profile.id === selectedProfileId) ?? null;
   const scopeLabel = scope === "codex" ? "Codex" : "Claude";
@@ -168,7 +176,7 @@ export function ProfileScopeCard({
     }
     return false;
   }
-  const canReorderProfiles = profiles.length > 1 && !profileBusy;
+  const canReorderProfiles = profiles.length > 1 && !profileBusy && !filterActive;
   const {
     draggedProfileId,
     dropTarget,
@@ -196,6 +204,7 @@ export function ProfileScopeCard({
       <div className="profile-card-status" aria-live="polite">
         <span>当前 {scopeLabel} 运行时档案：<strong>{activeProfile?.name ?? "未绑定档案"}</strong></span>
         <span>已保存：<strong>{profiles.length}</strong></span>
+        {filterActive && <span>匹配：<strong>{visibleProfiles.length}</strong></span>}
         <span>{profileActionLabel(profileState)}</span>
       </div>
 
@@ -250,6 +259,11 @@ export function ProfileScopeCard({
           <strong>{emptyTitle}</strong>
           <span>{emptyDescription}</span>
         </div>
+      ) : visibleProfiles.length === 0 ? (
+        <div className="profile-empty-card profile-filter-empty">
+          <strong>没有匹配的档案</strong>
+          <span>没有档案匹配「{trimmedFilterQuery}」。试试更短的关键词，或清除上方查找。</span>
+        </div>
       ) : (
         <div
           ref={profileListRef}
@@ -258,7 +272,7 @@ export function ProfileScopeCard({
           onDragOver={handleProfileListDragOver}
           onDragLeave={handleProfileListDragLeave}
         >
-          {profiles.map((profile) => {
+          {visibleProfiles.map((profile) => {
             const isActive = profile.id === scopeState.active_profile_id;
             const isSelected = profile.id === selectedProfileId;
             const updateLabel = isActive ? "保存并应用" : "保存档案";
@@ -294,7 +308,7 @@ export function ProfileScopeCard({
                   draggable={canReorderProfiles}
                   disabled={!canReorderProfiles}
                   aria-label={`拖动或用方向键排序 ${profile.name}`}
-                  title="拖动排序，或用 ↑ ↓ 移动"
+                  title={filterActive ? "清除档案查找后可调整顺序" : "拖动排序，或用 ↑ ↓ 移动"}
                   onDragStart={(event) => handleProfileDragStart(event, profile.id)}
                   onDragEnd={resetDragState}
                   onKeyDown={(event) => {

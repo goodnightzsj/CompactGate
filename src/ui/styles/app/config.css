@@ -157,6 +157,7 @@
 /* Animate the existing content nodes, not a keyed form wrapper. */
 .config-section > [role="tabpanel"] > .route-config-stack > *,
 .model-config-workspace > *,
+.profile-filter-bar,
 .profile-scope-grid > :not([hidden]),
 .config-section > [role="tabpanel"] > .logging-storage-panel,
 .config-section > [role="tabpanel"] > .search-fallback-panel,
@@ -283,6 +284,52 @@
 
 .model-fetch-note,
 .config-portable-panel .inline-success { animation: panel-fade-in 160ms var(--ease-out); }
+
+.profile-filter-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 8px 12px;
+  width: 100%;
+  min-width: 0;
+  margin-bottom: 14px;
+}
+
+.profile-filter-field {
+  display: grid;
+  gap: 4px;
+  flex: 1 1 280px;
+  min-width: 0;
+  max-width: 560px;
+}
+
+.profile-filter-field > span {
+  color: var(--ink);
+  font-size: 0.72rem;
+  font-weight: 700;
+}
+
+.profile-filter-input { width: 100%; }
+
+.profile-filter-count {
+  display: inline-flex;
+  align-items: center;
+  min-height: 36px;
+  color: var(--muted);
+  font-size: 0.75rem;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.profile-filter-clear {
+  min-height: 36px;
+  white-space: nowrap;
+}
+
+.profile-filter-empty {
+  border-style: dashed;
+  background: var(--surface);
+}
 
 .profile-scope-grid {
   display: grid;
