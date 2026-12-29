@@ -382,6 +382,19 @@ export class ConfigStore {
     });
   }
 
+  async downloadBackup(backupId: string): Promise<unknown> {
+    return this.queue(async () => {
+      try {
+        return await readConfigBackup(this.configPath, backupId);
+      } catch (error) {
+        if (error instanceof SyntaxError) {
+          throw new ConfigError("Config backup must contain valid JSON.");
+        }
+        throw error;
+      }
+    });
+  }
+
   toPublicConfig(): PublicConfig {
     return buildPublicConfig({
       config: this.get(),

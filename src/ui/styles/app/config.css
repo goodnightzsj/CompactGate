@@ -1807,6 +1807,10 @@
   .config-backup-actions {
     justify-content: flex-start;
   }
+
+  .config-backup-actions .btn {
+    min-height: 44px;
+  }
 }
 
 /* Native <dialog> supplies top layer, centering and padding; only the scrim is ours.

@@ -66,6 +66,42 @@ it("lists backups, confirms restore with draft warning and refreshes the list", 
   }
 });
 
+it("downloads a backup JSON and reports the credential warning", async () => {
+  const payload = { logging: { keep_recent: 11 }, primary: { model_override: "backup-model" } };
+  const fetchMock = vi.fn()
+    .mockResolvedValueOnce(Response.json({ backups }))
+    .mockResolvedValueOnce(Response.json(payload));
+  vi.stubGlobal("fetch", fetchMock);
+  const createObjectURL = vi.fn((_blob: Blob) => "blob:backup");
+  const revokeObjectURL = vi.fn((_url: string) => undefined);
+  vi.stubGlobal("URL", Object.assign(URL, { createObjectURL, revokeObjectURL }));
+  let downloadedName = "";
+  vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(function (this: HTMLAnchorElement) {
+    downloadedName = this.download;
+  });
+  const view = mountPanel();
+  try {
+    await view.render(false);
+    await flush();
+    const button = view.container.querySelector<HTMLButtonElement>(".config-backup-download")!;
+    expect(button.textContent).toBe("下载");
+    await act(async () => button.click());
+    await flush();
+    expect(fetchMock).toHaveBeenLastCalledWith(
+      `/api/config/backups/download?backup_id=${encodeURIComponent(backups[0].id)}`,
+      expect.anything()
+    );
+    expect(createObjectURL).toHaveBeenCalledTimes(1);
+    expect(createObjectURL.mock.calls[0][0]).toBeInstanceOf(Blob);
+    expect(revokeObjectURL).toHaveBeenCalledWith("blob:backup");
+    expect(downloadedName).toBe("compactgate-config-backup-2026-12-29T12-00-00-000Z.json");
+    expect(view.container.textContent).toContain("已下载备份");
+    expect(view.container.textContent).toContain("请按凭据文件保管");
+  } finally {
+    await view.close();
+  }
+});
+
 it("compares a backup with the saved config inline and toggles the diff panel", async () => {
   const diff = {
     backup_id: backups[0].id,

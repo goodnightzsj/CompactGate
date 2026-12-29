@@ -30,6 +30,7 @@ export function ConfigBackupsPanel({
   const [notice, setNotice] = useState<string | null>(null);
   const [pending, setPending] = useState<BackupAction | null>(null);
   const [confirming, setConfirming] = useState<BackupAction | null>(null);
+  const [downloadingId, setDownloadingId] = useState<string | null>(null);
   const [diffState, setDiffState] = useState<DiffState | null>(null);
   const diffRequest = useRef(0);
 
@@ -75,6 +76,28 @@ export function ConfigBackupsPanel({
     void loadDiff(backupId);
   }
 
+  async function downloadBackup(backup: ConfigBackupMetadata) {
+    if (downloadingId || pending) return;
+    setDownloadingId(backup.id);
+    setError(null);
+    setNotice(null);
+    try {
+      const payload = await api<unknown>(`/api/config/backups/download?backup_id=${encodeURIComponent(backup.id)}`);
+      const blob = new Blob([`${JSON.stringify(payload, null, 2)}\n`], { type: "application/json" });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = `compactgate-config-backup-${backup.created_at.replace(/[:.]/g, "-")}.json`;
+      link.click();
+      URL.revokeObjectURL(url);
+      setNotice("已下载备份；文件可能包含直填 API key，请按凭据文件保管。");
+    } catch (cause) {
+      setError(`下载备份失败：${errorSummary(cause)}`);
+    } finally {
+      setDownloadingId(null);
+    }
+  }
+
   async function run(action: BackupAction) {
     if (pending) return;
     setPending(action);
@@ -110,7 +133,7 @@ export function ConfigBackupsPanel({
             备份可能包含直填 API key，请按凭据文件保管。
           </p>
         </div>
-        <button type="button" className="btn btn-sm" disabled={loading || pending !== null} onClick={() => void load()}>
+        <button type="button" className="btn btn-sm" disabled={loading || pending !== null || downloadingId !== null} onClick={() => void load()}>
           {loading ? "刷新中..." : "刷新备份"}
         </button>
       </div>
@@ -145,7 +168,7 @@ export function ConfigBackupsPanel({
                     type="button"
                     className="ghost-button config-backup-diff-toggle"
                     aria-expanded={diffState?.id === backup.id}
-                    disabled={pending !== null}
+                    disabled={pending !== null || downloadingId !== null}
                     onClick={() => toggleDiff(backup.id)}
                   >
                     {diffState?.id === backup.id ? "收起对比" : "对比当前配置"}
@@ -181,15 +204,24 @@ export function ConfigBackupsPanel({
                       <button
                         type="button"
                         className="btn btn-sm config-backup-restore"
-                        disabled={pending !== null}
+                        disabled={pending !== null || downloadingId !== null}
                         onClick={() => setConfirming({ id: backup.id, type: "restore" })}
                       >
                         恢复此备份
                       </button>
                       <button
                         type="button"
+                        className="ghost-button config-backup-download"
+                        disabled={pending !== null || downloadingId !== null}
+                        title="下载这份备份的完整 JSON；文件可能包含直填 API key"
+                        onClick={() => void downloadBackup(backup)}
+                      >
+                        {downloadingId === backup.id ? "下载中..." : "下载"}
+                      </button>
+                      <button
+                        type="button"
                         className="ghost-button config-backup-delete"
-                        disabled={pending !== null}
+                        disabled={pending !== null || downloadingId !== null}
                         onClick={() => setConfirming({ id: backup.id, type: "delete" })}
                       >
                         删除

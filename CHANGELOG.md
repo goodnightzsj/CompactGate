@@ -1,3 +1,11 @@
+## 2026-12-30 · 下载配置版本备份
+
+“备份与迁移”页的每份版本备份新增“下载”，可将该备份的完整 JSON 保存到本地；备份可能包含直填 API key，页面在成功提示中再次提醒按凭据文件保管。
+
+- 服务端：`ConfigStore.downloadBackup(backupId)` 在写队列内读取备份（损坏 JSON 返回 `Config backup must contain valid JSON.`，非法/未知 ID 返回 400）；新增 `GET /api/config/backups/download?backup_id=...`，响应带 `cache-control: no-store` 与 `content-disposition: attachment; filename="<backup_id>"`。
+- 配置页（`ConfigBackupsPanel.tsx`）：备份操作区新增 `.config-backup-download`“下载 / 下载中...”按钮，调用接口后以 `compactgate-config-backup-<created_at>.json` 下载并显示凭据提醒；下载期间禁用对比/恢复/删除/刷新按钮；窄屏操作按钮统一 44px。
+- 测试：扩展 `test/server-config-backups.scenarios.ts`（下载内容、响应头、缺失 ID 400）与 `test/ui-config-backups.test.tsx`（请求、Blob 下载文件名与提示）。
+
 ## 2026-12-30 · 健康页服务进程信息
 
 健康快照与健康页新增服务进程运行信息：PID、Node.js 版本、启动时间与运行时长。

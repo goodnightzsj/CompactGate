@@ -38,6 +38,17 @@ describe("config backup API", () => {
     expect(JSON.stringify(listBody)).not.toContain("api_key");
 
     const backupId = listBody.backups.at(-1)!.id;
+    const downloadResponse = await fetch(
+      `${app.url}/api/config/backups/download?backup_id=${encodeURIComponent(backupId)}`
+    );
+    expect(downloadResponse.status).toBe(200);
+    expect(downloadResponse.headers.get("cache-control")).toBe("no-store");
+    expect(downloadResponse.headers.get("content-disposition")).toContain(backupId);
+    const downloaded = await downloadResponse.json() as { logging: { keep_recent: number } };
+    expect(downloaded.logging.keep_recent).toBe(11);
+    const missingDownload = await fetch(`${app.url}/api/config/backups/download?backup_id=missing`);
+    expect(missingDownload.status).toBe(400);
+
     const missingConfirm = await fetch(`${app.url}/api/config/backups/restore`, {
       method: "POST",
       headers: { "content-type": "application/json" },

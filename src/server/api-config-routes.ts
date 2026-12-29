@@ -117,6 +117,15 @@ export async function handleConfigApi(
     return true;
   }
 
+  if (req.method === "GET" && url.pathname === "/api/config/backups/download") {
+    const backupId = url.searchParams.get("backup_id") ?? "";
+    const payload = await configStore.downloadBackup(backupId);
+    res.setHeader("cache-control", "no-store");
+    res.setHeader("content-disposition", `attachment; filename="${backupId.replace(/[^A-Za-z0-9._-]/g, "_")}"`);
+    sendJson(res, 200, payload);
+    return true;
+  }
+
   if (req.method === "POST" && url.pathname === "/api/config/backups/restore") {
     const body = requireBackupConfirmation(await readJsonBody(req), "restore");
     await commit(() => configStore.restoreBackup(body.backup_id, applyManualProfileSwitch), true);
