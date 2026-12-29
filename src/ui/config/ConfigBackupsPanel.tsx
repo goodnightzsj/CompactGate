@@ -11,9 +11,10 @@ type DiffState =
   | { id: string; status: "error"; error: string };
 
 /**
- * Server-side config backups created before every persisted write. Restoring
- * replaces the live config and current draft, so both destructive actions use
- * an explicit inline confirmation and refresh the rotated backup list after.
+ * Server-side config backups created before every persisted write, plus a
+ * manual snapshot button. Restoring replaces the live config and current
+ * draft, so both destructive actions use an explicit inline confirmation and
+ * refresh the rotated backup list after.
  */
 export function ConfigBackupsPanel({
   restoreBackup,
@@ -31,8 +32,10 @@ export function ConfigBackupsPanel({
   const [pending, setPending] = useState<BackupAction | null>(null);
   const [confirming, setConfirming] = useState<BackupAction | null>(null);
   const [downloadingId, setDownloadingId] = useState<string | null>(null);
+  const [creating, setCreating] = useState(false);
   const [diffState, setDiffState] = useState<DiffState | null>(null);
   const diffRequest = useRef(0);
+  const busy = pending !== null || downloadingId !== null || creating || confirming !== null;
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -77,7 +80,7 @@ export function ConfigBackupsPanel({
   }
 
   async function downloadBackup(backup: ConfigBackupMetadata) {
-    if (downloadingId || pending) return;
+    if (downloadingId || pending || creating) return;
     setDownloadingId(backup.id);
     setError(null);
     setNotice(null);
@@ -95,6 +98,22 @@ export function ConfigBackupsPanel({
       setError(`下载备份失败：${errorSummary(cause)}`);
     } finally {
       setDownloadingId(null);
+    }
+  }
+
+  async function createBackup() {
+    if (creating || pending || downloadingId) return;
+    setCreating(true);
+    setError(null);
+    setNotice(null);
+    try {
+      const payload = await api<{ backup: ConfigBackupMetadata }>("/api/config/backups", { method: "POST" });
+      setNotice(`已创建备份（${formatDateTime(payload.backup.created_at)}）。`);
+      await load();
+    } catch (cause) {
+      setError(`创建备份失败：${errorSummary(cause)}`);
+    } finally {
+      setCreating(false);
     }
   }
 
@@ -126,22 +145,27 @@ export function ConfigBackupsPanel({
     <section className="config-backups-panel" aria-labelledby="config-backups-title">
       <div className="config-backups-head">
         <div>
-          <p className="eyebrow">服务端自动备份</p>
+          <p className="eyebrow">服务端版本备份</p>
           <h3 id="config-backups-title">版本备份</h3>
           <p>
-            每次保存、导入或恢复前会在配置文件旁保留上一份配置，默认只保留最近 3 份。
+            每次保存、导入或恢复前会在配置文件旁保留上一份配置，也可随时“立即备份”当前已保存配置；默认只保留最近 3 份。
             备份可能包含直填 API key，请按凭据文件保管。
           </p>
         </div>
-        <button type="button" className="btn btn-sm" disabled={loading || pending !== null || downloadingId !== null} onClick={() => void load()}>
-          {loading ? "刷新中..." : "刷新备份"}
-        </button>
+        <div className="config-backups-head-actions">
+          <button type="button" className="btn btn-sm config-backup-create" disabled={loading || busy} onClick={() => void createBackup()}>
+            {creating ? "备份中..." : "立即备份"}
+          </button>
+          <button type="button" className="btn btn-sm" disabled={loading || busy} onClick={() => void load()}>
+            {loading ? "刷新中..." : "刷新备份"}
+          </button>
+        </div>
       </div>
 
       {error && (
         <div className="error-banner" role="alert">
           <span>{error}</span>
-          <button type="button" className="btn btn-sm" disabled={loading || pending !== null} onClick={() => void load()}>
+          <button type="button" className="btn btn-sm" disabled={loading || busy} onClick={() => void load()}>
             重试
           </button>
         </div>
@@ -151,7 +175,7 @@ export function ConfigBackupsPanel({
       {backups === null && loading ? (
         <p className="config-backups-empty" role="status">正在读取备份列表…</p>
       ) : backups !== null && backups.length === 0 ? (
-        <p className="config-backups-empty">暂无自动备份；保存或导入一次配置后会出现。</p>
+        <p className="config-backups-empty">暂无备份；保存、导入一次配置或点击“立即备份”后会出现。</p>
       ) : backups !== null && (
         <ul className="config-backups-list">
           {backups.map((backup, index) => {
@@ -168,7 +192,7 @@ export function ConfigBackupsPanel({
                     type="button"
                     className="ghost-button config-backup-diff-toggle"
                     aria-expanded={diffState?.id === backup.id}
-                    disabled={pending !== null || downloadingId !== null}
+                    disabled={busy}
                     onClick={() => toggleDiff(backup.id)}
                   >
                     {diffState?.id === backup.id ? "收起对比" : "对比当前配置"}
@@ -204,7 +228,7 @@ export function ConfigBackupsPanel({
                       <button
                         type="button"
                         className="btn btn-sm config-backup-restore"
-                        disabled={pending !== null || downloadingId !== null}
+                        disabled={busy}
                         onClick={() => setConfirming({ id: backup.id, type: "restore" })}
                       >
                         恢复此备份
@@ -212,7 +236,7 @@ export function ConfigBackupsPanel({
                       <button
                         type="button"
                         className="ghost-button config-backup-download"
-                        disabled={pending !== null || downloadingId !== null}
+                        disabled={busy}
                         title="下载这份备份的完整 JSON；文件可能包含直填 API key"
                         onClick={() => void downloadBackup(backup)}
                       >
@@ -221,7 +245,7 @@ export function ConfigBackupsPanel({
                       <button
                         type="button"
                         className="ghost-button config-backup-delete"
-                        disabled={pending !== null || downloadingId !== null}
+                        disabled={busy}
                         onClick={() => setConfirming({ id: backup.id, type: "delete" })}
                       >
                         删除

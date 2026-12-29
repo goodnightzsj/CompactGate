@@ -177,6 +177,15 @@ export async function listConfigBackups(configPath: string): Promise<ConfigBacku
     .map(({ mtimeMs: _mtimeMs, ...metadata }) => metadata);
 }
 
+export async function createConfigBackup(configPath: string): Promise<ConfigBackupMetadata> {
+  const resolvedPath = path.resolve(configPath);
+  const backupId = await backupCurrentConfig(resolvedPath);
+  if (!backupId) throw new ConfigError("Config file was not found.", 404);
+  await pruneConfigBackups(resolvedPath, MAX_CONFIG_BACKUPS);
+  const stats = await fs.stat(path.join(path.dirname(resolvedPath), backupId));
+  return { id: backupId, created_at: stats.mtime.toISOString(), size_bytes: stats.size };
+}
+
 export async function readConfigBackup(configPath: string, backupId: string): Promise<unknown> {
   const backupPath = resolveConfigBackupPath(configPath, backupId);
   try {

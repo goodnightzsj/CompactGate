@@ -1,3 +1,12 @@
+## 2026-12-30 · 手动创建配置版本备份
+
+“备份与迁移”页的版本备份区新增“立即备份”，可随时把当前已保存配置复制为一份新备份，与自动备份共享同一命名规则、0600 权限与最近 3 份轮换。
+
+- 服务端：`config-file-repository.ts` 新增 `createConfigBackup(configPath)`，通过既有 `backupCurrentConfig` 写入备份、按 `MAX_CONFIG_BACKUPS` 轮换后返回 `{ id, created_at, size_bytes }`，配置文件缺失时抛出 404 `Config file was not found.`；`ConfigStore.createBackup()` 在写队列内调用；新增 `POST /api/config/backups` 返回 `{ backup }`，不修改配置或 revision。
+- 配置页（`ConfigBackupsPanel.tsx`）：页头操作区新增 `.config-backup-create`“立即备份 / 备份中...”按钮，成功后刷新列表并提示“已创建备份（时间）。”；创建、刷新、确认中禁用列表操作；说明文案更新为“服务端版本备份”，空态提示包含手动备份。
+- 样式（`config.css`）：新增 `.config-backups-head-actions` 间距与换行；≤600px 下两个头部按钮等宽伸展且最小高度 44px。
+- 测试：扩展 `test/server-config-backups.scenarios.ts`（POST 创建、下载内容、连续创建后保留 3 份并淘汰最早）、`test/config-backup-retention.test.ts`（`store.createBackup` 轮换）与 `test/ui-config-backups.test.tsx`（点击创建、POST 请求、刷新列表与提示）。
+
 ## 2026-12-30 · 仪表盘趋势 CSV 导出
 
 仪表盘页头新增“导出趋势 CSV”，把当前统计范围的趋势桶导出为 CSV，包含请求、Token、平均与 P50/P95 耗时、首响应、首响应后与生成速度。

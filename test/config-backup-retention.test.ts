@@ -34,6 +34,17 @@ it("normal restoration replaces the main file and rotates to three backups", asy
   expect(await store.listBackups()).toHaveLength(3);
 });
 
+it("creates a manual backup of the current saved config and rotates to three backups", async () => {
+  const { store, file } = await fixture();
+  const created = await store.createBackup();
+  expect(created.id).toContain("backup");
+  expect(created.size_bytes).toBeGreaterThan(0);
+  expect(await readConfigBackup(file, created.id)).toMatchObject({ logging: { keep_recent: 40 } });
+  const backups = await store.listBackups();
+  expect(backups).toHaveLength(3);
+  expect(backups.map((backup) => backup.id)).toContain(created.id);
+});
+
 it.each(["file-chmod", "file-sync"] as const)("a restore failing at %s retains its source backup so it can be retried", async stage => {
   const { store, file, oldest } = await fixture();
   const before = await readFile(file, "utf8");

@@ -111,6 +111,11 @@ export async function handleConfigApi(
     return true;
   }
 
+  if (req.method === "POST" && url.pathname === "/api/config/backups") {
+    sendJson(res, 200, { backup: await configStore.createBackup() });
+    return true;
+  }
+
   if (req.method === "GET" && url.pathname === "/api/config/backups/diff") {
     const backupId = url.searchParams.get("backup_id") ?? "";
     sendJson(res, 200, await configStore.diffBackup(backupId));

@@ -13,6 +13,7 @@ import { DEFAULT_CONFIG } from "./config-defaults.js";
 import { validateImportedConfigContainers } from "./config-import-validation.js";
 import { OAuthStore, type OAuthStoreOptions } from "./oauth-store.js";
 import {
+  createConfigBackup,
   deleteConfigBackup,
   FileCommitError,
   listConfigBackups,
@@ -322,6 +323,10 @@ export class ConfigStore {
   async listBackups(): Promise<ConfigBackupMetadata[]> {
     await this.mutationQueue;
     return listConfigBackups(this.configPath);
+  }
+
+  async createBackup(): Promise<ConfigBackupMetadata> {
+    return this.queue(() => createConfigBackup(this.configPath));
   }
 
   async restoreBackup(backupId: string, onCommit?: ConfigCommitEffect): Promise<CompactGateConfig> {

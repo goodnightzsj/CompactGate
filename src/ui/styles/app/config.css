@@ -1600,6 +1600,13 @@
   min-width: 0;
 }
 
+.config-backups-head-actions {
+  display: flex;
+  flex-wrap: wrap;
+  flex-shrink: 0;
+  gap: 8px;
+}
+
 .config-backups-head h3 {
   margin: 2px 0 0;
   color: var(--ink);
@@ -1798,6 +1805,15 @@
 @media (max-width: 600px) {
   .config-backups-head {
     flex-direction: column;
+  }
+
+  .config-backups-head-actions {
+    width: 100%;
+  }
+
+  .config-backups-head-actions .btn {
+    flex: 1 1 auto;
+    min-height: 44px;
   }
 
   .config-backup-item {

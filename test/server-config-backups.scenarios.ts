@@ -82,4 +82,46 @@ describe("config backup API", () => {
       body: JSON.stringify({ backup_id: deleteId, confirm: true })
     })).resolves.toMatchObject({ status: 400 });
   });
+
+  it("creates a manual backup of the current saved config and rotates the three-backup ring", async () => {
+    const app = await startApp();
+    const patch = await fetch(`${app.url}/api/config`, {
+      method: "PATCH",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ logging: { keep_recent: 77 } })
+    });
+    expect(patch.status).toBe(200);
+
+    const createResponse = await fetch(`${app.url}/api/config/backups`, { method: "POST" });
+    expect(createResponse.status).toBe(200);
+    const created = await createResponse.json() as {
+      backup: { id: string; created_at: string; size_bytes: number };
+    };
+    expect(created.backup.id).toContain("backup");
+    expect(created.backup.size_bytes).toBeGreaterThan(0);
+    expect(Number.isNaN(Date.parse(created.backup.created_at))).toBe(false);
+
+    const listed = await (await fetch(`${app.url}/api/config/backups`)).json() as {
+      backups: Array<{ id: string }>;
+    };
+    expect(listed.backups[0]?.id).toBe(created.backup.id);
+    const downloaded = await (await fetch(
+      `${app.url}/api/config/backups/download?backup_id=${encodeURIComponent(created.backup.id)}`
+    )).json() as { logging: { keep_recent: number } };
+    expect(downloaded.logging.keep_recent).toBe(77);
+
+    const createdIds = [created.backup.id];
+    for (let index = 0; index < 3; index += 1) {
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      const next = await fetch(`${app.url}/api/config/backups`, { method: "POST" });
+      expect(next.status).toBe(200);
+      createdIds.push((await next.json() as { backup: { id: string } }).backup.id);
+    }
+    const rotated = await (await fetch(`${app.url}/api/config/backups`)).json() as {
+      backups: Array<{ id: string }>;
+    };
+    expect(rotated.backups).toHaveLength(3);
+    expect(rotated.backups.map((backup) => backup.id)).toContain(createdIds.at(-1));
+    expect(rotated.backups.map((backup) => backup.id)).not.toContain(createdIds[0]);
+  });
 });

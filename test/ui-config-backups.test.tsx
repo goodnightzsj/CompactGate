@@ -66,6 +66,32 @@ it("lists backups, confirms restore with draft warning and refreshes the list", 
   }
 });
 
+it("creates a manual backup and refreshes the rotated list", async () => {
+  const created = { id: "compactgate.json.backup.1798461413000.created.json", created_at: "2026-12-29T13:00:00.000Z", size_bytes: 4096 };
+  const fetchMock = vi.fn()
+    .mockResolvedValueOnce(Response.json({ backups }))
+    .mockResolvedValueOnce(Response.json({ backup: created }))
+    .mockResolvedValueOnce(Response.json({ backups: [created, backups[0], backups[1]] }));
+  vi.stubGlobal("fetch", fetchMock);
+  const view = mountPanel();
+  try {
+    await view.render(false);
+    await flush();
+    const createButton = view.container.querySelector<HTMLButtonElement>(".config-backup-create")!;
+    expect(createButton.textContent).toBe("立即备份");
+    await act(async () => createButton.click());
+    await flush();
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+    expect(fetchMock.mock.calls[1][0]).toBe("/api/config/backups");
+    expect(fetchMock.mock.calls[1][1]).toMatchObject({ method: "POST" });
+    expect(view.container.textContent).toContain("已创建备份");
+    expect(view.container.querySelectorAll(".config-backup-item")).toHaveLength(3);
+    expect(view.container.querySelector(".config-backup-item strong")?.textContent).toBe("最新备份");
+  } finally {
+    await view.close();
+  }
+});
+
 it("downloads a backup JSON and reports the credential warning", async () => {
   const payload = { logging: { keep_recent: 11 }, primary: { model_override: "backup-model" } };
   const fetchMock = vi.fn()
