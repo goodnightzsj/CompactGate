@@ -40,6 +40,9 @@ export function StudioApp() {
       : undefined,
     onRefreshHealth: pageModels.pageOutlet.healthPage.onRefresh,
     onRefreshLogs: pageModels.pageOutlet.logsPage.onRetryLogs,
+    onToggleLiveLogs: pageModels.pageOutlet.logsPage.onToggleLivePaused,
+    logsLivePaused: pageModels.pageOutlet.logsPage.livePaused,
+    pausedLogCount: pageModels.pageOutlet.logsPage.pausedLiveCount,
     onShowShortcuts: () => setKeyboardHelpOpen(true)
   }), [
     navigation.navigateTo,
@@ -51,6 +54,9 @@ export function StudioApp() {
     pageModels.pageOutlet.dashboardPage.onExport,
     pageModels.pageOutlet.healthPage.onRefresh,
     pageModels.pageOutlet.logsPage.onRetryLogs,
+    pageModels.pageOutlet.logsPage.onToggleLivePaused,
+    pageModels.pageOutlet.logsPage.livePaused,
+    pageModels.pageOutlet.logsPage.pausedLiveCount,
     themeMode,
     setThemeMode
   ]);

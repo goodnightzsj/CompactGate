@@ -20,7 +20,8 @@ it("lists the global, config and log page shortcuts", () => {
     { keys: ["Esc"], label: "关闭对话框" }
   ]);
   expect(groups[1].items).toEqual([{ keys: ["⌘S"], label: "保存未保存的配置草稿" }]);
-  expect(groups[2].items.map((item) => item.keys.join(" "))).toEqual(["J K", "Enter 空格", "Esc", "/"]);
+  expect(groups[2].items.map((item) => item.keys.join(" "))).toEqual(["J K", "Enter 空格", "Esc", "/", "P"]);
+  expect(groups[2].items.find((item) => item.keys.join(" ") === "P")?.label).toBe("暂停或恢复实时日志");
 });
 
 it("renders an accessible dialog that closes via button, Escape and backdrop", async () => {

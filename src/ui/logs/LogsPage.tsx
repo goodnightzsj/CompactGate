@@ -20,7 +20,7 @@ import type {
 import { CustomSelect } from "../shared/CustomSelect.js";
 import { DateRangePicker } from "../analytics/DateRangePicker.js";
 import { LogDetailPanel } from "./LogDetailRow.js";
-import { LogLivePauseButton } from "./LogLivePauseButton.js";
+import { LogLivePauseButton, LogLivePausedNotice, useLogLivePauseShortcut } from "./LogLivePauseButton.js";
 import { LogMobileCard } from "./LogMobileCard.js";
 import { LogRowCells } from "./LogRowCells.js";
 import {
@@ -193,6 +193,7 @@ export function LogsPage({
   onPreviewRoute?: (entry: RequestLogEntry) => void;
   onLoadMore: () => void; onRetryLogs: () => void; error: string | null;
 }) {
+  useLogLivePauseShortcut(onToggleLivePaused);
   const [expandedLogKey, setExpandedLogKey] = useState<string | null>(null);
   // A request id carried in `#logs?…&open=<id>` (shared link, dashboard jump)
   // waits here until the row is present in the loaded window, then expands.
@@ -736,7 +737,7 @@ export function LogsPage({
         <div>
           <p className="eyebrow">流量日志</p>
           <h2>请求日志</h2>
-          {!narrowViewport && <span className="log-keyboard-hint" id={keyboardHintId}>J / K 移动 · Enter / 空格 展开 · / 搜索 · Esc 收起</span>}
+          {!narrowViewport && <span className="log-keyboard-hint" id={keyboardHintId}>J / K 移动 · Enter / 空格 展开 · / 搜索 · P 暂停 · Esc 收起</span>}
         </div>
         <div className="logs-page-actions">
           {onToggleLivePaused && (
@@ -820,6 +821,14 @@ export function LogsPage({
           </span>
         </div>
       </div>
+
+      {onToggleLivePaused && (
+        <LogLivePausedNotice
+          livePaused={livePaused}
+          pausedLiveCount={pausedLiveCount}
+          onToggle={onToggleLivePaused}
+        />
+      )}
 
       <div className="logs-toolbar">
         {drilldown && <div className="logs-drilldown-filters" role="group" aria-label="统计下钻筛选">

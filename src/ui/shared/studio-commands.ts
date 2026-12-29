@@ -82,6 +82,9 @@ export function buildStudioCommands({
   onSaveConfig,
   onRefreshHealth,
   onRefreshLogs,
+  onToggleLiveLogs,
+  logsLivePaused = false,
+  pausedLogCount = 0,
   onShowShortcuts
 }: {
   onNavigate: (page: StudioPage) => void;
@@ -94,6 +97,9 @@ export function buildStudioCommands({
   onSaveConfig?: () => void | Promise<void>;
   onRefreshHealth?: () => void;
   onRefreshLogs?: () => void;
+  onToggleLiveLogs?: () => void;
+  logsLivePaused?: boolean;
+  pausedLogCount?: number;
   onShowShortcuts?: () => void;
 }): CommandPaletteCommand[] {
   const commands: CommandPaletteCommand[] = PAGE_COMMANDS.map(({ page, label, keywords }) => ({
@@ -168,6 +174,17 @@ export function buildStudioCommands({
       group: "操作",
       keywords: "refresh logs requests 刷新 日志 请求",
       run: () => { onRefreshLogs(); }
+    });
+  }
+
+  if (onToggleLiveLogs) {
+    commands.push({
+      id: "toggle-live-logs",
+      label: logsLivePaused ? "恢复实时日志" : "暂停实时日志",
+      hint: logsLivePaused ? (pausedLogCount > 0 ? `${pausedLogCount} 条待处理` : "已暂停") : "实时插入",
+      group: "操作",
+      keywords: "pause resume live logs streaming 暂停 恢复 实时 日志 冻结",
+      run: () => { onToggleLiveLogs(); }
     });
   }
 

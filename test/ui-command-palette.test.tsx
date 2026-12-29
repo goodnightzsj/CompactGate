@@ -123,6 +123,7 @@ it("builds navigation, config tabs, refresh, theme, export and endpoint commands
   const theme = vi.fn();
   const refreshHealth = vi.fn();
   const refreshLogs = vi.fn();
+  const toggleLiveLogs = vi.fn();
   const commands = buildStudioCommands({
     onNavigate: navigate,
     onNavigateConfigTab: navigateTab,
@@ -132,15 +133,17 @@ it("builds navigation, config tabs, refresh, theme, export and endpoint commands
     onThemeModeChange: theme,
     onExport: () => undefined,
     onRefreshHealth: refreshHealth,
-    onRefreshLogs: refreshLogs
+    onRefreshLogs: refreshLogs,
+    onToggleLiveLogs: toggleLiveLogs
   });
   const labels = commands.map((command) => command.label);
   expect(labels).toEqual(expect.arrayContaining([
     "前往总览", "前往日志", "前往配置", "前往健康",
     "前往配置·档案", "前往配置·连接与路由", "前往配置·模型", "前往配置·搜索回退", "前往配置·日志存储", "前往配置·备份与迁移",
-    "主题：浅色", "主题：深色", "主题：自动", "导出配置", "刷新健康状态", "刷新日志",
+    "主题：浅色", "主题：深色", "主题：自动", "导出配置", "刷新健康状态", "刷新日志", "暂停实时日志",
     "复制 OpenAI 端点", "复制 Claude 端点"
   ]));
+  expect(commands.find((command) => command.id === "toggle-live-logs")?.hint).toBe("实时插入");
   commands.find((command) => command.id === "page-logs")!.run();
   expect(navigate).toHaveBeenCalledWith("logs");
   expect(onClose).toHaveBeenCalled();
@@ -150,9 +153,25 @@ it("builds navigation, config tabs, refresh, theme, export and endpoint commands
   expect(theme).toHaveBeenCalledWith("dark");
   commands.find((command) => command.id === "refresh-health")!.run();
   commands.find((command) => command.id === "refresh-logs")!.run();
+  commands.find((command) => command.id === "toggle-live-logs")!.run();
   expect(refreshHealth).toHaveBeenCalledOnce();
   expect(refreshLogs).toHaveBeenCalledOnce();
+  expect(toggleLiveLogs).toHaveBeenCalledOnce();
   expect(commands.find((command) => command.id === "theme-auto")?.hint).toBe("当前");
+
+  const pausedCommands = buildStudioCommands({
+    onNavigate: () => undefined,
+    onClose: () => undefined,
+    health: null,
+    themeMode: "auto",
+    onThemeModeChange: () => undefined,
+    onToggleLiveLogs: () => undefined,
+    logsLivePaused: true,
+    pausedLogCount: 3
+  });
+  const pausedCommand = pausedCommands.find((command) => command.id === "toggle-live-logs")!;
+  expect(pausedCommand.label).toBe("恢复实时日志");
+  expect(pausedCommand.hint).toBe("3 条待处理");
 });
 
 it("recognises the command palette shortcut on macOS and elsewhere", () => {

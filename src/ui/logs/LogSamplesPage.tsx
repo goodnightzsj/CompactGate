@@ -5,7 +5,7 @@ import { streamOutcomeLabel } from "../../shared/stream-outcome.js";
 import { logSearchRecoveryFilterLabel } from "../../shared/web-search-recovery.js";
 import { formatDurationMs } from "../shared/format.js";
 import type { LogsPage } from "./LogsPage.js";
-import { LogLivePauseButton } from "./LogLivePauseButton.js";
+import { LogLivePauseButton, LogLivePausedNotice, useLogLivePauseShortcut } from "./LogLivePauseButton.js";
 import { LogSampleGroups, type LogSampleGroupTarget } from "./LogSampleGroups.js";
 import { logDrilldownRange } from "./log-time-presets.js";
 import { ALL_HOSTS_FILTER } from "./log-utils.js";
@@ -23,6 +23,7 @@ export function LogSamplesPage({
   error, onRetryLogs, onLoadMore, drilldown, routeFilter, statusFilter, hostFilter, searchFilter, keyNameFilter, outcomeFilter, endpointFilter, statusCodeFilter, errorSummaryFilter, minDurationMs, maxDurationMs, minFirstTokenMs, maxFirstTokenMs, minPostFirstTokenMs, maxPostFirstTokenMs, minGenerationTps, maxGenerationTps, searchRecoveryFilter, sceneFilter, profileIdFilter, profileOptions, onBack,
   onOpenGroupInLogs
 }: LogSamplesPageProps) {
+  useLogLivePauseShortcut(onToggleLivePaused);
   const drilldownRange = drilldown ? logDrilldownRange(drilldown) : null;
   const profileLabel = profileIdFilter === undefined ? null
     : !profileIdFilter ? "未记录档案"
@@ -69,6 +70,13 @@ export function LogSamplesPage({
         <button type="button" className="btn btn-sm" onClick={onBack}>返回请求日志</button>
       </div>
     </div>
+    {onToggleLivePaused && (
+      <LogLivePausedNotice
+        livePaused={livePaused}
+        pausedLiveCount={pausedLiveCount}
+        onToggle={onToggleLivePaused}
+      />
+    )}
     <p className="log-sample-scope">{scope || "未限定筛选条件"}。与请求日志共用筛选，可返回调整。</p>
 
     {error && <div className="error-banner page-error-banner" role="alert">

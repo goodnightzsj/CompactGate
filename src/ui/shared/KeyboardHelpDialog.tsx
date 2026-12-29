@@ -33,7 +33,8 @@ export function keyboardShortcutGroups(
         { keys: ["J", "K"], label: "在可见请求行之间移动焦点" },
         { keys: ["Enter", "空格"], label: "展开或收起当前行" },
         { keys: ["Esc"], label: "收起详情并回到触发行" },
-        { keys: ["/"], label: "聚焦搜索框" }
+        { keys: ["/"], label: "聚焦搜索框" },
+        { keys: ["P"], label: "暂停或恢复实时日志" }
       ]
     }
   ];

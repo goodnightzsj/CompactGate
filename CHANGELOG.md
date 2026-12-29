@@ -1,3 +1,12 @@
+## 2026-12-30 · 日志实时暂停增强
+
+为暂停实时日志补充状态提示条、键盘快捷键与命令面板入口，暂停状态更易发现与恢复。
+
+- 暂停提示条：`LogLivePausedNotice`（`src/ui/logs/LogLivePauseButton.tsx`）在日志页与样本概览顶部显示“实时更新已暂停…期间新增 N 条请求”并提供“恢复并刷新”；`logs.css` 新增 `.logs-live-paused-notice`，窄屏按钮 44px。
+- 快捷键：共享 `useLogLivePauseShortcut` 在日志页与样本概览支持按 `P` 暂停/恢复（忽略输入控件与模态框）；`LogLivePauseButton` 添加 `aria-keyshortcuts="P"`，日志页键盘提示与 `KeyboardHelpDialog` 同步说明。
+- 命令面板：`buildStudioCommands` 新增 `toggle-live-logs`（按状态显示“暂停实时日志 / 恢复实时日志”与待处理计数），`StudioApp` 接入 `logsPage` 状态与回调。
+- 测试：扩展 `test/ui-log-live-pause.test.tsx`（提示条、P 快捷键、提示条恢复）、`test/ui-log-keyboard.test.tsx`（P 忽略输入框）、`test/ui-keyboard-help.test.tsx` 与 `test/ui-command-palette.test.tsx`（命令与待处理提示）。
+
 ## 2026-12-30 · 日志实时暂停
 
 日志页与样本概览新增“暂停实时”开关：暂停期间保持当前已加载列表不变，只累计新的插入事件，恢复后刷新首屏。

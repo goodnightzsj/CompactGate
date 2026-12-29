@@ -34,13 +34,15 @@ it("walks rows with J/K, expands with Enter, collapses with Escape and focuses s
   const container = document.createElement("div"); document.body.append(container);
   const root = createRoot(container);
   const logs = [log("row-1", 0), log("row-2", 1), log("row-3", 2)];
+  const onToggleLivePaused = vi.fn();
   const props: ComponentProps<typeof LogsPage> = {
     logs, logCounts: { all: 3, primary: 3, compact: 0, claude: 0 }, providerCounts: { all: 3, openai: 3, claude: 0 },
     statusCounts: { all: 3, normal: 3, error: 0 }, totalLogCount: 3, allLogCount: 3, hostOptions: [],
     hasMoreLogs: false, isLoadingLogs: false, isLoadingMoreLogs: false, hasStaleLogs: false,
     routeFilter: "all", statusFilter: "all", hostFilter: ALL_HOSTS_FILTER, searchFilter: "", error: null,
     onDrilldownChange: noop, onRouteFilterChange: noop, onStatusFilterChange: noop, onHostFilterChange: noop,
-    onSearchFilterChange: noop, onLoadMore: noop, onRetryLogs: noop, onOpenSamples: noop
+    onSearchFilterChange: noop, onLoadMore: noop, onRetryLogs: noop, onOpenSamples: noop,
+    onToggleLivePaused
   };
   const press = async (key: string, target: EventTarget = window) => {
     await act(async () => {
@@ -72,6 +74,11 @@ it("walks rows with J/K, expands with Enter, collapses with Escape and focuses s
     expect(document.activeElement).toBe(search);
     await press("j", search);
     expect(document.activeElement).toBe(search);
+
+    await press("p");
+    expect(onToggleLivePaused).toHaveBeenCalledTimes(1);
+    await press("p", search);
+    expect(onToggleLivePaused).toHaveBeenCalledTimes(1);
   } finally {
     await act(async () => root.unmount());
   }

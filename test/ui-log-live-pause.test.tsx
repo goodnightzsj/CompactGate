@@ -4,7 +4,7 @@ import { createRoot } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { HealthResponse, PublicConfig, RequestLogEntry, RequestLogPage } from "../src/shared/types.js";
 import { useLogFeed } from "../src/ui/hooks/useLogFeed.js";
-import { LogLivePauseButton } from "../src/ui/logs/LogLivePauseButton.js";
+import { LogLivePauseButton, LogLivePausedNotice, useLogLivePauseShortcut } from "../src/ui/logs/LogLivePauseButton.js";
 import { emptyLogPage } from "../src/ui/logs/log-utils.js";
 
 const noop = () => undefined;
@@ -60,14 +60,18 @@ it("pauses live inserts and snapshot log merges, counts new requests and reloads
 
     const toggle = container.querySelector<HTMLButtonElement>(".logs-live-toggle")!;
     expect(toggle.textContent).toBe("暂停实时");
+    expect(toggle.getAttribute("aria-keyshortcuts")).toBe("P");
+    expect(container.querySelector(".logs-live-paused-notice")).toBeNull();
     await act(async () => toggle.click());
     expect(container.querySelector("[data-paused]")?.textContent).toBe("1");
     expect(toggle.textContent).toBe("恢复实时");
+    expect(container.querySelector(".logs-live-paused-notice")?.textContent).toContain("实时更新已暂停；当前列表保持不变");
 
     await act(async () => source.emit("log", { operation: "insert", entry: log("d") }));
     expect(ids(container)).toBe("c,a");
     expect(container.querySelector("[data-count]")?.textContent).toBe("1");
     expect(toggle.textContent).toBe("恢复实时 · 1 条");
+    expect(container.querySelector(".logs-live-paused-notice")?.textContent).toContain("期间新增 1 条请求");
 
     await act(async () => source.emit("snapshot", {
       config: { revision: "r2" },
@@ -87,6 +91,18 @@ it("pauses live inserts and snapshot log merges, counts new requests and reloads
     expect(fetchCount).toBe(2);
     expect(ids(container)).toBe("e,f");
     expect(toggle.textContent).toBe("暂停实时");
+    expect(container.querySelector(".logs-live-paused-notice")).toBeNull();
+
+    await act(async () => {
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "p", bubbles: true, cancelable: true }));
+    });
+    expect(container.querySelector("[data-paused]")?.textContent).toBe("1");
+    const noticeButton = container.querySelector<HTMLButtonElement>(".logs-live-paused-notice button")!;
+    expect(noticeButton.textContent).toBe("恢复并刷新");
+    await act(async () => noticeButton.click());
+    await settle();
+    expect(container.querySelector("[data-paused]")?.textContent).toBe("0");
+    expect(fetchCount).toBe(3);
   } finally {
     await act(async () => root.unmount());
   }
@@ -109,12 +125,18 @@ function Harness({
     setHealth,
     setCodexStatus: noop
   });
+  useLogLivePauseShortcut(feed.toggleLivePaused);
   return (
     <>
       <output data-ids>{feed.logPage.logs.map((entry) => entry.request_id).join(",")}</output>
       <output data-paused>{feed.livePaused ? "1" : "0"}</output>
       <output data-count>{feed.pausedLiveCount}</output>
       <LogLivePauseButton
+        livePaused={feed.livePaused}
+        pausedLiveCount={feed.pausedLiveCount}
+        onToggle={feed.toggleLivePaused}
+      />
+      <LogLivePausedNotice
         livePaused={feed.livePaused}
         pausedLiveCount={feed.pausedLiveCount}
         onToggle={feed.toggleLivePaused}

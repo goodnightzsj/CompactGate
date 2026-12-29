@@ -368,6 +368,26 @@
   color: var(--amber);
 }
 
+.logs-live-paused-notice {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  margin: 0 0 12px;
+  padding: 8px 12px;
+  border: 1px solid color-mix(in srgb, var(--amber) 36%, var(--hairline));
+  border-radius: var(--radius-sm);
+  background: var(--amber-soft);
+  color: var(--amber);
+  font-size: var(--text-caption);
+}
+
+.logs-live-paused-notice span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
 .logs-queue-indicator {
   display: inline-flex;
   align-items: center;
@@ -2072,6 +2092,10 @@
 
   .logs-page-actions {
     justify-content: flex-start;
+  }
+
+  .logs-live-paused-notice .btn {
+    min-height: 44px;
   }
 
   .log-table-full {
