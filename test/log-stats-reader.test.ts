@@ -968,4 +968,37 @@ describe("log statistics reader", () => {
     expect(bounds.filter((detail) => detail.includes("SEARCH request_logs USING COVERING INDEX idx_request_logs_time"))).toHaveLength(2);
     expect(bounds.some((detail) => detail.includes("SCAN request_logs"))).toBe(false);
   });
+
+  it("uses profile and scene indexes for recent rows", async () => {
+    const { writer } = await fixture(100);
+    const plan = (sql: string, ...params: string[]) => writer.prepare(`EXPLAIN QUERY PLAN ${sql}`)
+      .all(...params).map((row) => String(row.detail)).join("\n");
+    expect(plan("SELECT id FROM request_logs WHERE profile_id = ? ORDER BY id DESC LIMIT 200", "profile-a"))
+      .toContain("idx_request_logs_profile_id");
+    expect(plan("SELECT id FROM request_logs WHERE claude_scene = ? ORDER BY id DESC LIMIT 200", "default"))
+      .toContain("idx_request_logs_scene_id");
+  });
+
+  it("serves repeated reads while the database is unchanged and refreshes overview on every response", async () => {
+    const { logger, writer } = await fixture(10);
+    const first = await logger.statsAsync({ ...range, includeOverview: true });
+    await nextTurn();
+    const second = await logger.statsAsync({ ...range, includeOverview: true });
+    expect(second.summary).toEqual(first.summary);
+    expect(second.range.includeOverview).toBe(true);
+    expect(second.overview?.retained.summary.requests).toBe(10);
+    expect(second.generated_at >= first.generated_at).toBe(true);
+
+    const page = { limit: 10, offset: 0 };
+    const pageFirst = await logger.pageAsync(page);
+    const pageSecond = await logger.pageAsync(page);
+    expect(pageSecond).toEqual(pageFirst);
+
+    writer.exec("UPDATE request_logs SET input_tokens = 99, total_tokens = 99 WHERE id = 1");
+    const updated = await logger.statsAsync({ ...range, includeOverview: true });
+    expect(updated.summary).toMatchObject({ input_tokens: 189, total_tokens: 189 });
+    expect(updated.overview?.retained.summary).toMatchObject({ input_tokens: 189, total_tokens: 189 });
+    const updatedPage = await logger.pageAsync(page);
+    expect(updatedPage.logs.find((entry) => entry.request_id === "1")?.input_tokens).toBe(99);
+  });
 });

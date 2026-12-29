@@ -594,6 +594,19 @@ function calendarGroups(from: string, to: string, timeZone: string) {
   return { dates: [...dates].sort(), offsetSql, params };
 }
 
+/**
+ * Time-relative overview block (recent 1m/5m, today, retained). Kept separate
+ * from the core snapshot so the worker cache can reuse unchanged aggregates
+ * while recomputing these windows against the current clock.
+ */
+export function readLogStatsOverview(
+  db: DatabaseSync,
+  options: LogStatsOptions,
+  generatedAt: string = new Date().toISOString()
+): NonNullable<LogStatsSnapshot["overview"]> {
+  return readOverview(db, options.to, generatedAt, options.calendar_tz, options.route, options.scene, options.profile_id);
+}
+
 function readOverview(
   db: DatabaseSync,
   to: string,

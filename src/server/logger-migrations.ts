@@ -58,10 +58,28 @@ export function migratePersistedSchema(db: DatabaseSync): void {
 
   reconcileBodyStatuses(db);
   ensureRequestIdIndex(db);
+  ensureLogQueryIndexes(db);
   db.exec(`
     CREATE INDEX IF NOT EXISTS idx_request_logs_capture_path
       ON request_logs(capture_path)
       WHERE capture_path IS NOT NULL;
+  `);
+}
+
+/**
+ * Profile and scene page filters were added after the original schema and
+ * previously scanned the whole table before ORDER BY id. Keep the footprint
+ * small: two covering id-ordered indexes are enough for the log page; stats
+ * ranges continue to use the existing time/route indexes and the worker cache.
+ */
+function ensureLogQueryIndexes(db: DatabaseSync): void {
+  db.exec(`
+    CREATE INDEX IF NOT EXISTS idx_request_logs_profile_id
+      ON request_logs(profile_id, id DESC)
+      WHERE profile_id IS NOT NULL;
+    CREATE INDEX IF NOT EXISTS idx_request_logs_scene_id
+      ON request_logs(claude_scene, id DESC)
+      WHERE claude_scene IS NOT NULL;
   `);
 }
 

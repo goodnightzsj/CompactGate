@@ -1,3 +1,11 @@
+## 2026-12-29 · 日志读取快照缓存与档案/场景查询索引
+
+降低重复统计轮询与筛选分页的 SQLite 读取成本，不改变统计字段、筛选语义或 API 响应结构。
+
+- 读取缓存：新增 `src/server/log-read-cache.ts`（规范化 key + 按 SQLite `PRAGMA data_version` 整批失效的 LRU，默认 8 项）；`log-stats-worker.ts` 缓存统计核心快照与日志页快照，数据库任何连接提交后自动失效。带 `includeOverview` 的完整统计只缓存行聚合，每次响应重新计算 1 分钟/5 分钟时间窗与 `generated_at`，并保留完整/用量视图各自的 `range` 回显语义；`logger-analytics.ts` 导出 `readLogStatsOverview` 供 worker 复用。
+- 查询索引：`logger-migrations.ts` 新增两个部分索引 `idx_request_logs_profile_id(profile_id, id DESC)` 与 `idx_request_logs_scene_id(claude_scene, id DESC)`（`WHERE ... IS NOT NULL`）；档案/场景日志页查询计划由 `SCAN request_logs` 变为 `SEARCH ... USING COVERING INDEX`，写放大受限于非空行。
+- 测试：新增 `test/log-read-cache.test.ts`；扩展 `test/log-stats-reader.test.ts`（索引计划、缓存命中下 overview 重算与写入失效）与 `test/logger.test.ts`（新索引断言；120 KiB 字节上限测试按新增索引校准为 128 KiB，保持“先清正文、保留元数据”的验证目标）。
+
 ## 2026-12-29 · 表格可读性收敛（日志完整列、仪表盘模型路径与分布行、用量时段明细、总览端点列）
 
 消除桌面宽度下表格单元格被横向裁切的问题，不改变接口、字段语义或数据来源。

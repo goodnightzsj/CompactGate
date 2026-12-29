@@ -962,7 +962,8 @@ describe("RequestLogger", () => {
     const dir = await mkdtemp(path.join(os.tmpdir(), "compactgate-logger-"));
     cleanup.push(() => rm(dir, { recursive: true, force: true }));
     const databasePath = path.join(dir, "compactgate-logs.sqlite");
-    const maxDatabaseBytes = 120 * 1024;
+    // 128 KiB leaves room for the two partial profile/scene indexes while still forcing body purges.
+    const maxDatabaseBytes = 128 * 1024;
     const logger = new RequestLogger(10, databasePath, {
       maxDatabaseBytes
     });
@@ -1416,6 +1417,12 @@ describe("getByRequestId", () => {
         unique: 0,
         partial: 1
       });
+      for (const name of [
+        "idx_request_logs_profile_id",
+        "idx_request_logs_scene_id"
+      ]) {
+        expect(indexes.find((index) => index.name === name)).toMatchObject({ unique: 0, partial: 1 });
+      }
     } finally {
       db.close();
     }
@@ -1541,13 +1548,14 @@ describe("runtime configuration", () => {
       };
       configurableLogger.configure({
         keepRecent: 10,
-        maxDatabaseBytes: 120 * 1024
+        // Includes the two partial profile/scene indexes added with the query indexes.
+        maxDatabaseBytes: 128 * 1024
       });
 
       const page = logger.page({ limit: 10, offset: 0 });
       expect(page.all_total).toBe(6);
       expect(page.logs.every((entry) => entry.body_status === "purged")).toBe(true);
-      expect(databaseFootprintBytes(databasePath)).toBeLessThanOrEqual(120 * 1024);
+      expect(databaseFootprintBytes(databasePath)).toBeLessThanOrEqual(128 * 1024);
     } finally {
       logger.close();
     }
