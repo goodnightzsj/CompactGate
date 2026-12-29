@@ -1,3 +1,12 @@
+## 2026-12-30 · 日志视图导出与导入
+
+日志页“已保存的筛选视图”支持导出为 JSON 文件与从文件导入，便于在不同浏览器或机器间迁移调查视图。
+
+- 视图文件格式（`log-views.ts`）：`serializeLogViews` 输出 `{ version: 1, exported_at, views }`；`parseLogViewsImport` 接受版本化文档或裸数组，复用 `parseLogViews` 校验并返回忽略数量，非法 JSON/缺视图列表给出中文错误；`mergeImportedLogViews` 按名称合并（同名覆盖筛选、保留原 ID，新视图追加并规避 ID 冲突，最多保留 20 个）。
+- 工具栏（`LogSavedViews.tsx`）：新增 `.logs-saved-view-export`“导出视图”（无视图时禁用）与 `.logs-saved-view-import`“导入视图”（隐藏 file input），导出下载 `compactgate-log-views-<时间>.json` 并提示数量；导入后显示新增/覆盖/忽略数量或错误，失败以 `role="alert"` 呈现。
+- 样式（`logs.css`）：新增 `.logs-saved-view-feedback.is-ok/.is-error`。
+- 测试：新增 `test/ui-log-view-transfer.test.ts`（导出/导入/合并/错误）；扩展 `test/ui-log-saved-view-state.test.tsx`（导出下载、导入合并、错误提示）。
+
 ## 2026-12-30 · 下载配置版本备份
 
 “备份与迁移”页的每份版本备份新增“下载”，可将该备份的完整 JSON 保存到本地；备份可能包含直填 API key，页面在成功提示中再次提醒按凭据文件保管。

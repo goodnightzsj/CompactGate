@@ -10,6 +10,7 @@ import {
   createLogSavedView,
   LOG_VIEWS_STORAGE_KEY,
   readLogViews,
+  serializeLogViews,
   writeLogViews
 } from "../src/ui/logs/log-views.js";
 
@@ -89,6 +90,74 @@ describe("LogSavedViews active state", () => {
       await act(async () => container.querySelector<HTMLButtonElement>("[data-change]")!.click());
       expect(container.querySelector(".logs-saved-view")?.className).toBe("logs-saved-view is-modified");
       expect(container.querySelector(".logs-saved-view-update")?.getAttribute("aria-label")).toBe("用当前筛选更新视图 超时");
+    } finally {
+      await act(async () => root.unmount());
+    }
+  });
+
+  it("exports saved views as JSON and imports or rejects view files", async () => {
+    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+    const saved = createLogSavedView("错误", {
+      route: "all",
+      status: "error",
+      host: ALL_HOSTS_FILTER,
+      search: ""
+    }, 7);
+    writeLogViews([saved]);
+    const createObjectURL = vi.fn((_blob: Blob) => "blob:views");
+    const revokeObjectURL = vi.fn((_url: string) => undefined);
+    vi.stubGlobal("URL", Object.assign(URL, { createObjectURL, revokeObjectURL }));
+    let downloadedName = "";
+    vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(function (this: HTMLAnchorElement) {
+      downloadedName = this.download;
+    });
+    const container = document.createElement("div");
+    document.body.append(container);
+    const root = createRoot(container);
+    try {
+      await act(async () => root.render(<Harness />));
+      await act(async () => container.querySelector<HTMLButtonElement>(".logs-saved-view-export")!.click());
+      expect(createObjectURL).toHaveBeenCalledTimes(1);
+      expect(createObjectURL.mock.calls[0][0]).toBeInstanceOf(Blob);
+      expect(revokeObjectURL).toHaveBeenCalledWith("blob:views");
+      expect(downloadedName).toMatch(/^compactgate-log-views-.*\.json$/);
+      expect(container.querySelector(".logs-saved-view-feedback")?.textContent).toBe("已导出 1 个日志视图。");
+
+      const importInput = container.querySelector<HTMLInputElement>('input[type="file"]')!;
+      const imported = serializeLogViews([
+        createLogSavedView("慢请求", {
+          route: "all",
+          status: "all",
+          host: ALL_HOSTS_FILTER,
+          search: "",
+          minDurationMs: 5000
+        }, 8),
+        createLogSavedView("错误", {
+          route: "all",
+          status: "normal",
+          host: ALL_HOSTS_FILTER,
+          search: ""
+        }, 9)
+      ]);
+      const importFile = async (text: string) => {
+        Object.defineProperty(importInput, "files", {
+          configurable: true,
+          value: [{ text: async () => text }]
+        });
+        await act(async () => {
+          importInput.dispatchEvent(new Event("change", { bubbles: true }));
+          await new Promise((resolve) => setTimeout(resolve, 0));
+        });
+      };
+      await importFile(imported);
+      expect(readLogViews()).toHaveLength(2);
+      expect(readLogViews().find((view) => view.name === "错误")?.filters.status).toBe("normal");
+      expect(container.querySelector(".logs-saved-view-feedback")?.textContent).toBe("已导入 1 个新视图，覆盖 1 个同名视图。");
+
+      await importFile("{not json");
+      expect(container.querySelector(".logs-saved-view-feedback")?.textContent).toBe("导入视图失败：导入文件不是有效的 JSON。");
+      expect(container.querySelector(".logs-saved-view-feedback")?.getAttribute("role")).toBe("alert");
+      expect(readLogViews()).toHaveLength(2);
     } finally {
       await act(async () => root.unmount());
     }

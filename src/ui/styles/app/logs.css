@@ -1013,6 +1013,15 @@
 
 .logs-saved-view-error { color: var(--brick); }
 
+.logs-saved-view-feedback {
+  color: var(--muted);
+  font-size: 0.72rem;
+  overflow-wrap: anywhere;
+}
+
+.logs-saved-view-feedback.is-ok { color: var(--forest); }
+.logs-saved-view-feedback.is-error { color: var(--brick); }
+
 @media (pointer: coarse) {
   .logs-saved-view-apply,
   .logs-saved-view-update,

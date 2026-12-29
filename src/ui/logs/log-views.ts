@@ -145,6 +145,70 @@ export function writeLogViews(views: LogSavedView[], storage: StorageLike | null
   }
 }
 
+export const LOG_VIEWS_EXPORT_VERSION = 1;
+
+export interface LogViewsExportDocument {
+  version: 1;
+  exported_at: string;
+  views: LogSavedView[];
+}
+
+export function buildLogViewsExport(views: LogSavedView[], now: Date = new Date()): LogViewsExportDocument {
+  return {
+    version: LOG_VIEWS_EXPORT_VERSION,
+    exported_at: now.toISOString(),
+    views: views.map((view) => ({ ...view, filters: { ...view.filters } }))
+  };
+}
+
+export function serializeLogViews(views: LogSavedView[], now: Date = new Date()): string {
+  return JSON.stringify(buildLogViewsExport(views, now), null, 2);
+}
+
+/** Parses either a versioned export document or a bare array of saved views. */
+export function parseLogViewsImport(raw: string): { views: LogSavedView[]; skipped: number } {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    throw new Error("导入文件不是有效的 JSON。");
+  }
+  const list = Array.isArray(parsed)
+    ? parsed
+    : parsed && typeof parsed === "object" && Array.isArray((parsed as { views?: unknown }).views)
+      ? (parsed as { views: unknown[] }).views
+      : null;
+  if (!list) throw new Error("导入文件缺少视图列表。");
+  const views = parseLogViews(JSON.stringify(list));
+  return { views, skipped: Math.max(0, list.length - views.length) };
+}
+
+export function mergeImportedLogViews(
+  existing: LogSavedView[],
+  imported: LogSavedView[]
+): { views: LogSavedView[]; added: number; replaced: number } {
+  const merged = existing.map((view) => ({ ...view, filters: { ...view.filters } }));
+  let added = 0;
+  let replaced = 0;
+  for (const importedView of imported) {
+    const sameName = merged.find((view) => view.name === importedView.name);
+    if (sameName) {
+      sameName.filters = logViewFiltersFromState(importedView.filters);
+      replaced += 1;
+      continue;
+    }
+    let id = importedView.id;
+    let suffix = 1;
+    while (merged.some((view) => view.id === id)) {
+      id = `${importedView.id}-imported-${suffix}`;
+      suffix += 1;
+    }
+    merged.push({ ...importedView, id, filters: logViewFiltersFromState(importedView.filters) });
+    added += 1;
+  }
+  return { views: merged.slice(-LOG_VIEWS_MAX), added, replaced };
+}
+
 export function createLogSavedView(name: string, filters: LogFilterState, now = Date.now()): LogSavedView {
   const trimmed = name.trim().slice(0, LOG_VIEW_NAME_MAX);
   return {

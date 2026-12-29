@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type ChangeEvent, type FormEvent } from "react";
 import type { LogFilterState } from "./log-filter-url.js";
 import {
   createLogSavedView,
@@ -7,7 +7,10 @@ import {
   logViewFiltersFromState,
   logViewMatchesFilters,
   logViewSummary,
+  mergeImportedLogViews,
+  parseLogViewsImport,
   readLogViews,
+  serializeLogViews,
   writeLogViews,
   type LogSavedView
 } from "./log-views.js";
@@ -31,7 +34,9 @@ export function LogSavedViews({
   const [name, setName] = useState("");
   const [activeViewId, setActiveViewId] = useState<string | null>(null);
   const [storageError, setStorageError] = useState<string | null>(null);
+  const [importFeedback, setImportFeedback] = useState<{ tone: "ok" | "error"; text: string } | null>(null);
   const inputRef = useRef<HTMLInputElement>(null);
+  const importInputRef = useRef<HTMLInputElement>(null);
   const matchedView = views.find((view) => logViewMatchesFilters(view, filters)) ?? null;
   const matchedViewId = matchedView?.id ?? null;
   const activeView = matchedView ?? views.find((view) => view.id === activeViewId) ?? null;
@@ -79,6 +84,42 @@ export function LogSavedViews({
   function cancelNaming() {
     setNaming(false);
     setName("");
+  }
+
+  function exportViews() {
+    if (views.length === 0) return;
+    const blob = new Blob([`${serializeLogViews(views)}\n`], { type: "application/json" });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = `compactgate-log-views-${new Date().toISOString().replace(/[:.]/g, "-")}.json`;
+    link.click();
+    URL.revokeObjectURL(url);
+    setImportFeedback({ tone: "ok", text: `已导出 ${views.length} 个日志视图。` });
+  }
+
+  async function importViews(event: ChangeEvent<HTMLInputElement>) {
+    const file = event.target.files?.[0];
+    event.target.value = "";
+    if (!file) return;
+    try {
+      const { views: imported, skipped } = parseLogViewsImport(await file.text());
+      if (imported.length === 0) {
+        setImportFeedback({ tone: "error", text: "导入文件中没有可用的视图。" });
+        return;
+      }
+      const result = mergeImportedLogViews(views, imported);
+      persist(result.views);
+      setImportFeedback({
+        tone: "ok",
+        text: `已导入 ${result.added} 个新视图${result.replaced > 0 ? `，覆盖 ${result.replaced} 个同名视图` : ""}${skipped > 0 ? `，忽略 ${skipped} 条无效记录` : ""}。`
+      });
+    } catch (error) {
+      setImportFeedback({
+        tone: "error",
+        text: `导入视图失败：${error instanceof Error ? error.message : "未知错误"}`
+      });
+    }
   }
 
   return (
@@ -157,6 +198,36 @@ export function LogSavedViews({
         >
           保存当前筛选
         </button>
+      )}
+      <button
+        type="button"
+        className="btn btn-sm logs-saved-view-export"
+        disabled={views.length === 0}
+        title={views.length > 0 ? "导出全部已保存视图为 JSON 文件" : "暂无可导出的视图"}
+        onClick={exportViews}
+      >
+        导出视图
+      </button>
+      <button
+        type="button"
+        className="btn btn-sm logs-saved-view-import"
+        title="从 JSON 文件导入视图；同名视图会覆盖筛选"
+        onClick={() => importInputRef.current?.click()}
+      >
+        导入视图
+      </button>
+      <input
+        ref={importInputRef}
+        className="visually-hidden"
+        type="file"
+        accept="application/json,.json"
+        aria-label="导入日志视图文件"
+        onChange={(event) => void importViews(event)}
+      />
+      {importFeedback && (
+        <span className={`logs-saved-view-feedback is-${importFeedback.tone}`} role={importFeedback.tone === "error" ? "alert" : "status"}>
+          {importFeedback.text}
+        </span>
       )}
       {storageError && <span className="logs-saved-view-error" role="status">{storageError}</span>}
     </div>
