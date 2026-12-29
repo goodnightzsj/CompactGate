@@ -746,9 +746,19 @@ export interface CaptureRecord {
 
 export interface LogPersistenceHealth {
   database_path: string;
+  database_bytes: number;
+  database_max_bytes: number | null;
   persist_error_count: number;
   last_persist_error: string | null;
   last_persist_error_at: string | null;
+}
+
+export interface LogCaptureHealth {
+  /** Effective capture directory, or null when capture is disabled. */
+  directory: string | null;
+  /** Last known directory footprint; null while the first scan has not completed. */
+  bytes: number | null;
+  max_bytes: number;
 }
 
 export interface HostLogCount {
@@ -1438,6 +1448,7 @@ export interface HealthResponse {
   /** Actual bound TCP endpoint; null if no TCP listener is available. */
   listen: string | null;
   logger: LogPersistenceHealth;
+  capture: LogCaptureHealth;
   codex: CodexVersionStatus;
   client_identity: ClientIdentityStatus;
   primary_failover: PrimaryFailoverHealth;

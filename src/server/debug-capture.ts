@@ -110,6 +110,20 @@ export class DebugCaptureWriter {
     return this.captureDir !== null;
   }
 
+  /** Read-only storage footprint for health views; never triggers a directory scan. */
+  usage(): { directory: string | null; bytes: number | null; max_bytes: number } {
+    const directory = this.captureDir;
+    if (!directory) {
+      return { directory: null, bytes: null, max_bytes: this.maxDirBytes };
+    }
+    const bytes = this.directoryByteEstimates.get(directory);
+    return {
+      directory,
+      bytes: bytes === undefined ? null : bytes,
+      max_bytes: this.maxDirBytesByCaptureDir.get(directory) ?? this.maxDirBytes
+    };
+  }
+
   serializeBody(buffer: Buffer): CaptureSerializedBody {
     return serializeBody(buffer, this.maxBodyBytes);
   }
@@ -358,8 +372,15 @@ export class DebugCaptureWriter {
       this.lastPruneScanAt.set(captureDir, Date.now());
       return writtenDuringScan > 0 && estimate >= state.maxDirBytes;
     } catch (error) {
+      if (isRecord(error) && error.code === "ENOENT") {
+        // The directory does not exist yet (no capture written), so its
+        // footprint is zero rather than "not scanned"; the next write updates
+        // this estimate directly.
+        this.directoryByteEstimates.set(captureDir, 0);
+        return false;
+      }
       this.directoryByteEstimates.delete(captureDir);
-      if (!isRecord(error) || error.code !== "ENOENT") console.error("[CompactGate] Failed to scan capture directory.", error);
+      console.error("[CompactGate] Failed to scan capture directory.", error);
       return false;
     }
   }

@@ -184,6 +184,8 @@ export class RequestLogger extends EventTarget {
   getPersistenceHealth(): LogPersistenceHealth {
     return {
       database_path: this.databasePath,
+      database_bytes: this.databaseFootprintBytes(),
+      database_max_bytes: this.maxDatabaseBytes,
       persist_error_count: this.persistErrorCount,
       last_persist_error: this.lastPersistError,
       last_persist_error_at: this.lastPersistErrorAt

@@ -10,6 +10,7 @@ import type {
 import { resolveRouteCredential } from "./credentials.js";
 import { compactUpstreamBaseUrl } from "./routing.js";
 import type { RequestLogger } from "./logger.js";
+import type { DebugCaptureWriter } from "./debug-capture.js";
 import { CODEX_PROTOCOL_LOG_LIMIT } from "./codex-version.js";
 import type { CodexVersionMonitor } from "./codex-version.js";
 import type { ClientIdentityStore } from "./client-identity-store.js";
@@ -35,7 +36,8 @@ export function healthForConfig(
   clientIdentity: ClientIdentityStore,
   primaryFailover: PrimaryFailoverState,
   claudeKeyPool: ClaudeKeyPoolState,
-  oauth?: OAuthStore
+  oauth?: OAuthStore,
+  captureWriter?: DebugCaptureWriter
 ): HealthResponse {
   const routeState = (
     scope: CredentialScope,
@@ -62,11 +64,17 @@ export function healthForConfig(
   };
 
   const compactBaseUrl = compactUpstreamBaseUrl(config);
+  const capture = captureWriter?.usage() ?? {
+    directory: null,
+    bytes: null,
+    max_bytes: config.logging.capture_dir_max_bytes
+  };
   return {
     status: "ok",
     time: new Date().toISOString(),
     listen,
     logger: logger.getPersistenceHealth(),
+    capture,
     codex: codexVersionMonitor.snapshot(
       logger.recentLogs({ route: "compact", limit: CODEX_PROTOCOL_LOG_LIMIT })
     ),

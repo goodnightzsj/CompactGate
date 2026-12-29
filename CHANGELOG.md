@@ -1,3 +1,11 @@
+## 2026-12-29 · 健康页存储占用与健康 JSON 导出
+
+让日志库与抓包目录的实际占用可见，并支持复制/下载原始健康响应用于排障。
+
+- 服务端：`LogPersistenceHealth` 新增 `database_bytes` / `database_max_bytes`（`RequestLogger.getPersistenceHealth` 统计 SQLite 主文件、WAL 与 SHM）；`HealthResponse` 新增 `capture: { directory, bytes, max_bytes }`，由 `DebugCaptureWriter.usage()` 提供只读估算（不触发目录扫描；尚未扫描为 `null`，目录尚不存在时记为 `0`），`healthForConfig`、`createStudioSnapshot`、`runtimeStudioSnapshot` 与 `/api/health` 传递 `captureWriter`。
+- UI：`HealthRuntimeSection` 的“日志库持久化”卡片显示数据库与抓包目录占用/上限、百分比与进度条（≥80% 警告、≥100% 危险；未启用抓包显示“未启用”，首次扫描前显示“统计中…”）；`format.ts` 新增 `formatByteSize`。`HealthDetailGrid` 的原始健康响应新增“复制 JSON / 下载 JSON”工具栏（`compactgate-health.json`）。
+- 测试：新增 `test/health-storage.test.ts`（健康响应占用字段、空目录与不存在目录估算、未启用抓包）；扩展 `test/ui-health-runtime.test.tsx`（占用/进度条/统计中状态与 JSON 操作按钮）。
+
 ## 2026-12-29 · 配置备份差异预览（恢复前对比当前配置）
 
 恢复前先看清备份会改什么，避免盲目覆盖运行配置。

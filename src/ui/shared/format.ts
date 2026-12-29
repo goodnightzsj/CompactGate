@@ -46,6 +46,23 @@ export function formatCompactMetricNumber(value: number | null): string {
   return COMPACT_METRIC_NUMBER.format(value);
 }
 
+export function formatByteSize(value: number | null): string {
+  if (value === null || !Number.isFinite(value) || value < 0) {
+    return "-";
+  }
+  if (value < 1024) {
+    return `${Math.round(value)} B`;
+  }
+  const units = ["KiB", "MiB", "GiB", "TiB"];
+  let size = value / 1024;
+  let unit = 0;
+  while (size >= 1024 && unit < units.length - 1) {
+    size /= 1024;
+    unit += 1;
+  }
+  return `${size.toFixed(size >= 100 ? 0 : size >= 10 ? 1 : 2)} ${units[unit]}`;
+}
+
 export function formatDurationMs(value: number | null): string {
   if (value === null) {
     return "-";

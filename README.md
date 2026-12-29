@@ -1006,7 +1006,7 @@ COMPACTGATE_CAPTURE_DIR=/path/to/captures npm start
 
 ### `GET /api/health`
 
-查看服务和上下游状态。`compact.effective_base_url` 和 `compact.effective_host` 是压缩路由当前使用的地址，`compact.base_url` 和 `compact.host` 保留独立压缩配置的值。Studio 显示当前使用的地址。`search_fallback` 报告搜索回退运行态：`configured`、`on_error`、`max_searches`、`endpoints`（`provider`、`url`、`tool_name`、`authorization_env`、`authorization_configured`；无环境变量名时为 `null`，否则表示进程环境变量是否非空，绝不返回变量值）与 `remembered_unsupported`（`count`、`latest_observed_at` 与最近 10 条 `entries`：`route`、`protocol`、`tool_type`、`model`、`host`、`observed_at`；不包含 scope 指纹）。
+查看服务和上下游状态。`compact.effective_base_url` 和 `compact.effective_host` 是压缩路由当前使用的地址，`compact.base_url` 和 `compact.host` 保留独立压缩配置的值。`logger` 报告日志库持久化状态与占用：`database_bytes`（SQLite 主文件、WAL 与 SHM 合计）、`database_max_bytes`（当前配置上限，未设置时为 `null`）、`persist_error_count` 与最近错误；`capture` 报告抓包存储：`directory`（未启用为 `null`）、`bytes`（最近一次扫描/估算的目录占用，尚未扫描为 `null`，目录尚不存在时为 `0`）与 `max_bytes`。Studio 健康页“存储与客户端”展示数据库与抓包占用/上限及进度条，原始健康响应支持复制与下载 JSON。Studio 显示当前使用的地址。`search_fallback` 报告搜索回退运行态：`configured`、`on_error`、`max_searches`、`endpoints`（`provider`、`url`、`tool_name`、`authorization_env`、`authorization_configured`；无环境变量名时为 `null`，否则表示进程环境变量是否非空，绝不返回变量值）与 `remembered_unsupported`（`count`、`latest_observed_at` 与最近 10 条 `entries`：`route`、`protocol`、`tool_type`、`model`、`host`、`observed_at`；不包含 scope 指纹）。
 
 ### `GET /api/config/env-presence`
 

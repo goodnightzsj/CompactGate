@@ -39,7 +39,8 @@ export function runtimeStudioSnapshot(runtime: ServerRuntime): StudioSnapshotEve
     runtime.codexVersionMonitor,
     runtime.clientIdentity,
     runtime.primaryFailover,
-    runtime.claudeKeyPool
+    runtime.claudeKeyPool,
+    runtime.captureWriter
   );
 }
 

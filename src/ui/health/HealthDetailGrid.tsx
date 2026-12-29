@@ -1,5 +1,16 @@
 import { useState } from "react";
 import type { HealthResponse } from "../../shared/types.js";
+import { CopyActionButton } from "../shared/CopyActionButton.js";
+
+function downloadHealthJson(health: HealthResponse) {
+  const blob = new Blob([`${JSON.stringify(health, null, 2)}\n`], { type: "application/json" });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = "compactgate-health.json";
+  link.click();
+  URL.revokeObjectURL(url);
+}
 
 export function HealthDetailGrid({
   health,
@@ -52,6 +63,24 @@ export function HealthDetailGrid({
           <span className="health-json-action">{jsonOpen ? "收起" : "展开查看"}</span>
         </summary>
 
+        <div className="health-json-toolbar">
+          <CopyActionButton
+            className="health-json-copy"
+            ariaLabel="复制健康 JSON"
+            idleText="复制 JSON"
+            copiedText="已复制"
+            copiedStatus="已复制健康 JSON"
+            getText={() => JSON.stringify(health ?? { status: "loading" }, null, 2)}
+          />
+          <button
+            type="button"
+            className="btn btn-sm health-json-download"
+            disabled={!health}
+            onClick={() => health && downloadHealthJson(health)}
+          >
+            下载 JSON
+          </button>
+        </div>
         <pre className="health-json">
           {health ? JSON.stringify(health, null, 2) : '{\n  "status": "loading"\n}'}
         </pre>

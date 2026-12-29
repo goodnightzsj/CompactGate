@@ -5,6 +5,7 @@ import { healthForConfig } from "./health.js";
 import type { PrimaryFailoverState } from "./primary-failover.js";
 import type { ClaudeKeyPoolState } from "./claude-key-pool.js";
 import type { RequestLogger } from "./logger.js";
+import type { DebugCaptureWriter } from "./debug-capture.js";
 import { stripLogEntryBodies } from "./logger-helpers.js";
 import type { CodexVersionMonitor } from "./codex-version.js";
 import type { ClientIdentityStore } from "./client-identity-store.js";
@@ -213,7 +214,8 @@ export function createStudioSnapshot(
   codexVersionMonitor: CodexVersionMonitor,
   clientIdentity: ClientIdentityStore,
   primaryFailover: PrimaryFailoverState,
-  claudeKeyPool: ClaudeKeyPoolState
+  claudeKeyPool: ClaudeKeyPoolState,
+  captureWriter?: DebugCaptureWriter
 ): StudioSnapshotEvent {
   const logPage = logger.page({
     limit: configStore.get().logging.keep_recent,
@@ -224,7 +226,7 @@ export function createStudioSnapshot(
     config: configStore.toPublicConfig(),
     health: healthForConfig(
       configStore.get(), listen, logger, codexVersionMonitor, clientIdentity,
-      primaryFailover, claudeKeyPool, configStore.oauth
+      primaryFailover, claudeKeyPool, configStore.oauth, captureWriter
     ),
     logs: logPage.logs,
     log_page: logPage

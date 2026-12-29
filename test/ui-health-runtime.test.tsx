@@ -2,20 +2,30 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { expect, it } from "vitest";
 import type { HealthResponse } from "../src/shared/types.js";
 import { HealthRuntimeSection } from "../src/ui/health/HealthRuntimeSection.js";
+import { HealthDetailGrid } from "../src/ui/health/HealthDetailGrid.js";
 import { HealthPage } from "../src/ui/health/HealthPage.js";
 
 function health(overrides: {
   logger?: Partial<HealthResponse["logger"]>;
+  capture?: Partial<HealthResponse["capture"]>;
   codex?: Partial<HealthResponse["codex"]>;
   identity?: Partial<HealthResponse["client_identity"]>;
 } = {}): HealthResponse {
   return {
     logger: {
       database_path: "/synthetic/compactgate-logs.sqlite",
+      database_bytes: 512 * 1024 * 1024,
+      database_max_bytes: 1024 * 1024 * 1024,
       persist_error_count: 0,
       last_persist_error: null,
       last_persist_error_at: null,
       ...overrides.logger
+    },
+    capture: {
+      directory: null,
+      bytes: null,
+      max_bytes: 20 * 1024 * 1024 * 1024,
+      ...overrides.capture
     },
     codex: {
       local_client: { name: "codex", raw_version: "0.140.0", base_version: "0.140.0", variant: null, is_fork: false },
@@ -71,6 +81,37 @@ it("renders log persistence, Codex client and client identity details", () => {
   expect(markup).toContain("codex_cli_rs/0.140.0");
   expect(markup).toContain("本机提取");
   expect(markup).toContain("未解析");
+});
+
+it("shows SQLite and capture storage usage against configured limits", () => {
+  const markup = renderToStaticMarkup(<HealthRuntimeSection health={health({
+    logger: { database_bytes: 900 * 1024 * 1024, database_max_bytes: 1024 * 1024 * 1024 },
+    capture: { directory: "/synthetic/captures", bytes: 2 * 1024 * 1024 * 1024, max_bytes: 20 * 1024 * 1024 * 1024 }
+  })} />);
+  expect(markup).toContain("数据库占用");
+  expect(markup).toContain("900 MiB / 1.00 GiB · 88%");
+  expect(markup).toContain("抓包目录");
+  expect(markup).toContain("/synthetic/captures");
+  expect(markup).toContain("抓包占用");
+  expect(markup).toContain("2.00 GiB / 20.0 GiB · 10%");
+  expect(markup).toContain('aria-label="数据库占用"');
+  expect(markup).toContain('aria-label="抓包占用"');
+  expect(markup).toContain('aria-valuenow="88"');
+  expect(markup).toContain("health-storage-meter is-warn");
+
+  const pending = renderToStaticMarkup(<HealthRuntimeSection health={health({
+    capture: { directory: "/synthetic/captures", bytes: null, max_bytes: 2048 }
+  })} />);
+  expect(pending).toContain("统计中…");
+  expect(pending).not.toContain('aria-label="抓包占用"');
+});
+
+it("offers copy and download actions for the raw health JSON", () => {
+  const markup = renderToStaticMarkup(<HealthDetailGrid health={health()} failedRoutes={0} attentionRoutes={0} />);
+  expect(markup).toContain("复制健康 JSON");
+  expect(markup).toContain("复制 JSON");
+  expect(markup).toContain("下载 JSON");
+  expect(markup).toContain("health-json-toolbar");
 });
 
 it("surfaces persistence failures with their timestamp", () => {
