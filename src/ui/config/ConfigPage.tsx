@@ -7,6 +7,7 @@ import type {
 import {
   ConfigImportExportPanel
 } from "./ConfigImportExportPanel.js";
+import { ConfigBackupsPanel } from "./ConfigBackupsPanel.js";
 import { CONFIG_TABS } from "./config-tabs.js";
 import { adoptImportedConnections, changedConfigAreas, changedConfigFieldGroups, changedConfigTabs, IMPORT_CONNECTION_CONFLICT_MESSAGE } from "./config-form-state.js";
 import { ConfigModelPanel } from "./ConfigModelPanel.js";
@@ -309,18 +310,25 @@ export function ConfigPage({
             )}
 
             {configTab === "portable" && (
-              <ConfigImportExportPanel
-                config={config}
-                importCandidate={importWorkflow.importCandidate}
-                importState={importWorkflow.importState}
-                importError={importWorkflow.importError}
-                importSubmission={importWorkflow.importSubmission}
-                onFileChange={importWorkflow.handleImportFileChange}
-                onExportConfig={actions.exportConfig}
-                onExportSavedConfig={actions.exportSavedConfig}
-                onConfirmImport={importWorkflow.confirmImportConfig}
-                onClearImport={importWorkflow.clearImportCandidate}
-              />
+              <>
+                <ConfigImportExportPanel
+                  config={config}
+                  importCandidate={importWorkflow.importCandidate}
+                  importState={importWorkflow.importState}
+                  importError={importWorkflow.importError}
+                  importSubmission={importWorkflow.importSubmission}
+                  onFileChange={importWorkflow.handleImportFileChange}
+                  onExportConfig={actions.exportConfig}
+                  onExportSavedConfig={actions.exportSavedConfig}
+                  onConfirmImport={importWorkflow.confirmImportConfig}
+                  onClearImport={importWorkflow.clearImportCandidate}
+                />
+                <ConfigBackupsPanel
+                  restoreBackup={actions.restoreConfigBackup}
+                  deleteBackup={actions.deleteConfigBackup}
+                  hasPendingChanges={hasPendingChanges}
+                />
+              </>
             )}
           </div>
         </div>

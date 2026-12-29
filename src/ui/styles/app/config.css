@@ -1440,6 +1440,137 @@
   font-weight: 800;
 }
 
+.config-backups-panel {
+  display: grid;
+  width: 100%;
+  gap: 12px;
+  margin-top: 24px;
+  padding-top: 24px;
+  border-top: 1px solid var(--hairline);
+}
+
+.config-backups-head {
+  display: flex;
+  gap: 16px;
+  align-items: flex-start;
+  justify-content: space-between;
+}
+
+.config-backups-head > div {
+  min-width: 0;
+}
+
+.config-backups-head h3 {
+  margin: 2px 0 0;
+  color: var(--ink);
+  font-family: var(--font-display);
+  font-size: 1.12rem;
+}
+
+.config-backups-head p:last-child {
+  max-width: 68ch;
+  margin: 6px 0 0;
+  color: var(--muted);
+  line-height: 1.5;
+}
+
+.config-backups-empty {
+  margin: 0;
+  padding: 12px;
+  border: 1px dashed var(--hairline-strong);
+  border-radius: var(--radius-sm);
+  color: var(--muted);
+  font-size: 0.78rem;
+  line-height: 1.45;
+}
+
+.config-backups-list {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.config-backup-item {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px 16px;
+  align-items: center;
+  justify-content: space-between;
+  padding: 12px;
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+}
+
+.config-backup-copy {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+
+.config-backup-copy strong {
+  color: var(--ink);
+  font-size: 0.8rem;
+}
+
+.config-backup-copy span {
+  color: var(--ink-soft);
+  font-size: 0.74rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.config-backup-copy small {
+  color: var(--muted);
+  font-family: var(--font-mono);
+  font-size: 0.68rem;
+}
+
+.config-backup-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  justify-content: flex-end;
+}
+
+.config-backup-confirm {
+  display: grid;
+  gap: 8px;
+  max-width: 520px;
+  padding: 10px 12px;
+  border: 1px solid color-mix(in srgb, var(--brick) 32%, var(--hairline));
+  border-radius: var(--radius-sm);
+  background: var(--brick-soft);
+}
+
+.config-backup-confirm > span {
+  color: var(--ink);
+  font-size: 0.74rem;
+  line-height: 1.45;
+}
+
+.config-backup-confirm > div {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+@media (max-width: 600px) {
+  .config-backups-head {
+    flex-direction: column;
+  }
+
+  .config-backup-item {
+    align-items: stretch;
+  }
+
+  .config-backup-actions {
+    justify-content: flex-start;
+  }
+}
+
 /* Native <dialog> supplies top layer, centering and padding; only the scrim is ours.
    ::backdrop inherits custom properties only in newer engines, so each var()
    carries the light-theme literal as a fallback — otherwise the whole

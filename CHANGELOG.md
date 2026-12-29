@@ -1,3 +1,12 @@
+## 2026-12-29 · 配置页服务端版本备份管理（列表、恢复、删除）
+
+把已存在的 `/api/config/backups` 能力接入 Studio“备份与迁移”页，用户无需手动下载 JSON 即可恢复或清理自动版本备份。
+
+- 共享类型：`ConfigBackupMetadata` 从 `config-file-repository.ts` 移到 `src/shared/types.ts`，服务端保留 re-export，前端与后端共用 `{ id, created_at, size_bytes }`。
+- 配置动作：`useConfigActions` 新增 `restoreConfigBackup(backupId)`（POST 恢复并带 `confirm: true`，成功后用 `setConfig(nextConfig, formFromConfig(nextConfig))` 采用恢复后的配置与表单、清理保存错误并刷新健康）与 `deleteConfigBackup(backupId)`（DELETE 带确认）。
+- 备份面板：新增 `src/ui/config/ConfigBackupsPanel.tsx`，挂载时读取 `/api/config/backups`，展示最新备份/时间/大小与“刷新备份”；恢复与删除均需行内二次确认，恢复提示在存在草稿时说明会丢弃未保存草稿；操作成功后重新读取轮换后的列表并显示成功反馈，读取失败可重试。`config.css` 增加备份列表、确认块与 ≤600px 布局。
+- 测试：新增 `test/ui-config-backups.test.tsx`（列表加载、恢复确认与草稿提示、删除确认、读取失败重试与列表刷新）；`test/ui-config-page.test.tsx` 断言备份页包含“版本备份”区块。
+
 ## 2026-12-29 · 正文检查器匹配导航（当前匹配高亮与自动滚动）
 
 补全 Round 64 正文查找的定位体验：查找命中后可在匹配之间跳转，不再需要手动滚动长正文。

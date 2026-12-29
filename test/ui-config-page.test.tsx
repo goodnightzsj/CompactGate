@@ -114,6 +114,7 @@ describe("configuration page context", () => {
     expect(profiles).toContain("添加授权连接");
     const portable = renderToStaticMarkup(<Page tab="portable" />);
     expect(portable).toContain('type="file"');
+    expect(portable).toContain("版本备份");
     expect(portable).not.toContain("加载成功后即可编辑");
   });
 });

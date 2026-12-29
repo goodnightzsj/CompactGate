@@ -1,0 +1,170 @@
+import { useCallback, useEffect, useState } from "react";
+import type { ConfigBackupMetadata } from "../../shared/types.js";
+import { api, errorSummary } from "../shared/api.js";
+import { formatDateTime } from "../shared/format.js";
+
+type BackupAction = { type: "restore" | "delete"; id: string };
+
+/**
+ * Server-side config backups created before every persisted write. Restoring
+ * replaces the live config and current draft, so both destructive actions use
+ * an explicit inline confirmation and refresh the rotated backup list after.
+ */
+export function ConfigBackupsPanel({
+  restoreBackup,
+  deleteBackup,
+  hasPendingChanges
+}: {
+  restoreBackup: (backupId: string) => Promise<void>;
+  deleteBackup: (backupId: string) => Promise<void>;
+  hasPendingChanges: boolean;
+}) {
+  const [backups, setBackups] = useState<ConfigBackupMetadata[] | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  const [pending, setPending] = useState<BackupAction | null>(null);
+  const [confirming, setConfirming] = useState<BackupAction | null>(null);
+
+  const load = useCallback(async () => {
+    setLoading(true);
+    setError(null);
+    try {
+      const payload = await api<{ backups: ConfigBackupMetadata[] }>("/api/config/backups");
+      setBackups(payload.backups);
+    } catch (cause) {
+      setError(`备份列表读取失败：${errorSummary(cause)}`);
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void load();
+  }, [load]);
+
+  async function run(action: BackupAction) {
+    if (pending) return;
+    setPending(action);
+    setError(null);
+    setNotice(null);
+    try {
+      if (action.type === "restore") {
+        await restoreBackup(action.id);
+        setNotice("已从备份恢复配置，页面已采用恢复后的内容。");
+      } else {
+        await deleteBackup(action.id);
+        setNotice("已删除备份。");
+      }
+      setConfirming(null);
+      await load();
+    } catch (cause) {
+      setError(`${action.type === "restore" ? "恢复备份失败" : "删除备份失败"}：${errorSummary(cause)}`);
+    } finally {
+      setPending(null);
+    }
+  }
+
+  return (
+    <section className="config-backups-panel" aria-labelledby="config-backups-title">
+      <div className="config-backups-head">
+        <div>
+          <p className="eyebrow">服务端自动备份</p>
+          <h3 id="config-backups-title">版本备份</h3>
+          <p>
+            每次保存、导入或恢复前会在配置文件旁保留上一份配置，默认只保留最近 3 份。
+            备份可能包含直填 API key，请按凭据文件保管。
+          </p>
+        </div>
+        <button type="button" className="btn btn-sm" disabled={loading || pending !== null} onClick={() => void load()}>
+          {loading ? "刷新中..." : "刷新备份"}
+        </button>
+      </div>
+
+      {error && (
+        <div className="error-banner" role="alert">
+          <span>{error}</span>
+          <button type="button" className="btn btn-sm" disabled={loading || pending !== null} onClick={() => void load()}>
+            重试
+          </button>
+        </div>
+      )}
+      {notice && <div className="inline-success" role="status">{notice}</div>}
+
+      {backups === null && loading ? (
+        <p className="config-backups-empty" role="status">正在读取备份列表…</p>
+      ) : backups !== null && backups.length === 0 ? (
+        <p className="config-backups-empty">暂无自动备份；保存或导入一次配置后会出现。</p>
+      ) : backups !== null && (
+        <ul className="config-backups-list">
+          {backups.map((backup, index) => {
+            const confirmingThis = confirming?.id === backup.id;
+            return (
+              <li key={backup.id} className="config-backup-item">
+                <div className="config-backup-copy">
+                  <strong>{index === 0 ? "最新备份" : `备份 #${index + 1}`}</strong>
+                  <span>{formatDateTime(backup.created_at)}</span>
+                  <small>{formatBackupBytes(backup.size_bytes)}</small>
+                </div>
+                <div className="config-backup-actions">
+                  {confirmingThis ? (
+                    <div className="config-backup-confirm" role="alert">
+                      <span>
+                        {confirming.type === "restore"
+                          ? `恢复后会替换当前运行配置${hasPendingChanges ? "并丢弃未保存草稿" : ""}，确定恢复这份备份？`
+                          : "确定删除这份备份？删除后无法恢复。"}
+                      </span>
+                      <div>
+                        <button
+                          type="button"
+                          className="solid-button danger-solid-button"
+                          disabled={pending !== null}
+                          onClick={() => void run(confirming)}
+                        >
+                          {pending ? "处理中..." : confirming.type === "restore" ? "确认恢复" : "确认删除"}
+                        </button>
+                        <button
+                          type="button"
+                          className="ghost-button"
+                          disabled={pending !== null}
+                          onClick={() => setConfirming(null)}
+                        >
+                          取消
+                        </button>
+                      </div>
+                    </div>
+                  ) : (
+                    <>
+                      <button
+                        type="button"
+                        className="btn btn-sm config-backup-restore"
+                        disabled={pending !== null}
+                        onClick={() => setConfirming({ id: backup.id, type: "restore" })}
+                      >
+                        恢复此备份
+                      </button>
+                      <button
+                        type="button"
+                        className="ghost-button config-backup-delete"
+                        disabled={pending !== null}
+                        onClick={() => setConfirming({ id: backup.id, type: "delete" })}
+                      >
+                        删除
+                      </button>
+                    </>
+                  )}
+                </div>
+              </li>
+            );
+          })}
+        </ul>
+      )}
+    </section>
+  );
+}
+
+function formatBackupBytes(value: number): string {
+  if (value < 1024) return `${value} B`;
+  if (value < 1024 * 1024) return `${(value / 1024).toFixed(1)} KiB`;
+  return `${(value / (1024 * 1024)).toFixed(2)} MiB`;
+}

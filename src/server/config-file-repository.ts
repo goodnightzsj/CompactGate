@@ -1,8 +1,10 @@
 import { lstatSync, promises as fs, realpathSync, statSync } from "node:fs";
 import { createHash, randomUUID } from "node:crypto";
 import path from "node:path";
-import type { CompactGateConfig } from "../shared/types.js";
+import type { CompactGateConfig, ConfigBackupMetadata } from "../shared/types.js";
 import { ConfigError } from "./config-internals.js";
+
+export type { ConfigBackupMetadata } from "../shared/types.js";
 
 const CONFIG_FILE_MODE = 0o600;
 const MAX_CONFIG_BACKUPS = 3;
@@ -61,12 +63,6 @@ export class FileCommitError extends ConfigError {
     this.name = "FileCommitError";
     this.cause = cause;
   }
-}
-
-export interface ConfigBackupMetadata {
-  id: string;
-  created_at: string;
-  size_bytes: number;
 }
 
 export interface LoadedConfigFile {

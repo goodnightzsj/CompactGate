@@ -7,6 +7,7 @@ import type {
 import {
   formAfterConfigConflict,
   formAfterConfigImport,
+  formFromConfig,
   formToPatch
 } from "../config/config-form-state.js";
 import type { ConfigFormState, SaveState } from "../config/types.js";
@@ -155,6 +156,31 @@ export function useConfigActions({
     await refreshHealthAfterWrite();
   }
 
+  async function restoreConfigBackup(backupId: string): Promise<void> {
+    const request = saveRequest.current;
+    await trackDraftWrite(async () => {
+      const nextConfig = await api<PublicConfig>("/api/config/backups/restore", {
+        method: "POST",
+        body: JSON.stringify({ backup_id: backupId, confirm: true })
+      });
+      await setConfig(nextConfig, formFromConfig(nextConfig));
+    });
+    if (request === saveRequest.current) {
+      saveRequest.current++;
+      setSaveError(null);
+      setSaveConflict(false);
+      setSaveState("idle");
+    }
+    await refreshHealthAfterWrite();
+  }
+
+  async function deleteConfigBackup(backupId: string): Promise<void> {
+    await api("/api/config/backups", {
+      method: "DELETE",
+      body: JSON.stringify({ backup_id: backupId, confirm: true })
+    });
+  }
+
   async function submitConfigPatch(revision: string | null | undefined, resolveConflict = false) {
     const request = ++saveRequest.current;
     const submittedRevision = draftRevision;
@@ -241,6 +267,8 @@ export function useConfigActions({
     exportSavedConfig: () => exportConfig(false),
     retryExport: () => exportConfig(exportWithDraft.current),
     importConfig,
+    restoreConfigBackup,
+    deleteConfigBackup,
     importWorkflow,
     bodyMaintenance,
     profileDeleteCandidate,

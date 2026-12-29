@@ -425,6 +425,12 @@ export interface PublicConfigProfileScopes {
   claude: PublicConfigProfileScopeState;
 }
 
+export interface ConfigBackupMetadata {
+  id: string;
+  created_at: string;
+  size_bytes: number;
+}
+
 export interface PublicConfig {
   listen: string;
   primary: PublicUpstreamConfig & {
