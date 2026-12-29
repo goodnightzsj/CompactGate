@@ -52,6 +52,7 @@ import {
   downloadModelLatencyCsv,
   downloadModelPathCsv,
   downloadSceneTrendCsv,
+  downloadTrendCsv,
   formatGenerationSpeed,
   groupSceneTrend,
   groupTrend,
@@ -441,6 +442,14 @@ export function AnalyticsDashboardPage({ preferences, onPreferencesChange, onNav
             active={Boolean(customRange)}
             onApply={applyCustomRange}
           />
+          <button
+            type="button"
+            className="btn btn-sm analytics-trend-export"
+            disabled={!stats.data || trend.length === 0}
+            onClick={() => downloadTrendCsv(trend)}
+          >
+            导出趋势 CSV
+          </button>
           <button type="button" className="btn btn-sm analytics-refresh" disabled={stats.loading} onClick={stats.refresh}>{stats.loading ? "刷新中..." : "刷新"}</button>
           <CopyActionButton
             className="analytics-copy-link"

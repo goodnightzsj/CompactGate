@@ -548,6 +548,33 @@ export function downloadUsageCsv(points: AnalyticsTrendPoint[]): void {
   downloadCsv(`compactgate-usage-${inputDate(new Date())}.csv`, usageCsv(points));
 }
 
+/** Dashboard trend buckets as CSV: requests, tokens, latency and speed (mean plus P50/P95). */
+export function trendCsv(points: AnalyticsTrendPoint[]): string {
+  const header = [
+    "period", "requests", "normal_requests", "error_requests",
+    "input_tokens", "output_tokens", "cache_read_tokens", "cache_creation_tokens", "reasoning_tokens", "total_tokens",
+    "average_duration_ms", "average_first_token_ms", "average_post_first_token_ms", "average_generation_tps",
+    "duration_p50_ms", "duration_p95_ms", "first_token_p50_ms", "first_token_p95_ms",
+    "post_first_token_p50_ms", "post_first_token_p95_ms", "generation_p50_tps", "generation_p95_tps"
+  ];
+  return csvDocument(header, points.map((point) => [
+    point.key,
+    point.requests, point.normal_requests, point.error_requests,
+    point.input_tokens, point.output_tokens, point.cache_read_tokens, point.cache_creation_tokens,
+    point.reasoning_tokens, point.total_tokens,
+    point.average_duration_ms, point.average_first_token_ms, point.average_post_first_token_ms,
+    point.average_generation_tps,
+    point.duration_p50_ms, point.duration_p95_ms,
+    point.first_token_p50_ms, point.first_token_p95_ms,
+    point.post_first_token_p50_ms, point.post_first_token_p95_ms,
+    point.generation_p50_tps, point.generation_p95_tps
+  ]));
+}
+
+export function downloadTrendCsv(points: AnalyticsTrendPoint[]): void {
+  downloadCsv(`compactgate-dashboard-trend-${inputDate(new Date())}.csv`, trendCsv(points));
+}
+
 /** Usage model rows as displayed (already sorted); token composition and the table's cache hit rate. */
 export function usageModelCsv(rows: LogStatsSnapshot["by_model"]): string {
   const header = [

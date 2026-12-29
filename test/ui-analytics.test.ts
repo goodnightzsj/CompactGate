@@ -23,6 +23,7 @@ import {
   platformBreakdown,
   rangeForPreset,
   trendBucketRange,
+  trendCsv,
   trendPeriodLogFilter,
   sceneTrendCsv,
   speedBucketLabel,
@@ -514,6 +515,32 @@ describe("analytics data helpers", () => {
     expect(folded).toHaveLength(1);
     expect(folded[0].total).toBe(5);
     expect(folded[0].series).toEqual(daily[0].series);
+  });
+
+  it("exports trend buckets with request, token, latency and speed columns", () => {
+    const stats = snapshot([
+      {
+        bucket_start: "2026-08-07T00:00:00.000Z",
+        ...metric({ requests: 2, normal_requests: 1, error_requests: 1, total_tokens: 30, average_duration_ms: 1200 }),
+        duration_p50_ms: 900,
+        duration_p95_ms: null
+      }
+    ]);
+    const points = groupTrend(stats, "hour");
+    const csv = trendCsv(points);
+    expect(csv.charCodeAt(0)).toBe(0xFEFF);
+    const lines = csv.slice(1).trim().split("\n");
+    expect(lines[0]).toBe("period,requests,normal_requests,error_requests,input_tokens,output_tokens,cache_read_tokens,cache_creation_tokens,reasoning_tokens,total_tokens,average_duration_ms,average_first_token_ms,average_post_first_token_ms,average_generation_tps,duration_p50_ms,duration_p95_ms,first_token_p50_ms,first_token_p95_ms,post_first_token_p50_ms,post_first_token_p95_ms,generation_p50_tps,generation_p95_tps");
+    expect(lines).toHaveLength(points.length + 1);
+    const row = lines.find((line) => line.startsWith("2026-08-07T00:00:00.000Z,"))!.split(",");
+    expect(row[0]).toBe("2026-08-07T00:00:00.000Z");
+    expect(row[1]).toBe("2");
+    expect(row[3]).toBe("1");
+    expect(row[9]).toBe("30");
+    expect(row[10]).toBe("1200");
+    expect(row[11]).toBe("");
+    expect(row[14]).toBe("900");
+    expect(row[15]).toBe("");
   });
 
   it("converts trend buckets to log drilldown ranges and exports scene CSV", () => {

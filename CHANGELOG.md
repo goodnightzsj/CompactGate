@@ -1,3 +1,11 @@
+## 2026-12-30 · 仪表盘趋势 CSV 导出
+
+仪表盘页头新增“导出趋势 CSV”，把当前统计范围的趋势桶导出为 CSV，包含请求、Token、平均与 P50/P95 耗时、首响应、首响应后与生成速度。
+
+- CSV 序列化（`src/ui/analytics/analytics-data.ts`）：新增 `trendCsv(points)` 与 `downloadTrendCsv(points)`，使用共享 `csvDocument` 输出 UTF-8 BOM，列为 `period`、请求（总/正常/错误）、Token 构成（输入/输出/缓存读取/缓存创建/推理/总 Token）、平均耗时/首响应/首响应后/生成速度，以及耗时/首响应/首响应后/生成速度的 P50/P95；空值输出为空字段；下载文件名 `compactgate-dashboard-trend-YYYY-MM-DD.csv`。
+- 页面（`AnalyticsDashboardPage.tsx`）：页头操作区在“刷新”前新增 `.analytics-trend-export`“导出趋势 CSV”按钮，无统计快照或无趋势桶时禁用。
+- 测试：扩展 `test/ui-analytics.test.ts`（列头、空值、行数与 BOM）与 `test/ui-analytics-trend-drilldown.test.tsx`（按钮文本、点击导出当前趋势点、无快照时禁用）。
+
 ## 2026-12-30 · 用量页按时段下钻日志
 
 用量页“Token 趋势”与“时段明细”现在可以按选中小时或本地日历日直接下钻日志，并保留当前统计范围的通道、场景与档案筛选。

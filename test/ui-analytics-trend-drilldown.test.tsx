@@ -160,6 +160,47 @@ describe("analytics trend drilldown", () => {
     }
   });
 
+  it("exports the current dashboard trend buckets as CSV", async () => {
+    const data = snapshot([
+      { bucket_start: "2026-08-07T00:00:00.000Z", ...metric({ requests: 1, normal_requests: 1, average_duration_ms: 1000 }) }
+    ]);
+    const download = vi.spyOn(analyticsData, "downloadTrendCsv").mockImplementation(() => undefined);
+    const { container, root } = await renderDashboard(data, vi.fn());
+    try {
+      const button = container.querySelector<HTMLButtonElement>(".analytics-trend-export")!;
+      expect(button.textContent).toBe("导出趋势 CSV");
+      expect(button.disabled).toBe(false);
+      await act(async () => { button.click(); });
+      expect(download).toHaveBeenCalledTimes(1);
+      expect(download.mock.calls[0][0]).toHaveLength(1);
+      expect(download.mock.calls[0][0][0].key).toBe("2026-08-07T00:00:00.000Z");
+    } finally {
+      await act(async () => root.unmount());
+    }
+  });
+
+  it("disables the trend export while no snapshot is loaded", async () => {
+    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+    vi.stubGlobal("ResizeObserver", Observer);
+    vi.spyOn(analyticsData, "useLogStats").mockReturnValue({ data: null, preset: null, loading: true, error: null, refresh: vi.fn() });
+    const container = document.createElement("div");
+    document.body.append(container);
+    const root = createRoot(container);
+    try {
+      await act(async () => root.render(
+        <AnalyticsDashboardPage
+          preferences={null}
+          onPreferencesChange={() => undefined}
+          onNavigate={() => undefined}
+          onOpenLogs={vi.fn()}
+        />
+      ));
+      expect(container.querySelector<HTMLButtonElement>(".analytics-trend-export")!.disabled).toBe(true);
+    } finally {
+      await act(async () => root.unmount());
+    }
+  });
+
   it("opens a local calendar day for daily trend buckets and keeps an unrecorded profile filter", async () => {
     const data = snapshot([]);
     data.range = { ...analyticsData.dateInputsToRange("2026-08-01", "2026-08-07"), profile_id: null };
