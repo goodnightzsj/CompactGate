@@ -62,8 +62,9 @@ import {
   periodDeltaLabel,
   platformBreakdown,
   roundMetric,
-  sceneTrendBucketRange,
+  trendBucketRange,
   type AnalyticsGranularity,
+  type AnalyticsTrendPoint,
   type AnalyticsPreset,
   type AnalyticsRange,
   type AnalyticsRouteFilter,
@@ -216,6 +217,16 @@ export function AnalyticsDashboardPage({ preferences, onPreferencesChange, onNav
     () => stats.data ? groupSceneTrend(stats.data, granularity) : [],
     [granularity, stats.data]
   );
+  const openTrendPeriod = (point: AnalyticsTrendPoint) => {
+    if (!stats.data) return;
+    const { route, scene, profile_id } = stats.data.range;
+    onOpenLogs({
+      ...trendBucketRange(point, granularity),
+      ...(route ? { route } : {}),
+      ...(scene ? { scene } : {}),
+      ...(profile_id !== undefined ? { profile_id } : {})
+    });
+  };
   const sortedModels = useMemo(() => {
     if (!stats.data) return [];
     return stats.data.by_model
@@ -573,10 +584,10 @@ export function AnalyticsDashboardPage({ preferences, onPreferencesChange, onNav
             ) : <div className="analytics-detail-grid">
             <div className="analytics-chart-grid">
               <AnalyticsPanel title="请求趋势" meta={granularity === "hour" ? "按小时" : "按天"}>
-                <AnalyticsTrendChart points={trend} metric="requests" />
+                <AnalyticsTrendChart points={trend} metric="requests" onOpenPeriodLogs={openTrendPeriod} />
               </AnalyticsPanel>
               <AnalyticsPanel title="Token 趋势" meta={granularity === "hour" ? "按小时" : "按天"}>
-                <AnalyticsTrendChart points={trend} metric="total_tokens" />
+                <AnalyticsTrendChart points={trend} metric="total_tokens" onOpenPeriodLogs={openTrendPeriod} />
               </AnalyticsPanel>
             </div>
 
@@ -917,12 +928,12 @@ export function AnalyticsDashboardPage({ preferences, onPreferencesChange, onNav
                     granularity={granularity}
                     onOpenSceneLogs={(scene) => onOpenLogs({ ...stats.data!.range, scene })}
                     onOpenBucketLogs={(scene, bucket) => onOpenLogs({
-                      ...sceneTrendBucketRange(bucket, granularity),
+                      ...trendBucketRange(bucket, granularity),
                       ...(stats.data!.range.route ? { route: stats.data!.range.route } : {}),
                       scene
                     })}
                     onOpenPeriodLogs={(bucket) => onOpenLogs({
-                      ...sceneTrendBucketRange(bucket, granularity),
+                      ...trendBucketRange(bucket, granularity),
                       // Scene trend only counts Claude rows, so an unfiltered
                       // period drilldown still narrows logs to the Claude route.
                       route: stats.data!.range.route ?? "claude",
@@ -947,7 +958,7 @@ export function AnalyticsDashboardPage({ preferences, onPreferencesChange, onNav
                     />
                   )}
                 >
-                  <AnalyticsTrendChart points={trend} metric="average_duration_ms" stat={latencyTrend} />
+                  <AnalyticsTrendChart points={trend} metric="average_duration_ms" stat={latencyTrend} onOpenPeriodLogs={openTrendPeriod} />
                 </AnalyticsPanel>
                 <AnalyticsPanel title="耗时分布" meta="按总耗时 · 点击柱体查看该区间日志">
                   <AnalyticsDurationHistogram
@@ -1017,7 +1028,7 @@ export function AnalyticsDashboardPage({ preferences, onPreferencesChange, onNav
                     />
                   )}
                 >
-                  <AnalyticsTrendChart points={trend} metric="average_generation_tps" stat={speedTrend} />
+                  <AnalyticsTrendChart points={trend} metric="average_generation_tps" stat={speedTrend} onOpenPeriodLogs={openTrendPeriod} />
                 </AnalyticsPanel>
                 <AnalyticsPanel title="生成速度分布" meta="输出 Token / 秒 · 点击柱体查看该区间日志">
                   <AnalyticsSpeedHistogram

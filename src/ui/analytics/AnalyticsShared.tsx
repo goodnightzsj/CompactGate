@@ -227,12 +227,15 @@ function generationStatValue(point: AnalyticsTrendPoint, stat: TrendDurationStat
 export function AnalyticsTrendChart({
   points,
   metric,
-  stat = "average"
+  stat = "average",
+  onOpenPeriodLogs
 }: {
   points: AnalyticsTrendPoint[];
   metric: TrendMetric;
   /** Which latency statistic the duration trend plots; ignored for other metrics. */
   stat?: TrendDurationStat;
+  /** Opens logs filtered to the selected bucket's time range. */
+  onOpenPeriodLogs?: (point: AnalyticsTrendPoint) => void;
 }) {
   const cursor = useChartCursor(points);
   const { width } = cursor;
@@ -396,6 +399,16 @@ export function AnalyticsTrendChart({
         onSelect={cursor.selectIndex}
         description={describePoint(points[cursor.index])}
       />
+      {onOpenPeriodLogs && (
+        <button
+          type="button"
+          className="btn btn-sm analytics-trend-open"
+          aria-label={`查看 ${points[cursor.index].label} 的请求日志`}
+          onClick={() => onOpenPeriodLogs(points[cursor.index])}
+        >
+          查看该时段日志
+        </button>
+      )}
     </div>
   );
 }

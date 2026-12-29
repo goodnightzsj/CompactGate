@@ -780,7 +780,8 @@ button.analytics-scene-legend-item:focus-visible {
   border-radius: 3px;
 }
 .analytics-scene-segment.is-clickable { cursor: pointer; }
-.analytics-scene-trend-open {
+.analytics-scene-trend-open,
+.analytics-trend-open {
   margin-top: 4px;
 }
 .analytics-scene-segment { fill: var(--scene-color); }

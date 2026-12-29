@@ -469,12 +469,12 @@ export function groupSceneTrend(
 }
 
 /**
- * Converts one scene trend bucket key into a log drilldown window: an hourly
- * ISO bucket becomes [start, start + 1h), a local calendar day keeps its day
- * range and time zone.
+ * Converts one trend bucket key into a log drilldown window: an hourly ISO
+ * bucket becomes [start, start + 1h), a local calendar day keeps its day
+ * range and time zone. Shared by the main trend charts and scene trend.
  */
-export function sceneTrendBucketRange(
-  bucket: Pick<SceneTrendBucket, "key">,
+export function trendBucketRange(
+  bucket: { key: string },
   granularity: AnalyticsGranularity
 ): { from: string; to: string; calendar_tz?: string } {
   if (granularity === "hour") {

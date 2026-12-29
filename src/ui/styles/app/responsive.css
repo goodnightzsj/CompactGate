@@ -141,6 +141,10 @@
     min-width: 44px;
     min-height: 44px;
   }
+  .analytics-trend-open,
+  .analytics-scene-trend-open {
+    min-height: 44px;
+  }
 }
 
 @media (hover: none), (pointer: coarse) {

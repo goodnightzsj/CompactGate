@@ -22,7 +22,7 @@ import {
   periodDeltaLabel,
   platformBreakdown,
   rangeForPreset,
-  sceneTrendBucketRange,
+  trendBucketRange,
   sceneTrendCsv,
   speedBucketLabel,
   usageCsv,
@@ -313,10 +313,20 @@ describe("analytics data helpers", () => {
 
   it("exposes an exact, keyboard-operable request readout", () => {
     const stats = snapshot([{ bucket_start: "2026-08-07T02:00:00.000Z", ...metric({ requests: 12, error_requests: 2 }) }]);
-    const markup = renderToStaticMarkup(createElement(AnalyticsTrendChart, { points: groupTrend(stats, "hour"), metric: "requests" }));
+    const points = groupTrend(stats, "hour");
+    const markup = renderToStaticMarkup(createElement(AnalyticsTrendChart, { points, metric: "requests" }));
     expect(markup).toContain('aria-label="请求趋势时段"');
     expect(markup).toContain("12 请求，错误 2");
     expect(markup).toContain('max="2"');
+    expect(markup).not.toContain("查看该时段日志");
+    const withDrilldown = renderToStaticMarkup(createElement(AnalyticsTrendChart, {
+      points,
+      metric: "requests",
+      onOpenPeriodLogs: () => undefined
+    }));
+    expect(withDrilldown).toContain('class="btn btn-sm analytics-trend-open"');
+    expect(withDrilldown).toContain(`aria-label="查看 ${points[points.length - 1].label} 的请求日志"`);
+    expect(withDrilldown).toContain("查看该时段日志");
   });
 
   it("folds hourly buckets into a local hour-of-day profile and renders the peak summary", () => {
@@ -496,12 +506,12 @@ describe("analytics data helpers", () => {
     expect(folded[0].series).toEqual(daily[0].series);
   });
 
-  it("converts scene trend buckets to log drilldown ranges and exports CSV", () => {
-    expect(sceneTrendBucketRange({ key: "2026-08-07T00:00:00.000Z" }, "hour")).toEqual({
+  it("converts trend buckets to log drilldown ranges and exports scene CSV", () => {
+    expect(trendBucketRange({ key: "2026-08-07T00:00:00.000Z" }, "hour")).toEqual({
       from: "2026-08-07T00:00:00.000Z",
       to: "2026-08-07T01:00:00.000Z"
     });
-    const day = sceneTrendBucketRange({ key: "2026-08-07" }, "day");
+    const day = trendBucketRange({ key: "2026-08-07" }, "day");
     expect(day.from).toBe(new Date(2026, 7, 7, 0, 0, 0).toISOString());
     expect(day.to).toBe(new Date(2026, 7, 8, 0, 0, 0).toISOString());
     expect(day.calendar_tz).toBe(Intl.DateTimeFormat().resolvedOptions().timeZone);

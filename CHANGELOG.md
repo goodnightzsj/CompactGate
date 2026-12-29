@@ -1,3 +1,12 @@
+## 2026-12-30 · 仪表盘趋势图按时段下钻日志
+
+仪表盘“请求趋势”“Token 趋势”“响应耗时趋势”“生成速度趋势”四张图在读数列下方新增“查看该时段日志”，按当前选中的小时或本地日历日打开日志页，并保留统计范围的通道、场景与档案筛选。
+
+- 时段范围（`src/ui/analytics/analytics-data.ts`）：将 `sceneTrendBucketRange` 改名为通用的 `trendBucketRange`（输入只需 `{ key }`），小时键转为 `[start, start+1h)` 且不带 `calendar_tz`，本地日历日键转为 `dateInputsToRange` 的日范围与时区；场景趋势与四张主趋势图共用。
+- 图表与页面（`AnalyticsShared.tsx`、`AnalyticsDashboardPage.tsx`）：`AnalyticsTrendChart` 新增可选 `onOpenPeriodLogs`，传入时渲染 `.analytics-trend-open`“查看该时段日志”按钮（`aria-label="查看 <时段> 的请求日志"`）；仪表盘为四张趋势图传入同一处理函数，按 `stats.data.range` 的 `route` / `scene` / `profile_id`（含未记录档案 `null`）组装下钻筛选，不把统计范围的 `calendar_tz` 带入小时下钻。
+- 样式（`dashboard.css`、`responsive.css`）：`.analytics-trend-open` 与场景趋势按钮共用顶部间距；窄屏/粗指针下两者最小高度 44px。
+- 测试：扩展 `test/ui-analytics.test.ts`（按钮仅在提供回调时渲染与 aria-label、`trendBucketRange`）；新增 `test/ui-analytics-trend-drilldown.test.tsx`（四张趋势图下钻、小时不带旧时区、保留通道/场景/档案、按天使用本地日范围与未记录档案筛选）。
+
 ## 2026-12-30 · 样本概览偏好持久化
 
 样本概览的“分组方式”与排序选择现在保存在浏览器本地，刷新或再次进入页面后保持；非默认分组的 CSV 文件名带上维度后缀。
