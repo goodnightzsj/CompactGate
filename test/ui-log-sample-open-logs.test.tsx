@@ -54,6 +54,7 @@ describe("sample group open in logs", () => {
       expect(container.textContent).toContain("平均耗时");
       expect(container.textContent).toContain("10ms");
       expect(container.textContent).toContain("普通 · 未记录档案");
+      expect(container.querySelector(".log-sample-export-csv")?.textContent).toBe("导出分组 CSV");
       await act(async () => { buttons[0].click(); });
       expect(onOpenGroupInLogs).toHaveBeenCalledWith({ host: "upstream.example", model: "gpt-a", route: "primary", profile_id: null });
     } finally {

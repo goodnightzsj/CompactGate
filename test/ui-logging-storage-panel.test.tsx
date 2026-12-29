@@ -38,6 +38,22 @@ describe("LoggingStoragePanel", () => {
     expect(directoryInput).not.toContain("disabled");
   });
 
+  it("reports reclaimed space after a confirmed body purge", () => {
+    const maintenance = {
+      outcome: {
+        state: "success",
+        result: { rows_cleared: 3, row_count_before: 10, row_count_after: 10, database_bytes_before: 2048, database_bytes_after: 1024 }
+      },
+      purgeStoredBodies: async () => undefined,
+      dismiss: () => undefined
+    } as unknown as ReturnType<typeof useLogBodyMaintenance>;
+    const markup = renderToStaticMarkup(
+      <LoggingStoragePanel form={emptyForm()} onFormChange={() => undefined} maintenance={maintenance} />
+    );
+    expect(markup).toContain("已清理 3 条正文记录");
+    expect(markup).toContain("回收 1.00 KiB");
+  });
+
   it("shows current SQLite and capture usage against their configured caps", () => {
     const health = {
       logger: {

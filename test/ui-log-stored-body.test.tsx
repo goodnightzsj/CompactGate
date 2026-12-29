@@ -125,6 +125,15 @@ describe("SQLite stored body viewer", () => {
 
   it("loads bodies on demand, switches stages, copies text and retries failures", async () => {
     vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+    vi.stubGlobal("URL", URL);
+    const createObjectURL = vi.fn(() => "blob:synthetic-body");
+    const revokeObjectURL = vi.fn();
+    URL.createObjectURL = createObjectURL;
+    URL.revokeObjectURL = revokeObjectURL;
+    const downloads: Array<{ download: string; href: string }> = [];
+    vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(function (this: HTMLAnchorElement) {
+      downloads.push({ download: this.download, href: this.href });
+    });
     const writeText = vi.fn().mockResolvedValue(undefined);
     Object.defineProperty(globalThis.navigator, "clipboard", { value: { writeText }, configurable: true });
     const fetchMock = vi.fn()
@@ -167,6 +176,13 @@ describe("SQLite stored body viewer", () => {
       const copy = viewer.querySelector<HTMLButtonElement>(".log-capture-copy-body")!;
       await act(async () => { copy.click(); await Promise.resolve(); });
       expect(writeText).toHaveBeenCalledWith(bodies.incoming_request_body);
+
+      const download = viewer.querySelector<HTMLButtonElement>(".log-capture-download-body")!;
+      expect(download.getAttribute("aria-label")).toBe("下载当前阶段 SQLite 正文");
+      await act(async () => { download.click(); });
+      expect(createObjectURL).toHaveBeenCalledTimes(1);
+      expect(revokeObjectURL).toHaveBeenCalledWith("blob:synthetic-body");
+      expect(downloads).toEqual([{ download: "compactgate-body-stored-1-incoming_request.txt", href: "blob:synthetic-body" }]);
 
       await act(async () => { tabs[2].click(); });
       expect(viewer.querySelector(".log-capture-body")?.textContent).toBe('{\n  "output": "response marker"\n}');

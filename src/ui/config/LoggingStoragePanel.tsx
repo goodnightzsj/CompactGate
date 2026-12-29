@@ -2,6 +2,7 @@ import { useState, type Dispatch, type SetStateAction } from "react";
 import type { HealthResponse } from "../../shared/types.js";
 import type { useLogBodyMaintenance } from "../hooks/useLogBodyMaintenance.js";
 import { StorageUsageMeter } from "../shared/StorageUsageMeter.js";
+import { formatByteSize } from "../shared/format.js";
 import type { ConfigFormState } from "./types.js";
 
 type StorageMode = "separated" | "metadata" | "sqlite";
@@ -314,22 +315,27 @@ export function LoggingStoragePanel({
           </p>
         )}
 
-        {cleanupState === "success" && outcome.state === "success" && (
-          <div className="logging-maintenance-feedback is-success" role="status" aria-live="polite">
-            <strong>清理完成</strong>
-            <span>
-              已清理 {outcome.result.rows_cleared} 条正文记录，元数据行保持{" "}
-              {outcome.result.row_count_after} 条。
-            </span>
-            <button
-              type="button"
-              className="ghost-button"
-              onClick={maintenance.dismiss}
-            >
-              关闭结果
-            </button>
-          </div>
-        )}
+        {cleanupState === "success" && outcome.state === "success" && (() => {
+          const reclaimed = Number.isFinite(outcome.result.database_bytes_before) && Number.isFinite(outcome.result.database_bytes_after)
+            ? Math.max(0, outcome.result.database_bytes_before - outcome.result.database_bytes_after)
+            : null;
+          return (
+            <div className="logging-maintenance-feedback is-success" role="status" aria-live="polite">
+              <strong>清理完成</strong>
+              <span>
+                已清理 {outcome.result.rows_cleared} 条正文记录，元数据行保持{" "}
+                {outcome.result.row_count_after} 条{reclaimed !== null ? `，回收 ${formatByteSize(reclaimed)}` : ""}。
+              </span>
+              <button
+                type="button"
+                className="ghost-button"
+                onClick={maintenance.dismiss}
+              >
+                关闭结果
+              </button>
+            </div>
+          );
+        })()}
 
         {cleanupState === "error" && outcome.state === "error" && (
           <div className="logging-maintenance-feedback is-error" role="alert">

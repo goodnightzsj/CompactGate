@@ -300,7 +300,17 @@ export function LogDetailPanel({ entry, onCollapse, onFilterHost, onFilterModel,
       <LogTimingBar entry={entry} />
 
       {hasError && <section className="log-detail-error" aria-label="错误信息">
-        <strong>请求异常</strong>
+        <div className="log-detail-error-head">
+          <strong>请求异常</strong>
+          <CopyActionButton
+            className="log-detail-copy-error"
+            ariaLabel="复制错误信息"
+            idleText="复制错误"
+            copiedText="已复制"
+            copiedStatus="已复制错误信息"
+            getText={() => logErrorDetail(entry)}
+          />
+        </div>
         <p>{logErrorDetail(entry)}</p>
       </section>}
 

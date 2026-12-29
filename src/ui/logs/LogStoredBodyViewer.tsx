@@ -159,14 +159,24 @@ function StoredBodyViewer({ entry }: { entry: StoredBodyEntry }) {
               <div className="log-capture-payload-meta">
                 <span>{text === null ? "未记录" : `${text.length} 字符`}</span>
                 {text !== null && text.length > 0 && (
-                  <CopyActionButton
-                    className="log-capture-copy-body"
-                    ariaLabel="复制 SQLite 正文"
-                    idleText="复制正文"
-                    copiedText="已复制"
-                    copiedStatus="已复制正文"
-                    getText={() => text}
-                  />
+                  <>
+                    <CopyActionButton
+                      className="log-capture-copy-body"
+                      ariaLabel="复制 SQLite 正文"
+                      idleText="复制正文"
+                      copiedText="已复制"
+                      copiedStatus="已复制正文"
+                      getText={() => text}
+                    />
+                    <button
+                      type="button"
+                      className="ghost-button log-capture-download-body"
+                      aria-label="下载当前阶段 SQLite 正文"
+                      onClick={() => downloadStoredBody(entry.request_id, activeStage, text)}
+                    >
+                      下载正文
+                    </button>
+                  </>
                 )}
               </div>
               <LogBodyContent key={activeStage} text={text} />
@@ -176,4 +186,15 @@ function StoredBodyViewer({ entry }: { entry: StoredBodyEntry }) {
       )}
     </section>
   );
+}
+
+function downloadStoredBody(requestId: string, stage: StoredBodyStage, text: string): void {
+  const safeId = requestId.replace(/[^a-zA-Z0-9._-]/g, "_");
+  const blob = new Blob([text], { type: "text/plain;charset=utf-8" });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = `compactgate-body-${safeId}-${stage}.txt`;
+  link.click();
+  URL.revokeObjectURL(url);
 }

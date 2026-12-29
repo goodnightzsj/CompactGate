@@ -1,3 +1,13 @@
+## 2026-12-30 · 日志诊断操作补全：错误复制、正文下载、分组 CSV 与清理回收反馈
+
+补全日志排查中最常用的几个动作。
+
+- 错误复制：`LogDetailRow` 的“请求异常”区新增“复制错误”按钮（`aria-label="复制错误信息"`），复制 `logErrorDetail(entry)` 完整文本；`logs.css` 增加 `.log-detail-error-head` 布局。
+- 正文下载：`LogStoredBodyViewer` 每个阶段在“复制正文”旁新增“下载正文”（`compactgate-body-<request_id>-<stage>.txt`）。
+- 样本分组 CSV：`LogSampleGroups` 导出 `LOG_SAMPLE_CSV_HEADER` / `serializeLogSampleGroupsCsv` / `downloadLogSampleGroupsCsv`，工具栏新增“导出分组 CSV”，导出当前检索与排序后的可见分组（调用/失败/成功率/平均耗时/首响应/首响应后/生成速度/最近结果，不含正文）。
+- 清理反馈：`LoggingStoragePanel` 清理历史正文成功时在字节字段有效时显示“回收 X”。
+- 测试：新增 `test/ui-log-detail-error-copy.test.tsx`；扩展 `test/ui-log-stored-body.test.tsx`、`test/ui-log-status.test.ts`、`test/ui-log-sample-open-logs.test.tsx`、`test/ui-logging-storage-panel.test.tsx`。
+
 ## 2026-12-29 · 配置页补全：请求超时编辑与日志存储当前占用
 
 把后端已有但 Studio 无法编辑的请求超时接入配置页，并在日志存储页显示当前占用。

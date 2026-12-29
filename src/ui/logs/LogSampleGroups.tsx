@@ -5,6 +5,7 @@ import { routeLabel } from "../../shared/route-meta.js";
 import { formatGenerationSpeed } from "../analytics/analytics-data.js";
 import { profileRowLabel, type AnalyticsProfileOption } from "../analytics/AnalyticsShared.js";
 import { formatDurationMs } from "../shared/format.js";
+import { csvDocument, downloadCsv } from "../shared/csv.js";
 import { logPostFirstTokenMs, logStatusKind } from "./log-utils.js";
 
 export function buildLogSampleGroups(logs: RequestLogEntry[]) {
@@ -61,6 +62,59 @@ function sampleGroupLatency(group: ReturnType<typeof buildLogSampleGroups>[numbe
   return null;
 }
 
+export const LOG_SAMPLE_CSV_HEADER = [
+  "upstream_host",
+  "credential",
+  "route",
+  "profile_id",
+  "profile_name",
+  "model",
+  "calls",
+  "failures",
+  "success_rate_pct",
+  "avg_duration_ms",
+  "avg_first_token_ms",
+  "avg_post_first_token_ms",
+  "avg_generation_tps",
+  "recent_pattern"
+] as const;
+
+/** Serialize the currently visible sample groups in their displayed order. */
+export function serializeLogSampleGroupsCsv(groups: ReturnType<typeof buildLogSampleGroups>): string {
+  const rows = groups.map((group) => {
+    const failures = group.count - group.success;
+    const recent = [...group.recent].reverse().map((ok) => ok ? "OK" : "ERR").join(" ");
+    return [
+      group.host,
+      group.credential ?? "",
+      group.route,
+      group.profile_id ?? "",
+      group.profile_name ?? "",
+      group.model ?? "",
+      group.count,
+      failures,
+      (group.success / group.count * 100).toFixed(1),
+      Math.round(group.durationTotal / group.count),
+      group.firstTokenCount > 0 ? Math.round(group.firstTokenTotal / group.firstTokenCount) : "",
+      group.postFirstTokenCount > 0 ? Math.round(group.postFirstTokenTotal / group.postFirstTokenCount) : "",
+      group.generationCount > 0 ? (group.generationTotal / group.generationCount).toFixed(1) : "",
+      recent
+    ];
+  });
+  return csvDocument(LOG_SAMPLE_CSV_HEADER, rows);
+}
+
+export function logSampleCsvFilename(now: Date = new Date()): string {
+  return `compactgate-log-samples-${now.toISOString().replace(/[:.]/g, "-")}.csv`;
+}
+
+export function downloadLogSampleGroupsCsv(
+  groups: ReturnType<typeof buildLogSampleGroups>,
+  now: Date = new Date()
+): void {
+  downloadCsv(logSampleCsvFilename(now), serializeLogSampleGroupsCsv(groups));
+}
+
 /** The host/route/model/profile identity of one sample group, used to reopen it in the logs page. */
 export interface LogSampleGroupTarget {
   host: string;
@@ -113,6 +167,15 @@ export function LogSampleGroups({ logs, stale, onOpenInLogs, profileOptions }: {
         <option value="generation">平均生成速度最低</option>
       </select></label>
       <span role="status">显示 {visible.length} / {groups.length} 组</span>
+      <button
+        type="button"
+        className="btn btn-sm log-sample-export-csv"
+        disabled={visible.length === 0}
+        title="导出当前查找与排序下的分组明细（不含正文）"
+        onClick={() => downloadLogSampleGroupsCsv(visible)}
+      >
+        导出分组 CSV
+      </button>
       {query && <button type="button" className="btn btn-sm" onClick={() => { setQuery(""); searchRef.current?.focus(); }}>清除检索</button>}
     </div>
     {visible.length === 0 && <p className="log-sample-no-results">没有匹配的已加载分组。试试更短的关键词，或清除检索。</p>}

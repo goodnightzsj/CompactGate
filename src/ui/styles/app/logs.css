@@ -715,6 +715,14 @@
   font-size: 0.76rem;
 }
 
+.log-detail-error-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 10px;
+}
+
 .log-detail-error p { margin: 3px 0 0; font-family: var(--font-mono); overflow-wrap: anywhere; white-space: pre-wrap; }
 .log-detail-metrics { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 16px; margin: 0; }
 .log-detail-metrics .log-detail-field { display: block; padding: 0; border: 0; }

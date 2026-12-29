@@ -7,7 +7,7 @@ import { RequestLogger } from "../src/server/logger.js";
 import { createAnthropicStreamObserver, createOpenAiStreamObserver } from "../src/server/upstream-openai-stream.js";
 import { summarizeAnthropicStreamFailure, summarizeOpenAiStreamFailure } from "../src/server/upstream-client.js";
 import type { RequestLogEntry } from "../src/shared/types.js";
-import { buildLogSampleGroups } from "../src/ui/logs/LogSampleGroups.js";
+import { buildLogSampleGroups, LOG_SAMPLE_CSV_HEADER, serializeLogSampleGroupsCsv } from "../src/ui/logs/LogSampleGroups.js";
 import {
   logStatusKind,
   logStatusToneClass,
@@ -34,6 +34,17 @@ describe("UI log status helpers", () => {
     expect(groups[0]).toMatchObject({ count: 12, success: 9, durationTotal: 12, recent: [false, false, false, true, true, true, true, true, true, true] });
     expect(groups[2]).toMatchObject({ route: "compact", count: 1, durationTotal: 1 });
     expect(buildLogSampleGroups([])).toEqual([]);
+  });
+
+  it("serializes sample groups to CSV with averages and recent outcomes", () => {
+    const groups = buildLogSampleGroups([
+      requestLog({ request_id: "a", upstream_host: "upstream.example", key_name: "k", target_model: "m", duration_ms: 10, first_token_ms: 5, status: 200 }),
+      requestLog({ request_id: "b", upstream_host: "upstream.example", key_name: "k", target_model: "m", duration_ms: 30, first_token_ms: 15, status: 502 })
+    ]);
+    const csv = serializeLogSampleGroupsCsv(groups).replace(/^﻿/, "").trim().split("\n");
+    expect(csv[0]).toBe(LOG_SAMPLE_CSV_HEADER.join(","));
+    expect(csv[1]).toBe("upstream.example,k,primary,,,m,2,1,50.0,20,10,10,,ERR OK");
+    expect(serializeLogSampleGroupsCsv([]).replace(/^﻿/, "").trim()).toBe(LOG_SAMPLE_CSV_HEADER.join(","));
   });
 
   it("averages only valid first-token and post-first-token samples per sample group", () => {
