@@ -118,6 +118,9 @@ describe("configuration page context", () => {
       expect(markup).toContain('id="timeout-compact-ms"');
       expect(markup).toContain('id="timeout-claude-ms"');
       expect(markup).toContain('value="120000"');
+      expect(markup).toContain("服务监听地址 · 下次启动生效");
+      expect(markup).toContain('id="config-listen"');
+      expect(markup).toContain('value="127.0.0.1:7865"');
     } finally { store.oauth.close(); }
   });
 

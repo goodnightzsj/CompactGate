@@ -80,6 +80,25 @@ describe("UI config form state", () => {
     expect(formToPatch(draft).primary).not.toHaveProperty("api_key");
   });
 
+  it("round-trips the listen address and reports its change area", async () => {
+    const dir = await makeConfigDir();
+    const store = await ConfigStore.load(path.join(dir, "compactgate.json"));
+    const config = store.toPublicConfig();
+    expect(formFromConfig(config).listen).toBe(config.listen);
+
+    const draft = { ...formFromConfig(config), listen: " 127.0.0.1:7999 " };
+    expect(formToPatch(draft).listen).toBe("127.0.0.1:7999");
+    expect(changedConfigAreas(config, draft)).toEqual(["服务监听"]);
+    expect(changedConfigTabs(config, draft)).toEqual(["routes"]);
+    expect(changedConfigFieldGroups(config, draft)).toEqual([
+      { tab: "routes", label: "连接与路由", fields: ["服务监听地址"] }
+    ]);
+    expect(changedConfigAreas(config, { ...formFromConfig(config), listen: ` ${config.listen} ` })).toEqual([]);
+    expect(applyDraftToConfigExport(store.get(), draft).listen).toBe("127.0.0.1:7999");
+    await store.patch(formToPatch(draft));
+    expect(store.toPublicConfig().listen).toBe("127.0.0.1:7999");
+  });
+
   it("serializes the primary failover auto scheduling switch", () => {
     const form = {
       ...emptyForm(),

@@ -1,3 +1,12 @@
+## 2026-12-30 · 配置页服务监听地址编辑
+
+在配置页“连接与路由”页签补上 `listen` 监听地址编辑，并明确“下次启动生效”边界。
+
+- 表单状态：`ConfigFormState` 新增 `listen`（`emptyForm` 默认 `127.0.0.1:7865`，`formFromConfig` 读取 `config.listen`），`formToPatch` 输出去空白后的 `listen`；`CONFIG_FIELD_LABELS`、改动区域（“服务监听”）与比较规范化（trim）同步，并列入 `IMPORT_INDEPENDENT_FIELDS`。
+- 面板：新增 `src/ui/config/ListenAddressPanel.tsx`，在“连接与路由”页签以折叠区展示已保存地址、当前进程健康采样地址、保存后需重启提示（已保存与当前进程不同时高亮）及 `host:port` 输入（`#config-listen`）；`ConfigPage` 传入 `config.listen` 与 `health?.listen`。
+- 样式：`config.css` 新增 `.listen-settings*`，窄屏下输入占满行。
+- 测试：扩展 `test/ui-config-form-state.test.ts`（listen 回环、改动区域/标签、导出与保存）、`test/ui-config-page.test.tsx`（面板渲染）、`test/config-draft-diff.test.ts`（listen 差异）；新增 `test/ui-listen-settings.test.tsx`（状态/重启提示/输入更新）。
+
 ## 2026-12-30 · 配置草稿字段级差异预览
 
 在配置页“待应用”浮层中可查看未保存草稿与当前已保存配置的公开字段差异，保存前核对具体值变化。

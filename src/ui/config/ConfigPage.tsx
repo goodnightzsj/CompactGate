@@ -18,6 +18,7 @@ import { ConfigProfilesPanel } from "./ConfigProfilesPanel.js";
 import { OAuthProfilesPanel } from "./OAuthProfilesPanel.js";
 import { ConfigSaveBar } from "./ConfigSaveBar.js";
 import { ConfigSaveAsNewProfileDialog } from "./ConfigSaveAsNewProfileDialog.js";
+import { ListenAddressPanel } from "./ListenAddressPanel.js";
 import { LoggingStoragePanel } from "./LoggingStoragePanel.js";
 import { RouteConfigPanel } from "./RouteConfigPanel.js";
 import { SearchFallbackPanel } from "./SearchFallbackPanel.js";
@@ -368,6 +369,12 @@ export function ConfigPage({
                     onConfigTabChange("profiles");
                   }}
                   scope={displayScope === "all" ? "codex" : displayScope}
+                />
+                <ListenAddressPanel
+                  form={form}
+                  onFormChange={onFormChange}
+                  savedListen={config.listen}
+                  currentListen={health?.listen ?? null}
                 />
                 <TimeoutSettingsPanel form={form} onFormChange={onFormChange} />
               </>

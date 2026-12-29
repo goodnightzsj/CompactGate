@@ -14,6 +14,7 @@ const GIBIBYTE = 1024 * 1024 * 1024;
 
 // These fields do not select or restate a connection's hidden credentials.
 const IMPORT_INDEPENDENT_FIELDS: ReadonlyArray<keyof ConfigFormState> = [
+  "listen",
   "primaryModelOverride", "primaryReasoningEffort", "primaryStateDomainId", "primaryStatePortability",
   "upstreamMode", "modelMode", "modelTemplate", "modelOverride", "claudeModelMap",
   "claudeSceneMap", "claudeLongContextBytes",
@@ -241,6 +242,7 @@ export function formAfterScopedProfileChange(
 export function emptyForm(): ConfigFormState {
   return {
     importConnectionConflict: false,
+    listen: "127.0.0.1:7865",
     codexPrimaryBaseUrl: "",
     codexPrimaryOAuthAccountId: "",
     codexPrimaryApiKey: "",
@@ -305,6 +307,7 @@ export function emptyForm(): ConfigFormState {
 export function formFromConfig(config: PublicConfig): ConfigFormState {
   return {
     importConnectionConflict: false,
+    listen: config.listen,
     codexPrimaryBaseUrl: config.primary.base_url,
     codexPrimaryOAuthAccountId: config.primary.oauth_account_id ?? "",
     codexPrimaryApiKey: "",
@@ -385,6 +388,7 @@ export function formFromConfig(config: PublicConfig): ConfigFormState {
 export function formToPatch(form: ConfigFormState) {
   assertImportResolved(form);
   return {
+    listen: form.listen.trim(),
     ...codexProfilePatch(form),
     ...claudeProfilePatch(form),
     primary_failover: {
@@ -511,6 +515,7 @@ const MODEL_TAB_FIELDS: ReadonlySet<keyof ConfigFormState> = new Set([
 
 export const CONFIG_FIELD_LABELS: Record<keyof ConfigFormState, string> = {
   importConnectionConflict: "导入连接冲突",
+  listen: "服务监听地址",
   codexPrimaryBaseUrl: "Codex 主路由基础地址",
   codexPrimaryOAuthAccountId: "Codex 主路由 OAuth 账号",
   codexPrimaryApiKey: "Codex 主路由访问密钥",
@@ -632,6 +637,7 @@ export function changedConfigAreas(config: PublicConfig, form: ConfigFormState):
     areas.push("路由策略");
   }
   if (changed.some((key) => key.startsWith("timeout"))) areas.push("请求超时");
+  if (changed.includes("listen")) areas.push("服务监听");
   if (changed.some((key) => key.startsWith("logging"))) areas.push("日志存储");
   if (changed.some((key) => key === "webSearchFallback")) areas.push("搜索回退");
   return areas;
@@ -648,6 +654,7 @@ function readUpstreamMode(value: unknown, fallback: "split" | "primary"): "split
 function draftComparisonState(form: ConfigFormState) {
   return {
     ...form,
+    listen: form.listen.trim(),
     codexPrimaryApiKey: normalizedApiKey(form.codexPrimaryApiKey),
     codexPrimaryApiKeyPriority: form.codexPrimaryApiKeyPriority === "" ? 0 : form.codexPrimaryApiKeyPriority,
     codexPrimaryApiKeys: form.codexPrimaryApiKeys.map((entry) => [

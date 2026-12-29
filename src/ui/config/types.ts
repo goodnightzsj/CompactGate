@@ -61,6 +61,7 @@ export interface WebSearchFallbackFormState {
 export type ConfigFormState = {
   /** Pending import-time connection edits cannot inherit the imported secrets. */
   importConnectionConflict: boolean;
+  listen: string;
   codexPrimaryBaseUrl: string;
   codexPrimaryOAuthAccountId: string;
   codexPrimaryApiKey: string;

@@ -22,6 +22,7 @@ describe("config draft diff", () => {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({
+          listen: "127.0.0.1:7999",
           primary: { model_override: "draft-model", api_key: "draft-secret-key-value" },
           logging: { keep_recent: 33 }
         })
@@ -41,6 +42,10 @@ describe("config draft diff", () => {
     expect(byPath["logging.keep_recent"]).toMatchObject({
       current: "25",
       backup: "33"
+    });
+    expect(byPath["listen"]).toMatchObject({
+      current: before.listen,
+      backup: "127.0.0.1:7999"
     });
 
     const after = app.config.toPublicConfig();
