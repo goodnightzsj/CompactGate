@@ -1,3 +1,11 @@
+## 2026-12-29 · 配置页签未保存改动标记
+
+在配置页六个页签上标出哪些页签包含未保存草稿字段，避免在长表单间切换后找不到改动位置。
+
+- 状态计算：`config-form-state.ts` 新增 `changedConfigTabs(config, form)`，基于既有 `changedFormFields` 把改动字段映射到连接与路由、模型、搜索回退、日志存储四个表单页签（`importConnectionConflict` 不计入，未知连接字段回退到 routes，未来字段不会静默丢失标记）。
+- 页签 UI：`ConfigPage.tsx` 为有改动的页签增加 `is-dirty` 类、`data-dirty="true"`、`title="此页签有未保存改动"` 与 `aria-hidden` 的 `.config-tab-dirty` 圆点；`config.css` 增加 6px 琥珀色圆点样式，不改变页签可访问名称与文本。
+- 测试：`test/ui-config-form-state.test.ts` 增加 `changedConfigTabs` 对干净表单、模型/路由/日志/搜索回退、场景映射与导入冲突的断言；`test/ui-config-page.test.tsx` 增加仅改动页签显示圆点的渲染断言。
+
 ## 2026-12-29 · 日志页 CSV 导出与共享 CSV 序列化
 
 补全日志页与分析页的导出矩阵：日志页新增与 JSON 同一脱敏白名单的 CSV 下载，并把重复的 CSV 序列化实现抽到共享模块。

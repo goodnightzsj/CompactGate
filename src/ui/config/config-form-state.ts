@@ -5,7 +5,7 @@ import type {
 } from "../../shared/types.js";
 import { emptyClaudeModelMap, normalizeClaudeModelMap } from "./model-map.js";
 import { emptyClaudeSceneMap, normalizeClaudeSceneMap } from "./claude-scene-map.js";
-import type { ConfigFormState, FormKeyPoolEntry, WebSearchFallbackEndpointFormState, WebSearchFallbackFormState } from "./types.js";
+import type { ConfigFormState, ConfigTab, FormKeyPoolEntry, WebSearchFallbackEndpointFormState, WebSearchFallbackFormState } from "./types.js";
 import type { OAuthAccountView } from "../../shared/oauth.js";
 import { isApiKeyPriority, MAX_API_KEY_PRIORITY } from "../../shared/api-key-priority.js";
 
@@ -485,6 +485,36 @@ function claudeProfilePatch(form: ConfigFormState) {
 
 export function isFormDirty(config: PublicConfig, form: ConfigFormState): boolean {
   return changedFormFields(config, form).length > 0;
+}
+
+/** Fields edited in the model workspace rather than the routes workspace. */
+const MODEL_TAB_FIELDS: ReadonlySet<keyof ConfigFormState> = new Set([
+  "primaryModelOverride",
+  "primaryReasoningEffort",
+  "modelMode",
+  "modelTemplate",
+  "modelOverride",
+  "claudeModelMap",
+  "claudeCompactModelOverride"
+]);
+
+/**
+ * Which config tabs currently hold unsaved draft edits. Profiles and portable
+ * tabs manage their own flows; every changed form field maps to exactly one of
+ * the four editable form tabs, with unknown connection fields falling back to
+ * routes so a future field cannot silently lose its indicator.
+ */
+export function changedConfigTabs(config: PublicConfig, form: ConfigFormState): ConfigTab[] {
+  const changed = changedFormFields(config, form);
+  const dirty = new Set<ConfigTab>();
+  for (const key of changed) {
+    if (key === "importConnectionConflict") continue;
+    if (key === "webSearchFallback") dirty.add("search");
+    else if (key.startsWith("logging")) dirty.add("logging");
+    else if (MODEL_TAB_FIELDS.has(key)) dirty.add("model");
+    else dirty.add("routes");
+  }
+  return (["routes", "model", "search", "logging"] as const).filter((tab) => dirty.has(tab));
 }
 
 export function changedConfigAreas(config: PublicConfig, form: ConfigFormState): string[] {

@@ -39,6 +39,16 @@
 
 .config-tab-bar { margin-bottom: 0; }
 
+.config-tab-dirty {
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  margin-left: 6px;
+  border-radius: 50%;
+  background: var(--amber);
+  vertical-align: middle;
+}
+
 /* Animate the existing content nodes, not a keyed form wrapper. */
 .config-section > [role="tabpanel"] > .route-config-stack > *,
 .model-config-workspace > *,

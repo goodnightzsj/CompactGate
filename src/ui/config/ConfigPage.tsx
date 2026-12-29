@@ -8,7 +8,7 @@ import {
   ConfigImportExportPanel
 } from "./ConfigImportExportPanel.js";
 import { CONFIG_TABS } from "./config-tabs.js";
-import { adoptImportedConnections, changedConfigAreas, IMPORT_CONNECTION_CONFLICT_MESSAGE } from "./config-form-state.js";
+import { adoptImportedConnections, changedConfigAreas, changedConfigTabs, IMPORT_CONNECTION_CONFLICT_MESSAGE } from "./config-form-state.js";
 import { ConfigModelPanel } from "./ConfigModelPanel.js";
 import { ConfigProfilesPanel } from "./ConfigProfilesPanel.js";
 import { OAuthProfilesPanel } from "./OAuthProfilesPanel.js";
@@ -63,6 +63,7 @@ export function ConfigPage({
   const hasClientScope = configTab !== "logging" && configTab !== "portable" && configTab !== "search";
   const tab = CONFIG_TABS.find((item) => item.id === configTab)!;
   const changedAreas = config ? changedConfigAreas(config, form) : [];
+  const dirtyTabs = config ? changedConfigTabs(config, form) : [];
   const scopeState = config && visibleScope !== "all" ? profileScopeState(config, visibleScope) : null;
   const activeProfile = scopeState?.profiles.find((profile) => profile.id === scopeState.active_profile_id);
   const importWorkflow = actions.importWorkflow;
@@ -149,8 +150,9 @@ export function ConfigPage({
               being separately tabbable worked but made the keyboard user walk the
               whole bar to reach what follows it.
             */}
-            {CONFIG_TABS.map((tabItem, index) => (
-              <button
+            {CONFIG_TABS.map((tabItem, index) => {
+              const dirty = dirtyTabs.includes(tabItem.id);
+              return <button
                 type="button"
                 role="tab"
                 id={`config-tab-${tabItem.id}`}
@@ -158,7 +160,9 @@ export function ConfigPage({
                 aria-selected={configTab === tabItem.id}
                 tabIndex={configTab === tabItem.id ? 0 : -1}
                 key={tabItem.id}
-                className={`config-tab ${configTab === tabItem.id ? "is-active" : ""}`}
+                className={`config-tab ${configTab === tabItem.id ? "is-active" : ""} ${dirty ? "is-dirty" : ""}`}
+                data-dirty={dirty ? "true" : undefined}
+                title={dirty ? "此页签有未保存改动" : undefined}
                 onClick={() => onConfigTabChange(tabItem.id)}
                 onKeyDown={(event) => {
                   const delta = event.key === "ArrowLeft" ? -1 : event.key === "ArrowRight" ? 1 : 0;
@@ -172,8 +176,9 @@ export function ConfigPage({
                 }}
               >
                 {tabItem.label}
-              </button>
-            ))}
+                {dirty && <span className="config-tab-dirty" aria-hidden="true" />}
+              </button>;
+            })}
           </div>
 
           <div

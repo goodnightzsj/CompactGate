@@ -4,6 +4,7 @@ import { ConfigStore } from "../src/server/config.js";
 import { applyDraftToConfigExport } from "./helpers/draft-config-export.js";
 import {
   changedConfigAreas,
+  changedConfigTabs,
   emptyForm,
   formAfterConfigImport,
   formAfterConfigWrite,
@@ -34,10 +35,13 @@ describe("UI config form state", () => {
     const config = store.toPublicConfig();
     const form = formFromConfig(config);
     expect(changedConfigAreas(config, form)).toEqual([]);
+    expect(changedConfigTabs(config, form)).toEqual([]);
     const reordered = Object.fromEntries(Object.entries(form).reverse()) as typeof form;
     expect(isFormDirty(config, reordered)).toBe(false);
     expect(changedConfigAreas(config, reordered)).toEqual([]);
+    expect(changedConfigTabs(config, reordered)).toEqual([]);
     expect(changedConfigAreas(config, { ...form, codexPrimaryApiKey: "  " })).toEqual([]);
+    expect(changedConfigTabs(config, { ...form, codexPrimaryApiKey: "  " })).toEqual([]);
 
     const draft = {
       ...form,
@@ -47,6 +51,9 @@ describe("UI config form state", () => {
       loggingKeepRecent: form.loggingKeepRecent + 1
     };
     expect(changedConfigAreas(config, draft)).toEqual(["Codex", "Claude", "路由策略", "日志存储"]);
+    expect(changedConfigTabs(config, draft)).toEqual(["routes", "model", "logging"]);
+    expect(changedConfigTabs(config, { ...form, claudeSceneMap: { ...form.claudeSceneMap, default: { ...form.claudeSceneMap.default, profile_id: "claude-a" } } })).toEqual(["routes"]);
+    expect(changedConfigTabs(config, { ...form, importConnectionConflict: true })).toEqual([]);
     expect(formToPatch(draft)).toMatchObject({
       primary: { model_override: "codex-draft" },
       claude: { model_map: { sonnet: "claude-draft" } },
@@ -244,6 +251,7 @@ describe("UI web search fallback form state", () => {
       }
     };
     expect(changedConfigAreas(store.toPublicConfig(), draft)).toEqual(["搜索回退"]);
+    expect(changedConfigTabs(store.toPublicConfig(), draft)).toEqual(["search"]);
     const patch = formToPatch(draft);
     expect(patch.web_search_fallback).toEqual({
       mysearch: { url: "http://127.0.0.1:8765/mcp", authorization_env: "MYSEARCH_TOKEN", tool_name: "search" },

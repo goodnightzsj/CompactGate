@@ -5,14 +5,14 @@ import { ConfigStore } from "../src/server/config.js";
 import type { PublicConfig } from "../src/shared/types.js";
 import { ConfigPage, type ConfigDisplayScope } from "../src/ui/config/ConfigPage.js";
 import { profileItemId } from "../src/ui/config/profile-utils.js";
-import { emptyForm } from "../src/ui/config/config-form-state.js";
+import { emptyForm, formFromConfig } from "../src/ui/config/config-form-state.js";
 import { CONFIG_TABS } from "../src/ui/config/config-tabs.js";
-import type { ConfigTab } from "../src/ui/config/types.js";
+import type { ConfigFormState, ConfigTab } from "../src/ui/config/types.js";
 import { useConfigActions } from "../src/ui/hooks/useConfigActions.js";
 import { makeConfigDir } from "./helpers/config-test-utils.js";
 
-function Page({ tab, scope = "codex", config = null }: { tab: ConfigTab; scope?: ConfigDisplayScope; config?: PublicConfig | null }) {
-  const form = emptyForm();
+function Page({ tab, scope = "codex", config = null, form: overrideForm, hasPendingChanges = false }: { tab: ConfigTab; scope?: ConfigDisplayScope; config?: PublicConfig | null; form?: ConfigFormState; hasPendingChanges?: boolean }) {
+  const form = overrideForm ?? emptyForm();
   const noop = () => undefined;
   const asyncNoop = async () => undefined;
   const actions = useConfigActions({
@@ -21,7 +21,7 @@ function Page({ tab, scope = "codex", config = null }: { tab: ConfigTab; scope?:
     applyProfileConfig: asyncNoop, setConfig: asyncNoop, setForm: noop, refreshHealthAfterWrite: asyncNoop
   });
   return <ConfigPage config={config} actions={actions} form={form} configTab={tab}
-    displayScope={scope} onDisplayScopeChange={noop} hasPendingChanges={false}
+    displayScope={scope} onDisplayScopeChange={noop} hasPendingChanges={hasPendingChanges}
     linkedCompactModel="" onFormChange={noop} onConfigTabChange={noop} />;
 }
 
@@ -70,6 +70,26 @@ describe("configuration page context", () => {
     const markup = renderToStaticMarkup(<Page tab={tab} scope="claude" />);
     expect(markup).toContain("加载成功后即可编辑");
     expect(markup).not.toContain("<input");
+  });
+
+  it("marks only the tabs holding unsaved draft edits", async () => {
+    const store = await ConfigStore.load(path.join(await makeConfigDir(), "compactgate.json"));
+    try {
+      const config = store.toPublicConfig();
+      const form = {
+        ...formFromConfig(config),
+        primaryModelOverride: "draft-model",
+        loggingKeepRecent: formFromConfig(config).loggingKeepRecent + 1
+      };
+      const markup = renderToStaticMarkup(<Page tab="model" config={config} form={form} hasPendingChanges />);
+      expect(markup).toContain('id="config-tab-model"');
+      expect(markup).toMatch(/id="config-tab-model"[^>]*data-dirty="true"/);
+      expect(markup).toMatch(/id="config-tab-logging"[^>]*data-dirty="true"/);
+      expect(markup).not.toMatch(/id="config-tab-routes"[^>]*data-dirty="true"/);
+      expect(markup).not.toMatch(/id="config-tab-search"[^>]*data-dirty="true"/);
+      expect(markup.match(/class="config-tab-dirty"/g)).toHaveLength(2);
+      expect(markup).toContain('title="此页签有未保存改动"');
+    } finally { store.oauth.close(); }
   });
 
   it("keeps recovery entry points available without a configuration baseline", () => {
