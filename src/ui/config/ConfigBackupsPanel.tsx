@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { ConfigBackupDiff, ConfigBackupMetadata } from "../../shared/types.js";
 import { api, errorSummary } from "../shared/api.js";
 import { formatDateTime } from "../shared/format.js";
+import { ConfigDiffView } from "./ConfigDiffView.js";
 
 type BackupAction = { type: "restore" | "delete"; id: string };
 type DiffState =
@@ -207,29 +208,14 @@ export function ConfigBackupsPanel({
                           重试
                         </button>
                       </div>
-                    ) : diffState.diff.changes.length === 0 ? (
-                      <p className="config-backup-diff-empty">这份备份与当前已保存配置一致。</p>
                     ) : (
-                      <>
-                        <div className="config-backup-diff-head">
-                          <strong>与当前已保存配置的差异</strong>
-                          <span>
-                            {diffState.diff.changes.length} 项
-                            {diffState.diff.truncated ? "（仅显示前 200 项）" : ""} · 恢复后使用备份值
-                          </span>
-                        </div>
-                        <ul className="config-backup-diff-list">
-                          {diffState.diff.changes.map((change) => (
-                            <li key={change.path}>
-                              <strong>{change.label}</strong>
-                              <dl>
-                                <div><dt>当前</dt><dd>{change.current}</dd></div>
-                                <div><dt>备份</dt><dd>{change.backup}</dd></div>
-                              </dl>
-                            </li>
-                          ))}
-                        </ul>
-                      </>
+                      <ConfigDiffView
+                        changes={diffState.diff.changes}
+                        truncated={diffState.diff.truncated}
+                        emptyText="这份备份与当前已保存配置一致。"
+                        afterLabel="备份"
+                        afterNote="恢复后使用备份值"
+                      />
                     )}
                   </div>
                 )}

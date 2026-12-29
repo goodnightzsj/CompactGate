@@ -1,9 +1,11 @@
 import { useId } from "react";
 import type * as React from "react";
-import type { PublicConfig } from "../../shared/types.js";
+import type { ConfigImportPreview, PublicConfig } from "../../shared/types.js";
+import { ConfigDiffView } from "./ConfigDiffView.js";
 import type {
   ConfigImportSummary,
   ImportCandidate,
+  ImportPreviewState,
   ImportState,
   ImportSubmission
 } from "./config-import-summary.js";
@@ -20,22 +22,30 @@ export function ConfigImportExportPanel({
   importState,
   importError,
   importSubmission,
+  importPreview,
+  importPreviewState,
+  importPreviewError,
   onFileChange,
   onExportConfig,
   onExportSavedConfig,
   onConfirmImport,
-  onClearImport
+  onClearImport,
+  onRetryImportPreview
 }: {
   config: PublicConfig | null;
   importCandidate: ImportCandidate | null;
   importState: ImportState;
   importError: string | null;
   importSubmission: ImportSubmission | null;
+  importPreview: ConfigImportPreview | null;
+  importPreviewState: ImportPreviewState;
+  importPreviewError: string | null;
   onFileChange: (event: React.ChangeEvent<HTMLInputElement>) => void;
   onExportConfig: () => void | Promise<void>;
   onExportSavedConfig: () => void | Promise<void>;
   onConfirmImport: () => void | Promise<void>;
   onClearImport: () => void;
+  onRetryImportPreview: () => void;
 }) {
   const fileInputId = useId();
   const summaryItems = importCandidate ? importSummaryItems(importCandidate.summary) : [];
@@ -116,6 +126,30 @@ export function ConfigImportExportPanel({
                   </div>
                 ))}
               </dl>
+              {importPreviewState !== "idle" && (
+                <div className="config-backup-diff config-import-diff" aria-live="polite">
+                  {importPreviewState === "loading" && (
+                    <p className="config-backup-diff-status" role="status">正在计算与当前已保存配置的差异…</p>
+                  )}
+                  {importPreviewState === "error" && (
+                    <div className="error-banner" role="alert">
+                      <span>导入预览失败：{importPreviewError}</span>
+                      <button type="button" className="btn btn-sm" onClick={onRetryImportPreview}>
+                        重试
+                      </button>
+                    </div>
+                  )}
+                  {importPreviewState === "ready" && importPreview && (
+                    <ConfigDiffView
+                      changes={importPreview.changes}
+                      truncated={importPreview.truncated}
+                      emptyText="这份文件与当前已保存配置一致。"
+                      afterLabel="导入文件"
+                      afterNote="导入后使用文件值"
+                    />
+                  )}
+                </div>
+              )}
               <div className="config-import-confirm">
                 <p>
                   3 · 确认后整体替换运行配置与档案列表，不是合并。缺失字段由默认值补齐；不会增加 URL 预设使用次数。建议先导出当前配置。

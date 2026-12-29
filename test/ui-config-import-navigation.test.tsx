@@ -87,6 +87,10 @@ for (const navigation of ["none", "tab", "page", "page-away"] as const) {
           importRequests++;
           return new Promise<Response>(resolve => pendingResponses.push(resolve));
         }
+        if (url === "/api/config/import/preview") {
+          expect(init?.method).toBe("POST");
+          return Response.json({ changes: [], truncated: false });
+        }
         throw new Error(`Unexpected synthetic request: ${url}`);
       }));
       const container = document.createElement("div");

@@ -328,7 +328,11 @@ export function ConfigPage({
                   importState={importWorkflow.importState}
                   importError={importWorkflow.importError}
                   importSubmission={importWorkflow.importSubmission}
+                  importPreview={importWorkflow.importPreview}
+                  importPreviewState={importWorkflow.importPreviewState}
+                  importPreviewError={importWorkflow.importPreviewError}
                   onFileChange={importWorkflow.handleImportFileChange}
+                  onRetryImportPreview={importWorkflow.retryImportPreview}
                   onExportConfig={actions.exportConfig}
                   onExportSavedConfig={actions.exportSavedConfig}
                   onConfirmImport={importWorkflow.confirmImportConfig}

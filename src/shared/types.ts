@@ -448,6 +448,11 @@ export interface ConfigBackupDiff {
   truncated: boolean;
 }
 
+export interface ConfigImportPreview {
+  changes: ConfigBackupDiffEntry[];
+  truncated: boolean;
+}
+
 export interface PublicConfig {
   listen: string;
   primary: PublicUpstreamConfig & {

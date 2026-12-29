@@ -1,6 +1,7 @@
 import type {
   CompactGateConfig,
   ConfigBackupDiff,
+  ConfigImportPreview,
   ConfigProfileScope,
   PublicConfig,
   RouteUrlPreset
@@ -140,6 +141,35 @@ export class ConfigStore {
     }
 
     return this.mutate(() => mergeConfig(DEFAULT_CONFIG, value, "replace"), undefined, onCommit);
+  }
+
+  async previewImport(value: unknown): Promise<ConfigImportPreview> {
+    if (!isRecord(value)) {
+      throw new ConfigError("Imported config must be a JSON object.");
+    }
+
+    return this.queue(async () => {
+      // Same effective config and validation as importConfig, without writing.
+      const imported = mergeConfig(DEFAULT_CONFIG, value, "replace");
+      validateConfig(imported);
+      this.validateOAuthBindings(imported);
+      const currentPublic = buildPublicConfig({
+        config: this.current,
+        configPath: this.configPath,
+        lastSavedAt: this.lastSavedAt,
+        revision: this.revision,
+        oauth: this.oauth
+      });
+      const importedPublic = buildPublicConfig({
+        config: imported,
+        configPath: this.configPath,
+        lastSavedAt: null,
+        revision: "",
+        oauth: this.oauth
+      });
+      const { changes, truncated } = diffPublicConfigs(currentPublic, importedPublic);
+      return { changes, truncated };
+    });
   }
 
   async saveProfile(

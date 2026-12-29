@@ -1,3 +1,13 @@
+## 2026-12-30 · 配置导入差异预览
+
+在配置页“备份与迁移”选择导入文件后，直接显示导入内容与当前已保存配置的脱敏字段级差异，确认覆盖前即可核对影响范围。
+
+- 预览接口：新增 `POST /api/config/import/preview`（`ConfigStore.previewImport`），按与真实导入相同的 `mergeConfig(DEFAULT_CONFIG, value, "replace")`、`validateConfig` 与 OAuth 绑定校验生成导入后的有效配置，再用 `buildPublicConfig` 生成公开视图并由 `diffPublicConfigs` 输出差异（最多 200 项并带 `truncated`）；只读、不写配置、不递增 revision、不创建备份，响应不含密钥值。
+- 共享差异视图：抽取 `src/ui/config/ConfigDiffView.tsx`，备份对比与导入预览共用标签/当前值/目标值列表与空态；备份面板行为与类名保持不变。
+- 导入工作流：`useConfigImportWorkflow` 在文件解析通过后自动请求预览，`importPreview` / `importPreviewState` / `importPreviewError` / `retryImportPreview` 随候选文件管理；选择新文件、清除选择或成功导入会作废旧预览响应，失败可重试。
+- 导入面板：`ConfigImportExportPanel` 在摘要与确认区之间显示加载、错误重试、无差异与差异列表（“当前 / 导入文件”，标注“导入后使用文件值”）。
+- 测试：新增 `test/config-import-preview.test.ts`（接口差异、无密钥泄露、只读不落盘、非法输入 400）与 `test/ui-config-import-preview.test.tsx`（自动加载、旧响应忽略、错误重试、清除）；扩展 `test/ui-config-import-export-panel.test.tsx`、`test/ui-config-import-navigation.test.tsx`。
+
 ## 2026-12-30 · 配置档案查找筛选
 
 在配置页“档案”页签增加跨 Codex / Claude 的档案查找，档案较多时也能快速定位。

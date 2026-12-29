@@ -4,6 +4,7 @@ import { legacyProfileScope } from "../../shared/config-profile.js";
 import { hasNestedClaudeRoutes } from "../../shared/claude-route-shape.js";
 
 export type ImportState = "idle" | "reading" | "ready" | "error";
+export type ImportPreviewState = "idle" | "loading" | "ready" | "error";
 
 export type ImportSubmission = {
   fileName: string;

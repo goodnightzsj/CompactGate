@@ -118,6 +118,12 @@ export async function handleConfigApi(
     return true;
   }
 
+  if (req.method === "POST" && url.pathname === "/api/config/import/preview") {
+    const importedConfig = await readJsonBody(req, { required: true });
+    sendJson(res, 200, await configStore.previewImport(importedConfig));
+    return true;
+  }
+
   if (req.method === "PATCH" && url.pathname === "/api/config") {
     const patch = await readJsonBody(req);
     await commit(() => configStore.patch(patch, applyManualProfileSwitch), true);

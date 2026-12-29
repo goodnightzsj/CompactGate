@@ -1,9 +1,11 @@
 import { useEffect, useRef, useState } from "react";
 import type * as React from "react";
-import { errorSummary } from "../shared/api.js";
+import type { ConfigImportPreview } from "../../shared/types.js";
+import { api, errorSummary } from "../shared/api.js";
 import {
   summarizeConfigImport,
   type ImportCandidate,
+  type ImportPreviewState,
   type ImportState,
   type ImportSubmission
 } from "./config-import-summary.js";
@@ -18,6 +20,9 @@ export function useConfigImportWorkflow({
   const [importState, setImportState] = useState<ImportState>("idle");
   const [importError, setImportError] = useState<string | null>(null);
   const [importSubmission, setImportSubmission] = useState<ImportSubmission | null>(null);
+  const [importPreview, setImportPreview] = useState<ConfigImportPreview | null>(null);
+  const [importPreviewState, setImportPreviewState] = useState<ImportPreviewState>("idle");
+  const [importPreviewError, setImportPreviewError] = useState<string | null>(null);
   const selectionVersion = useRef(0);
   const submitting = useRef(false);
   const mounted = useRef(true);
@@ -25,6 +30,32 @@ export function useConfigImportWorkflow({
     mounted.current = true;
     return () => { mounted.current = false; selectionVersion.current++; };
   }, []);
+
+  function resetImportPreview() {
+    setImportPreview(null);
+    setImportPreviewState("idle");
+    setImportPreviewError(null);
+  }
+
+  async function loadImportPreview(config: Record<string, unknown>, version: number) {
+    setImportPreview(null);
+    setImportPreviewState("loading");
+    setImportPreviewError(null);
+    try {
+      const preview = await api<ConfigImportPreview>("/api/config/import/preview", {
+        method: "POST",
+        body: JSON.stringify(config)
+      });
+      if (!mounted.current || version !== selectionVersion.current) return;
+      setImportPreview(preview);
+      setImportPreviewState("ready");
+    } catch (error) {
+      if (!mounted.current || version !== selectionVersion.current) return;
+      setImportPreview(null);
+      setImportPreviewState("error");
+      setImportPreviewError(errorSummary(error));
+    }
+  }
 
   async function handleImportFileChange(event: React.ChangeEvent<HTMLInputElement>) {
     const file = event.target.files?.[0] ?? null;
@@ -37,6 +68,7 @@ export function useConfigImportWorkflow({
     setImportState("reading");
     setImportCandidate(null);
     setImportError(null);
+    resetImportPreview();
 
     try {
       const parsed = JSON.parse(await file.text()) as unknown;
@@ -53,6 +85,7 @@ export function useConfigImportWorkflow({
         summary: summarizeConfigImport(parsed)
       });
       setImportState("ready");
+      void loadImportPreview(parsed, version);
     } catch (error) {
       if (version !== selectionVersion.current) return;
       setImportCandidate(null);
@@ -81,8 +114,10 @@ export function useConfigImportWorkflow({
       setImportSubmission({ fileName, status: "success" });
       // Completing A must not clear a newer selection B.
       if (version === selectionVersion.current) {
+        selectionVersion.current += 1;
         setImportCandidate(null);
         setImportState("idle");
+        resetImportPreview();
       }
     } catch (error) {
       if (mounted.current) setImportSubmission({ fileName, status: "error", error: errorSummary(error) });
@@ -91,11 +126,17 @@ export function useConfigImportWorkflow({
     }
   }
 
+  function retryImportPreview() {
+    if (!importCandidate) return;
+    void loadImportPreview(importCandidate.config, selectionVersion.current);
+  }
+
   function clearImportCandidate() {
     selectionVersion.current++;
     setImportCandidate(null);
     setImportState("idle");
     setImportError(null);
+    resetImportPreview();
   }
 
   return {
@@ -104,8 +145,12 @@ export function useConfigImportWorkflow({
     handleImportFileChange,
     importCandidate,
     importError,
+    importPreview,
+    importPreviewError,
+    importPreviewState,
     importSubmission,
-    importState
+    importState,
+    retryImportPreview
   };
 }
 
