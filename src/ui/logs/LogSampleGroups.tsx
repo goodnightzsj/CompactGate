@@ -1,4 +1,4 @@
-import { useId, useMemo, useRef, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
 import type { RequestLogEntry, StreamOutcome } from "../../shared/types.js";
 import { generationTokensPerSecond } from "../../shared/generation-metrics.js";
 import { routeLabel } from "../../shared/route-meta.js";
@@ -8,8 +8,8 @@ import { profileRowLabel, type AnalyticsProfileOption } from "../analytics/Analy
 import { formatDurationMs } from "../shared/format.js";
 import { csvDocument, downloadCsv } from "../shared/csv.js";
 import { logPostFirstTokenMs, logStatusKind } from "./log-utils.js";
-
-export type LogSampleGroupDimension = "identity" | "endpoint" | "statusCode" | "outcome";
+import { readLogSamplePreferences, writeLogSamplePreferences, type LogSampleGroupDimension, type LogSampleGroupOrder } from "./log-sample-prefs.js";
+export type { LogSampleGroupDimension } from "./log-sample-prefs.js";
 
 export interface LogSampleGroup {
   key: string;
@@ -170,15 +170,20 @@ export function serializeLogSampleGroupsCsv(groups: LogSampleGroup[]): string {
   return csvDocument([keyHeader, ...SAMPLE_METRIC_HEADERS], rows);
 }
 
-export function logSampleCsvFilename(now: Date = new Date()): string {
-  return `compactgate-log-samples-${now.toISOString().replace(/[:.]/g, "-")}.csv`;
+export function logSampleCsvFilename(
+  now: Date = new Date(),
+  dimension: LogSampleGroupDimension = "identity"
+): string {
+  const suffix = dimension === "identity" ? "" : `-${dimension}`;
+  return `compactgate-log-samples${suffix}-${now.toISOString().replace(/[:.]/g, "-")}.csv`;
 }
 
 export function downloadLogSampleGroupsCsv(
   groups: LogSampleGroup[],
   now: Date = new Date()
 ): void {
-  downloadCsv(logSampleCsvFilename(now), serializeLogSampleGroupsCsv(groups));
+  const dimension = groups[0]?.dimension ?? "identity";
+  downloadCsv(logSampleCsvFilename(now, dimension), serializeLogSampleGroupsCsv(groups));
 }
 
 /** Identity/filter target of one sample group, used to reopen it in the logs page. */
@@ -248,8 +253,12 @@ export function LogSampleGroups({ logs, stale, onOpenInLogs, profileOptions }: {
   const descriptionId = useId();
   const searchRef = useRef<HTMLInputElement>(null);
   const [query, setQuery] = useState("");
-  const [order, setOrder] = useState("calls");
-  const [dimension, setDimension] = useState<LogSampleGroupDimension>("identity");
+  const initialPreferences = useMemo(() => readLogSamplePreferences(), []);
+  const [order, setOrder] = useState<LogSampleGroupOrder>(initialPreferences.order);
+  const [dimension, setDimension] = useState<LogSampleGroupDimension>(initialPreferences.dimension);
+  useEffect(() => {
+    writeLogSamplePreferences({ dimension, order });
+  }, [dimension, order]);
   const groups = useMemo(() => buildLogSampleGroups(logs, dimension), [logs, dimension]);
   const terms = query.trim().toLocaleLowerCase().split(/\s+/).filter(Boolean);
   const visible = groups.filter((group) => {
@@ -285,7 +294,7 @@ export function LogSampleGroups({ logs, stale, onOpenInLogs, profileOptions }: {
     </header>
     <div className="log-sample-toolbar">
       <label>查找分组<input ref={searchRef} type="search" value={query} placeholder={placeholder} onChange={(event) => setQuery(event.target.value)} /></label>
-      <label>排序<select className="input" value={order} onChange={(event) => setOrder(event.target.value)}>
+      <label>排序<select className="input" value={order} onChange={(event) => setOrder(event.target.value as LogSampleGroupOrder)}>
         <option value="calls">调用最多</option>
         <option value="failures">失败最多</option>
         <option value="duration">平均耗时最高</option>

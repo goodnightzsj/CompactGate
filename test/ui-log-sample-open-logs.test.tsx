@@ -28,6 +28,7 @@ afterEach(() => {
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
   document.body.replaceChildren();
+  window.localStorage.clear();
 });
 
 describe("sample group open in logs", () => {
@@ -175,6 +176,47 @@ describe("sample group open in logs", () => {
       expect(onOpenGroupInLogs).toHaveBeenLastCalledWith({ outcome: null });
     } finally {
       await act(async () => root.unmount());
+    }
+  });
+
+  it("remembers grouping dimension and sort order across remounts", async () => {
+    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+    const logs = [
+      log("a", { endpoint: "/responses", status: 200 }),
+      log("b", { endpoint: "/responses", status: 502 })
+    ];
+    const renderPage = async () => {
+      const container = document.createElement("div");
+      document.body.append(container);
+      const root = createRoot(container);
+      await act(async () => root.render(
+        <LogSamplesPage
+          logs={logs} totalLogCount={logs.length} hasMoreLogs={false}
+          isLoadingLogs={false} isLoadingMoreLogs={false} hasStaleLogs={false} error={null}
+          onRetryLogs={() => {}} onLoadMore={() => {}} onBack={() => {}}
+          drilldown={undefined} routeFilter="all" statusFilter="all" hostFilter={ALL_HOSTS_FILTER} searchFilter=""
+        />
+      ));
+      return { container, root };
+    };
+    const first = await renderPage();
+    const dimension = first.container.querySelector<HTMLSelectElement>(".log-sample-dimension")!;
+    const order = first.container.querySelectorAll<HTMLSelectElement>(".log-sample-toolbar select")[0];
+    await act(async () => {
+      dimension.value = "endpoint";
+      dimension.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    await act(async () => {
+      order.value = "failures";
+      order.dispatchEvent(new Event("change", { bubbles: true }));
+    });
+    await act(async () => first.root.unmount());
+    const second = await renderPage();
+    try {
+      expect(second.container.querySelector<HTMLSelectElement>(".log-sample-dimension")!.value).toBe("endpoint");
+      expect(second.container.querySelectorAll<HTMLSelectElement>(".log-sample-toolbar select")[0].value).toBe("failures");
+    } finally {
+      await act(async () => second.root.unmount());
     }
   });
 

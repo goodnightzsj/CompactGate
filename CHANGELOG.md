@@ -1,3 +1,11 @@
+## 2026-12-30 · 样本概览偏好持久化
+
+样本概览的“分组方式”与排序选择现在保存在浏览器本地，刷新或再次进入页面后保持；非默认分组的 CSV 文件名带上维度后缀。
+
+- 偏好模块（`src/ui/logs/log-sample-prefs.ts`）：localStorage 键 `compactgate-log-sample-prefs`，`readLogSamplePreferences` 逐字段校验 dimension/order 并对无效或损坏 JSON 回退默认（identity / calls）；`writeLogSamplePreferences` 存储失败返回 false；`LogSampleGroupDimension` 类型移至该模块并由 `LogSampleGroups.tsx` 重新导出，避免模块循环依赖。
+- 页面（`LogSampleGroups.tsx`）：初始化与变更时读写偏好；`logSampleCsvFilename(now, dimension)` 对非默认维度生成 `compactgate-log-samples-<dimension>-<时间>.csv`，默认维度文件名不变。
+- 测试：新增 `test/ui-log-sample-prefs.test.ts`（默认值、回环、无效字段回退、写入失败）；扩展 `test/ui-log-sample-open-logs.test.tsx`（卸载重挂后保持分组方式与排序）。
+
 ## 2026-12-30 · 日志视图导出与导入
 
 日志页“已保存的筛选视图”支持导出为 JSON 文件与从文件导入，便于在不同浏览器或机器间迁移调查视图。
