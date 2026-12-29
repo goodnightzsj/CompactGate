@@ -1,3 +1,12 @@
+## 2026-12-30 · 用量页按时段下钻日志
+
+用量页“Token 趋势”与“时段明细”现在可以按选中小时或本地日历日直接下钻日志，并保留当前统计范围的通道、场景与档案筛选。
+
+- 下钻筛选 helper（`src/ui/analytics/analytics-data.ts`）：新增 `TrendPeriodLogFilter` 与 `trendPeriodLogFilter(point, granularity, scope)`，复用 `trendBucketRange` 生成时段范围并保留 `route` / `scene` / `profile_id`（含未记录档案 `null`），不把统计范围的 `calendar_tz` 带入小时下钻；仪表盘趋势图改用同一 helper。
+- Token 趋势（`AnalyticsShared.tsx`、`UsageAnalyticsPage.tsx`）：`AnalyticsTokenBreakdownChart` 新增可选 `onOpenPeriodLogs`，传入时在读数下方渲染 `.analytics-trend-open`“查看该时段日志”按钮；用量页传入与时段明细共用的下钻处理函数。
+- 时段明细（`UsageAnalyticsPage.tsx`）：每个时段的标签改为 `.analytics-drilldown` 按钮（`aria-label="查看 <时段> 的请求日志"`，显示 `↗`），点击按该小时或本地日历日下钻；面板说明追加“点击时段查看日志”。
+- 测试：扩展 `test/ui-analytics.test.ts`（`trendPeriodLogFilter` 与 Token 趋势按钮）；新增 `test/ui-usage-period-drilldown.test.tsx`（小时下钻不带旧时区并保留通道/场景/档案、按天本地日范围与未记录档案、Token 趋势与时段明细两条入口）。
+
 ## 2026-12-30 · 仪表盘趋势图按时段下钻日志
 
 仪表盘“请求趋势”“Token 趋势”“响应耗时趋势”“生成速度趋势”四张图在读数列下方新增“查看该时段日志”，按当前选中的小时或本地日历日打开日志页，并保留统计范围的通道、场景与档案筛选。

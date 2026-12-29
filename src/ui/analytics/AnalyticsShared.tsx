@@ -773,7 +773,11 @@ const TOKEN_SERIES = [
   { metric: "cache_creation_tokens", label: "缓存创建", tone: "is-cache-creation" }
 ] as const;
 
-export function AnalyticsTokenBreakdownChart({ points }: { points: AnalyticsTrendPoint[] }) {
+export function AnalyticsTokenBreakdownChart({ points, onOpenPeriodLogs }: {
+  points: AnalyticsTrendPoint[];
+  /** Opens logs filtered to the selected bucket's time range. */
+  onOpenPeriodLogs?: (point: AnalyticsTrendPoint) => void;
+}) {
   const cursor = useChartCursor(points);
   const [hiddenSeries, setHiddenSeries] = useState<string[]>([]);
   const visibleSeries = TOKEN_SERIES.filter((series) => !hiddenSeries.includes(series.metric));
@@ -885,6 +889,16 @@ export function AnalyticsTokenBreakdownChart({ points }: { points: AnalyticsTren
         onSelect={cursor.selectIndex}
         description={`${points[cursor.index].label}：${TOKEN_SERIES.map((series) => `${series.label} ${formatMetricNumber(points[cursor.index][series.metric])}`).join("，")}，缓存率 ${cacheHitRate(points[cursor.index].input_tokens, points[cursor.index].cache_read_tokens)}`}
       />
+      {onOpenPeriodLogs && (
+        <button
+          type="button"
+          className="btn btn-sm analytics-trend-open"
+          aria-label={`查看 ${points[cursor.index].label} 的请求日志`}
+          onClick={() => onOpenPeriodLogs(points[cursor.index])}
+        >
+          查看该时段日志
+        </button>
+      )}
     </div>
   );
 }

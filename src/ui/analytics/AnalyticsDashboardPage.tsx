@@ -63,6 +63,7 @@ import {
   platformBreakdown,
   roundMetric,
   trendBucketRange,
+  trendPeriodLogFilter,
   type AnalyticsGranularity,
   type AnalyticsTrendPoint,
   type AnalyticsPreset,
@@ -219,13 +220,7 @@ export function AnalyticsDashboardPage({ preferences, onPreferencesChange, onNav
   );
   const openTrendPeriod = (point: AnalyticsTrendPoint) => {
     if (!stats.data) return;
-    const { route, scene, profile_id } = stats.data.range;
-    onOpenLogs({
-      ...trendBucketRange(point, granularity),
-      ...(route ? { route } : {}),
-      ...(scene ? { scene } : {}),
-      ...(profile_id !== undefined ? { profile_id } : {})
-    });
+    onOpenLogs(trendPeriodLogFilter(point, granularity, stats.data.range));
   };
   const sortedModels = useMemo(() => {
     if (!stats.data) return [];

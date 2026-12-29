@@ -488,6 +488,34 @@ export function trendBucketRange(
   return { from: range.from, to: range.to, calendar_tz: range.calendar_tz };
 }
 
+export interface TrendPeriodLogFilter {
+  from: string;
+  to: string;
+  calendar_tz?: string;
+  route?: RouteKind;
+  scene?: ClaudeScene;
+  profile_id?: string | null;
+}
+
+/**
+ * Builds the log drilldown filter for one trend bucket, keeping the stats
+ * scope (route, scene, profile including unrecorded null) without leaking a
+ * calendar-day timezone into an hourly window.
+ */
+export function trendPeriodLogFilter(
+  point: { key: string },
+  granularity: AnalyticsGranularity,
+  scope: Pick<LogStatsSnapshot["range"], "route" | "scene" | "profile_id"> & { calendar_tz?: string }
+): TrendPeriodLogFilter {
+  const { route, scene, profile_id } = scope;
+  return {
+    ...trendBucketRange(point, granularity),
+    ...(route ? { route } : {}),
+    ...(scene ? { scene } : {}),
+    ...(profile_id !== undefined ? { profile_id } : {})
+  };
+}
+
 export function usageCsv(points: AnalyticsTrendPoint[]): string {
   const header = [
     "period",

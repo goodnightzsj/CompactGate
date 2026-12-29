@@ -37,10 +37,12 @@ import {
   nextSort,
   periodDeltaLabel,
   roundMetric,
+  trendPeriodLogFilter,
   type AnalyticsGranularity,
   type AnalyticsRouteFilter,
   type AnalyticsSceneFilter,
   type AnalyticsSnapshotCache,
+  type AnalyticsTrendPoint,
   type SortPreference,
   useLogStats
 } from "./analytics-data.js";
@@ -169,6 +171,11 @@ export function UsageAnalyticsPage({ preferences, onPreferencesChange, onNavigat
 
   function toggleProfileSort(key: UsageProfileSortKey) {
     onPreferencesChange({ ...current, profileSort: nextSort(profileSort, key) });
+  }
+
+  function openTrendPeriod(point: AnalyticsTrendPoint) {
+    if (!stats.data) return;
+    onOpenLogs(trendPeriodLogFilter(point, granularity, stats.data.range));
   }
 
   return (
@@ -321,10 +328,10 @@ export function UsageAnalyticsPage({ preferences, onPreferencesChange, onNavigat
             <AnalyticsEmptyState hasRetainedLogs={stats.data.retained_range.oldest_at !== null} onNavigate={onNavigate} />
           ) : <div className="usage-data-grid">
           <AnalyticsPanel title="Token 趋势" meta={granularity === "hour" ? "按小时" : "按天"}>
-            <AnalyticsTokenBreakdownChart points={trend} />
+            <AnalyticsTokenBreakdownChart points={trend} onOpenPeriodLogs={openTrendPeriod} />
           </AnalyticsPanel>
 
-          <AnalyticsPanel title="时段明细" className="usage-period-panel" meta={`${trend.length} 个${granularity === "hour" ? "小时" : "日期"} · CSV 包含全部时段`}
+          <AnalyticsPanel title="时段明细" className="usage-period-panel" meta={`${trend.length} 个${granularity === "hour" ? "小时" : "日期"} · CSV 包含全部时段 · 点击时段查看日志`}
             actions={pageCount > 1 && <div className="analytics-pagination" role="group" aria-label="时段明细分页">
               <button className="btn btn-sm" type="button" disabled={tablePage === 0} onClick={() => selectTablePage(tablePage - 1)} aria-label="上一页时段">←</button>
               <select className="input" aria-label="时段页码" value={tablePage} onChange={(event) => selectTablePage(Number(event.target.value))}>
@@ -349,7 +356,13 @@ export function UsageAnalyticsPage({ preferences, onPreferencesChange, onNavigat
                 <tbody>
                   {trend.slice(tablePage * TABLE_PAGE_SIZE, (tablePage + 1) * TABLE_PAGE_SIZE).map((point) => (
                     <tr key={point.key}>
-                      <td><time dateTime={point.key}>{point.label}</time></td>
+                      <td>
+                        <button type="button" className="analytics-drilldown"
+                          aria-label={`查看 ${point.label} 的请求日志`}
+                          onClick={() => onOpenLogs(trendPeriodLogFilter(point, granularity, stats.data!.range))}>
+                          <time dateTime={point.key}>{point.label} ↗</time>
+                        </button>
+                      </td>
                       <td>{formatMetricNumber(point.requests)}</td>
                       <td className={point.error_requests > 0 ? "is-error" : ""}>
                         {formatMetricNumber(point.error_requests)}

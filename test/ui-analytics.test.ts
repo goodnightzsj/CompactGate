@@ -23,6 +23,7 @@ import {
   platformBreakdown,
   rangeForPreset,
   trendBucketRange,
+  trendPeriodLogFilter,
   sceneTrendCsv,
   speedBucketLabel,
   usageCsv,
@@ -281,6 +282,15 @@ describe("analytics data helpers", () => {
     expect(markup).toContain('aria-label="Token 明细时段"');
     expect(markup).toContain('aria-label="显示的 Token 系列"');
     expect(markup.match(/aria-pressed="true"/g)).toHaveLength(4);
+    expect(markup).not.toContain("查看该时段日志");
+    const points = groupTrend(stats, "hour");
+    const withDrilldown = renderToStaticMarkup(createElement(AnalyticsTokenBreakdownChart, {
+      points,
+      onOpenPeriodLogs: () => undefined
+    }));
+    expect(withDrilldown).toContain('class="btn btn-sm analytics-trend-open"');
+    expect(withDrilldown).toContain(`aria-label="查看 ${points[points.length - 1].label} 的请求日志"`);
+    expect(withDrilldown).toContain("查看该时段日志");
   });
 
   it("overlays cache percentages on the full token plot with independent scales", () => {
@@ -515,6 +525,24 @@ describe("analytics data helpers", () => {
     expect(day.from).toBe(new Date(2026, 7, 7, 0, 0, 0).toISOString());
     expect(day.to).toBe(new Date(2026, 7, 8, 0, 0, 0).toISOString());
     expect(day.calendar_tz).toBe(Intl.DateTimeFormat().resolvedOptions().timeZone);
+    expect(trendPeriodLogFilter({ key: "2026-08-07T00:00:00.000Z" }, "hour", {
+      calendar_tz: "Asia/Shanghai",
+      route: "claude",
+      scene: "default",
+      profile_id: "profile-a"
+    })).toEqual({
+      from: "2026-08-07T00:00:00.000Z",
+      to: "2026-08-07T01:00:00.000Z",
+      route: "claude",
+      scene: "default",
+      profile_id: "profile-a"
+    });
+    expect(trendPeriodLogFilter({ key: "2026-08-07" }, "day", { profile_id: null })).toEqual({
+      from: new Date(2026, 7, 7, 0, 0, 0).toISOString(),
+      to: new Date(2026, 7, 8, 0, 0, 0).toISOString(),
+      calendar_tz: Intl.DateTimeFormat().resolvedOptions().timeZone,
+      profile_id: null
+    });
     const lines = sceneTrendCsv([
       {
         key: "2026-08-07T00:00:00.000Z", label: "08/07 08时", total: 3, series: [
