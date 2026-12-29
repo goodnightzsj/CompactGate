@@ -1,3 +1,11 @@
+## 2026-12-29 · 配置备份差异预览（恢复前对比当前配置）
+
+恢复前先看清备份会改什么，避免盲目覆盖运行配置。
+
+- 服务端：新增 `GET /api/config/backups/diff?backup_id=...`（`ConfigStore.diffBackup`），在写队列内读取备份并校验/归一化，用公开配置视图计算脱敏差异；`src/server/config-backup-diff.ts` 输出中文标签的 `ConfigBackupDiffEntry { path, label, current, backup }`（覆盖监听、超时、四条路由、模型映射、场景映射、日志、Primary 调度、搜索回退、档案与 URL 预设，最多 200 项并带 `truncated`），不返回密钥明文、不写配置。
+- UI：`ConfigBackupsPanel` 每份备份新增“对比当前配置”开关，行内展示加载态、无差异提示、失败重试与“当前 / 备份”差异列表；恢复、删除或刷新列表会关闭对比，快速切换会作废旧请求；`config.css` 增加差异面板与 ≤600px 单列布局。
+- 测试：新增 `test/config-backup-diff.test.ts`（字段差异、不泄露直填密钥/请求头值、无差异、非法/不存在/损坏备份拒绝）；扩展 `test/ui-config-backups.test.tsx`（展开/收起对比、差异渲染、空差异与失败重试）。
+
 ## 2026-12-29 · 修复日志详情头部在操作按钮较多时被压成竖排
 
 展开请求日志详情时，请求方法/路径标题被右侧全部筛选、复制按钮挤到每行一个字符；本轮只调整布局，不改变按钮或筛选行为。

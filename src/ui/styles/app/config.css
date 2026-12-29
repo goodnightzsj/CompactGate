@@ -1591,6 +1591,104 @@
   gap: 8px;
 }
 
+.config-backup-diff {
+  display: grid;
+  flex: 1 1 100%;
+  gap: 8px;
+  min-width: 0;
+  padding: 10px 12px;
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-sm);
+  background: var(--paper-warm);
+}
+
+.config-backup-diff-status,
+.config-backup-diff-empty {
+  margin: 0;
+  color: var(--muted);
+  font-size: 0.76rem;
+}
+
+.config-backup-diff-head {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  align-items: baseline;
+  justify-content: space-between;
+}
+
+.config-backup-diff-head strong {
+  color: var(--ink);
+  font-size: 0.78rem;
+}
+
+.config-backup-diff-head span {
+  color: var(--muted);
+  font-size: 0.7rem;
+}
+
+.config-backup-diff-list {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.config-backup-diff-list > li {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+  padding-top: 8px;
+  border-top: 1px solid var(--hairline);
+}
+
+.config-backup-diff-list > li:first-child {
+  padding-top: 0;
+  border-top: 0;
+}
+
+.config-backup-diff-list > li > strong {
+  color: var(--ink);
+  font-size: 0.76rem;
+  overflow-wrap: anywhere;
+}
+
+.config-backup-diff-list dl {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px 12px;
+  margin: 0;
+}
+
+.config-backup-diff-list dl > div {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+
+.config-backup-diff-list dt {
+  color: var(--muted);
+  font-size: 0.64rem;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.config-backup-diff-list dd {
+  margin: 0;
+  color: var(--ink);
+  font-family: var(--font-mono);
+  font-size: 0.72rem;
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 600px) {
+  .config-backup-diff-list dl {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
 @media (max-width: 600px) {
   .config-backups-head {
     flex-direction: column;

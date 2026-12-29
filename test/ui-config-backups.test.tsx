@@ -66,6 +66,74 @@ it("lists backups, confirms restore with draft warning and refreshes the list", 
   }
 });
 
+it("compares a backup with the saved config inline and toggles the diff panel", async () => {
+  const diff = {
+    backup_id: backups[0].id,
+    changes: [
+      { path: "primary.model_override", label: "Codex 主路由 · 主模型覆盖", current: "saved-model", backup: "未设置" },
+      { path: "logging.keep_recent", label: "日志 · 每页条数", current: "200", backup: "100" }
+    ],
+    truncated: false
+  };
+  const fetchMock = vi.fn()
+    .mockResolvedValueOnce(Response.json({ backups }))
+    .mockResolvedValueOnce(Response.json(diff));
+  vi.stubGlobal("fetch", fetchMock);
+  const view = mountPanel();
+  try {
+    await view.render(false);
+    await flush();
+    const toggle = view.container.querySelector<HTMLButtonElement>(".config-backup-diff-toggle")!;
+    expect(toggle.textContent).toBe("对比当前配置");
+    await act(async () => toggle.click());
+    await flush();
+    expect(fetchMock).toHaveBeenLastCalledWith(
+      `/api/config/backups/diff?backup_id=${encodeURIComponent(backups[0].id)}`,
+      expect.anything()
+    );
+    const panel = view.container.querySelector(".config-backup-diff")!;
+    expect(panel.textContent).toContain("与当前已保存配置的差异");
+    expect(panel.textContent).toContain("2 项");
+    expect(panel.textContent).toContain("Codex 主路由 · 主模型覆盖");
+    expect(panel.textContent).toContain("saved-model");
+    expect(panel.textContent).toContain("未设置");
+    expect(panel.textContent).toContain("日志 · 每页条数");
+    expect(toggle.getAttribute("aria-expanded")).toBe("true");
+    expect(toggle.textContent).toBe("收起对比");
+
+    await act(async () => toggle.click());
+    expect(view.container.querySelector(".config-backup-diff")).toBeNull();
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  } finally {
+    await view.close();
+  }
+});
+
+it("shows an empty diff, reports compare failures and retries", async () => {
+  const fetchMock = vi.fn()
+    .mockResolvedValueOnce(Response.json({ backups }))
+    .mockResolvedValueOnce(Response.json({ error: "diff failed" }, { status: 500 }))
+    .mockResolvedValueOnce(Response.json({ backup_id: backups[0].id, changes: [], truncated: false }));
+  vi.stubGlobal("fetch", fetchMock);
+  const view = mountPanel();
+  try {
+    await view.render(false);
+    await flush();
+    const toggle = view.container.querySelector<HTMLButtonElement>(".config-backup-diff-toggle")!;
+    await act(async () => toggle.click());
+    await flush();
+    expect(view.container.querySelector(".config-backup-diff .error-banner")?.textContent).toContain("备份对比失败：diff failed");
+    const retry = [...view.container.querySelectorAll<HTMLButtonElement>(".config-backup-diff button")]
+      .find((button) => button.textContent === "重试")!;
+    await act(async () => retry.click());
+    await flush();
+    expect(view.container.querySelector(".config-backup-diff-empty")?.textContent).toContain("与当前已保存配置一致");
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+  } finally {
+    await view.close();
+  }
+});
+
 it("confirms deletion and reports list read failures with retry", async () => {
   const fetchMock = vi.fn()
     .mockResolvedValueOnce(Response.json({ error: "backup listing failed" }, { status: 500 }))

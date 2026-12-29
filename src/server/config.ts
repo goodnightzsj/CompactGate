@@ -1,5 +1,6 @@
 import type {
   CompactGateConfig,
+  ConfigBackupDiff,
   ConfigProfileScope,
   PublicConfig,
   RouteUrlPreset
@@ -33,6 +34,7 @@ import {
   validateProfileConfig
 } from "./config-profile-scope.js";
 import { buildPublicConfig } from "./config-public.js";
+import { diffPublicConfigs } from "./config-backup-diff.js";
 import {
   applyRouteUrlCredentialPresetBindings,
   isRouteUrlPresetKind,
@@ -243,6 +245,40 @@ export class ConfigStore {
 
   async deleteBackup(backupId: string): Promise<void> {
     return this.queue(() => deleteConfigBackup(this.configPath, backupId));
+  }
+
+  async diffBackup(backupId: string): Promise<ConfigBackupDiff> {
+    return this.queue(async () => {
+      let value: unknown;
+      try {
+        value = await readConfigBackup(this.configPath, backupId);
+      } catch (error) {
+        if (error instanceof SyntaxError) {
+          throw new ConfigError("Config backup must contain valid JSON.");
+        }
+        throw error;
+      }
+      // Same effective config as restore would apply; schema validation is
+      // enough for a read-only preview (OAuth bindings are checked on restore).
+      const backup = mergeConfig(DEFAULT_CONFIG, value, "load");
+      validateConfig(backup);
+      const currentPublic = buildPublicConfig({
+        config: this.current,
+        configPath: this.configPath,
+        lastSavedAt: this.lastSavedAt,
+        revision: this.revision,
+        oauth: this.oauth
+      });
+      const backupPublic = buildPublicConfig({
+        config: backup,
+        configPath: this.configPath,
+        lastSavedAt: null,
+        revision: "",
+        oauth: this.oauth
+      });
+      const { changes, truncated } = diffPublicConfigs(currentPublic, backupPublic);
+      return { backup_id: backupId, changes, truncated };
+    });
   }
 
   toPublicConfig(): PublicConfig {

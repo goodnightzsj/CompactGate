@@ -91,6 +91,12 @@ export async function handleConfigApi(
     return true;
   }
 
+  if (req.method === "GET" && url.pathname === "/api/config/backups/diff") {
+    const backupId = url.searchParams.get("backup_id") ?? "";
+    sendJson(res, 200, await configStore.diffBackup(backupId));
+    return true;
+  }
+
   if (req.method === "POST" && url.pathname === "/api/config/backups/restore") {
     const body = requireBackupConfirmation(await readJsonBody(req), "restore");
     await commit(() => configStore.restoreBackup(body.backup_id, applyManualProfileSwitch), true);

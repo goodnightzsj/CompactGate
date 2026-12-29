@@ -431,6 +431,23 @@ export interface ConfigBackupMetadata {
   size_bytes: number;
 }
 
+export interface ConfigBackupDiffEntry {
+  /** Stable field identifier, e.g. "primary.base_url". */
+  path: string;
+  /** User-facing Chinese field label. */
+  label: string;
+  /** Value in the current saved config (secret-free summary). */
+  current: string;
+  /** Value in the backup (secret-free summary). */
+  backup: string;
+}
+
+export interface ConfigBackupDiff {
+  backup_id: string;
+  changes: ConfigBackupDiffEntry[];
+  truncated: boolean;
+}
+
 export interface PublicConfig {
   listen: string;
   primary: PublicUpstreamConfig & {

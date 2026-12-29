@@ -1,9 +1,13 @@
-import { useCallback, useEffect, useState } from "react";
-import type { ConfigBackupMetadata } from "../../shared/types.js";
+import { useCallback, useEffect, useRef, useState } from "react";
+import type { ConfigBackupDiff, ConfigBackupMetadata } from "../../shared/types.js";
 import { api, errorSummary } from "../shared/api.js";
 import { formatDateTime } from "../shared/format.js";
 
 type BackupAction = { type: "restore" | "delete"; id: string };
+type DiffState =
+  | { id: string; status: "loading" }
+  | { id: string; status: "loaded"; diff: ConfigBackupDiff }
+  | { id: string; status: "error"; error: string };
 
 /**
  * Server-side config backups created before every persisted write. Restoring
@@ -25,6 +29,8 @@ export function ConfigBackupsPanel({
   const [notice, setNotice] = useState<string | null>(null);
   const [pending, setPending] = useState<BackupAction | null>(null);
   const [confirming, setConfirming] = useState<BackupAction | null>(null);
+  const [diffState, setDiffState] = useState<DiffState | null>(null);
+  const diffRequest = useRef(0);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -32,6 +38,7 @@ export function ConfigBackupsPanel({
     try {
       const payload = await api<{ backups: ConfigBackupMetadata[] }>("/api/config/backups");
       setBackups(payload.backups);
+      setDiffState(null);
     } catch (cause) {
       setError(`备份列表读取失败：${errorSummary(cause)}`);
     } finally {
@@ -43,11 +50,37 @@ export function ConfigBackupsPanel({
     void load();
   }, [load]);
 
+  async function loadDiff(backupId: string) {
+    const request = ++diffRequest.current;
+    setDiffState({ id: backupId, status: "loading" });
+    try {
+      const diff = await api<ConfigBackupDiff>(
+        `/api/config/backups/diff?backup_id=${encodeURIComponent(backupId)}`
+      );
+      if (request === diffRequest.current) setDiffState({ id: backupId, status: "loaded", diff });
+    } catch (cause) {
+      if (request === diffRequest.current) {
+        setDiffState({ id: backupId, status: "error", error: errorSummary(cause) });
+      }
+    }
+  }
+
+  function toggleDiff(backupId: string) {
+    if (diffState?.id === backupId) {
+      diffRequest.current += 1;
+      setDiffState(null);
+      return;
+    }
+    void loadDiff(backupId);
+  }
+
   async function run(action: BackupAction) {
     if (pending) return;
     setPending(action);
     setError(null);
     setNotice(null);
+    diffRequest.current += 1;
+    setDiffState(null);
     try {
       if (action.type === "restore") {
         await restoreBackup(action.id);
@@ -107,6 +140,15 @@ export function ConfigBackupsPanel({
                   <small>{formatBackupBytes(backup.size_bytes)}</small>
                 </div>
                 <div className="config-backup-actions">
+                  <button
+                    type="button"
+                    className="ghost-button config-backup-diff-toggle"
+                    aria-expanded={diffState?.id === backup.id}
+                    disabled={pending !== null}
+                    onClick={() => toggleDiff(backup.id)}
+                  >
+                    {diffState?.id === backup.id ? "收起对比" : "对比当前配置"}
+                  </button>
                   {confirmingThis ? (
                     <div className="config-backup-confirm" role="alert">
                       <span>
@@ -154,6 +196,43 @@ export function ConfigBackupsPanel({
                     </>
                   )}
                 </div>
+                {diffState?.id === backup.id && (
+                  <div className="config-backup-diff" aria-live="polite">
+                    {diffState.status === "loading" ? (
+                      <p className="config-backup-diff-status" role="status">正在对比当前已保存配置…</p>
+                    ) : diffState.status === "error" ? (
+                      <div className="error-banner" role="alert">
+                        <span>备份对比失败：{diffState.error}</span>
+                        <button type="button" className="btn btn-sm" onClick={() => void loadDiff(backup.id)}>
+                          重试
+                        </button>
+                      </div>
+                    ) : diffState.diff.changes.length === 0 ? (
+                      <p className="config-backup-diff-empty">这份备份与当前已保存配置一致。</p>
+                    ) : (
+                      <>
+                        <div className="config-backup-diff-head">
+                          <strong>与当前已保存配置的差异</strong>
+                          <span>
+                            {diffState.diff.changes.length} 项
+                            {diffState.diff.truncated ? "（仅显示前 200 项）" : ""} · 恢复后使用备份值
+                          </span>
+                        </div>
+                        <ul className="config-backup-diff-list">
+                          {diffState.diff.changes.map((change) => (
+                            <li key={change.path}>
+                              <strong>{change.label}</strong>
+                              <dl>
+                                <div><dt>当前</dt><dd>{change.current}</dd></div>
+                                <div><dt>备份</dt><dd>{change.backup}</dd></div>
+                              </dl>
+                            </li>
+                          ))}
+                        </ul>
+                      </>
+                    )}
+                  </div>
+                )}
               </li>
             );
           })}
