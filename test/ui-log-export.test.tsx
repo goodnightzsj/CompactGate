@@ -6,7 +6,10 @@ import { LogsPage } from "../src/ui/logs/LogsPage.js";
 import { ALL_HOSTS_FILTER } from "../src/ui/logs/log-utils.js";
 import {
   buildLogExportDocument,
+  LOG_CSV_HEADER,
+  logCsvFilename,
   logExportFilename,
+  serializeLogCsv,
   serializeLogExport,
   type LogExportFilters
 } from "../src/ui/logs/log-export.js";
@@ -81,6 +84,23 @@ describe("log diagnostics export", () => {
     expect(logExportFilename(now)).toBe("compactgate-logs-2026-12-27T12-34-56-789Z.json");
   });
 
+  it("serializes the same whitelist as CSV with header, quoting and filename", () => {
+    const now = new Date("2026-12-27T12:34:56.789Z");
+    const row = log("row-1");
+    row.path = '/v1/responses,"quoted"';
+    const text = serializeLogCsv([row], now);
+    expect(text.charCodeAt(0)).toBe(0xfeff);
+    const lines = text.slice(1).trimEnd().split("\n");
+    expect(lines).toHaveLength(2);
+    expect(lines[0]).toBe(LOG_CSV_HEADER.join(","));
+    expect(lines[1]).toContain('row-1,2026-12-27T00:00:00Z,2026-12-27T00:00:01Z,POST,"/v1/responses,""quoted""",/responses,primary');
+    expect(lines[1]).toContain(',gpt-src,gpt-a,gpt-a,upstream,,upstream.example,1,1,,,,,,2');
+    for (const marker of ["body-marker", "user-agent-marker", "key-marker", "error-marker", "capture-marker", "summary-marker"]) {
+      expect(text).not.toContain(marker);
+    }
+    expect(logCsvFilename(now)).toBe("compactgate-logs-2026-12-27T12-34-56-789Z.csv");
+  });
+
   it("downloads the loaded window from the logs page and stays disabled when empty", async () => {
     vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
     vi.stubGlobal("IntersectionObserver", Observer);
@@ -109,6 +129,12 @@ describe("log diagnostics export", () => {
       expect(createObjectURL.mock.calls[0][0]).toBeInstanceOf(Blob);
       expect(revokeObjectURL).toHaveBeenCalledWith("blob:mock");
       expect(downloadedName).toMatch(/^compactgate-logs-.*\.json$/);
+      const csvButton = container.querySelector<HTMLButtonElement>(".logs-export-csv")!;
+      expect(csvButton.textContent).toBe("导出 CSV");
+      expect(csvButton.disabled).toBe(false);
+      await act(async () => { csvButton.click(); });
+      expect(createObjectURL).toHaveBeenCalledTimes(2);
+      expect(downloadedName).toMatch(/^compactgate-logs-.*\.csv$/);
     } finally {
       await act(async () => root.unmount());
     }
@@ -118,6 +144,7 @@ describe("log diagnostics export", () => {
     try {
       await act(async () => { emptyRoot.render(<LogsPage {...logsProps([])} />); });
       expect(empty.querySelector<HTMLButtonElement>(".logs-export-json")!.disabled).toBe(true);
+      expect(empty.querySelector<HTMLButtonElement>(".logs-export-csv")!.disabled).toBe(true);
     } finally {
       await act(async () => emptyRoot.unmount());
     }

@@ -1,3 +1,12 @@
+## 2026-12-29 · 日志页 CSV 导出与共享 CSV 序列化
+
+补全日志页与分析页的导出矩阵：日志页新增与 JSON 同一脱敏白名单的 CSV 下载，并把重复的 CSV 序列化实现抽到共享模块。
+
+- 共享序列化：新增 `src/ui/shared/csv.ts`（`csvField`、`csvDocument`、`downloadCsv`）；`analytics-data.ts` 的用量/模型/档案/端点/场景/时段 CSV 改用共享实现，输出格式与文件名不变（UTF-8 BOM、RFC 4180 转义、`text/csv;charset=utf-8`）。
+- 日志 CSV：`log-export.ts` 新增 `LOG_CSV_HEADER`（31 列）、`serializeLogCsv`、`logCsvFilename`、`downloadLogCsv`，逐行复用 `buildLogDiagnosticsBundle` 白名单，不含正文、请求头、凭据标签、自由文本错误与抓包路径；文件名 `compactgate-logs-<ISO 时间戳>.csv`。
+- 日志页：`LogsPage.tsx` 页头新增“导出 CSV”按钮（`.logs-export-csv`），与“导出 JSON”并列，空列表时禁用。
+- 测试：`test/ui-log-export.test.tsx` 新增 CSV 列/转义/脱敏/文件名测试，并验证按钮触发 `.csv` 下载与空态禁用。
+
 ## 2026-12-29 · 日志读取快照缓存与档案/场景查询索引
 
 降低重复统计轮询与筛选分页的 SQLite 读取成本，不改变统计字段、筛选语义或 API 响应结构。

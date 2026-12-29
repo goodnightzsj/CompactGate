@@ -1,5 +1,6 @@
 import type { ClaudeScene, LogDrilldownFilter, LogSearchRecoveryFilter, LogStatusKind, RequestLogEntry, RouteKind, StreamOutcome } from "../../shared/types.js";
 import { buildLogDiagnosticsBundle, type LogDiagnosticsBundle } from "./log-diagnostics.js";
+import { csvDocument, downloadCsv } from "../shared/csv.js";
 
 /** Filters active on the logs page when the export was requested. */
 export interface LogExportFilters {
@@ -64,6 +65,91 @@ export function serializeLogExport(
 
 export function logExportFilename(now: Date = new Date()): string {
   return `compactgate-logs-${now.toISOString().replace(/[:.]/g, "-")}.json`;
+}
+
+/** Flat CSV columns mirror the diagnostics whitelist; free-form and sensitive fields stay out. */
+export const LOG_CSV_HEADER = [
+  "request_id",
+  "time",
+  "completed_at",
+  "method",
+  "path",
+  "endpoint",
+  "route",
+  "compaction_mode",
+  "compaction_detection_source",
+  "request_type",
+  "status",
+  "upstream_status",
+  "stream_outcome",
+  "stream_terminal_event",
+  "client_disconnect_phase",
+  "duration_ms",
+  "first_token_ms",
+  "source_model",
+  "target_model",
+  "response_model",
+  "response_model_source",
+  "effective_response_model",
+  "upstream_host",
+  "input_tokens",
+  "output_tokens",
+  "cached_input_tokens",
+  "cached_output_tokens",
+  "cache_read_input_tokens",
+  "cache_creation_input_tokens",
+  "reasoning_tokens",
+  "total_tokens"
+] as const;
+
+/** Whitelisted CSV export of the loaded window; uses the same bundle fields as JSON. */
+export function serializeLogCsv(entries: RequestLogEntry[], now: Date = new Date()): string {
+  const rows = entries.map((entry) => {
+    const bundle = buildLogDiagnosticsBundle(entry, now);
+    return [
+      bundle.request.request_id,
+      bundle.request.time,
+      bundle.request.completed_at,
+      bundle.request.method,
+      bundle.request.path,
+      bundle.request.endpoint,
+      bundle.request.route,
+      bundle.request.compaction_mode,
+      bundle.request.compaction_detection_source,
+      bundle.request.request_type,
+      bundle.request.status,
+      bundle.request.upstream_status,
+      bundle.request.stream_outcome,
+      bundle.request.stream_terminal_event,
+      bundle.request.client_disconnect_phase,
+      bundle.request.duration_ms,
+      bundle.request.first_token_ms,
+      bundle.models.source,
+      bundle.models.target,
+      bundle.models.response,
+      bundle.models.response_source,
+      bundle.models.effective_response_model,
+      bundle.upstream_host,
+      bundle.usage.input_tokens,
+      bundle.usage.output_tokens,
+      bundle.usage.cached_input_tokens,
+      bundle.usage.cached_output_tokens,
+      bundle.usage.cache_read_input_tokens,
+      bundle.usage.cache_creation_input_tokens,
+      bundle.usage.reasoning_tokens,
+      bundle.usage.total_tokens
+    ];
+  });
+  return csvDocument(LOG_CSV_HEADER, rows);
+}
+
+export function logCsvFilename(now: Date = new Date()): string {
+  return `compactgate-logs-${now.toISOString().replace(/[:.]/g, "-")}.csv`;
+}
+
+/** Downloads the whitelisted CSV export for the currently loaded entries. */
+export function downloadLogCsv(entries: RequestLogEntry[], now: Date = new Date()): void {
+  downloadCsv(logCsvFilename(now), serializeLogCsv(entries, now));
 }
 
 /** Downloads the whitelisted diagnostics export for the currently loaded entries. */

@@ -5,6 +5,7 @@ import { DAY_MS, MAX_LOG_RANGE_DAYS } from "../../shared/log-range.js";
 import { CLAUDE_SCENES } from "../../shared/claude-scheduling.js";
 import { api, errorSummary } from "../shared/api.js";
 import { formatDurationMs } from "../shared/format.js";
+import { csvDocument, downloadCsv } from "../shared/csv.js";
 
 export type AnalyticsGranularity = "hour" | "day";
 /** Stats route scope: "all" sends no `route` param, the rest narrow every query. */
@@ -570,27 +571,6 @@ export function usageProfileCsv(rows: LogProfileBucket[]): string {
 
 export function downloadUsageProfileCsv(rows: LogProfileBucket[]): void {
   downloadCsv(`compactgate-usage-profiles-${inputDate(new Date())}.csv`, usageProfileCsv(rows));
-}
-
-/** RFC 4180 field: quote only when the text carries a delimiter, quote or newline. */
-function csvField(value: string | number | null): string {
-  if (value === null) return "";
-  const text = String(value);
-  return /[",\r\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
-}
-
-function csvDocument(header: string[], rows: Array<Array<string | number | null>>): string {
-  return `﻿${[header, ...rows].map((row) => row.map(csvField).join(",")).join("\n")}\n`;
-}
-
-function downloadCsv(filename: string, content: string): void {
-  const blob = new Blob([content], { type: "text/csv;charset=utf-8" });
-  const url = URL.createObjectURL(blob);
-  const link = document.createElement("a");
-  link.href = url;
-  link.download = filename;
-  link.click();
-  URL.revokeObjectURL(url);
 }
 
 /** Model latency rows as displayed (already sorted); raw milliseconds and sample counts. */

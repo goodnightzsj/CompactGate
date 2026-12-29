@@ -45,7 +45,7 @@ import { groupLogAnimations, isLogTailTrim, sameLogEntries, ROW_SPRING_TRANSITIO
 import { isEditableTarget } from "../shared/studio-commands.js";
 import { api, errorSummary } from "../shared/api.js";
 import { formatDurationMs } from "../shared/format.js";
-import { downloadLogExport, type LogExportFilters } from "./log-export.js";
+import { downloadLogCsv, downloadLogExport, type LogExportFilters } from "./log-export.js";
 
 function logEntryKey(entry: RequestLogEntry): string {
   return `${entry.request_id}-${entry.time}`;
@@ -707,6 +707,15 @@ export function LogsPage({
             onClick={() => downloadLogExport(logs, exportFilters())}
           >
             导出 JSON
+          </button>
+          <button
+            type="button"
+            className="btn btn-sm logs-export-csv"
+            disabled={logs.length === 0}
+            title="下载当前已加载记录的脱敏 CSV（与 JSON 导出同一白名单，不含正文、请求头、凭据与自由文本错误）"
+            onClick={() => downloadLogCsv(logs)}
+          >
+            导出 CSV
           </button>
           <CopyActionButton
             className="logs-copy-filter-link"
