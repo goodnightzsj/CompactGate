@@ -1704,6 +1704,44 @@
   color: var(--ink);
 }
 
+.log-body-match.is-current {
+  background: var(--accent);
+  color: var(--on-accent);
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent) 40%, transparent);
+}
+
+.log-body-match-nav {
+  display: inline-flex;
+  gap: 2px;
+  padding: 2px;
+  border: 1px solid var(--hairline);
+  border-radius: 999px;
+  background: var(--paper-warm);
+}
+
+.log-body-match-nav button {
+  min-width: 24px;
+  min-height: 24px;
+  padding: 0 5px;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--muted);
+  font-family: var(--font-mono);
+  font-size: 0.68rem;
+  font-weight: 800;
+}
+
+.log-body-match-nav button:hover {
+  background: var(--surface-raised);
+  color: var(--ink);
+}
+
+.log-body-match-nav button:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--accent) 58%, transparent);
+  outline-offset: -1px;
+}
+
 .log-capture-events {
   display: grid;
   max-height: min(52vh, 520px);

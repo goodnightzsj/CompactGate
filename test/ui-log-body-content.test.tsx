@@ -50,11 +50,26 @@ describe("LogBodyContent", () => {
         search.dispatchEvent(new Event("input", { bubbles: true }));
       });
       expect(view.container.querySelectorAll("mark.log-body-match")).toHaveLength(2);
-      expect(view.container.querySelector(".log-body-match-count")?.textContent).toBe("2 处");
+      expect(view.container.querySelector(".log-body-match-count")?.textContent).toBe("1 / 2 处");
+      expect(view.container.querySelector("mark.log-body-match.is-current")?.textContent).toBe("model");
+
+      await act(async () => view.container.querySelector<HTMLButtonElement>('button[aria-label="下一个匹配"]')!.click());
+      expect(view.container.querySelector(".log-body-match-count")?.textContent).toBe("2 / 2 处");
+      expect(view.container.querySelector("mark.log-body-match.is-current")?.getAttribute("data-match-index")).toBe("1");
+
+      await act(async () => {
+        search.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+      });
+      expect(view.container.querySelector(".log-body-match-count")?.textContent).toBe("1 / 2 处");
+      await act(async () => {
+        search.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", shiftKey: true, bubbles: true, cancelable: true }));
+      });
+      expect(view.container.querySelector(".log-body-match-count")?.textContent).toBe("2 / 2 处");
 
       await act(async () => buttonByText(view.container, "原始").click());
       expect(view.container.querySelector(".log-capture-body")?.textContent).toBe(raw);
       expect(view.container.querySelectorAll("mark.log-body-match")).toHaveLength(2);
+      expect(view.container.querySelector(".log-body-match-count")?.textContent).toBe("1 / 2 处");
     } finally {
       await view.close();
     }
@@ -85,6 +100,35 @@ describe("LogBodyContent", () => {
       await act(async () => buttonByText(view.container, "原始").click());
       expect(view.container.querySelector(".log-capture-body")?.textContent).toBe(raw);
       expect(view.container.querySelector(".log-capture-events")).toBeNull();
+    } finally {
+      await view.close();
+    }
+  });
+
+  it("navigates matches across SSE event cards", async () => {
+    const raw = [
+      "event: response.output_text.delta",
+      'data: {"delta":"hello","seq":1}',
+      "",
+      "event: response.output_text.delta",
+      'data: {"delta":"hello","seq":2}',
+      ""
+    ].join("\n");
+    const view = mount();
+    try {
+      await view.render(raw);
+      const search = view.container.querySelector<HTMLInputElement>('input[aria-label="查找正文"]')!;
+      await act(async () => {
+        const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
+        setter.call(search, "hello");
+        search.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+      expect(view.container.querySelector(".log-body-match-count")?.textContent).toBe("1 / 2 处");
+      expect(view.container.querySelectorAll(".log-capture-event")[0].querySelector("mark.is-current")).not.toBeNull();
+      await act(async () => view.container.querySelector<HTMLButtonElement>('button[aria-label="下一个匹配"]')!.click());
+      expect(view.container.querySelector(".log-body-match-count")?.textContent).toBe("2 / 2 处");
+      expect(view.container.querySelectorAll(".log-capture-event")[1].querySelector("mark.is-current")).not.toBeNull();
+      expect(view.container.querySelectorAll(".log-capture-event")[0].querySelector("mark.is-current")).toBeNull();
     } finally {
       await view.close();
     }

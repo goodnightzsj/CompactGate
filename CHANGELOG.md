@@ -1,3 +1,12 @@
+## 2026-12-29 · 正文检查器匹配导航（当前匹配高亮与自动滚动）
+
+补全 Round 64 正文查找的定位体验：查找命中后可在匹配之间跳转，不再需要手动滚动长正文。
+
+- 匹配导航：`LogBodyContent.tsx` 记录 `activeMatch`，查找框支持 `Enter`（下一个）/ `Shift+Enter`（上一个），并在有匹配时渲染“↑ / ↓”按钮（`aria-label="上一个匹配"` / `"下一个匹配"`）；查询、正文或视图切换时重置到首个匹配。
+- 高亮与滚动：匹配计数改为“当前位置 / 已高亮数 处”（超出高亮上限时追加“共 N 处”）；当前匹配增加 `is-current` 与 `data-match-index`，并在匹配变化时调用 `scrollIntoView({ block: "nearest" })` 滚动到可见位置；SSE 事件卡片按跨事件全局索引保持当前匹配。
+- 样式：`logs.css` 增加 `.log-body-match.is-current` 反色高亮与 `.log-body-match-nav` 按钮组样式。
+- 测试：扩展 `test/ui-log-body-content.test.tsx` 覆盖计数、上下按钮、Enter/Shift+Enter、视图切换重置与跨 SSE 事件匹配导航。
+
 ## 2026-12-29 · 配置草稿审阅与快捷保存（改动明细、⌘S / Ctrl+S、命令面板保存）
 
 让配置页在保存前能看清具体改了什么，并支持编辑器习惯的快捷保存。
