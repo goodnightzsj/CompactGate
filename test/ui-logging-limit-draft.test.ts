@@ -49,6 +49,19 @@ describe("a blank logging limit box never reaches the server as a real cap", () 
     expect(patch.logging.keep_recent).toBe(2_000);
   });
 
+  it("omits blank timeouts and caps timeouts at Node's maximum timer delay", () => {
+    const patch = formToPatch({
+      ...emptyForm(),
+      timeoutPrimaryMs: BLANK,
+      timeoutCompactMs: 5_000_000_000,
+      timeoutClaudeMs: 1234.6
+    });
+    expect(patch.timeouts.primary_ms).toBeUndefined();
+    expect(patch.timeouts.compact_ms).toBe(2_147_483_647);
+    expect(patch.timeouts.claude_ms).toBe(1235);
+    expect(JSON.parse(JSON.stringify(patch)).timeouts).not.toHaveProperty("primary_ms");
+  });
+
   it("exports the saved value rather than a blank box", async () => {
     const store = await ConfigStore.load(path.join(await makeConfigDir(), "compactgate.json"));
     await store.patch({ logging: { keep_recent: 250, max_database_bytes: 777 * 1024 * 1024 } });

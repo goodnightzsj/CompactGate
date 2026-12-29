@@ -4,6 +4,7 @@ import { describe, expect, it } from "vitest";
 import { emptyForm } from "../src/ui/config/config-form-state.js";
 import { LoggingStoragePanel } from "../src/ui/config/LoggingStoragePanel.js";
 import type { ConfigFormState } from "../src/ui/config/types.js";
+import type { HealthResponse } from "../src/shared/types.js";
 import { useLogBodyMaintenance } from "../src/ui/hooks/useLogBodyMaintenance.js";
 
 function Panel(props: Omit<Parameters<typeof LoggingStoragePanel>[0], "maintenance">) {
@@ -35,5 +36,38 @@ describe("LoggingStoragePanel", () => {
     const directoryInput = markup.match(/<input[^>]*id="logging-capture-dir"[^>]*>/)?.[0];
     expect(directoryInput).toBeDefined();
     expect(directoryInput).not.toContain("disabled");
+  });
+
+  it("shows current SQLite and capture usage against their configured caps", () => {
+    const health = {
+      logger: {
+        database_path: "/synthetic/compactgate-logs.sqlite",
+        database_bytes: 512 * 1024 * 1024,
+        database_max_bytes: 1024 * 1024 * 1024,
+        persist_error_count: 0,
+        last_persist_error: null,
+        last_persist_error_at: null
+      },
+      capture: {
+        directory: "/synthetic/captures",
+        bytes: 1024 * 1024 * 1024,
+        max_bytes: 20 * 1024 * 1024 * 1024
+      }
+    } as unknown as HealthResponse;
+    const markup = renderToStaticMarkup(
+      <Panel form={emptyForm()} onFormChange={() => undefined} health={health} />
+    );
+    expect(markup).toContain("当前占用");
+    expect(markup).toContain("SQLite 占用");
+    expect(markup).toContain("512 MiB / 1.00 GiB · 50%");
+    expect(markup).toContain("抓包占用");
+    expect(markup).toContain("1.00 GiB / 20.0 GiB · 5%");
+    expect(markup).toContain('aria-label="SQLite 占用"');
+
+    const disabled = renderToStaticMarkup(
+      <Panel form={emptyForm()} onFormChange={() => undefined} health={{ ...health, capture: { directory: null, bytes: null, max_bytes: 0 } }} />
+    );
+    expect(disabled).toContain("抓包占用");
+    expect(disabled).toContain("未启用");
   });
 });

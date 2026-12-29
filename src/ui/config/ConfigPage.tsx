@@ -1,6 +1,7 @@
 import { useEffect, useState, type Dispatch, type SetStateAction } from "react";
 import type {
   ConfigProfileScope,
+  HealthResponse,
   PublicConfig,
   StudioKeyActivityEvent
 } from "../../shared/types.js";
@@ -18,6 +19,7 @@ import { ConfigSaveAsNewProfileDialog } from "./ConfigSaveAsNewProfileDialog.js"
 import { LoggingStoragePanel } from "./LoggingStoragePanel.js";
 import { RouteConfigPanel } from "./RouteConfigPanel.js";
 import { SearchFallbackPanel } from "./SearchFallbackPanel.js";
+import { TimeoutSettingsPanel } from "./TimeoutSettingsPanel.js";
 import {
   compactModeLabel,
   nextUniqueProfileName,
@@ -33,6 +35,7 @@ export type ConfigDisplayScope = ConfigProfileScope | "all";
 export function ConfigPage({
   actions,
   config,
+  health,
   configTab,
   form,
   hasPendingChanges,
@@ -46,6 +49,7 @@ export function ConfigPage({
 }: {
   actions: ConfigActions;
   config: PublicConfig | null;
+  health?: HealthResponse | null;
   configTab: ConfigTab;
   form: ConfigFormState;
   hasPendingChanges: boolean;
@@ -276,17 +280,20 @@ export function ConfigPage({
             )}
 
             {configTab === "routes" && config && (
-              <RouteConfigPanel
-                config={config}
-                keyActivity={keyActivity}
-                form={form}
-                onFormChange={onFormChange}
-                onManageOAuth={() => {
-                  setOAuthExpanded(true);
-                  onConfigTabChange("profiles");
-                }}
-                scope={displayScope === "all" ? "codex" : displayScope}
-              />
+              <>
+                <RouteConfigPanel
+                  config={config}
+                  keyActivity={keyActivity}
+                  form={form}
+                  onFormChange={onFormChange}
+                  onManageOAuth={() => {
+                    setOAuthExpanded(true);
+                    onConfigTabChange("profiles");
+                  }}
+                  scope={displayScope === "all" ? "codex" : displayScope}
+                />
+                <TimeoutSettingsPanel form={form} onFormChange={onFormChange} />
+              </>
             )}
 
             {configTab === "model" && config && (
@@ -306,7 +313,7 @@ export function ConfigPage({
             )}
 
             {configTab === "logging" && config && (
-              <LoggingStoragePanel form={form} onFormChange={onFormChange} maintenance={actions.bodyMaintenance} />
+              <LoggingStoragePanel form={form} onFormChange={onFormChange} maintenance={actions.bodyMaintenance} health={health} />
             )}
 
             {configTab === "portable" && (

@@ -97,7 +97,7 @@ it("shows SQLite and capture storage usage against configured limits", () => {
   expect(markup).toContain('aria-label="数据库占用"');
   expect(markup).toContain('aria-label="抓包占用"');
   expect(markup).toContain('aria-valuenow="88"');
-  expect(markup).toContain("health-storage-meter is-warn");
+  expect(markup).toContain("storage-usage-meter is-warn");
 
   const pending = renderToStaticMarkup(<HealthRuntimeSection health={health({
     capture: { directory: "/synthetic/captures", bytes: null, max_bytes: 2048 }

@@ -289,6 +289,9 @@ export function emptyForm(): ConfigFormState {
     modelTemplate: "{model}-openai-compact",
     modelOverride: "",
     autoSchedulePrimaryFailover: true,
+    timeoutPrimaryMs: 120_000,
+    timeoutCompactMs: 900_000,
+    timeoutClaudeMs: 900_000,
     loggingPersistBody: false,
     loggingKeepRecent: 200,
     loggingCaptureDir: "",
@@ -366,6 +369,9 @@ export function formFromConfig(config: PublicConfig): ConfigFormState {
     modelTemplate: config.compact.model_template,
     modelOverride: config.compact.model_override,
     autoSchedulePrimaryFailover: config.primary_failover.auto_schedule,
+    timeoutPrimaryMs: config.timeouts.primary_ms,
+    timeoutCompactMs: config.timeouts.compact_ms,
+    timeoutClaudeMs: config.timeouts.claude_ms,
     loggingPersistBody: config.logging.persist_body,
     loggingKeepRecent: config.logging.keep_recent,
     loggingCaptureDir: config.logging.capture_dir ?? "",
@@ -384,6 +390,11 @@ export function formToPatch(form: ConfigFormState) {
     primary_failover: {
       auto_schedule: form.autoSchedulePrimaryFailover,
       state_portability: form.primaryStatePortability
+    },
+    timeouts: {
+      primary_ms: boundedTimeoutMs(form.timeoutPrimaryMs),
+      compact_ms: boundedTimeoutMs(form.timeoutCompactMs),
+      claude_ms: boundedTimeoutMs(form.timeoutClaudeMs)
     },
     logging: {
       persist_body: form.loggingPersistBody,
@@ -548,6 +559,9 @@ export const CONFIG_FIELD_LABELS: Record<keyof ConfigFormState, string> = {
   modelTemplate: "压缩模型联动模板",
   modelOverride: "压缩目标模型",
   autoSchedulePrimaryFailover: "Primary 自动故障转移",
+  timeoutPrimaryMs: "Codex 主路由超时 (ms)",
+  timeoutCompactMs: "Codex 压缩超时 (ms)",
+  timeoutClaudeMs: "Claude 路由超时 (ms)",
   loggingPersistBody: "日志存储模式",
   loggingKeepRecent: "每页日志条数",
   loggingCaptureDir: "抓包目录",
@@ -617,6 +631,7 @@ export function changedConfigAreas(config: PublicConfig, form: ConfigFormState):
   if (changed.some((key) => key === "primaryStatePortability" || key === "autoSchedulePrimaryFailover")) {
     areas.push("路由策略");
   }
+  if (changed.some((key) => key.startsWith("timeout"))) areas.push("请求超时");
   if (changed.some((key) => key.startsWith("logging"))) areas.push("日志存储");
   if (changed.some((key) => key === "webSearchFallback")) areas.push("搜索回退");
   return areas;
@@ -734,6 +749,12 @@ function normalizedCaptureDir(value: string): string | null {
  * rather than in the input keeps clear-and-retype working: forcing the minimum
  * into the box left a leading digit that silently multiplied the next keystroke.
  */
+function boundedTimeoutMs(value: number): number | undefined {
+  return Number.isFinite(value) && value >= 1
+    ? Math.min(2_147_483_647, Math.round(value))
+    : undefined;
+}
+
 function bytesFromUnit(value: number, unitBytes: number): number | undefined {
   return Number.isFinite(value) && value > 0
     ? Math.max(1, Math.round(value * unitBytes))

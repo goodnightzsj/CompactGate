@@ -200,6 +200,23 @@ describe("UI config form state", () => {
     })).toBe(true);
   });
 
+  it("round-trips request timeouts and reports their change area", async () => {
+    const store = await ConfigStore.load(path.join(await makeConfigDir(), "compactgate.json"));
+    await store.patch({ timeouts: { primary_ms: 30000, compact_ms: 60000, claude_ms: 90000 } });
+    const config = store.toPublicConfig();
+    const form = formFromConfig(config);
+    expect(form).toMatchObject({ timeoutPrimaryMs: 30000, timeoutCompactMs: 60000, timeoutClaudeMs: 90000 });
+    expect(isFormDirty(config, form)).toBe(false);
+    const draft = { ...form, timeoutPrimaryMs: 45000 };
+    expect(formToPatch(draft).timeouts).toEqual({ primary_ms: 45000, compact_ms: 60000, claude_ms: 90000 });
+    expect(changedConfigAreas(config, draft)).toEqual(["请求超时"]);
+    expect(changedConfigTabs(config, draft)).toEqual(["routes"]);
+    expect(changedConfigFieldGroups(config, draft)).toEqual([
+      { tab: "routes", label: "连接与路由", fields: ["Codex 主路由超时 (ms)"] }
+    ]);
+    expect(applyDraftToConfigExport(store.get(), draft).timeouts.primary_ms).toBe(45000);
+  });
+
   it("round-trips bounded logging storage settings in readable units", async () => {
     const dir = await makeConfigDir();
     const store = await ConfigStore.load(path.join(dir, "compactgate.json"));

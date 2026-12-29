@@ -625,32 +625,6 @@
   overflow-wrap: anywhere;
 }
 
-.health-storage-value {
-  display: block;
-  font-family: var(--font-mono);
-  font-size: 0.72rem;
-  font-variant-numeric: tabular-nums;
-}
-
-.health-storage-meter {
-  display: block;
-  height: 6px;
-  margin-top: 5px;
-  overflow: hidden;
-  border-radius: 999px;
-  background: var(--surface-muted);
-}
-
-.health-storage-meter > span {
-  display: block;
-  height: 100%;
-  border-radius: inherit;
-  background: var(--forest);
-}
-
-.health-storage-meter.is-warn > span { background: var(--amber); }
-.health-storage-meter.is-bad > span { background: var(--brick); }
-
 /* ---- Primary failover runtime ---- */
 
 .health-primary-failover {

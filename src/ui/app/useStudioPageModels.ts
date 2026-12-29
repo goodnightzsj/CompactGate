@@ -292,6 +292,7 @@ export function useStudioPageModels({
       },
       configPage: {
         actions: configActions,
+        health,
         keyActivity: logFeed.keyActivity,
         config,
         configTab,

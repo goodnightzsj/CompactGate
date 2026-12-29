@@ -2779,6 +2779,77 @@
   gap: 12px;
 }
 
+.timeout-settings-grid {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+.logging-storage-usage {
+  display: grid;
+  gap: 8px;
+  padding: 10px 12px;
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-sm);
+  background: var(--paper-warm);
+}
+
+.logging-storage-usage-head {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  align-items: baseline;
+  justify-content: space-between;
+}
+
+.logging-storage-usage-head strong {
+  color: var(--ink);
+  font-size: 0.78rem;
+}
+
+.logging-storage-usage-head span {
+  color: var(--muted);
+  font-size: 0.7rem;
+}
+
+.logging-storage-usage-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px 16px;
+  margin: 0;
+}
+
+.logging-storage-usage-grid > div {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+
+.logging-storage-usage-grid dt {
+  color: var(--muted);
+  font-family: var(--font-mono);
+  font-size: 0.6rem;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.logging-storage-usage-grid dd {
+  margin: 0;
+  color: var(--ink-soft);
+  font-size: 0.76rem;
+  line-height: 1.5;
+}
+
+@media (max-width: 760px) {
+  .timeout-settings-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 600px) {
+  .logging-storage-usage-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
 .logging-capture-dir-field {
   grid-column: 1 / -1;
 }

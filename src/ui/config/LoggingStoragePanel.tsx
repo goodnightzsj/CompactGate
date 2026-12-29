@@ -1,5 +1,7 @@
 import { useState, type Dispatch, type SetStateAction } from "react";
+import type { HealthResponse } from "../../shared/types.js";
 import type { useLogBodyMaintenance } from "../hooks/useLogBodyMaintenance.js";
+import { StorageUsageMeter } from "../shared/StorageUsageMeter.js";
 import type { ConfigFormState } from "./types.js";
 
 type StorageMode = "separated" | "metadata" | "sqlite";
@@ -9,11 +11,14 @@ const DEFAULT_CAPTURE_DIR = "./compactgate-captures";
 export function LoggingStoragePanel({
   form,
   onFormChange,
-  maintenance
+  maintenance,
+  health
 }: {
   form: ConfigFormState;
   onFormChange: Dispatch<SetStateAction<ConfigFormState>>;
   maintenance: ReturnType<typeof useLogBodyMaintenance>;
+  /** Latest health sample; supplies current storage footprint for the limits form. */
+  health?: HealthResponse | null;
 }) {
   const storageMode = storageModeForForm(form);
   const [confirming, setConfirming] = useState(false);
@@ -133,6 +138,32 @@ export function LoggingStoragePanel({
             </p>
           </div>
         </div>
+
+        {health?.logger && (
+          <div className="logging-storage-usage" aria-label="当前存储占用">
+            <div className="logging-storage-usage-head">
+              <strong>当前占用</strong>
+              <span>来自最近一次健康采样；调整上限并保存后生效。</span>
+            </div>
+            <dl className="logging-storage-usage-grid">
+              <StorageUsageMeter
+                label="SQLite 占用"
+                bytes={health.logger.database_bytes}
+                maxBytes={health.logger.database_max_bytes}
+              />
+              {health.capture?.directory ? (
+                <StorageUsageMeter
+                  label="抓包占用"
+                  bytes={health.capture.bytes}
+                  maxBytes={health.capture.max_bytes}
+                  pending={health.capture.bytes === null}
+                />
+              ) : (
+                <div><dt>抓包占用</dt><dd>未启用</dd></div>
+              )}
+            </dl>
+          </div>
+        )}
 
         <div className="logging-settings-grid">
           <label className="field" htmlFor="logging-keep-recent">

@@ -109,6 +109,18 @@ describe("configuration page context", () => {
     } finally { store.oauth.close(); }
   });
 
+  it("renders the request timeout editor beside the routes form", async () => {
+    const store = await ConfigStore.load(path.join(await makeConfigDir(), "compactgate.json"));
+    try {
+      const markup = renderToStaticMarkup(<Page tab="routes" config={store.toPublicConfig()} form={formFromConfig(store.toPublicConfig())} />);
+      expect(markup).toContain("请求超时 · 主路由 / 压缩 / Claude（毫秒）");
+      expect(markup).toContain('id="timeout-primary-ms"');
+      expect(markup).toContain('id="timeout-compact-ms"');
+      expect(markup).toContain('id="timeout-claude-ms"');
+      expect(markup).toContain('value="120000"');
+    } finally { store.oauth.close(); }
+  });
+
   it("keeps recovery entry points available without a configuration baseline", () => {
     const profiles = renderToStaticMarkup(<Page tab="profiles" />);
     expect(profiles).toContain("添加授权连接");

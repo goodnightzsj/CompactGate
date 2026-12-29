@@ -1,6 +1,7 @@
 import type { HealthResponse } from "../../shared/types.js";
 import { compactionModeLabel } from "../logs/log-utils.js";
-import { formatByteSize, formatShortDateTime } from "../shared/format.js";
+import { formatShortDateTime } from "../shared/format.js";
+import { StorageUsageMeter } from "../shared/StorageUsageMeter.js";
 
 function protocolLabel(protocol: HealthResponse["codex"]["observed_protocol"]): string {
   if (protocol === "mixed") return "混合协议";
@@ -66,7 +67,7 @@ export function HealthRuntimeSection({ health }: { health: HealthResponse | null
               </dd>
             </div>
             <div><dt>数据库</dt><dd><code>{logger.database_path}</code></dd></div>
-            <StorageMeter
+            <StorageUsageMeter
               label="数据库占用"
               bytes={logger.database_bytes}
               maxBytes={logger.database_max_bytes}
@@ -74,7 +75,7 @@ export function HealthRuntimeSection({ health }: { health: HealthResponse | null
             {capture.directory ? (
               <>
                 <div><dt>抓包目录</dt><dd><code>{capture.directory}</code></dd></div>
-                <StorageMeter
+                <StorageUsageMeter
                   label="抓包占用"
                   bytes={capture.bytes}
                   maxBytes={capture.max_bytes}
@@ -130,46 +131,5 @@ export function HealthRuntimeSection({ health }: { health: HealthResponse | null
         </article>
       </div>
     </section>
-  );
-}
-
-function StorageMeter({
-  label,
-  bytes,
-  maxBytes,
-  pending = false
-}: {
-  label: string;
-  bytes: number | null;
-  maxBytes: number | null;
-  pending?: boolean;
-}) {
-  const percent = bytes !== null && maxBytes !== null && maxBytes > 0
-    ? Math.min(100, Math.round((bytes / maxBytes) * 100))
-    : null;
-  const tone = percent === null ? "" : percent >= 100 ? "is-bad" : percent >= 80 ? "is-warn" : "is-good";
-  return (
-    <div>
-      <dt>{label}</dt>
-      <dd>
-        <span className="health-storage-value">
-          {pending ? "统计中…" : formatByteSize(bytes)}
-          {maxBytes !== null && maxBytes > 0 ? ` / ${formatByteSize(maxBytes)}` : ""}
-          {percent !== null ? ` · ${percent}%` : ""}
-        </span>
-        {percent !== null && (
-          <span
-            className={`health-storage-meter ${tone}`}
-            role="progressbar"
-            aria-label={label}
-            aria-valuemin={0}
-            aria-valuemax={100}
-            aria-valuenow={percent}
-          >
-            <span style={{ width: `${percent}%` }} />
-          </span>
-        )}
-      </dd>
-    </div>
   );
 }

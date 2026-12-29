@@ -687,3 +687,30 @@ textarea:hover,
   font-size: var(--text-small);
   text-align: right;
 }
+
+/* ── Storage usage meter (health runtime + config logging) ── */
+.storage-usage-value {
+  display: block;
+  font-family: var(--font-mono);
+  font-size: 0.72rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.storage-usage-meter {
+  display: block;
+  height: 6px;
+  margin-top: 5px;
+  overflow: hidden;
+  border-radius: 999px;
+  background: var(--surface-muted);
+}
+
+.storage-usage-meter > span {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--forest);
+}
+
+.storage-usage-meter.is-warn > span { background: var(--amber); }
+.storage-usage-meter.is-bad > span { background: var(--brick); }

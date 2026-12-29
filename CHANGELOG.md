@@ -1,3 +1,11 @@
+## 2026-12-29 · 配置页补全：请求超时编辑与日志存储当前占用
+
+把后端已有但 Studio 无法编辑的请求超时接入配置页，并在日志存储页显示当前占用。
+
+- 请求超时：`ConfigFormState` 新增 `timeoutPrimaryMs` / `timeoutCompactMs` / `timeoutClaudeMs`（`emptyForm` 默认 120000/900000/900000，`formFromConfig` 读取 `config.timeouts`），`formToPatch` 通过 `boundedTimeoutMs` 输出 `timeouts`（空白/非法值省略，超过 2147483647 截到上限）；`CONFIG_FIELD_LABELS` 与改动区域（“请求超时”，routes 页签）同步。新增 `src/ui/config/TimeoutSettingsPanel.tsx`，在“连接与路由”页签底部以折叠区展示三档超时与说明。
+- 日志存储占用：抽取共享 `src/ui/shared/StorageUsageMeter.tsx`（健康运行时与配置页共用，样式移至 `primitives.css` 的 `.storage-usage-*`）；`LoggingStoragePanel` 新增“当前占用”区块，显示最近健康采样的 SQLite 与抓包占用/上限/百分比/进度条（未启用抓包显示“未启用”）；`useStudioPageModels` 将 `health` 传入 `ConfigPage`。
+- 测试：扩展 `test/ui-config-form-state.test.ts`（超时回环、改动区域/标签）、`test/ui-logging-limit-draft.test.ts`（空白省略与上限截断）、`test/ui-config-page.test.tsx`（超时面板渲染）、`test/ui-logging-storage-panel.test.tsx`（占用显示与抓包未启用）；`test/ui-health-runtime.test.tsx` 跟进共享类名。
+
 ## 2026-12-29 · 健康页存储占用与健康 JSON 导出
 
 让日志库与抓包目录的实际占用可见，并支持复制/下载原始健康响应用于排障。

@@ -109,6 +109,9 @@ export type ConfigFormState = {
   modelTemplate: string;
   modelOverride: string;
   autoSchedulePrimaryFailover: boolean;
+  timeoutPrimaryMs: number;
+  timeoutCompactMs: number;
+  timeoutClaudeMs: number;
   loggingPersistBody: boolean;
   loggingKeepRecent: number;
   loggingCaptureDir: string;
