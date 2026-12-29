@@ -14,7 +14,7 @@ import {
   type ClientIdentityKindPatch,
   type ClientIdentityPatch
 } from "./client-identity-store.js";
-import type { ClientIdentityKind, RoutePreviewResponse } from "../shared/types.js";
+import type { ClientIdentityKind, CompactGateConfig, RoutePreviewResponse } from "../shared/types.js";
 import { resolveRequestScopedProfile } from "./request-profile.js";
 import { applyProfile } from "./config-profile-mutations.js";
 import { ProtocolConversionError, UnsupportedClientProtocolError } from "./protocol-conversion.js";
@@ -142,8 +142,21 @@ export async function handleRuntimeApi(
 
     const method = typeof body.method === "string" ? body.method.toUpperCase() : "POST";
     const requestBody = method === "GET" ? undefined : body.body;
+    let usesDraft = false;
     try {
-      const config = configStore.get();
+      let config: CompactGateConfig;
+      if (body.draft !== undefined) {
+        if (typeof body.revision !== "string") {
+          throw new ConfigError("test-route draft preview requires the saved config revision.");
+        }
+        if (!isRecord(body.draft)) {
+          throw new ConfigError("test-route draft preview must be a JSON object.");
+        }
+        usesDraft = true;
+        config = configStore.previewPatch(body.draft, body.revision);
+      } else {
+        config = configStore.get();
+      }
       const parsedUrl = new URL(body.path, "http://compactgate.local");
       const claudeIngress = isClaudeIngressPath(parsedUrl.pathname);
       const previewHeaders = isRecord(body.headers)
@@ -207,6 +220,7 @@ export async function handleRuntimeApi(
       }
       sendJson(res, 200, {
         ...preview,
+        ...(usesDraft ? { used_draft: true } : {}),
         ...(requestProfile
           ? {
               profile_id: requestProfile.profileId,

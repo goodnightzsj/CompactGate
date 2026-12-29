@@ -18,7 +18,10 @@ export function ConfigPreviewPanel({
   onBodyChange,
   onHeadersChange,
   onPreviewSubmit,
-  onPreviewClear
+  onPreviewClear,
+  draftAvailable = false,
+  includeDraft = false,
+  onIncludeDraftChange
 }: {
   isPreviewing: boolean;
   previewPath: string;
@@ -33,6 +36,10 @@ export function ConfigPreviewPanel({
   onHeadersChange: (headers: string) => void;
   onPreviewSubmit: (event: React.FormEvent) => void;
   onPreviewClear: () => void;
+  /** The config page holds an unsaved draft that can be previewed before saving. */
+  draftAvailable?: boolean;
+  includeDraft?: boolean;
+  onIncludeDraftChange?: (value: boolean) => void;
 }) {
   const upstream = preview ? new URL(preview.upstream_url) : null;
   function selectPreset(method: RoutePreviewMethod, path: string) {
@@ -74,6 +81,19 @@ export function ConfigPreviewPanel({
         </div>
       </details>
       {previewError && <div className="error-banner" role="alert">{previewError}</div>}
+      {draftAvailable && (
+        <div className="config-preview-draft">
+          <label className="config-preview-draft-toggle">
+            <input
+              type="checkbox"
+              checked={includeDraft}
+              onChange={(event) => onIncludeDraftChange?.(event.target.checked)}
+            />
+            <span>使用未保存草稿试算</span>
+          </label>
+          <p>配置页有未保存的草稿。勾选后试算基于草稿；不会保存配置，也不影响运行中的请求。</p>
+        </div>
+      )}
       <div className="config-preview-actions">
         <button type="submit" className="btn btn-primary" disabled={isPreviewing}>{isPreviewing ? "试算中..." : "试算路由"}</button>
         {(preview || previewError || isPreviewing) && (
@@ -84,8 +104,14 @@ export function ConfigPreviewPanel({
       </div>
       </form>
       <section className="config-preview-output" aria-label="路由试算结果" aria-live="polite" aria-busy={isPreviewing}>
-        <h3>试算结果</h3>
-        <p>基于已保存的配置，不包含未保存草稿。</p>
+        <h3>试算结果 {preview?.used_draft && <span className="config-preview-tag">未保存草稿</span>}</h3>
+        <p>{preview?.used_draft
+          ? "基于配置页未保存草稿试算；草稿尚未保存，不影响运行配置。"
+          : draftAvailable && includeDraft
+            ? "将基于配置页未保存草稿试算；草稿尚未保存，不影响运行配置。"
+            : draftAvailable
+              ? "基于已保存的配置。勾选“使用未保存草稿试算”可先验证草稿。"
+              : "基于已保存的配置，不包含未保存草稿。"}</p>
       {preview ? (
         <div className="config-preview-result">
           <div><span className="field-hint">路由</span><div><span className={`route-chip ${preview.route}`}>{routeLabel(preview.route)}</span></div></div>

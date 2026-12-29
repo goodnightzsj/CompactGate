@@ -497,6 +497,8 @@ export interface RoutePreviewResponse {
   key_selection_reason?: ClaudeKeySelectionReason | null;
   claude_scene?: ClaudeScene;
   scene_text_bytes?: number;
+  /** True when the preview was computed from an unsaved config draft, not the saved config. */
+  used_draft?: boolean;
 }
 
 /** One source-stream attempt's measurements; never an additional billing counter. */

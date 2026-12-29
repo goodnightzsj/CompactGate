@@ -284,7 +284,10 @@ export function useStudioPageModels({
           onBodyChange: configActions.setPreviewBody,
           onHeadersChange: configActions.setPreviewHeaders,
           onPreviewSubmit: configActions.previewRoute,
-          onPreviewClear: configActions.clearPreview
+          onPreviewClear: configActions.clearPreview,
+          draftAvailable: configActions.draftPreviewAvailable,
+          includeDraft: configActions.includeDraft,
+          onIncludeDraftChange: configActions.setIncludeDraft
         }
       },
       configPage: {

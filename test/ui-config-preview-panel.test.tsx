@@ -119,6 +119,56 @@ describe("ConfigPreviewPanel", () => {
     expect(primaryMarkup).not.toContain("Claude 场景");
   });
 
+  it("offers draft preview only with an unsaved draft and labels draft results", () => {
+    const props = {
+      isPreviewing: false,
+      previewMethod: "POST" as const,
+      onMethodChange: () => undefined,
+      previewPath: "/v1/responses",
+      previewBody: "{}",
+      previewHeaders: "{}",
+      preview: null,
+      previewError: null,
+      onPathChange: () => undefined,
+      onBodyChange: () => undefined,
+      onHeadersChange: () => undefined,
+      onPreviewSubmit: () => undefined,
+      onPreviewClear: () => undefined
+    };
+    const withoutDraft = renderToStaticMarkup(<ConfigPreviewPanel {...props} />);
+    expect(withoutDraft).not.toContain("使用未保存草稿试算");
+
+    const available = renderToStaticMarkup(<ConfigPreviewPanel {...props} draftAvailable includeDraft onIncludeDraftChange={() => undefined} />);
+    expect(available).toContain("使用未保存草稿试算");
+    expect(available).toContain('type="checkbox"');
+    expect(available).toContain("将基于配置页未保存草稿试算");
+
+    const draftResult = renderToStaticMarkup(<ConfigPreviewPanel
+      {...props}
+      draftAvailable
+      includeDraft
+      preview={{
+        route: "primary",
+        compaction_mode: null,
+        detection_source: "path",
+        method: "POST",
+        path: "/v1/responses",
+        upstream_url: "https://draft.synthetic.invalid/v1/responses",
+        upstream_host: "draft.synthetic.invalid",
+        ingress_protocol: "openai_responses",
+        upstream_protocol: "openai_responses",
+        translation_mode: "passthrough",
+        source_model: "gpt-5.5",
+        target_model: "gpt-5.5",
+        body_rewritten: false,
+        stream_removed: false,
+        used_draft: true
+      }}
+    />);
+    expect(draftResult).toContain("未保存草稿");
+    expect(draftResult).toContain("基于配置页未保存草稿试算");
+  });
+
   it("keeps request headers mounted and exposes them when a preview fails", () => {
     const markup = renderToStaticMarkup(<ConfigPreviewPanel
       isPreviewing={false}

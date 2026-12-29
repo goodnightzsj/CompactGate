@@ -8,7 +8,8 @@ import {
   formAfterConfigConflict,
   formAfterConfigImport,
   formFromConfig,
-  formToPatch
+  formToPatch,
+  isFormDirty
 } from "../config/config-form-state.js";
 import type { ConfigFormState, SaveState } from "../config/types.js";
 import type { ConfigWriteForm } from "../config/studio-config-state.js";
@@ -52,7 +53,16 @@ export function useConfigActions({
   setForm: Dispatch<SetStateAction<ConfigFormState>>;
   refreshHealthAfterWrite: () => Promise<void>;
 }) {
-  const routePreview = useRoutePreviewAction(config?.revision ?? null);
+  const formRef = useRef(form);
+  formRef.current = form;
+  const draftPreviewAvailable = Boolean(config && isFormDirty(config, form) && !form.importConnectionConflict);
+  const routePreview = useRoutePreviewAction(config?.revision ?? null, config ? {
+    available: draftPreviewAvailable,
+    getPatch: () => formToPatch(formRef.current),
+    revision: formRevision,
+    baselineRevision: formBaseline?.revision ?? null,
+    version: form
+  } : null);
   const importWorkflow = useConfigImportWorkflow({ onImportConfig: importConfig });
   const bodyMaintenance = useLogBodyMaintenance();
   const [saveState, setSaveState] = useState<SaveState>("idle");
@@ -257,6 +267,7 @@ export function useConfigActions({
     ...persistenceActions,
     ...collectionActions,
     ...routePreview,
+    draftPreviewAvailable,
     claudeProfileError,
     claudeProfileName,
     claudeProfileCreateMode,

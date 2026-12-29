@@ -1,3 +1,12 @@
+## 2026-12-29 · 路由试算支持未保存配置草稿（草稿试算）
+
+在保存前验证配置草稿的分流结果，避免为试算先覆盖运行中的配置。
+
+- 服务端：`POST /api/test-route` 支持可选 `draft` 与 `revision`，通过 `configStore.previewPatch(draft, revision)` 按已保存配置应用并校验草稿（与 `PATCH /api/config` 同形状），不写入、不递增 revision；响应带 `used_draft: true`。缺少 revision / 草稿不是对象返回 400，草稿校验失败 400，revision 过期 409；未传 `draft` 保持原行为。
+- 客户端：`useRoutePreviewAction` 新增草稿选项与 `includeDraft` 开关（默认关闭），提交时附带 `draft` 与 `revision`；切换开关或继续编辑草稿会清除旧的草稿试算结果，保存/丢弃草稿后自动关闭；草稿未就绪或冲突时在试算区报错。
+- 面板：`ConfigPreviewPanel` 在存在未保存草稿时显示“使用未保存草稿试算”勾选项与说明，结果标题在草稿试算时显示“未保存草稿”标签并注明不影响运行配置；`config.css` 增加对应样式。
+- 测试：新增 `test/route-preview-draft.test.ts`（草稿试算不落盘、缺 revision/非法形状/非法值/过期 revision 拒绝）与 `test/ui-route-preview-draft.test.tsx`（默认不发送草稿、勾选后发送、草稿编辑与切换清除旧结果）；扩展 `test/ui-config-preview-panel.test.tsx` 的标记断言。
+
 ## 2026-12-29 · 配置页服务端版本备份管理（列表、恢复、删除）
 
 把已存在的 `/api/config/backups` 能力接入 Studio“备份与迁移”页，用户无需手动下载 JSON 即可恢复或清理自动版本备份。

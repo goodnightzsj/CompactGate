@@ -1074,9 +1074,9 @@ Studio 的应用、复制和排序操作会保留等待期间新选中的档案�
 
 ### `POST /api/test-route`
 
-传入 `method`、`path` 及可选的 `body`、`headers`，在本地计算上游地址和模型改写。默认方法为 `POST`。Studio 也能试算 `GET /models` 和 `GET /anthropic/models`，切换至 GET 时保留 POST 草稿，试算时忽略草稿。试算结果同时给出调度目标：Primary 自动选择返回 `profile_id`、`profile_name`、`profile_selection_reason` 与池内密钥 `key_id` / `key_label`（显式档案返回 `profile_name` 与 `profile_source: "explicit"`）；Claude 返回生效档案 `profile_name`、`profile_source`（`explicit` / `scene` / `active`）、场景 `claude_scene` 与 `scene_text_bytes`，并通过只读密钥预览返回池内 `key_id` / `key_label` 与 `key_selection_reason`（`rotation_opt_out` / `session_pin` / `priority_fill` / `priority_spread` / `recovering`）；不返回密钥值，不递增在途、不清理粘性、不修改健康。
+传入 `method`、`path` 及可选的 `body`、`headers`，在本地计算上游地址和模型改写。默认方法为 `POST`。Studio 也能试算 `GET /models` 和 `GET /anthropic/models`，切换至 GET 时保留 POST 草稿，试算时忽略草稿。可选传入 `draft`（与 `PATCH /api/config` 同形状的草稿补丁）与 `revision`，服务端按已保存配置应用并校验草稿但不写入，响应带 `used_draft: true`；缺少 `revision`、草稿形状错误、校验失败或 revision 过期分别返回 400 / 400 / 400 / 409。试算结果同时给出调度目标：Primary 自动选择返回 `profile_id`、`profile_name`、`profile_selection_reason` 与池内密钥 `key_id` / `key_label`（显式档案返回 `profile_name` 与 `profile_source: "explicit"`）；Claude 返回生效档案 `profile_name`、`profile_source`（`explicit` / `scene` / `active`）、场景 `claude_scene` 与 `scene_text_bytes`，并通过只读密钥预览返回池内 `key_id` / `key_label` 与 `key_selection_reason`（`rotation_opt_out` / `session_pin` / `priority_fill` / `priority_spread` / `recovering`）；不返回密钥值，不递增在途、不清理粘性、不修改健康。
 
-试算与实际代理共用协议兼容性检查。编辑方法、路径、请求头或正文，或已保存配置版本变化后，Studio 清除上一份结果并取消进行中的试算；单纯编辑配置草稿不改变已保存规则。
+试算与实际代理共用协议兼容性检查。编辑方法、路径、请求头或正文，或已保存配置版本变化后，Studio 清除上一份结果并取消进行中的试算。配置页存在未保存草稿时，路由页试算面板会显示“使用未保存草稿试算”勾选项（默认关闭）；勾选后请求附带 `draft` 与 `revision`，结果标注“未保存草稿”，草稿不会保存也不影响运行中的请求；继续编辑草稿或切换勾选会清除旧的草稿试算结果。单纯编辑配置草稿不改变已保存规则。
 
 ### OAuth 管理接口
 
