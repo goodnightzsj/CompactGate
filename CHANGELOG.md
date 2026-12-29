@@ -1,3 +1,12 @@
+## 2026-12-29 · 日志正文检查器（JSON 格式化、SSE 事件流与正文查找）
+
+把抓包与 SQLite 正文从原始文本墙升级为可读检查器，不改变抓包存储、解码上限或 API 响应结构。
+
+- 共享格式化：新增 `src/ui/logs/body-format.ts`，`formatJsonText` 用词法扫描格式化 JSON 并保留原始数字/字符串字面量（不经过 `JSON.parse` 值往返，避免大整数精度丢失）；`parseSseEvents` 解析 `event:`/`data:`/`id:` 帧、多行 data 与注释，`analyzeBodyText` 区分 JSON / SSE / 文本；`findBodyMatches` 提供大小写不敏感的正文查找并返回精确总数。
+- 正文查看器：新增 `src/ui/logs/LogBodyContent.tsx`，默认以“格式化”展示 JSON、以“事件”卡片展示 SSE（事件名、id、字符数、格式化后的 data），支持一键切回“原始”、正文查找高亮与匹配计数；SSE 超过 200 个事件时只渲染前 200 个并提示切换原始视图。
+- 接入：`LogCaptureViewer.tsx` 的抓包正文与 `LogStoredBodyViewer.tsx` 的 SQLite 正文统一改用 `LogBodyContent`，复制按钮仍复制原始正文；`logs.css` 增加视图切换、查找框、高亮与事件卡片样式，窄屏搜索框占满整行。
+- 测试：新增 `test/ui-log-body-format.test.ts`（大整数/指数保留、空容器、非法 JSON、SSE 多帧、查找边界）与 `test/ui-log-body-content.test.tsx`（格式化/原始切换、查找高亮、SSE 卡片、空正文）；更新 `test/ui-log-stored-body.test.tsx` 断言默认格式化视图与原始切换。
+
 ## 2026-12-29 · Studio 交互流畅度（页面预取、健康导航定位、筛选浮层短视口适配）
 
 - 页面预取：新增 `src/ui/app/studio-page-chunks.ts` 集中声明懒加载页面与 `preloadStudioPage(page)`；`StudioPageOutlet.tsx` 改用集中导出，`StudioSidebar.tsx` 导航项在 `onMouseEnter` / `onFocus` 时预取对应 chunk（失败静默，等真实加载时再处理错误）。

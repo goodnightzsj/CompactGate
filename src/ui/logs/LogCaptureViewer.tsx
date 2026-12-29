@@ -16,6 +16,7 @@ import {
   fetchCaptureRecord
 } from "./capture-client.js";
 import { CopyActionButton } from "../shared/CopyActionButton.js";
+import { LogBodyContent } from "./LogBodyContent.js";
 
 type CaptureStage =
   | "incoming_request"
@@ -306,7 +307,7 @@ function CapturePayloadPanel({
         <summary>{stage.includes("response") ? "响应头" : "请求头"}</summary>
         <pre>{JSON.stringify(payload.headers, null, 2)}</pre>
       </details>
-      <pre className="log-capture-body">{payload.body.text || "（空正文）"}</pre>
+      <LogBodyContent key={stage} text={payload.body.text ?? null} />
     </div>
   );
 }

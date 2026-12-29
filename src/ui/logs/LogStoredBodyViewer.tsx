@@ -2,6 +2,7 @@ import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import type { RequestLogEntry, StoredLogBodies } from "../../shared/types.js";
 import { api, errorSummary } from "../shared/api.js";
 import { CopyActionButton } from "../shared/CopyActionButton.js";
+import { LogBodyContent } from "./LogBodyContent.js";
 
 type StoredBodyStage = "incoming_request" | "upstream_request" | "upstream_response" | "client_response";
 type StoredBodyKey =
@@ -168,7 +169,7 @@ function StoredBodyViewer({ entry }: { entry: StoredBodyEntry }) {
                   />
                 )}
               </div>
-              <pre className="log-capture-body">{text || "（空正文）"}</pre>
+              <LogBodyContent key={activeStage} text={text} />
             </div>
           </div>
         </div>

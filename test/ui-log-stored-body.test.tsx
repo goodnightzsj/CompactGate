@@ -156,6 +156,12 @@ describe("SQLite stored body viewer", () => {
       const tabs = [...viewer.querySelectorAll<HTMLButtonElement>('[role="tab"]')];
       expect(tabs.map((tab) => tab.textContent)).toEqual(["入站请求", "上游请求", "上游响应", "客户端响应"]);
       expect(tabs[0].getAttribute("aria-selected")).toBe("true");
+      expect(viewer.querySelector(".log-capture-body")?.textContent).toBe('{\n  "input": "incoming marker"\n}');
+      expect(viewer.querySelector(".log-body-kind")?.textContent).toBe("JSON");
+
+      const rawToggle = [...viewer.querySelectorAll<HTMLButtonElement>(".log-body-view-toggle button")]
+        .find((button) => button.textContent === "原始")!;
+      await act(async () => { rawToggle.click(); });
       expect(viewer.querySelector(".log-capture-body")?.textContent).toBe(bodies.incoming_request_body);
 
       const copy = viewer.querySelector<HTMLButtonElement>(".log-capture-copy-body")!;
@@ -163,7 +169,7 @@ describe("SQLite stored body viewer", () => {
       expect(writeText).toHaveBeenCalledWith(bodies.incoming_request_body);
 
       await act(async () => { tabs[2].click(); });
-      expect(viewer.querySelector(".log-capture-body")?.textContent).toBe(bodies.upstream_response_body);
+      expect(viewer.querySelector(".log-capture-body")?.textContent).toBe('{\n  "output": "response marker"\n}');
 
       await act(async () => { tabs[3].click(); });
       expect(viewer.querySelector(".log-capture-body")?.textContent).toBe("（空正文）");
