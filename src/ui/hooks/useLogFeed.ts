@@ -176,6 +176,9 @@ export function useLogFeed({
   const [polling, setPolling] = useState(false);
   const [keyActivity, setKeyActivity] = useState<StudioKeyActivityEvent[]>([]);
   const [reloadToken, setReloadToken] = useState(0);
+  const [livePaused, setLivePausedState] = useState(false);
+  const [pausedLiveCount, setPausedLiveCount] = useState(0);
+  const livePausedRef = useRef(false);
   const [isLoadingLogs, setIsLoadingLogs] = useState(false);
   const [isLoadingMoreLogs, setIsLoadingMoreLogs] = useState(false);
   const isLoadingLogsRef = useRef(false);
@@ -348,6 +351,7 @@ export function useLogFeed({
     let refreshRequestId = 0;
 
     async function refreshAppliedLogPage(isStillRelevant: () => boolean): Promise<boolean> {
+      if (livePausedRef.current) return false;
       // In-flight loads already replay maintenance invalidations. Do not launch
       // a second owner that can replace their newer query or release its flags.
       if (pendingLogLoadRef.current || pendingRefreshRef.current) return false;
@@ -407,6 +411,7 @@ export function useLogFeed({
     }
 
     function pollLatestPage(isRelevant: () => boolean) {
+      if (livePausedRef.current) return false;
       // A timer must not take ownership from a pending or expanded history page.
       if (pendingMoreLoadRef.current || browsingHistoryRef.current) return false;
       return refreshAppliedLogPage(isRelevant);
@@ -472,6 +477,10 @@ export function useLogFeed({
         applyRemoteConfig(snapshot.config);
         setHealth(snapshot.health);
         onServerRecovered(true);
+        if (livePausedRef.current) {
+          markStreamConnected();
+          return;
+        }
         for (const pendingLoad of [pendingLogLoadRef.current, pendingRefreshRef.current, pendingMoreLoadRef.current]) {
           if (pendingLoad?.generation === generationRef.current) {
             pendingLoad.snapshot = snapshot.log_page;
@@ -500,6 +509,13 @@ export function useLogFeed({
       try {
         const payload = JSON.parse(event.data) as StudioLogEvent;
         if (payload.codex_status) setCodexStatus(payload.codex_status);
+        if (livePausedRef.current) {
+          if ((payload.operation ?? "insert") === "insert") {
+            setPausedLiveCount((count) => count + 1);
+          }
+          markStreamConnected();
+          return;
+        }
         for (const pendingLoad of [pendingLogLoadRef.current, pendingRefreshRef.current, pendingMoreLoadRef.current]) {
           if (pendingLoad?.generation === generationRef.current) {
             pendingLoad.liveEvents.push(payload);
@@ -613,6 +629,20 @@ export function useLogFeed({
     if (!isLoadingLogsRef.current) setReloadToken((previous) => previous + 1);
   }
 
+  function setLivePaused(paused: boolean) {
+    if (livePausedRef.current === paused) return;
+    livePausedRef.current = paused;
+    setLivePausedState(paused);
+    if (!paused) {
+      setPausedLiveCount(0);
+      setReloadToken((previous) => previous + 1);
+    }
+  }
+
+  function toggleLivePaused() {
+    setLivePaused(!livePausedRef.current);
+  }
+
   async function loadMoreLogs() {
     if (hasStaleLogs || isLoadingLogsRef.current || isLoadingMoreLogsRef.current || !logPage.has_more) {
       return;
@@ -712,6 +742,9 @@ export function useLogFeed({
     logError: requestError?.message ?? streamError,
     hasStaleLogs,
     historyPollingPaused: polling && browsingHistory,
+    livePaused,
+    pausedLiveCount,
+    toggleLivePaused,
     retryLogs,
     isLoadingLogs,
     isLoadingMoreLogs,

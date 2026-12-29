@@ -5,6 +5,7 @@ import { streamOutcomeLabel } from "../../shared/stream-outcome.js";
 import { logSearchRecoveryFilterLabel } from "../../shared/web-search-recovery.js";
 import { formatDurationMs } from "../shared/format.js";
 import type { LogsPage } from "./LogsPage.js";
+import { LogLivePauseButton } from "./LogLivePauseButton.js";
 import { LogSampleGroups, type LogSampleGroupTarget } from "./LogSampleGroups.js";
 import { logDrilldownRange } from "./log-time-presets.js";
 import { ALL_HOSTS_FILTER } from "./log-utils.js";
@@ -12,11 +13,13 @@ import { ALL_HOSTS_FILTER } from "./log-utils.js";
 type LogSamplesPageProps = Pick<ComponentProps<typeof LogsPage>,
   "logs" | "totalLogCount" | "hasMoreLogs" | "isLoadingLogs" | "isLoadingMoreLogs" |
   "hasStaleLogs" | "error" | "onRetryLogs" | "onLoadMore" | "drilldown" |
+  "livePaused" | "pausedLiveCount" | "onToggleLivePaused" |
   "routeFilter" | "statusFilter" | "hostFilter" | "searchFilter" | "keyNameFilter" | "outcomeFilter" | "endpointFilter" | "statusCodeFilter" | "errorSummaryFilter" | "minDurationMs" | "maxDurationMs" | "minFirstTokenMs" | "maxFirstTokenMs" | "minPostFirstTokenMs" | "maxPostFirstTokenMs" | "minGenerationTps" | "maxGenerationTps" | "searchRecoveryFilter" | "sceneFilter" | "profileIdFilter" | "profileOptions"
 > & { onBack: () => void; onOpenGroupInLogs?: (target: LogSampleGroupTarget) => void };
 
 export function LogSamplesPage({
   logs, totalLogCount, hasMoreLogs, isLoadingLogs, isLoadingMoreLogs, hasStaleLogs,
+  livePaused = false, pausedLiveCount = 0, onToggleLivePaused,
   error, onRetryLogs, onLoadMore, drilldown, routeFilter, statusFilter, hostFilter, searchFilter, keyNameFilter, outcomeFilter, endpointFilter, statusCodeFilter, errorSummaryFilter, minDurationMs, maxDurationMs, minFirstTokenMs, maxFirstTokenMs, minPostFirstTokenMs, maxPostFirstTokenMs, minGenerationTps, maxGenerationTps, searchRecoveryFilter, sceneFilter, profileIdFilter, profileOptions, onBack,
   onOpenGroupInLogs
 }: LogSamplesPageProps) {
@@ -55,7 +58,16 @@ export function LogSamplesPage({
         <p className="eyebrow">流量日志</p>
         <h2>样本概览</h2>
       </div>
-      <button type="button" className="btn btn-sm" onClick={onBack}>返回请求日志</button>
+      <div className="logs-page-actions">
+        {onToggleLivePaused && (
+          <LogLivePauseButton
+            livePaused={livePaused}
+            pausedLiveCount={pausedLiveCount}
+            onToggle={onToggleLivePaused}
+          />
+        )}
+        <button type="button" className="btn btn-sm" onClick={onBack}>返回请求日志</button>
+      </div>
     </div>
     <p className="log-sample-scope">{scope || "未限定筛选条件"}。与请求日志共用筛选，可返回调整。</p>
 

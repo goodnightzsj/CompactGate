@@ -1,3 +1,12 @@
+## 2026-12-30 · 日志实时暂停
+
+日志页与样本概览新增“暂停实时”开关：暂停期间保持当前已加载列表不变，只累计新的插入事件，恢复后刷新首屏。
+
+- 日志源（`src/ui/hooks/useLogFeed.ts`）：新增 `livePaused`、`pausedLiveCount` 与 `toggleLivePaused`；暂停时跳过 `snapshot` 日志页合并、`log` 插入事件（`operation` 为 `insert` 时计数，更新不计数）及定时/恢复刷新，配置与健康快照和 `codex_status` 仍正常应用；SSE 断线恢复仍更新连接状态；恢复时清零计数并递增 `reloadToken` 按当前筛选重新加载首屏。
+- 页面（`src/ui/logs/LogLivePauseButton.tsx`、`LogsPage.tsx`、`LogSamplesPage.tsx`、`useStudioPageModels.ts`）：共享按钮（`aria-pressed`，暂停时高亮 `.is-paused`，有待处理插入显示“恢复实时 · N 条”），接入日志页与样本概览头部操作区。
+- 样式（`src/ui/styles/app/logs.css`）：新增 `.logs-live-toggle.is-paused` 警示色样式。
+- 测试：新增 `test/ui-log-live-pause.test.tsx`（实时插入合并、暂停计数与快照隔离、恢复重载）。
+
 ## 2026-12-30 · 配置档案对比当前运行时
 
 在配置页档案卡片上增加“对比”，应用档案前可查看它与当前已保存运行时配置的公开字段差异。

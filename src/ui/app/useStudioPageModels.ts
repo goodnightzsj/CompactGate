@@ -364,6 +364,9 @@ export function useStudioPageModels({
         onProfileIdFilterChange: logFeed.setProfileIdFilter,
         onLoadMore: logFeed.loadMoreLogs,
         onRetryLogs: logFeed.retryLogs,
+        livePaused: logFeed.livePaused,
+        pausedLiveCount: logFeed.pausedLiveCount,
+        onToggleLivePaused: logFeed.toggleLivePaused,
         error: logFeed.logError
       }
     },

@@ -20,6 +20,7 @@ import type {
 import { CustomSelect } from "../shared/CustomSelect.js";
 import { DateRangePicker } from "../analytics/DateRangePicker.js";
 import { LogDetailPanel } from "./LogDetailRow.js";
+import { LogLivePauseButton } from "./LogLivePauseButton.js";
 import { LogMobileCard } from "./LogMobileCard.js";
 import { LogRowCells } from "./LogRowCells.js";
 import {
@@ -110,6 +111,7 @@ const LogAnimationGroup = memo(function LogAnimationGroup({ group, render, initi
 
 export function LogsPage({
   logs, pendingLogCount = 0,
+  livePaused = false, pausedLiveCount = 0, onToggleLivePaused,
   logCounts, providerCounts, statusCounts, totalLogCount, allLogCount,
   hostOptions, profileOptions, hasMoreLogs, isLoadingLogs, isLoadingMoreLogs, hasStaleLogs,
   routeFilter, statusFilter, hostFilter, searchFilter, responseModelFilter, keyNameFilter, outcomeFilter, endpointFilter, statusCodeFilter, errorSummaryFilter, minDurationMs, maxDurationMs, minFirstTokenMs, maxFirstTokenMs, minPostFirstTokenMs, maxPostFirstTokenMs, minGenerationTps, maxGenerationTps, searchRecoveryFilter, sceneFilter, profileIdFilter, drilldown, onDrilldownChange,
@@ -118,6 +120,9 @@ export function LogsPage({
 }: {
   logs: RequestLogEntry[];
   pendingLogCount?: number;
+  livePaused?: boolean;
+  pausedLiveCount?: number;
+  onToggleLivePaused?: () => void;
   logCounts: Record<"all" | RouteKind, number>;
   providerCounts: ProviderLogCounts; statusCounts: StatusLogCounts;
   totalLogCount: number; allLogCount: number; hostOptions: HostFilterOption[];
@@ -734,6 +739,13 @@ export function LogsPage({
           {!narrowViewport && <span className="log-keyboard-hint" id={keyboardHintId}>J / K 移动 · Enter / 空格 展开 · / 搜索 · Esc 收起</span>}
         </div>
         <div className="logs-page-actions">
+          {onToggleLivePaused && (
+            <LogLivePauseButton
+              livePaused={livePaused}
+              pausedLiveCount={pausedLiveCount}
+              onToggle={onToggleLivePaused}
+            />
+          )}
           <button type="button" className="btn btn-sm" onClick={onOpenSamples}>样本概览</button>
           <button
             type="button"

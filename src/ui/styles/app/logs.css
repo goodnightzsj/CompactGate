@@ -362,6 +362,12 @@
   color: var(--accent);
 }
 
+.logs-live-toggle.is-paused {
+  border-color: color-mix(in srgb, var(--amber) 48%, var(--hairline));
+  background: var(--amber-soft);
+  color: var(--amber);
+}
+
 .logs-queue-indicator {
   display: inline-flex;
   align-items: center;
