@@ -81,7 +81,11 @@ export async function handleConfigApi(
     if (!profileId) {
       throw new ConfigError("config profile diff requires a profile id.");
     }
-    sendJson(res, 200, await configStore.diffProfile(scope, profileId));
+    const baseProfileId = url.searchParams.get("base_profile_id");
+    if (baseProfileId !== null && !baseProfileId) {
+      throw new ConfigError("config profile diff base profile id must not be empty.");
+    }
+    sendJson(res, 200, await configStore.diffProfile(scope, profileId, baseProfileId ?? undefined));
     return true;
   }
 

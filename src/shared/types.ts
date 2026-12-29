@@ -462,6 +462,8 @@ export interface ConfigProfileDiff {
   scope: ConfigProfileScope;
   profile_id: string;
   profile_name: string;
+  base_profile_id: string | null;
+  base_profile_name: string | null;
   changes: ConfigBackupDiffEntry[];
   truncated: boolean;
 }

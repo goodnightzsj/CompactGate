@@ -70,8 +70,86 @@ describe("config profile diff", () => {
     expect(invalidScope.status).toBe(400);
     expect(await invalidScope.json()).toMatchObject({ error: "config profile scope must be codex or claude." });
 
+    const emptyBase = await fetch(`${app.url}/api/config/profiles/diff?scope=codex&profile_id=x&base_profile_id=`);
+    expect(emptyBase.status).toBe(400);
+    expect(await emptyBase.json()).toMatchObject({ error: "config profile diff base profile id must not be empty." });
+
     const unknown = await fetch(`${app.url}/api/config/profiles/diff?scope=codex&profile_id=missing`);
     expect(unknown.status).toBe(404);
     expect(await unknown.json()).toMatchObject({ error: "Profile not found." });
+  });
+
+  it("compares two saved profiles without applying either", async () => {
+    const app = await startApp();
+    await app.config.saveProfile("codex", "Alpha", {
+      primary: {
+        base_url: "https://alpha.synthetic.invalid/v1",
+        model_override: "alpha-model",
+        api_key: "alpha-secret-key-value"
+      }
+    });
+    await app.config.saveProfile("codex", "Beta", {
+      primary: {
+        base_url: "https://beta.synthetic.invalid/v1",
+        model_override: "beta-model",
+        api_key: "beta-secret-key-value"
+      }
+    });
+    const profiles = app.config.toPublicConfig().profile_scopes.codex.profiles;
+    const alpha = profiles.find((profile) => profile.name === "Alpha")!;
+    const beta = profiles.find((profile) => profile.name === "Beta")!;
+    const before = app.config.toPublicConfig();
+
+    const response = await fetch(
+      `${app.url}/api/config/profiles/diff?scope=codex&profile_id=${encodeURIComponent(beta.id)}&base_profile_id=${encodeURIComponent(alpha.id)}`
+    );
+    expect(response.status).toBe(200);
+    const text = await response.text();
+    expect(text).not.toContain("alpha-secret-key-value");
+    expect(text).not.toContain("beta-secret-key-value");
+    const diff = JSON.parse(text) as ConfigProfileDiff;
+    expect(diff).toMatchObject({
+      scope: "codex",
+      profile_id: beta.id,
+      profile_name: "Beta",
+      base_profile_id: alpha.id,
+      base_profile_name: "Alpha",
+      truncated: false
+    });
+    const byPath = Object.fromEntries(diff.changes.map((change) => [change.path, change]));
+    expect(byPath["primary.base_url"]).toMatchObject({
+      current: "https://alpha.synthetic.invalid/v1",
+      backup: "https://beta.synthetic.invalid/v1"
+    });
+    expect(byPath["primary.model_override"]).toMatchObject({
+      current: "alpha-model",
+      backup: "beta-model"
+    });
+    expect(byPath["profile_scopes.codex.active_profile_id"]).toMatchObject({
+      current: "Alpha",
+      backup: "Beta"
+    });
+
+    const after = app.config.toPublicConfig();
+    expect(after.revision).toBe(before.revision);
+    expect(after.profile_scopes.codex.active_profile_id).toBeNull();
+    expect(after.primary.model_override).not.toBe("beta-model");
+
+    const same = await fetch(
+      `${app.url}/api/config/profiles/diff?scope=codex&profile_id=${encodeURIComponent(beta.id)}&base_profile_id=${encodeURIComponent(beta.id)}`
+    );
+    expect(same.status).toBe(200);
+    expect(await same.json()).toMatchObject({
+      changes: [],
+      truncated: false,
+      base_profile_id: beta.id,
+      base_profile_name: "Beta"
+    });
+
+    const unknownBase = await fetch(
+      `${app.url}/api/config/profiles/diff?scope=codex&profile_id=${encodeURIComponent(alpha.id)}&base_profile_id=missing`
+    );
+    expect(unknownBase.status).toBe(404);
+    expect(await unknownBase.json()).toMatchObject({ error: "Profile not found." });
   });
 });

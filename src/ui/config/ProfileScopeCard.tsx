@@ -78,6 +78,7 @@ export function ProfileScopeCard({
     | { id: string; status: "error"; error: string }
     | null
   >(null);
+  const [diffBaseProfileId, setDiffBaseProfileId] = useState("");
   const profileDiffRequest = useRef(0);
   useEffect(() => {
     profileDiffRequest.current += 1;
@@ -91,6 +92,14 @@ export function ProfileScopeCard({
   }, [profileName]);
   const scopeState = config ? profileScopeState(config, scope) : { profiles: [], active_profile_id: null };
   const profiles = scopeState.profiles;
+  const diffBaseProfile = profiles.find((profile) => profile.id === diffBaseProfileId) ?? null;
+  useEffect(() => {
+    if (diffBaseProfileId && !profiles.some((profile) => profile.id === diffBaseProfileId)) {
+      setDiffBaseProfileId("");
+      profileDiffRequest.current += 1;
+      setProfileDiff(null);
+    }
+  }, [diffBaseProfileId, profiles]);
   const trimmedFilterQuery = filterQuery.trim();
   const filterActive = trimmedFilterQuery.length > 0;
   const visibleProfiles = filterActive
@@ -181,13 +190,13 @@ export function ProfileScopeCard({
     return false;
   }
 
-  async function loadProfileDiff(profileId: string) {
+  async function loadProfileDiff(profileId: string, baseId = diffBaseProfileId) {
     const request = ++profileDiffRequest.current;
     setProfileDiff({ id: profileId, status: "loading" });
+    const query = new URLSearchParams({ scope, profile_id: profileId });
+    if (baseId) query.set("base_profile_id", baseId);
     try {
-      const diff = await api<ConfigProfileDiff>(
-        `/api/config/profiles/diff?scope=${scope}&profile_id=${encodeURIComponent(profileId)}`
-      );
+      const diff = await api<ConfigProfileDiff>(`/api/config/profiles/diff?${query.toString()}`);
       if (request === profileDiffRequest.current) {
         setProfileDiff({ id: profileId, status: "loaded", diff });
       }
@@ -195,6 +204,16 @@ export function ProfileScopeCard({
       if (request === profileDiffRequest.current) {
         setProfileDiff({ id: profileId, status: "error", error: errorSummary(error) });
       }
+    }
+  }
+
+  function changeDiffBaseProfile(baseId: string) {
+    setDiffBaseProfileId(baseId);
+    if (profileDiff?.id) {
+      void loadProfileDiff(profileDiff.id, baseId);
+    } else {
+      profileDiffRequest.current += 1;
+      setProfileDiff(null);
     }
   }
 
@@ -292,6 +311,26 @@ export function ProfileScopeCard({
           </button>
         </div>
       </div>
+
+      {profiles.length > 1 && (
+        <div className="profile-diff-base">
+          <label>
+            <span>对比基准</span>
+            <select
+              className="input"
+              aria-label={`${scopeLabel} 档案对比基准`}
+              value={diffBaseProfileId}
+              onChange={(event) => changeDiffBaseProfile(event.target.value)}
+            >
+              <option value="">当前运行时配置</option>
+              {profiles.map((profile) => (
+                <option key={profile.id} value={profile.id}>{profile.name}</option>
+              ))}
+            </select>
+          </label>
+          <span className="profile-diff-base-hint">档案“对比”会显示相对所选基准的有效配置差异。</span>
+        </div>
+      )}
 
       {profiles.length === 0 ? (
         <div className="profile-empty-card">
@@ -408,7 +447,7 @@ export function ProfileScopeCard({
                     type="button"
                     disabled={profileBusy}
                     aria-expanded={profileDiff?.id === profile.id}
-                    title="对比此档案与当前已保存运行时配置；不会应用档案。"
+                    title={`对比此档案与${diffBaseProfile ? `档案「${diffBaseProfile.name}」` : "当前已保存运行时配置"}；不会应用档案。`}
                     onClick={() => toggleProfileDiff(profile.id)}
                   >
                     {profileDiff?.id === profile.id && profileDiff.status === "loading"
@@ -472,7 +511,9 @@ export function ProfileScopeCard({
                 {profileDiff?.id === profile.id && (
                   <div className="profile-item-diff config-backup-diff" aria-live="polite">
                     {profileDiff.status === "loading" ? (
-                      <p className="config-backup-diff-status" role="status">正在对比当前运行时配置…</p>
+                      <p className="config-backup-diff-status" role="status">
+                        {diffBaseProfile ? `正在对比档案「${diffBaseProfile.name}」…` : "正在对比当前运行时配置…"}
+                      </p>
                     ) : profileDiff.status === "error" ? (
                       <div className="error-banner" role="alert">
                         <span>档案对比失败：{profileDiff.error}</span>
@@ -484,7 +525,11 @@ export function ProfileScopeCard({
                       <ConfigDiffView
                         changes={profileDiff.diff.changes}
                         truncated={profileDiff.diff.truncated}
-                        emptyText="这份档案与当前运行时配置一致。"
+                        heading={diffBaseProfile ? `与档案「${diffBaseProfile.name}」的差异` : undefined}
+                        beforeLabel={diffBaseProfile ? "基准档案" : undefined}
+                        emptyText={diffBaseProfile
+                          ? `与档案「${diffBaseProfile.name}」的有效配置一致。`
+                          : "这份档案与当前运行时配置一致。"}
                         afterLabel="档案"
                         afterNote="应用后使用档案值"
                       />

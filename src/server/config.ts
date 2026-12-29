@@ -267,15 +267,25 @@ export class ConfigStore {
     return this.mutate(() => deleteConfigProfile(this.current, scope, profileId), revision);
   }
 
-  async diffProfile(scope: ConfigProfileScope, profileId: string): Promise<ConfigProfileDiff> {
+  async diffProfile(scope: ConfigProfileScope, profileId: string, baseProfileId?: string): Promise<ConfigProfileDiff> {
     return this.queue(async () => {
+      const state = getProfileScopeState(this.current, scope);
+      const profile = state.profiles.find((item) => item.id === profileId);
+      const baseProfile = baseProfileId
+        ? state.profiles.find((item) => item.id === baseProfileId)
+        : null;
       const candidate = applyConfigProfile(this.current, scope, profileId);
       validateConfig(candidate);
       this.validateOAuthBindings(candidate);
-      const state = getProfileScopeState(this.current, scope);
-      const profile = state.profiles.find((item) => item.id === profileId);
-      const currentPublic = buildPublicConfig({
-        config: this.current,
+      const baseConfig = baseProfileId
+        ? applyConfigProfile(this.current, scope, baseProfileId)
+        : this.current;
+      if (baseProfileId) {
+        validateConfig(baseConfig);
+        this.validateOAuthBindings(baseConfig);
+      }
+      const basePublic = buildPublicConfig({
+        config: baseConfig,
         configPath: this.configPath,
         lastSavedAt: this.lastSavedAt,
         revision: this.revision,
@@ -288,8 +298,16 @@ export class ConfigStore {
         revision: this.revision,
         oauth: this.oauth
       });
-      const { changes, truncated } = diffPublicConfigs(currentPublic, candidatePublic);
-      return { scope, profile_id: profileId, profile_name: profile?.name ?? profileId, changes, truncated };
+      const { changes, truncated } = diffPublicConfigs(basePublic, candidatePublic);
+      return {
+        scope,
+        profile_id: profileId,
+        profile_name: profile?.name ?? profileId,
+        base_profile_id: baseProfileId ?? null,
+        base_profile_name: baseProfileId ? baseProfile?.name ?? baseProfileId : null,
+        changes,
+        truncated
+      };
     });
   }
 

@@ -1,3 +1,12 @@
+## 2026-12-30 · 配置档案两两对比
+
+在配置档案卡片上增加“对比基准”选择，可把任意档案与其他档案（或当前运行时配置）做只读有效配置对比。
+
+- 服务端：`ConfigProfileDiff` 新增 `base_profile_id` / `base_profile_name`；`ConfigStore.diffProfile(scope, profileId, baseProfileId?)` 支持以另一档案应用后的有效配置为基准，分别经 `applyConfigProfile`、`validateConfig` 与 OAuth 绑定校验后生成公开视图并由 `diffPublicConfigs` 输出脱敏差异（含当前档案切换）；`GET /api/config/profiles/diff` 新增可选 `base_profile_id`，空值 400、未知基准 404，仍只读不应用、不落盘、不含密钥值。
+- 配置页：`ProfileScopeCard` 在档案数大于 1 时显示“对比基准”选择（默认“当前运行时配置”，可选其他档案）；已展开的对比在切换基准时自动重新加载，基准档案被删除时回退到当前运行时配置。`ConfigDiffView` 支持可选 `heading` / `beforeLabel`，档案对比按基准显示“与档案「X」的差异”与“基准档案 / 档案”标签；空差异提示两份档案有效配置一致。
+- 样式：`config.css` 新增 `.profile-diff-base*`，`responsive.css` 在 760px 以下让基准选择占满行并保证 44px 触控高度。
+- 测试：扩展 `test/config-profile-diff.test.ts`（两两对比、自对比空差异、未知基准/空基准、无密钥与只读）与 `test/ui-config-profile-diff.test.tsx`（基准选择、请求参数、标题/标签、切换基准自动刷新）。
+
 ## 2026-12-30 · 日志实时暂停增强
 
 为暂停实时日志补充状态提示条、键盘快捷键与命令面板入口，暂停状态更易发现与恢复。

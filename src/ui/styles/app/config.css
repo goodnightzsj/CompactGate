@@ -397,6 +397,35 @@
   align-items: center;
 }
 
+.profile-diff-base {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  min-width: 0;
+}
+
+.profile-diff-base label {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--muted);
+  font-size: 0.75rem;
+  font-weight: 700;
+}
+
+.profile-diff-base select {
+  min-height: 36px;
+  min-width: 180px;
+  max-width: 100%;
+}
+
+.profile-diff-base-hint {
+  color: var(--muted);
+  font-size: 0.72rem;
+  overflow-wrap: anywhere;
+}
+
 .profile-save-button {
   width: 100%;
   min-height: 42px;
