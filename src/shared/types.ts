@@ -453,6 +453,11 @@ export interface ConfigImportPreview {
   truncated: boolean;
 }
 
+export interface ConfigDraftDiff {
+  changes: ConfigBackupDiffEntry[];
+  truncated: boolean;
+}
+
 export interface PublicConfig {
   listen: string;
   primary: PublicUpstreamConfig & {

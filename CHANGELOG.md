@@ -1,3 +1,12 @@
+## 2026-12-30 · 配置草稿字段级差异预览
+
+在配置页“待应用”浮层中可查看未保存草稿与当前已保存配置的公开字段差异，保存前核对具体值变化。
+
+- 服务端：新增 `ConfigDraftDiff` 类型、`ConfigStore.previewDraftDiff(patch, revision)` 与 `POST /api/config/diff?revision=...`；与保存同用 `buildPatchedConfig` + `validateConfig` + OAuth 绑定校验，经 `buildPublicConfig` + `diffPublicConfigs` 返回脱敏差异（最多 200 项）；只读不落盘，缺 revision 400、过期 409、非法 patch 400。
+- 配置页：`ConfigPage` 接收 `formRevision`（由 `useStudioPageModels` 传入），在 `.config-draft-changes` 浮层新增“字段级差异”区块与“查看字段差异 / 刷新差异”按钮；点击调用 `/api/config/diff` 并用共享 `ConfigDiffView` 展示“当前 / 草稿”值与“保存后使用草稿值”；加载、错误与草稿变更重置状态；导入连接冲突或草稿版本未就绪时禁用按钮。
+- 样式：`config.css` 新增 `.config-draft-diff*`，`.config-draft-panel > p` 限定直接子元素避免影响差异空态。
+- 测试：新增 `test/config-draft-diff.test.ts` 与 `test/ui-config-draft-diff.test.tsx`。
+
 ## 2026-12-30 · 配置导入差异预览
 
 在配置页“备份与迁移”选择导入文件后，直接显示导入内容与当前已保存配置的脱敏字段级差异，确认覆盖前即可核对影响范围。

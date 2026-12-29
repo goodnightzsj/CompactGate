@@ -1,6 +1,7 @@
 import type {
   CompactGateConfig,
   ConfigBackupDiff,
+  ConfigDraftDiff,
   ConfigImportPreview,
   ConfigProfileScope,
   PublicConfig,
@@ -133,6 +134,31 @@ export class ConfigStore {
     validateConfig(candidate);
     this.validateOAuthBindings(candidate);
     return candidate;
+  }
+
+  previewDraftDiff(patch: unknown, revision: unknown): ConfigDraftDiff {
+    if (typeof revision !== "string") throw new ConfigError("Draft diff requires the saved config revision.");
+    this.assertRevisionCurrent(revision);
+    if (!isRecord(patch)) throw new ConfigError("Config patch must be a JSON object.");
+    const candidate = buildPatchedConfig(this.current, patch);
+    validateConfig(candidate);
+    this.validateOAuthBindings(candidate);
+    const currentPublic = buildPublicConfig({
+      config: this.current,
+      configPath: this.configPath,
+      lastSavedAt: this.lastSavedAt,
+      revision: this.revision,
+      oauth: this.oauth
+    });
+    const draftPublic = buildPublicConfig({
+      config: candidate,
+      configPath: this.configPath,
+      lastSavedAt: this.lastSavedAt,
+      revision: this.revision,
+      oauth: this.oauth
+    });
+    const { changes, truncated } = diffPublicConfigs(currentPublic, draftPublic);
+    return { changes, truncated };
   }
 
   async importConfig(value: unknown, onCommit?: ConfigCommitEffect): Promise<CompactGateConfig> {

@@ -116,7 +116,32 @@
   overflow-wrap: anywhere;
 }
 
-.config-draft-panel p {
+.config-draft-diff {
+  display: grid;
+  gap: 8px;
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--hairline);
+}
+
+.config-draft-diff-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.config-draft-diff-head strong {
+  color: var(--ink);
+  font-size: 0.76rem;
+}
+
+.config-draft-diff .config-backup-diff {
+  padding: 8px 10px;
+}
+
+.config-draft-panel > p {
   margin: 8px 0 0;
   padding-top: 8px;
   border-top: 1px solid var(--hairline);

@@ -86,6 +86,12 @@ export async function handleConfigApi(
     return true;
   }
 
+  if (req.method === "POST" && url.pathname === "/api/config/diff") {
+    const draft = await readJsonBody(req, { required: true });
+    sendJson(res, 200, configStore.previewDraftDiff(draft, url.searchParams.get("revision")));
+    return true;
+  }
+
   if (req.method === "GET" && url.pathname === "/api/config/backups") {
     sendJson(res, 200, { backups: await configStore.listBackups() });
     return true;

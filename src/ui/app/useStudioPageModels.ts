@@ -297,6 +297,7 @@ export function useStudioPageModels({
         config,
         configTab,
         form,
+        formRevision,
         hasPendingChanges,
         linkedCompactModel,
         onFormChange: setForm,

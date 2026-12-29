@@ -1,5 +1,6 @@
-import { useEffect, useState, type Dispatch, type SetStateAction } from "react";
+import { useEffect, useRef, useState, type Dispatch, type SetStateAction } from "react";
 import type {
+  ConfigDraftDiff,
   ConfigProfileScope,
   HealthResponse,
   PublicConfig,
@@ -9,8 +10,9 @@ import {
   ConfigImportExportPanel
 } from "./ConfigImportExportPanel.js";
 import { ConfigBackupsPanel } from "./ConfigBackupsPanel.js";
+import { ConfigDiffView } from "./ConfigDiffView.js";
 import { CONFIG_TABS } from "./config-tabs.js";
-import { adoptImportedConnections, changedConfigAreas, changedConfigFieldGroups, changedConfigTabs, IMPORT_CONNECTION_CONFLICT_MESSAGE } from "./config-form-state.js";
+import { adoptImportedConnections, changedConfigAreas, changedConfigFieldGroups, changedConfigTabs, formToPatch, IMPORT_CONNECTION_CONFLICT_MESSAGE } from "./config-form-state.js";
 import { ConfigModelPanel } from "./ConfigModelPanel.js";
 import { ConfigProfilesPanel } from "./ConfigProfilesPanel.js";
 import { OAuthProfilesPanel } from "./OAuthProfilesPanel.js";
@@ -28,6 +30,7 @@ import {
 } from "./profile-utils.js";
 import type { ConfigFormState, ConfigTab } from "./types.js";
 import type { ConfigActions } from "../hooks/useConfigActions.js";
+import { api, errorSummary } from "../shared/api.js";
 import { isConfigSaveShortcut } from "../shared/studio-commands.js";
 
 export type ConfigDisplayScope = ConfigProfileScope | "all";
@@ -38,6 +41,7 @@ export function ConfigPage({
   health,
   configTab,
   form,
+  formRevision = null,
   hasPendingChanges,
   linkedCompactModel,
   keyActivity,
@@ -52,6 +56,7 @@ export function ConfigPage({
   health?: HealthResponse | null;
   configTab: ConfigTab;
   form: ConfigFormState;
+  formRevision?: string | null;
   hasPendingChanges: boolean;
   linkedCompactModel: string;
   keyActivity?: StudioKeyActivityEvent[];
@@ -66,6 +71,10 @@ export function ConfigPage({
   const [profileToLocate, setProfileToLocate] = useState<{ scope: ConfigProfileScope; id: string } | null>(null);
   const [profileFilterQuery, setProfileFilterQuery] = useState("");
   const [oauthExpanded, setOAuthExpanded] = useState(false);
+  const [draftDiff, setDraftDiff] = useState<ConfigDraftDiff | null>(null);
+  const [draftDiffState, setDraftDiffState] = useState<"idle" | "loading" | "ready" | "error">("idle");
+  const [draftDiffError, setDraftDiffError] = useState<string | null>(null);
+  const draftDiffRequest = useRef(0);
   const visibleScope = configTab === "profiles" || displayScope !== "all" ? displayScope : "codex";
   const hasClientScope = configTab !== "logging" && configTab !== "portable" && configTab !== "search";
   const tab = CONFIG_TABS.find((item) => item.id === configTab)!;
@@ -91,6 +100,34 @@ export function ConfigPage({
     target?.scrollIntoView({ block: "center", behavior: "auto" });
     setProfileToLocate(null);
   }, [profileToLocate]);
+
+  useEffect(() => {
+    draftDiffRequest.current += 1;
+    setDraftDiff(null);
+    setDraftDiffState("idle");
+    setDraftDiffError(null);
+  }, [form, formRevision, config?.revision]);
+
+  async function loadDraftDiff() {
+    if (!config || !formRevision || form.importConnectionConflict) return;
+    const request = ++draftDiffRequest.current;
+    setDraftDiffState("loading");
+    setDraftDiffError(null);
+    try {
+      const diff = await api<ConfigDraftDiff>(`/api/config/diff?revision=${encodeURIComponent(formRevision)}`, {
+        method: "POST",
+        body: JSON.stringify(formToPatch(form))
+      });
+      if (request !== draftDiffRequest.current) return;
+      setDraftDiff(diff);
+      setDraftDiffState("ready");
+    } catch (error) {
+      if (request !== draftDiffRequest.current) return;
+      setDraftDiff(null);
+      setDraftDiffState("error");
+      setDraftDiffError(errorSummary(error));
+    }
+  }
 
   useEffect(() => {
     if (!config || !hasPendingChanges) return undefined;
@@ -148,6 +185,42 @@ export function ConfigPage({
                   <ul>{group.fields.map((field) => <li key={field}>{field}</li>)}</ul>
                 </section>
               ))}
+              <section className="config-draft-diff" aria-label="草稿字段差异">
+                <div className="config-draft-diff-head">
+                  <strong>字段级差异</strong>
+                  <button
+                    type="button"
+                    className="btn btn-sm config-draft-diff-load"
+                    disabled={!config || !formRevision || form.importConnectionConflict || draftDiffState === "loading"}
+                    title={
+                      form.importConnectionConflict
+                        ? "请先处理导入连接冲突。"
+                        : !formRevision
+                          ? "草稿版本尚未就绪。"
+                          : "比较当前已保存配置与草稿的公开字段值。"
+                    }
+                    onClick={() => void loadDraftDiff()}
+                  >
+                    {draftDiffState === "loading"
+                      ? "正在计算差异..."
+                      : draftDiffState === "ready" || draftDiffState === "error"
+                        ? "刷新差异"
+                        : "查看字段差异"}
+                  </button>
+                </div>
+                {draftDiffState === "error" && (
+                  <div className="error-banner" role="alert">差异预览失败：{draftDiffError}</div>
+                )}
+                {draftDiffState === "ready" && draftDiff && (
+                  <ConfigDiffView
+                    changes={draftDiff.changes}
+                    truncated={draftDiff.truncated}
+                    emptyText="草稿与当前已保存配置一致。"
+                    afterLabel="草稿"
+                    afterNote="保存后使用草稿值"
+                  />
+                )}
+              </section>
               <p>保存后写入运行时与绑定档案。</p>
             </div>
           </details>
