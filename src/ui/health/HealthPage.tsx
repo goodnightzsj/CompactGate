@@ -27,6 +27,8 @@ export function HealthPage({
   health,
   error,
   isRefreshing,
+  autoRefreshPaused = false,
+  onToggleAutoRefresh,
   onRefresh,
   onConfigure,
   onConfigureSearchFallback
@@ -34,6 +36,8 @@ export function HealthPage({
   health: HealthResponse | null;
   error: string | null;
   isRefreshing: boolean;
+  autoRefreshPaused?: boolean;
+  onToggleAutoRefresh?: () => void;
   onRefresh: () => void;
   onConfigure: (scope: ConfigProfileScope) => void;
   onConfigureSearchFallback?: () => void;
@@ -87,6 +91,17 @@ export function HealthPage({
         </div>
 
         <div className="health-page-actions">
+          {onToggleAutoRefresh && (
+            <button
+              type="button"
+              className={`btn health-auto-refresh${autoRefreshPaused ? " is-paused" : ""}`}
+              aria-pressed={autoRefreshPaused}
+              title={autoRefreshPaused ? "恢复每 4 秒自动刷新健康状态" : "暂停每 4 秒自动刷新；手动刷新仍可使用"}
+              onClick={onToggleAutoRefresh}
+            >
+              {autoRefreshPaused ? "恢复自动刷新" : "暂停自动刷新"}
+            </button>
+          )}
           <button className="btn btn-primary" type="button" onClick={onRefresh} disabled={isRefreshing}>
             {isRefreshing ? "刷新中..." : "刷新状态"}
           </button>
@@ -123,6 +138,7 @@ export function HealthPage({
         listenUrl={listenUrl}
         refreshedAt={health?.time ?? null}
         isRefreshing={isRefreshing}
+        autoRefreshPaused={autoRefreshPaused}
       />
 
       <section className="health-grid">

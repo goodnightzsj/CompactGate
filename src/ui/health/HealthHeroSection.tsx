@@ -9,7 +9,8 @@ export function HealthHeroSection({
   totalRoutes,
   listenUrl,
   refreshedAt,
-  isRefreshing
+  isRefreshing,
+  autoRefreshPaused = false
 }: {
   overallStatus: HealthBadge;
   readyRoutes: number;
@@ -19,6 +20,7 @@ export function HealthHeroSection({
   listenUrl: string;
   refreshedAt: string | null;
   isRefreshing: boolean;
+  autoRefreshPaused?: boolean;
 }) {
   const refreshLabel = refreshedAt ? formatDateTime(refreshedAt) : "读取中...";
 
@@ -27,7 +29,7 @@ export function HealthHeroSection({
       <div className="health-status-board">
         <span className={`health-state-badge is-${overallStatus.tone}`}>总体</span>
         <strong id="health-title">{overallStatus.label}</strong>
-        <small>{refreshedAt ? `刷新于 ${refreshLabel}` : "等待首次健康采样"} · {isRefreshing ? "正在采样" : "自动轮询"}</small>
+        <small>{refreshedAt ? `刷新于 ${refreshLabel}` : "等待首次健康采样"} · {isRefreshing ? "正在采样" : autoRefreshPaused ? "已暂停自动刷新" : "自动轮询"}</small>
       </div>
 
       <div className="health-hero-readout">

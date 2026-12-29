@@ -18,6 +18,8 @@ export function useHealthRefresh({
   applyHealthRefreshResult: (error: string | null, baselineErrorRevision: number, afterConfigWrite?: boolean) => void;
 }) {
   const [isRefreshingHealth, setIsRefreshingHealth] = useState(false);
+  const [autoRefreshPaused, setAutoRefreshPaused] = useState(false);
+  const autoRefreshPausedRef = useRef(false);
   // Overlapping probes used to write the panel in settle order, so the board
   // could end up on the older of two snapshots. Every probe takes a sequence
   // number and only the newest one is allowed to write.
@@ -25,6 +27,7 @@ export function useHealthRefresh({
   const snapshotRef = useRef({ health, pageErrorRevision });
   const controllersRef = useRef(new Set<AbortController>());
   useLayoutEffect(() => { snapshotRef.current = { health, pageErrorRevision }; }, [health, pageErrorRevision]);
+  useLayoutEffect(() => { autoRefreshPausedRef.current = autoRefreshPaused; }, [autoRefreshPaused]);
   // The button is busy until every manual refresh it started has settled; a
   // single shared boolean let the first response re-enable it while the second
   // was still in flight.
@@ -76,22 +79,42 @@ export function useHealthRefresh({
     let active = enabled;
     let timer: number | undefined;
     const poll = async () => {
+      if (!active || autoRefreshPausedRef.current) return;
       if (controllersRef.current.size === 0) await loadHealth();
-      if (active) timer = window.setTimeout(poll, 4000);
+      if (active && !autoRefreshPausedRef.current) timer = window.setTimeout(poll, 4000);
     };
-    if (active) timer = window.setTimeout(poll, 4000);
+    if (active && !autoRefreshPausedRef.current) timer = window.setTimeout(poll, 4000);
 
     return () => {
       active = false;
       window.clearTimeout(timer);
-      requestIdRef.current += 1;
-      for (const controller of controllersRef.current) controller.abort();
-      controllersRef.current.clear();
     };
-  }, [enabled, loadHealth]);
+  }, [enabled, loadHealth, autoRefreshPaused]);
+
+  useEffect(() => {
+    if (enabled) return;
+    requestIdRef.current += 1;
+    for (const controller of controllersRef.current) controller.abort();
+    controllersRef.current.clear();
+  }, [enabled]);
+
+  useEffect(() => () => {
+    requestIdRef.current += 1;
+    for (const controller of controllersRef.current) controller.abort();
+    controllersRef.current.clear();
+  }, []);
+
+  function toggleAutoRefresh() {
+    const next = !autoRefreshPausedRef.current;
+    autoRefreshPausedRef.current = next;
+    setAutoRefreshPaused(next);
+    if (!next) void refreshHealth();
+  }
 
   return {
     isRefreshingHealth,
+    autoRefreshPaused,
+    toggleAutoRefresh,
     refreshHealth,
     refreshHealthAfterWrite: () => loadHealth(true)
   };

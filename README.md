@@ -532,6 +532,8 @@ V2 检查点以客户端提交的前缀建立匹配指纹，以实际成功请�
 
 Primary 健康分类与通用恢复排除共用账号失败证据：明确的错误码、无效凭据或余额不足等错误短语才作为依据，`authentication`/`billing` 等裸词及边缘诊断标签不触发账号隔离。恢复只检查错误 message/code/type，不扫描 metadata 或请求回显；真实鉴权、配额、限流和资源不可用仍排除，既有 HTTP 状态优先级与恢复预算不变。
 
+健康页每 4 秒自动刷新可通过头部“暂停自动刷新 / 恢复自动刷新”控制；暂停时 Hero 显示“已暂停自动刷新”，手动“刷新状态”仍可用，恢复会立即刷新并重新开始轮询。
+
 ### Primary 调度状态
 
 `GET /api/health` 与 Studio 实时快照包含只读的 `primary_failover`：当前调度模式（`auto` 自动调度、`fixed` 固定档案或活动档案 `rotation_opt_out`、`pinned` 下一次请求强制指定）、`auto_schedule`、待生效的 `forced_profile_id` / `forced_profile_name`，以及每个候选的 `profile_id`、`profile_name`、`name`、`key_id`、`key_label`、`active`、`rotation_opt_out`、`key_priority`、`order`、派生状态（`healthy` / `sticky_only` / `rate_limited` / `cooling` / `quarantined`）、`in_flight`、`sticky_sessions`、成功/失败与分类失败计数、wall-clock ISO 截止时间（`cooldown_until`、`quarantine_until`、`rate_limit_until`、`sticky_only_until`，过期或未设置为 `null`）、`last_result_at`、`last_first_token_ms` 与未过期的 `model_cooldowns`（`model`、`until`、`reason`）。快照不触发候选对账、代次递增或强制选择清理，也不包含上游凭据。

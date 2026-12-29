@@ -23,6 +23,12 @@
   justify-content: flex-end;
 }
 
+.health-auto-refresh.is-paused {
+  border-color: color-mix(in srgb, var(--amber) 48%, var(--hairline));
+  background: var(--amber-soft);
+  color: var(--amber);
+}
+
 .health-hero {
   display: grid;
   grid-template-columns: minmax(180px, 0.42fr) minmax(0, 1.58fr);

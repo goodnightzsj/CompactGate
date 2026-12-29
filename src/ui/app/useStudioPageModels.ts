@@ -247,6 +247,8 @@ export function useStudioPageModels({
         health,
         error: pageError,
         isRefreshing: healthRefresh.isRefreshingHealth,
+        autoRefreshPaused: healthRefresh.autoRefreshPaused,
+        onToggleAutoRefresh: healthRefresh.toggleAutoRefresh,
         onRefresh: healthRefresh.refreshHealth
       },
       dashboardPage: {

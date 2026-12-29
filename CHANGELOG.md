@@ -1,3 +1,12 @@
+## 2026-12-30 · 健康页自动刷新暂停
+
+健康页每 4 秒自动刷新现在可以暂停与恢复，便于在巡检时固定当前采样；手动“刷新状态”仍可随时使用。
+
+- 刷新 hook（`src/ui/hooks/useHealthRefresh.ts`）：新增 `autoRefreshPaused` 与 `toggleAutoRefresh`；暂停时停止轮询定时器并跳过已排队回调，手动 `refreshHealth` 不受影响；恢复时立即刷新一次并重新开始 4 秒轮询；暂停不中止在途的手动刷新请求，禁用/卸载时仍会中止并清空请求。
+- 健康页（`src/ui/health/HealthPage.tsx`、`HealthHeroSection.tsx`、`useStudioPageModels.ts`）：头部操作区新增“暂停自动刷新 / 恢复自动刷新”按钮（`aria-pressed`，暂停高亮 `.health-auto-refresh.is-paused`）；Hero 状态在暂停时显示“已暂停自动刷新”而不是“自动轮询”；未传入回调的调用方不渲染按钮。
+- 样式（`src/ui/styles/app/health.css`）：新增 `.health-auto-refresh.is-paused` 琥珀色状态样式；窄屏沿用现有全宽 44px 操作按钮。
+- 测试：新增 `test/ui-health-auto-refresh.test.tsx`（暂停停止轮询、手动刷新可用、恢复立即刷新并继续轮询、按钮状态与 Hero 文案）。
+
 ## 2026-12-30 · 样本概览按端点、状态码与结果分类分组
 
 样本概览的“分组明细”新增“分组方式”选择，除默认的上游/凭据/通道/模型/档案外，可按端点、状态码或结果分类重新聚合已加载记录。
