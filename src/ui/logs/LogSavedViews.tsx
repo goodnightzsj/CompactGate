@@ -33,8 +33,13 @@ export function LogSavedViews({
   const [storageError, setStorageError] = useState<string | null>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const matchedView = views.find((view) => logViewMatchesFilters(view, filters)) ?? null;
+  const matchedViewId = matchedView?.id ?? null;
   const activeView = matchedView ?? views.find((view) => view.id === activeViewId) ?? null;
   const activeViewModified = Boolean(activeView && !matchedView);
+
+  useEffect(() => {
+    if (matchedViewId) setActiveViewId(matchedViewId);
+  }, [matchedViewId]);
 
   useEffect(() => {
     if (naming) inputRef.current?.focus();

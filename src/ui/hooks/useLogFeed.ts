@@ -643,6 +643,31 @@ export function useLogFeed({
     setLivePaused(!livePausedRef.current);
   }
 
+  function applyLogView(filters: LogFilterState) {
+    setRouteFilter(filters.route);
+    setStatusFilter(filters.status);
+    setHostFilter(filters.host);
+    setSearchFilter(filters.search);
+    setResponseModelFilter(filters.responseModel);
+    setKeyNameFilter(filters.keyName);
+    setOutcomeFilter(filters.outcome);
+    setEndpointFilter(filters.endpoint);
+    setStatusCodeFilter(filters.statusCode);
+    setErrorSummaryFilter(filters.errorSummary);
+    setMinDurationMs(filters.minDurationMs);
+    setMaxDurationMs(filters.maxDurationMs);
+    setMinFirstTokenMs(filters.minFirstTokenMs);
+    setMaxFirstTokenMs(filters.maxFirstTokenMs);
+    setMinPostFirstTokenMs(filters.minPostFirstTokenMs);
+    setMaxPostFirstTokenMs(filters.maxPostFirstTokenMs);
+    setMinGenerationTps(filters.minGenerationTps);
+    setMaxGenerationTps(filters.maxGenerationTps);
+    setSearchRecoveryFilter(filters.searchRecovery);
+    setSceneFilter(filters.scene);
+    setProfileIdFilter(filters.profileId);
+    setDrilldown(filters.drilldown);
+  }
+
   async function loadMoreLogs() {
     if (hasStaleLogs || isLoadingLogsRef.current || isLoadingMoreLogsRef.current || !logPage.has_more) {
       return;
@@ -745,6 +770,7 @@ export function useLogFeed({
     livePaused,
     pausedLiveCount,
     toggleLivePaused,
+    applyLogView,
     retryLogs,
     isLoadingLogs,
     isLoadingMoreLogs,

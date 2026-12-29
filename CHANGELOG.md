@@ -1,3 +1,12 @@
+## 2026-12-30 · 命令面板应用日志视图
+
+命令面板现在列出浏览器本地保存的日志筛选视图，可按名称或筛选摘要搜索并直接应用。
+
+- 日志筛选应用：`useLogFeed` 新增 `applyLogView(filters)` 统一写入全部筛选状态；`useStudioPageModels` 以 `onApplyLogView` 传给 `LogsPage`，`LogsPage.applySavedView` 优先复用该入口。
+- 命令面板：`buildSavedLogViewCommands(views, onApply, query)` 生成“日志视图：名称”命令（分组“日志视图”，hint 为筛选摘要，按名称/摘要多词匹配）；`StudioApp` 从 localStorage 读取视图，执行时应用筛选并跳转日志页。
+- 状态同步：`LogSavedViews` 在外部筛选（如命令面板）匹配某视图时同步最近活动视图，之后继续修改筛选会显示该视图的“更新”按钮。
+- 测试：扩展 `test/ui-command-palette.test.tsx`（视图命令构建、摘要匹配、执行）与 `test/ui-log-saved-view-state.test.tsx`（外部应用后继续修改显示更新按钮）。
+
 ## 2026-12-30 · 配置档案两两对比
 
 在配置档案卡片上增加“对比基准”选择，可把任意档案与其他档案（或当前运行时配置）做只读有效配置对比。

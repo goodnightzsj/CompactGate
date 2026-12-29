@@ -111,7 +111,7 @@ const LogAnimationGroup = memo(function LogAnimationGroup({ group, render, initi
 
 export function LogsPage({
   logs, pendingLogCount = 0,
-  livePaused = false, pausedLiveCount = 0, onToggleLivePaused,
+  livePaused = false, pausedLiveCount = 0, onToggleLivePaused, onApplyLogView,
   logCounts, providerCounts, statusCounts, totalLogCount, allLogCount,
   hostOptions, profileOptions, hasMoreLogs, isLoadingLogs, isLoadingMoreLogs, hasStaleLogs,
   routeFilter, statusFilter, hostFilter, searchFilter, responseModelFilter, keyNameFilter, outcomeFilter, endpointFilter, statusCodeFilter, errorSummaryFilter, minDurationMs, maxDurationMs, minFirstTokenMs, maxFirstTokenMs, minPostFirstTokenMs, maxPostFirstTokenMs, minGenerationTps, maxGenerationTps, searchRecoveryFilter, sceneFilter, profileIdFilter, drilldown, onDrilldownChange,
@@ -123,6 +123,7 @@ export function LogsPage({
   livePaused?: boolean;
   pausedLiveCount?: number;
   onToggleLivePaused?: () => void;
+  onApplyLogView?: (filters: LogFilterState) => void;
   logCounts: Record<"all" | RouteKind, number>;
   providerCounts: ProviderLogCounts; statusCounts: StatusLogCounts;
   totalLogCount: number; allLogCount: number; hostOptions: HostFilterOption[];
@@ -666,6 +667,10 @@ export function LogsPage({
   }
 
   function applySavedView(view: LogSavedView) {
+    if (onApplyLogView) {
+      onApplyLogView(view.filters);
+      return;
+    }
     const saved = view.filters;
     onRouteFilterChange(saved.route);
     onStatusFilterChange(saved.status);

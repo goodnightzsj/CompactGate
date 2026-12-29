@@ -3,7 +3,9 @@ import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, expect, it, vi } from "vitest";
 import { CommandPalette, type CommandPaletteCommand } from "../src/ui/shared/CommandPalette.js";
-import { buildLogSearchCommand, buildStudioCommands, commandPaletteShortcutLabel, isCommandPaletteShortcut, isConfigSaveShortcut, saveShortcutLabel } from "../src/ui/shared/studio-commands.js";
+import { buildLogSearchCommand, buildSavedLogViewCommands, buildStudioCommands, commandPaletteShortcutLabel, isCommandPaletteShortcut, isConfigSaveShortcut, saveShortcutLabel } from "../src/ui/shared/studio-commands.js";
+import { createLogSavedView } from "../src/ui/logs/log-views.js";
+import { ALL_HOSTS_FILTER } from "../src/ui/logs/log-utils.js";
 
 afterEach(() => { document.body.replaceChildren(); vi.unstubAllGlobals(); });
 
@@ -73,6 +75,30 @@ it("shows an empty state when nothing matches", async () => {
   } finally {
     await act(async () => root.unmount());
   }
+});
+
+it("builds query-dependent commands for saved log views", () => {
+  const view = createLogSavedView("慢请求", {
+    route: "all",
+    status: "all",
+    host: ALL_HOSTS_FILTER,
+    search: "",
+    minDurationMs: 5000
+  }, 1);
+  const onApply = vi.fn();
+  const all = buildSavedLogViewCommands([view], onApply);
+  expect(all).toHaveLength(1);
+  expect(all[0]).toMatchObject({
+    id: `log-view-${view.id}`,
+    label: "日志视图：慢请求",
+    group: "日志视图"
+  });
+  expect(all[0].hint).toContain("耗时 ≥ 5");
+  all[0].run();
+  expect(onApply).toHaveBeenCalledWith(view);
+  expect(buildSavedLogViewCommands([view], onApply, "慢请求")).toHaveLength(1);
+  expect(buildSavedLogViewCommands([view], onApply, "耗时 5")).toHaveLength(1);
+  expect(buildSavedLogViewCommands([view], onApply, "错误")).toHaveLength(0);
 });
 
 it("appends a query-dependent log search command and runs it", async () => {

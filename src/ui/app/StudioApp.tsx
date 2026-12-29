@@ -4,7 +4,8 @@ import { useDocumentTitle } from "../hooks/useDocumentTitle.js";
 import { useUnsavedChangesGuard } from "../hooks/useUnsavedChangesGuard.js";
 import { CommandPalette } from "../shared/CommandPalette.js";
 import { KeyboardHelpDialog } from "../shared/KeyboardHelpDialog.js";
-import { buildLogSearchCommand, buildStudioCommands, isCommandPaletteShortcut, isEditableTarget } from "../shared/studio-commands.js";
+import { buildLogSearchCommand, buildSavedLogViewCommands, buildStudioCommands, isCommandPaletteShortcut, isEditableTarget } from "../shared/studio-commands.js";
+import { readLogViews } from "../logs/log-views.js";
 import { useThemeMode } from "../hooks/useThemeMode.js";
 import { StudioSidebar } from "../layout/StudioSidebar.js";
 import { ProfileDeleteDialogHost } from "./ProfileDeleteDialogHost.js";
@@ -112,11 +113,15 @@ export function StudioApp() {
         onClose={closeCommandPalette}
         commands={commands}
         extraCommands={(query) => {
-          const command = buildLogSearchCommand(query, (search) => {
+          const viewCommands = buildSavedLogViewCommands(readLogViews(), (view) => {
+            pageModels.pageOutlet.logsPage.onApplyLogView?.(view.filters);
+            navigation.navigateTo("logs");
+          }, query);
+          const searchCommand = buildLogSearchCommand(query, (search) => {
             pageModels.pageOutlet.onLogSearch(search);
             navigation.navigateTo("logs");
           });
-          return command ? [command] : [];
+          return searchCommand ? [...viewCommands, searchCommand] : viewCommands;
         }}
       />
       <KeyboardHelpDialog open={keyboardHelpOpen} onClose={() => setKeyboardHelpOpen(false)} />

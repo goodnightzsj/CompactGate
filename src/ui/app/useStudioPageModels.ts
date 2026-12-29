@@ -367,6 +367,7 @@ export function useStudioPageModels({
         livePaused: logFeed.livePaused,
         pausedLiveCount: logFeed.pausedLiveCount,
         onToggleLivePaused: logFeed.toggleLivePaused,
+        onApplyLogView: logFeed.applyLogView,
         error: logFeed.logError
       }
     },

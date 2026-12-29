@@ -2,6 +2,7 @@ import type { HealthResponse } from "../../shared/types.js";
 import type { StudioPage, ThemeMode } from "../app-types.js";
 import { CONFIG_TABS } from "../config/config-tabs.js";
 import type { ConfigTab } from "../config/types.js";
+import { logViewSummary, type LogSavedView } from "../logs/log-views.js";
 import type { CommandPaletteCommand } from "./CommandPalette.js";
 
 /** ⌘K on macOS, Ctrl+K elsewhere; never fires with Alt held. */
@@ -221,6 +222,28 @@ export function buildStudioCommands({
   }
 
   return commands;
+}
+
+/** Query-dependent palette entries for the browser-local saved log views. */
+export function buildSavedLogViewCommands(
+  views: readonly LogSavedView[],
+  onApply: (view: LogSavedView) => void,
+  query = ""
+): CommandPaletteCommand[] {
+  const terms = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  return views.flatMap((view) => {
+    const summary = logViewSummary(view.filters);
+    const haystack = `日志视图 ${view.name} ${summary}`.toLowerCase();
+    if (!terms.every((term) => haystack.includes(term))) return [];
+    return [{
+      id: `log-view-${view.id}`,
+      label: `日志视图：${view.name}`,
+      hint: summary,
+      group: "日志视图",
+      keywords: `saved view logs 已存视图 筛选 ${view.name} ${summary}`,
+      run: () => onApply(view)
+    }];
+  });
 }
 
 /** Query-dependent palette entry: jump to the logs page with this search. */

@@ -69,7 +69,47 @@ describe("LogSavedViews active state", () => {
       await act(async () => root.unmount());
     }
   });
+
+  it("tracks a view applied from outside the saved-view controls", async () => {
+    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+    const saved = createLogSavedView("超时", {
+      route: "all",
+      status: "all",
+      host: ALL_HOSTS_FILTER,
+      search: "timeout"
+    }, 2);
+    writeLogViews([saved]);
+    const container = document.createElement("div");
+    document.body.append(container);
+    const root = createRoot(container);
+    try {
+      await act(async () => root.render(<ExternalHarness filters={saved.filters} />));
+      await act(async () => container.querySelector<HTMLButtonElement>("[data-apply]")!.click());
+      expect(container.querySelector(".logs-saved-view")?.className).toBe("logs-saved-view is-active");
+      await act(async () => container.querySelector<HTMLButtonElement>("[data-change]")!.click());
+      expect(container.querySelector(".logs-saved-view")?.className).toBe("logs-saved-view is-modified");
+      expect(container.querySelector(".logs-saved-view-update")?.getAttribute("aria-label")).toBe("用当前筛选更新视图 超时");
+    } finally {
+      await act(async () => root.unmount());
+    }
+  });
 });
+
+function ExternalHarness({ filters: initial }: { filters: LogFilterState }) {
+  const [filters, setFilters] = useState<LogFilterState>({
+    route: "all",
+    status: "all",
+    host: ALL_HOSTS_FILTER,
+    search: ""
+  });
+  return (
+    <>
+      <button data-apply type="button" onClick={() => setFilters(initial)}>apply</button>
+      <button data-change type="button" onClick={() => setFilters((current) => ({ ...current, search: "timeout 2" }))}>change</button>
+      <LogSavedViews filters={filters} hasActiveFilters onApply={(view) => setFilters(view.filters)} />
+    </>
+  );
+}
 
 function Harness() {
   const [filters, setFilters] = useState<LogFilterState>({
