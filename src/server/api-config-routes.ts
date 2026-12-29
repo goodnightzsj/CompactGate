@@ -75,6 +75,16 @@ export async function handleConfigApi(
     return true;
   }
 
+  if (req.method === "GET" && url.pathname === "/api/config/profiles/diff") {
+    const scope = readProfileScope({}, url);
+    const profileId = url.searchParams.get("profile_id") ?? "";
+    if (!profileId) {
+      throw new ConfigError("config profile diff requires a profile id.");
+    }
+    sendJson(res, 200, await configStore.diffProfile(scope, profileId));
+    return true;
+  }
+
   if (req.method === "GET" && url.pathname === "/api/config/export") {
     sendJson(res, 200, configStore.get(url.searchParams.get("revision")));
     return true;

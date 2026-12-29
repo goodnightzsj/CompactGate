@@ -1,7 +1,9 @@
 import { useEffect, useRef, useState } from "react";
-import type { ConfigProfileScope, PublicConfig } from "../../shared/types.js";
+import type { ConfigProfileDiff, ConfigProfileScope, PublicConfig } from "../../shared/types.js";
+import { api, errorSummary } from "../shared/api.js";
 import { formatClock } from "../shared/format.js";
 import { ConfirmProfileOverwriteDialog } from "./ConfirmProfileOverwriteDialog.js";
+import { ConfigDiffView } from "./ConfigDiffView.js";
 import { Field } from "./Field.js";
 import {
   isProfileActionBusy,
@@ -70,6 +72,17 @@ export function ProfileScopeCard({
   // The rename path had no collision guard of its own, so it sent the PATCH and
   // surfaced the server's raw English "Profile name already exists."
   const [nameConflict, setNameConflict] = useState<string | null>(null);
+  const [profileDiff, setProfileDiff] = useState<
+    | { id: string; status: "loading" }
+    | { id: string; status: "loaded"; diff: ConfigProfileDiff }
+    | { id: string; status: "error"; error: string }
+    | null
+  >(null);
+  const profileDiffRequest = useRef(0);
+  useEffect(() => {
+    profileDiffRequest.current += 1;
+    setProfileDiff(null);
+  }, [config?.revision]);
   useEffect(() => {
     setNameConflict(null);
   }, [selectedProfileId]);
@@ -166,6 +179,32 @@ export function ProfileScopeCard({
       return true;
     }
     return false;
+  }
+
+  async function loadProfileDiff(profileId: string) {
+    const request = ++profileDiffRequest.current;
+    setProfileDiff({ id: profileId, status: "loading" });
+    try {
+      const diff = await api<ConfigProfileDiff>(
+        `/api/config/profiles/diff?scope=${scope}&profile_id=${encodeURIComponent(profileId)}`
+      );
+      if (request === profileDiffRequest.current) {
+        setProfileDiff({ id: profileId, status: "loaded", diff });
+      }
+    } catch (error) {
+      if (request === profileDiffRequest.current) {
+        setProfileDiff({ id: profileId, status: "error", error: errorSummary(error) });
+      }
+    }
+  }
+
+  function toggleProfileDiff(profileId: string) {
+    if (profileDiff?.id === profileId) {
+      profileDiffRequest.current += 1;
+      setProfileDiff(null);
+      return;
+    }
+    void loadProfileDiff(profileId);
   }
 
   async function handleSaveAsNewConfirm(name: string): Promise<boolean> {
@@ -364,6 +403,20 @@ export function ProfileScopeCard({
                   >
                     {profileState === "applying" && isSelected ? "应用中..." : "应用"}
                   </button>
+                  <button
+                    className="ghost-button profile-diff-button"
+                    type="button"
+                    disabled={profileBusy}
+                    aria-expanded={profileDiff?.id === profile.id}
+                    title="对比此档案与当前已保存运行时配置；不会应用档案。"
+                    onClick={() => toggleProfileDiff(profile.id)}
+                  >
+                    {profileDiff?.id === profile.id && profileDiff.status === "loading"
+                      ? "对比中..."
+                      : profileDiff?.id === profile.id
+                        ? "收起对比"
+                        : "对比"}
+                  </button>
                   <details className="profile-item-more">
                     <summary title={`更多 ${profile.name} 档案操作`}>更多</summary>
                     <div className="profile-secondary-actions">
@@ -416,6 +469,28 @@ export function ProfileScopeCard({
                     </div>
                   </details>
                 </div>
+                {profileDiff?.id === profile.id && (
+                  <div className="profile-item-diff config-backup-diff" aria-live="polite">
+                    {profileDiff.status === "loading" ? (
+                      <p className="config-backup-diff-status" role="status">正在对比当前运行时配置…</p>
+                    ) : profileDiff.status === "error" ? (
+                      <div className="error-banner" role="alert">
+                        <span>档案对比失败：{profileDiff.error}</span>
+                        <button type="button" className="btn btn-sm" onClick={() => void loadProfileDiff(profile.id)}>
+                          重试
+                        </button>
+                      </div>
+                    ) : (
+                      <ConfigDiffView
+                        changes={profileDiff.diff.changes}
+                        truncated={profileDiff.diff.truncated}
+                        emptyText="这份档案与当前运行时配置一致。"
+                        afterLabel="档案"
+                        afterNote="应用后使用档案值"
+                      />
+                    )}
+                  </div>
+                )}
               </article>
             );
           })}

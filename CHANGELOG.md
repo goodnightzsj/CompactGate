@@ -1,3 +1,12 @@
+## 2026-12-30 · 配置档案对比当前运行时
+
+在配置页档案卡片上增加“对比”，应用档案前可查看它与当前已保存运行时配置的公开字段差异。
+
+- 服务端：新增 `ConfigProfileDiff` 类型、`ConfigStore.diffProfile(scope, profileId)` 与 `GET /api/config/profiles/diff?scope=...&profile_id=...`；在写队列内用 `applyConfigProfile` 生成应用该档案后的候选配置，经 `validateConfig` 与 OAuth 绑定校验后，以 `buildPublicConfig` + `diffPublicConfigs` 返回当前与候选的脱敏差异（含当前档案切换，最多 200 项）；只读不应用、不落盘、不返回密钥值；缺 profile_id / 非法 scope 400、未知档案 404。
+- 档案卡片：`ProfileScopeCard` 每项操作区新增“对比 / 收起对比 / 对比中...”按钮（`aria-expanded`），行内 `.profile-item-diff` 复用 `ConfigDiffView` 显示“当前 / 档案”值与“应用后使用档案值”；config.revision 变化时关闭并作废旧请求，失败显示错误与重试。
+- 样式：`config.css` 调整档案操作区为三列（含 ≥640px 容器查询），`.profile-item-diff` 跨整行；`responsive.css` 窄屏操作区三等分列。
+- 测试：新增 `test/config-profile-diff.test.ts`（差异内容、无密钥泄露、只读、应用后一致、参数错误/404）与 `test/ui-config-profile-diff.test.tsx`（按需加载、错误重试、收起）。
+
 ## 2026-12-30 · 日志已存视图状态与一键更新
 
 让已保存的日志筛选视图显示当前匹配/已修改状态，并支持直接更新。

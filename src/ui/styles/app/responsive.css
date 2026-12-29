@@ -756,6 +756,7 @@
   .profile-item-icon { width: 32px; height: 32px; }
 
   .profile-item-actions {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
     gap: 6px;
   }
 

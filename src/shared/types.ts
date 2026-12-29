@@ -458,6 +458,14 @@ export interface ConfigDraftDiff {
   truncated: boolean;
 }
 
+export interface ConfigProfileDiff {
+  scope: ConfigProfileScope;
+  profile_id: string;
+  profile_name: string;
+  changes: ConfigBackupDiffEntry[];
+  truncated: boolean;
+}
+
 export interface PublicConfig {
   listen: string;
   primary: PublicUpstreamConfig & {

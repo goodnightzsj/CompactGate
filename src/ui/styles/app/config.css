@@ -627,7 +627,7 @@
 .profile-item-actions {
   display: grid;
   grid-column: 2;
-  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-columns: minmax(0, 1fr) auto auto;
   gap: 7px;
   align-content: center;
   opacity: 0.9;
@@ -691,6 +691,11 @@
   gap: 7px;
 }
 
+.profile-item-diff {
+  grid-column: 1 / -1;
+  min-width: 0;
+}
+
 .profile-item-more[open] summary {
   justify-self: end;
   width: auto;
@@ -737,9 +742,9 @@
 
   .profile-item-actions {
     grid-column: 3;
-    grid-template-columns: minmax(72px, auto) auto;
-    min-width: 152px;
-    max-width: 320px;
+    grid-template-columns: minmax(72px, auto) auto auto;
+    min-width: 220px;
+    max-width: 360px;
   }
 }
 

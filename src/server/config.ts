@@ -3,6 +3,7 @@ import type {
   ConfigBackupDiff,
   ConfigDraftDiff,
   ConfigImportPreview,
+  ConfigProfileDiff,
   ConfigProfileScope,
   PublicConfig,
   RouteUrlPreset
@@ -264,6 +265,32 @@ export class ConfigStore {
 
   async deleteProfile(scope: ConfigProfileScope, profileId: string, revision?: unknown): Promise<CompactGateConfig> {
     return this.mutate(() => deleteConfigProfile(this.current, scope, profileId), revision);
+  }
+
+  async diffProfile(scope: ConfigProfileScope, profileId: string): Promise<ConfigProfileDiff> {
+    return this.queue(async () => {
+      const candidate = applyConfigProfile(this.current, scope, profileId);
+      validateConfig(candidate);
+      this.validateOAuthBindings(candidate);
+      const state = getProfileScopeState(this.current, scope);
+      const profile = state.profiles.find((item) => item.id === profileId);
+      const currentPublic = buildPublicConfig({
+        config: this.current,
+        configPath: this.configPath,
+        lastSavedAt: this.lastSavedAt,
+        revision: this.revision,
+        oauth: this.oauth
+      });
+      const candidatePublic = buildPublicConfig({
+        config: candidate,
+        configPath: this.configPath,
+        lastSavedAt: this.lastSavedAt,
+        revision: this.revision,
+        oauth: this.oauth
+      });
+      const { changes, truncated } = diffPublicConfigs(currentPublic, candidatePublic);
+      return { scope, profile_id: profileId, profile_name: profile?.name ?? profileId, changes, truncated };
+    });
   }
 
   async reorderProfiles(scope: ConfigProfileScope, orderedProfileIds: string[], revision?: unknown): Promise<CompactGateConfig> {
