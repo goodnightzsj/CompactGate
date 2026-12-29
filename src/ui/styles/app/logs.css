@@ -675,8 +675,11 @@
   gap: 10px;
 }
 
-.log-detail-header { align-items: flex-start; justify-content: space-between; }
-.log-detail-identity { min-width: 0; }
+.log-detail-header { align-items: flex-start; justify-content: space-between; flex-wrap: wrap; gap: 10px 16px; }
+/* Keep the request title readable when every filter action is present: the
+   actions wrap onto their own row instead of shrinking the identity to one
+   character per line. */
+.log-detail-identity { flex: 1 1 320px; min-width: 0; }
 .log-detail-title { flex-wrap: wrap; }
 .log-detail-title h3 { margin: 0; font: 600 0.88rem/1.5 var(--font-mono); overflow-wrap: anywhere; }
 .log-detail-request-id { margin-top: 4px; color: var(--muted); font-size: 0.72rem; flex-wrap: wrap; }
@@ -2236,8 +2239,10 @@
   align-items: center;
   justify-content: flex-end;
   flex-wrap: wrap;
+  flex: 0 1 auto;
   gap: 8px;
-  flex-shrink: 0;
+  min-width: 0;
+  max-width: 100%;
 }
 
 .log-detail-copy-diagnostics.is-copied {
