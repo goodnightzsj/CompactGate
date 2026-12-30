@@ -1,3 +1,13 @@
+## 2026-12-31 · 路由页压缩能力探测
+
+路由页“Codex 压缩协议详情”新增“压缩能力探测”面板，把既有 `POST /api/compact/capability-probe` 接入 Studio：填写请求模型后显式点击，向上游发送一次有界真实压缩请求并展示结果。
+
+- 共享类型（`src/shared/types.ts`）：新增 `CompactCapabilityProbeUsage`（`inputTokens` / `outputTokens` / `totalTokens`）与 `CompactCapabilityProbeResult`；`src/server/compact-capability-probe.ts` 改为从共享类型导入并重新导出，接口与响应不变。
+- 探测面板（`src/ui/routes/CompactCapabilityProbePanel.tsx`）：可编辑“请求模型”输入（默认取当前主模型覆盖，留空发送 `{}` 由服务端使用已配置覆盖），显式点击“探测压缩能力”才请求；显示“支持原生压缩 / 不支持原生压缩”徽标、失败原因、协议、上游状态、终止事件、压缩项数、Token 用量（输入/输出/总计），请求错误以 `role="alert"` 提示。说明文案明确最多 30 秒 / 512 KiB、可能消耗少量上游 Token 且不写入请求日志。
+- 路由页（`src/ui/routes/RoutesPage.tsx`）：在“Codex 压缩协议详情”折叠区内、`CodexProtocolStatus` 之后渲染探测面板。
+- 样式（`routes.css`、`responsive.css`）：探测面板标题/输入/结果卡/徽标/指标网格样式；≤760px 下标题纵向排列、按钮与输入最小高度 44px、指标单列。
+- 测试（`test/ui-compact-capability-probe.test.tsx`）：带模型请求体与支持结果渲染、空模型发送 `{}` 与不支持详情、编辑模型后重试与 400 错误提示。
+
 ## 2026-12-31 · 样本概览按模型、档案与凭据分组
 
 样本概览“分组方式”新增“模型”“档案”“凭据”三个独立维度，可跨上游聚合查看调用、失败率与耗时，并按所选维度下钻日志或导出 CSV。

@@ -1570,3 +1570,21 @@ export interface LiveRequestEntry {
 export interface LiveRequestSnapshotEntry extends LiveRequestEntry {
   elapsed_ms: number;
 }
+
+/** Token counters reported by the bounded compact capability probe; null when absent. */
+export interface CompactCapabilityProbeUsage {
+  inputTokens: number | null;
+  outputTokens: number | null;
+  totalTokens: number | null;
+}
+
+/** Result of POST /api/compact/capability-probe (one bounded real compaction request). */
+export interface CompactCapabilityProbeResult {
+  supported: boolean;
+  protocol: UpstreamProtocol;
+  upstream_status: number | null;
+  terminal_event: string | null;
+  compaction_item_count: number;
+  usage: CompactCapabilityProbeUsage | null;
+  failure_reason: string | null;
+}

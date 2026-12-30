@@ -585,3 +585,121 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+
+.compact-probe {
+  display: grid;
+  gap: 10px;
+  margin: 0 0 16px;
+  padding: 12px 0 0;
+  border-top: 1px solid var(--hairline);
+}
+
+.compact-probe-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.compact-probe-head h3 {
+  margin: 2px 0 3px;
+  color: var(--ink);
+  font-family: var(--font-display);
+  font-size: 1rem;
+}
+
+.compact-probe-subtitle {
+  margin: 0;
+  max-width: 62ch;
+  color: var(--muted);
+  font-size: 0.74rem;
+  line-height: 1.5;
+}
+
+.compact-probe-run {
+  flex-shrink: 0;
+}
+
+.compact-probe-field {
+  display: grid;
+  gap: 4px;
+  justify-items: start;
+  color: var(--muted);
+  font-size: 0.72rem;
+}
+
+.compact-probe-model {
+  width: min(100%, 340px);
+  min-height: 32px;
+  font-size: 0.76rem;
+}
+
+.compact-probe-result {
+  display: grid;
+  gap: 8px;
+  padding: 10px 12px;
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-md);
+  background: var(--surface-muted);
+}
+
+.compact-probe-result-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.compact-probe-badge {
+  display: inline-flex;
+  align-items: center;
+  min-height: 24px;
+  padding: 2px 9px;
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-sm);
+  font-size: var(--text-caption);
+  font-weight: 700;
+}
+
+.compact-probe-badge.is-good {
+  color: var(--forest);
+  background: var(--forest-soft);
+  border-color: color-mix(in srgb, var(--forest) 30%, var(--hairline));
+}
+
+.compact-probe-badge.is-bad {
+  color: var(--brick);
+  background: var(--brick-soft);
+  border-color: color-mix(in srgb, var(--brick) 30%, var(--hairline));
+}
+
+.compact-probe-failure {
+  min-width: 0;
+  color: var(--brick);
+  font-size: 0.76rem;
+  overflow-wrap: anywhere;
+}
+
+.compact-probe-metrics {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+  gap: 8px 12px;
+  margin: 0;
+}
+
+.compact-probe-metrics > div {
+  min-width: 0;
+}
+
+.compact-probe-metrics dt {
+  color: var(--muted);
+  font-size: 0.68rem;
+}
+
+.compact-probe-metrics dd {
+  margin: 2px 0 0;
+  color: var(--ink);
+  font-family: var(--font-mono);
+  font-size: 0.76rem;
+  overflow-wrap: anywhere;
+}

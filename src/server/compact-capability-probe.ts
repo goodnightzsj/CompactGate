@@ -1,7 +1,7 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
-import type { CompactGateConfig, UpstreamProtocol } from "../shared/types.js";
+import type { CompactCapabilityProbeResult, CompactGateConfig, UpstreamProtocol } from "../shared/types.js";
 import type { ClientIdentityStore } from "./client-identity-store.js";
 import { countCompactResponseItems } from "./compact-response-normalizer.js";
 import { ConfigError } from "./config.js";
@@ -28,15 +28,7 @@ const MAX_PROBE_TIMEOUT_MS = 30_000;
 const PROBE_PATH = "/v1/responses/compact";
 const PROBE_PROMPT = "Compact this probe into one short sentence.";
 
-export interface CompactCapabilityProbeResult {
-  supported: boolean;
-  protocol: UpstreamProtocol;
-  upstream_status: number | null;
-  terminal_event: string | null;
-  compaction_item_count: number;
-  usage: TokenUsageMetrics | null;
-  failure_reason: string | null;
-}
+export type { CompactCapabilityProbeResult } from "../shared/types.js";
 
 export async function probeCompactCapability(input: {
   req: IncomingMessage;

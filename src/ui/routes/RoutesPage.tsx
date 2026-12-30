@@ -10,6 +10,7 @@ import type {
 } from "../../shared/types.js";
 import { ClientIdentityPanel } from "./ClientIdentityPanel.js";
 import { CodexProtocolStatus } from "./CodexProtocolStatus.js";
+import { CompactCapabilityProbePanel } from "./CompactCapabilityProbePanel.js";
 import { RouteRulesGrid } from "./RouteRulesGrid.js";
 import type { RouteHitSource } from "./RouteRulesGrid.js";
 import { ConfigPreviewPanel } from "../config/ConfigPreviewPanel.js";
@@ -116,6 +117,7 @@ export function RoutesPage({
       <details className="route-advanced-section">
         <summary>Codex 压缩协议详情 <span>{codexStatus?.protocol_source === "request" ? "实际观测" : "等待观测 / 版本基线"}</span></summary>
         <CodexProtocolStatus status={codexStatus} />
+        <CompactCapabilityProbePanel model={currentModel} />
       </details>
       <details className="route-advanced-section">
         <summary>客户端 UA 改写 <span>{clientIdentity ? (clientIdentity.enabled ? "已启用 · 修改即时生效" : "已关闭") : "读取中"}</span></summary>
