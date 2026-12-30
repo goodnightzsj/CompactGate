@@ -1,6 +1,6 @@
 import type { HealthResponse, SchedulingEvent } from "../../shared/types.js";
 import { formatShortDateTime } from "../shared/format.js";
-import { SCHEDULING_STATE_LABELS as STATE_LABELS } from "./scheduling-format.js";
+import { SCHEDULING_STATE_LABELS as STATE_LABELS, downloadSchedulingEventsCsv } from "./scheduling-format.js";
 
 const REASON_LABELS: Record<string, string> = {
   success: "请求成功",
@@ -51,7 +51,18 @@ export function HealthSchedulingEventsSection({ health }: { health: HealthRespon
         <div>
           <h2 id="health-scheduling-events-title">最近调度事件</h2>
         </div>
-        <span className="health-scheduling-events-count">{events.length} 条</span>
+        <div className="health-scheduling-events-actions">
+          <span className="health-scheduling-events-count">{events.length} 条</span>
+          <button
+            type="button"
+            className="btn btn-sm health-scheduling-events-export"
+            disabled={events.length === 0}
+            title="导出最近调度事件 CSV（按页面顺序，不含请求正文与凭据）"
+            onClick={() => downloadSchedulingEventsCsv(events)}
+          >
+            导出 CSV
+          </button>
+        </div>
       </div>
       {!health ? (
         <p className="health-runtime-empty" role="status">等待健康采样以显示调度事件。</p>

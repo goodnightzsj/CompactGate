@@ -1,3 +1,12 @@
+## 2026-12-30 · 健康页调度事件导出 CSV
+
+健康页“最近调度事件”区块新增“导出 CSV”，按页面顺序导出事件的结构化字段，空列表时禁用。
+
+- 导出 helper（`src/ui/health/scheduling-format.ts`）：新增 `SCHEDULING_EVENTS_CSV_HEADER`（13 列：`time`、`scope`、`kind`、`profile_id`、`profile_name`、`target_id`、`target_label`、`reset_scope`、`health_reset`、`stickiness_cleared`、`from_state`、`to_state`、`reason`）、`schedulingEventsCsv(events)`（复用共享 `csvDocument`，UTF-8 BOM；`health_reset` 布尔转 `true`/`false`，空值输出空字段）、`schedulingEventsCsvFilename`（`compactgate-scheduling-events-YYYY-MM-DD.csv`）与 `downloadSchedulingEventsCsv`。
+- 区块（`HealthSchedulingEventsSection.tsx`）：标题右侧计数与 `.health-scheduling-events-export`“导出 CSV”按钮放入 `.health-scheduling-events-actions`；按钮在无事件时禁用，点击导出当前事件列表。
+- 样式（`health.css`）：新增区块操作区布局；≤640px/粗指针下导出按钮最小高度 44px。
+- 测试：扩展 `test/ui-health-scheduling-events.test.tsx`（空态禁用、有事件时启用、CSV 表头/行内容/BOM 与文件名）。
+
 ## 2026-12-30 · 已保存日志视图重命名
 
 日志页的已保存筛选视图支持原地重命名：保留原视图 ID、筛选条件与活动/已修改状态，名称冲突或为空时拒绝并提示。

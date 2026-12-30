@@ -1371,6 +1371,20 @@
   font-size: 0.66rem;
 }
 
+.health-scheduling-events-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+@media (max-width: 640px), (pointer: coarse) {
+  .health-scheduling-events-export {
+    min-height: 44px;
+  }
+}
+
 .health-scheduling-events-empty {
   margin: 0;
   padding: 14px 16px;

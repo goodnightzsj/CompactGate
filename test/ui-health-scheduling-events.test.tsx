@@ -2,6 +2,11 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import type { HealthResponse, SchedulingEvent } from "../src/shared/types.js";
 import { HealthSchedulingEventsSection } from "../src/ui/health/HealthSchedulingEventsSection.js";
+import {
+  SCHEDULING_EVENTS_CSV_HEADER,
+  schedulingEventsCsv,
+  schedulingEventsCsvFilename
+} from "../src/ui/health/scheduling-format.js";
 
 function event(overrides: Partial<SchedulingEvent> = {}): SchedulingEvent {
   return {
@@ -38,6 +43,20 @@ describe("HealthSchedulingEventsSection", () => {
     const markup = renderToStaticMarkup(<HealthSchedulingEventsSection health={healthWith([])} />);
     expect(markup).toContain("暂无调度操作或状态变化记录");
     expect(markup).toContain("0 条");
+    expect(markup).toMatch(/<button[^>]*disabled[^>]*>导出 CSV<\/button>/);
+  });
+
+  it("exports scheduling events as CSV with structured columns and a dated filename", () => {
+    const csv = schedulingEventsCsv([
+      event({ at: "2026-12-29T00:00:08.000Z", kind: "key_reset", scope: "claude", profile_id: "claude-a", profile_name: "Claude Main", target_id: "k1", target_label: "Claude Main · 主密钥", reset_scope: "stickiness", health_reset: false, stickiness_cleared: 1 }),
+      event({ at: "2026-12-29T00:00:07.000Z", kind: "state_changed", scope: "claude", profile_id: "claude-a", profile_name: "Claude Main", target_id: "k1", target_label: "Claude Main · 主密钥", from_state: "rate_limited", to_state: "healthy", reason: "success" })
+    ]);
+    expect(csv.charCodeAt(0)).toBe(0xFEFF);
+    const lines = csv.slice(1).trim().split("\n");
+    expect(lines[0]).toBe(SCHEDULING_EVENTS_CSV_HEADER.join(","));
+    expect(lines[1]).toBe("2026-12-29T00:00:08.000Z,claude,key_reset,claude-a,Claude Main,k1,Claude Main · 主密钥,stickiness,false,1,,,");
+    expect(lines[2]).toBe("2026-12-29T00:00:07.000Z,claude,state_changed,claude-a,Claude Main,k1,Claude Main · 主密钥,,,,rate_limited,healthy,success");
+    expect(schedulingEventsCsvFilename(new Date("2026-12-30T01:02:03.000Z"))).toBe("compactgate-scheduling-events-2026-12-30.csv");
   });
 
   it("describes operator actions and state transitions with scope badges and times", () => {
@@ -63,5 +82,7 @@ describe("HealthSchedulingEventsSection", () => {
     expect(markup).toContain("2026-12-29T00:00:08.000Z");
     expect(markup).toContain("is-primary");
     expect(markup).toContain("is-claude");
+    expect(markup).toContain("health-scheduling-events-export");
+    expect(markup).toMatch(/<button(?:(?!disabled)[^>])*>导出 CSV<\/button>/);
   });
 });

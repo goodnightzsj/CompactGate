@@ -556,7 +556,7 @@ Studio 健康页在“Primary 调度”与“搜索回退”之间渲染“Claud
 
 `GET /api/health` 与 Studio 实时快照包含有界只读的 `scheduling_events`（最新在前，合并 Primary 与 Claude 两个作用域，最多 40 条；每个作用域进程内保留最近 25 条，重启清空）：记录强制选择设置/取消/消费（`force_set` / `force_cancelled` / `force_consumed`）、候选与密钥重置（`candidate_reset` / `key_reset`，含 `reset_scope`、`health_reset`、`stickiness_cleared`）以及候选/密钥派生状态迁移（`state_changed`，含 `from_state` / `to_state` 与结果类别 `reason`）。事件包含 `profile_id` / `profile_name`、`target_id` / `target_label` 与 wall-clock ISO 时间 `at`，名称按当前配置解析；不包含密钥值、请求正文或请求头。普通请求不改变派生状态时不产生事件；读取快照不会追加或消费事件。
 
-Studio 健康页在“Claude 调度”与“搜索回退”之间渲染“最近调度事件”区块：按时间倒序列出事件的作用域徽标（Primary / Claude）、中文描述与时间，空态提示暂无记录。
+Studio 健康页在“Claude 调度”与“搜索回退”之间渲染“最近调度事件”区块：按时间倒序列出事件的作用域徽标（Primary / Claude）、中文描述与时间，空态提示暂无记录；区块右上提供“导出 CSV”，按当前顺序导出结构化字段（`time`、`scope`、`kind`、`profile_id` / `profile_name`、`target_id` / `target_label`、`reset_scope`、`health_reset`、`stickiness_cleared`、`from_state` / `to_state`、`reason`），空列表时禁用。
 
 ### `web_search_fallback`
 
