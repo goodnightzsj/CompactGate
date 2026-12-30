@@ -3,7 +3,7 @@ import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, expect, it, vi } from "vitest";
 import { CommandPalette, type CommandPaletteCommand } from "../src/ui/shared/CommandPalette.js";
-import { buildLogSearchCommand, buildSavedLogViewCommands, buildStudioCommands, commandPaletteShortcutLabel, isCommandPaletteShortcut, isConfigSaveShortcut, saveShortcutLabel } from "../src/ui/shared/studio-commands.js";
+import { buildLogSearchCommand, buildOpenRequestCommand, buildSavedLogViewCommands, buildStudioCommands, commandPaletteShortcutLabel, isCommandPaletteShortcut, isConfigSaveShortcut, saveShortcutLabel } from "../src/ui/shared/studio-commands.js";
 import { createLogSavedView } from "../src/ui/logs/log-views.js";
 import { ALL_HOSTS_FILTER } from "../src/ui/logs/log-utils.js";
 
@@ -150,6 +150,7 @@ it("builds navigation, config tabs, refresh, theme, export and endpoint commands
   const refreshHealth = vi.fn();
   const refreshLogs = vi.fn();
   const toggleLiveLogs = vi.fn();
+  const openErrorLogs = vi.fn();
   const commands = buildStudioCommands({
     onNavigate: navigate,
     onNavigateConfigTab: navigateTab,
@@ -160,13 +161,14 @@ it("builds navigation, config tabs, refresh, theme, export and endpoint commands
     onExport: () => undefined,
     onRefreshHealth: refreshHealth,
     onRefreshLogs: refreshLogs,
-    onToggleLiveLogs: toggleLiveLogs
+    onToggleLiveLogs: toggleLiveLogs,
+    onOpenErrorLogs: openErrorLogs
   });
   const labels = commands.map((command) => command.label);
   expect(labels).toEqual(expect.arrayContaining([
     "前往总览", "前往日志", "前往配置", "前往健康",
     "前往配置·档案", "前往配置·连接与路由", "前往配置·模型", "前往配置·搜索回退", "前往配置·日志存储", "前往配置·备份与迁移",
-    "主题：浅色", "主题：深色", "主题：自动", "导出配置", "刷新健康状态", "刷新日志", "暂停实时日志",
+    "主题：浅色", "主题：深色", "主题：自动", "导出配置", "刷新健康状态", "刷新日志", "暂停实时日志", "查看错误日志",
     "复制 OpenAI 端点", "复制 Claude 端点"
   ]));
   expect(commands.find((command) => command.id === "toggle-live-logs")?.hint).toBe("实时插入");
@@ -183,6 +185,10 @@ it("builds navigation, config tabs, refresh, theme, export and endpoint commands
   expect(refreshHealth).toHaveBeenCalledOnce();
   expect(refreshLogs).toHaveBeenCalledOnce();
   expect(toggleLiveLogs).toHaveBeenCalledOnce();
+  const closeCalls = onClose.mock.calls.length;
+  commands.find((command) => command.id === "open-error-logs")!.run();
+  expect(openErrorLogs).toHaveBeenCalledOnce();
+  expect(onClose.mock.calls.length).toBe(closeCalls + 1);
   expect(commands.find((command) => command.id === "theme-auto")?.hint).toBe("当前");
 
   const pausedCommands = buildStudioCommands({
@@ -237,4 +243,66 @@ it("adds a save-draft command and recognises the config save shortcut", () => {
   expect(isConfigSaveShortcut({ key: "s", metaKey: true, ctrlKey: false, altKey: false, shiftKey: true, repeat: false })).toBe(false);
   expect(isConfigSaveShortcut({ key: "s", metaKey: true, ctrlKey: false, altKey: false, shiftKey: false, repeat: true })).toBe(false);
   expect(isConfigSaveShortcut({ key: "k", metaKey: true, ctrlKey: false, altKey: false, shiftKey: false, repeat: false })).toBe(false);
+});
+
+it("builds a query-dependent open-request command for UUIDs and shared links", () => {
+  const onOpen = vi.fn();
+  const id = "123e4567-e89b-42d3-a456-426614174000";
+  expect(buildOpenRequestCommand("", onOpen)).toBeNull();
+  expect(buildOpenRequestCommand("timeout", onOpen)).toBeNull();
+  expect(buildOpenRequestCommand(`${id.slice(0, 8)}-zzzz`, onOpen)).toBeNull();
+  expect(buildOpenRequestCommand("http://127.0.0.1:7865/#logs?open=not-a-uuid", onOpen)).toBeNull();
+
+  const command = buildOpenRequestCommand(`  ${id.toUpperCase()}  `, onOpen)!;
+  expect(command).toMatchObject({ id: "open-request-id", label: `打开请求 ${id}`, group: "搜索" });
+  command.run();
+  expect(onOpen).toHaveBeenLastCalledWith(id);
+
+  const link = `http://127.0.0.1:7865/#logs?status=error&open=${encodeURIComponent(id)}`;
+  const linked = buildOpenRequestCommand(link, onOpen)!;
+  expect(linked.label).toBe(`打开请求 ${id}`);
+  linked.run();
+  expect(onOpen).toHaveBeenLastCalledWith(id);
+});
+
+it("offers opening a request by UUID before the text search command", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  const id = "123e4567-e89b-42d3-a456-426614174000";
+  const onOpen = vi.fn();
+  const onSearch = vi.fn();
+  const onClose = vi.fn();
+  const container = document.createElement("div");
+  document.body.append(container);
+  const root = createRoot(container);
+  try {
+    await act(async () => root.render(
+      <CommandPalette
+        open
+        onClose={onClose}
+        commands={[{ id: "a", label: "前往日志", group: "导航", run: () => undefined }]}
+        extraCommands={(query) => {
+          const openCommand = buildOpenRequestCommand(query, onOpen);
+          const searchCommand = buildLogSearchCommand(query, onSearch);
+          return [...(openCommand ? [openCommand] : []), ...(searchCommand ? [searchCommand] : [])];
+        }}
+      />
+    ));
+    const input = document.body.querySelector<HTMLInputElement>(".command-input")!;
+    await act(async () => {
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
+      setter.call(input, id);
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    const options = [...document.body.querySelectorAll<HTMLButtonElement>(".command-option")];
+    expect(options.map((option) => option.querySelector(".command-option-label")?.textContent)).toEqual([
+      `打开请求 ${id}`,
+      `在日志中搜索“${id}”`
+    ]);
+    await act(async () => press(input, "Enter"));
+    expect(onOpen).toHaveBeenCalledWith(id);
+    expect(onSearch).not.toHaveBeenCalled();
+    expect(onClose).toHaveBeenCalledOnce();
+  } finally {
+    await act(async () => root.unmount());
+  }
 });

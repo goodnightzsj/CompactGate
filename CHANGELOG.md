@@ -1,3 +1,13 @@
+## 2026-12-30 · 命令面板：错误日志入口与按请求 ID 打开
+
+命令面板新增“查看错误日志”操作；输入请求 UUID 或含 `open=<uuid>` 的日志链接时，追加并优先显示“打开请求 <uuid>”，执行后在日志页按该 ID 展开请求详情。
+
+- 命令构造（`src/ui/shared/studio-commands.ts`）：
+  - `buildStudioCommands` 新增可选 `onOpenErrorLogs`，生成操作命令 `open-error-logs`（“查看错误日志”，hint “仅筛选错误”，执行后关闭面板）。
+  - 新增 `buildOpenRequestCommand(query, onOpen)`：仅当查询为请求 UUID（不区分大小写，统一转小写）或包含 `open=<uuid>`（如分享的 `#logs?…&open=…` 链接）时返回 `open-request-id` 命令（label `打开请求 <uuid>`，group “搜索”）；否则返回 `null`。
+- Studio 接线（`src/ui/app/StudioApp.tsx`）：“查看错误日志”调用 `onLogErrorFilter` 并导航到日志页；面板 `extraCommands` 先列出已保存视图，再依次追加打开请求与日志搜索命令，使 UUID 查询下默认首项为“打开请求”；打开请求先 `navigateTo("logs")` 再 `onLogOpen(requestId)`，写入 `#logs?open=<uuid>` 并复用日志页按 ID 读取/展开逻辑。
+- 测试（`test/ui-command-palette.test.tsx`）：命令列表含“查看错误日志”且执行调用回调并关闭；`buildOpenRequestCommand` 对空串、普通词、畸形 ID 与非法链接返回 `null`，对大小写 UUID 与分享链接提取并归一化；面板中 UUID 查询首项为“打开请求”且 Enter 只触发打开。
+
 ## 2026-12-30 · 健康页服务进程内存占用
 
 `/api/health` 与 SSE 快照的 `runtime` 新增进程与系统内存字段，健康页“服务进程”卡片展示常驻内存、堆内存与系统内存占用。

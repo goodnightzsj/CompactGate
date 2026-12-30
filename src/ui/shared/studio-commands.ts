@@ -84,6 +84,7 @@ export function buildStudioCommands({
   onRefreshHealth,
   onRefreshLogs,
   onToggleLiveLogs,
+  onOpenErrorLogs,
   logsLivePaused = false,
   pausedLogCount = 0,
   onShowShortcuts
@@ -99,6 +100,8 @@ export function buildStudioCommands({
   onRefreshHealth?: () => void;
   onRefreshLogs?: () => void;
   onToggleLiveLogs?: () => void;
+  /** Clears log filters, selects errors and navigates to the logs page. */
+  onOpenErrorLogs?: () => void;
   logsLivePaused?: boolean;
   pausedLogCount?: number;
   onShowShortcuts?: () => void;
@@ -189,6 +192,17 @@ export function buildStudioCommands({
     });
   }
 
+  if (onOpenErrorLogs) {
+    commands.push({
+      id: "open-error-logs",
+      label: "查看错误日志",
+      hint: "仅筛选错误",
+      group: "操作",
+      keywords: "error errors failed logs 错误 日志 筛选 排查",
+      run: () => { onOpenErrorLogs(); onClose(); }
+    });
+  }
+
   if (onShowShortcuts) {
     commands.push({
       id: "show-shortcuts",
@@ -260,5 +274,38 @@ export function buildLogSearchCommand(
     group: "搜索",
     keywords: "search logs 搜索 日志",
     run: () => { onSearch(keyword); }
+  };
+}
+
+const REQUEST_ID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/** Accepts a bare request UUID or a shared log link carrying `open=<uuid>`. */
+function requestIdFromQuery(query: string): string | null {
+  const trimmed = query.trim();
+  if (REQUEST_ID_PATTERN.test(trimmed)) return trimmed.toLowerCase();
+  const open = /[?&#]open=([^&#\s]+)/.exec(trimmed)?.[1];
+  if (!open) return null;
+  try {
+    const decoded = decodeURIComponent(open);
+    return REQUEST_ID_PATTERN.test(decoded) ? decoded.toLowerCase() : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Query-dependent palette entry: open one request in the logs inspector. */
+export function buildOpenRequestCommand(
+  query: string,
+  onOpen: (requestId: string) => void
+): CommandPaletteCommand | null {
+  const requestId = requestIdFromQuery(query);
+  if (!requestId) return null;
+  return {
+    id: "open-request-id",
+    label: `打开请求 ${requestId}`,
+    hint: "日志详情",
+    group: "搜索",
+    keywords: "open request id uuid logs 打开 请求 日志 详情",
+    run: () => { onOpen(requestId); }
   };
 }

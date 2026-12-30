@@ -4,7 +4,7 @@ import { useDocumentTitle } from "../hooks/useDocumentTitle.js";
 import { useUnsavedChangesGuard } from "../hooks/useUnsavedChangesGuard.js";
 import { CommandPalette } from "../shared/CommandPalette.js";
 import { KeyboardHelpDialog } from "../shared/KeyboardHelpDialog.js";
-import { buildLogSearchCommand, buildSavedLogViewCommands, buildStudioCommands, isCommandPaletteShortcut, isEditableTarget } from "../shared/studio-commands.js";
+import { buildLogSearchCommand, buildOpenRequestCommand, buildSavedLogViewCommands, buildStudioCommands, isCommandPaletteShortcut, isEditableTarget } from "../shared/studio-commands.js";
 import { readLogViews } from "../logs/log-views.js";
 import { useThemeMode } from "../hooks/useThemeMode.js";
 import { StudioSidebar } from "../layout/StudioSidebar.js";
@@ -42,6 +42,10 @@ export function StudioApp() {
     onRefreshHealth: pageModels.pageOutlet.healthPage.onRefresh,
     onRefreshLogs: pageModels.pageOutlet.logsPage.onRetryLogs,
     onToggleLiveLogs: pageModels.pageOutlet.logsPage.onToggleLivePaused,
+    onOpenErrorLogs: () => {
+      pageModels.pageOutlet.onLogErrorFilter();
+      navigation.navigateTo("logs");
+    },
     logsLivePaused: pageModels.pageOutlet.logsPage.livePaused,
     pausedLogCount: pageModels.pageOutlet.logsPage.pausedLiveCount,
     onShowShortcuts: () => setKeyboardHelpOpen(true)
@@ -56,6 +60,7 @@ export function StudioApp() {
     pageModels.pageOutlet.healthPage.onRefresh,
     pageModels.pageOutlet.logsPage.onRetryLogs,
     pageModels.pageOutlet.logsPage.onToggleLivePaused,
+    pageModels.pageOutlet.onLogErrorFilter,
     pageModels.pageOutlet.logsPage.livePaused,
     pageModels.pageOutlet.logsPage.pausedLiveCount,
     themeMode,
@@ -117,11 +122,19 @@ export function StudioApp() {
             pageModels.pageOutlet.logsPage.onApplyLogView?.(view.filters);
             navigation.navigateTo("logs");
           }, query);
+          const openCommand = buildOpenRequestCommand(query, (requestId) => {
+            navigation.navigateTo("logs");
+            pageModels.pageOutlet.onLogOpen(requestId);
+          });
           const searchCommand = buildLogSearchCommand(query, (search) => {
             pageModels.pageOutlet.onLogSearch(search);
             navigation.navigateTo("logs");
           });
-          return searchCommand ? [...viewCommands, searchCommand] : viewCommands;
+          return [
+            ...viewCommands,
+            ...(openCommand ? [openCommand] : []),
+            ...(searchCommand ? [searchCommand] : [])
+          ];
         }}
       />
       <KeyboardHelpDialog open={keyboardHelpOpen} onClose={() => setKeyboardHelpOpen(false)} />
