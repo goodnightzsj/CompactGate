@@ -1079,6 +1079,22 @@
 .log-recent-pattern i { width: 7px; height: 18px; border-radius: 2px; }
 .log-recent-pattern .is-ok { background: var(--jade); }
 .log-recent-pattern .is-err { background: var(--brick); height: 10px; align-self: end; }
+.log-recent-pattern .log-recent-open {
+  display: inline-flex;
+  align-items: flex-end;
+  justify-content: center;
+  width: 11px;
+  height: 22px;
+  padding: 0;
+  border: 0;
+  border-radius: 3px;
+  background: transparent;
+  cursor: pointer;
+}
+.log-recent-pattern .log-recent-open:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+@media (max-width: 760px), (pointer: coarse) {
+  .log-recent-pattern .log-recent-open { width: 13px; height: 44px; }
+}
 
 @media (max-width: 760px) {
   .log-sample-groups li { grid-template-columns: minmax(0, 1fr) auto; gap: 12px; }

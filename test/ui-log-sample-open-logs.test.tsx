@@ -276,6 +276,45 @@ describe("sample group open in logs", () => {
     }
   });
 
+  it("opens a specific recent request from the sample group outcome pattern", async () => {
+    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+    const onOpenRequestInLogs = vi.fn();
+    const logs = [
+      log("newer", { status: 502, duration_ms: 34, time: "2026-12-27T00:02:00Z" }),
+      log("older", { status: 200, duration_ms: 12, time: "2026-12-27T00:01:00Z" })
+    ];
+    const container = document.createElement("div");
+    document.body.append(container);
+    const root = createRoot(container);
+    try {
+      await act(async () => root.render(
+        <LogSamplesPage
+          logs={logs} totalLogCount={logs.length} hasMoreLogs={false}
+          isLoadingLogs={false} isLoadingMoreLogs={false} hasStaleLogs={false} error={null}
+          onRetryLogs={() => {}} onLoadMore={() => {}} onBack={() => {}}
+          drilldown={undefined} routeFilter="all" statusFilter="all" hostFilter={ALL_HOSTS_FILTER} searchFilter=""
+          onOpenRequestInLogs={onOpenRequestInLogs}
+        />
+      ));
+      const pattern = container.querySelector(".log-recent-pattern.is-interactive")!;
+      expect(pattern).not.toBeNull();
+      expect(pattern.getAttribute("role")).toBe("group");
+      expect(pattern.getAttribute("aria-label")).toBe("最近 2 次，从旧到新：成功、失败");
+      const buttons = [...pattern.querySelectorAll<HTMLButtonElement>("button.log-recent-open")];
+      expect(buttons).toHaveLength(2);
+      expect(buttons[0].getAttribute("aria-label")).toContain("打开请求 older（成功");
+      expect(buttons[0].getAttribute("aria-label")).toContain("200 · 12ms");
+      expect(buttons[1].getAttribute("aria-label")).toContain("打开请求 newer（失败");
+      expect(buttons[1].getAttribute("aria-label")).toContain("502 · 34ms");
+      await act(async () => { buttons[0].click(); });
+      expect(onOpenRequestInLogs).toHaveBeenLastCalledWith("older");
+      await act(async () => { buttons[1].click(); });
+      expect(onOpenRequestInLogs).toHaveBeenLastCalledWith("newer");
+    } finally {
+      await act(async () => root.unmount());
+    }
+  });
+
   it("shows per-group average generation speed and sorts slowest generation first", async () => {
     vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
     const logs = [

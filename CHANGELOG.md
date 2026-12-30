@@ -1,3 +1,13 @@
+## 2026-12-30 · 样本概览最近结果可打开具体请求
+
+样本概览每组“最近 N 次”结果条现在可逐个点击，直接打开对应请求的日志详情，便于从失败分布定位到具体请求。
+
+- 分组模型（`src/ui/logs/LogSampleGroups.tsx`）：新增 `LogSampleRecentResult`（`request_id`、`success`、`time`、`status`、`duration_ms`），`LogSampleGroup.recent` 由布尔数组改为结果对象数组（仍保留最新 10 条，CSV `recent_pattern` 输出不变）；组件新增可选 `onOpenRequest(requestId)`。
+- 交互：提供 `onOpenRequest` 时，最近结果条渲染为 `.log-recent-pattern.is-interactive` 按钮组（`role="group"` 保留汇总 aria-label），每个 `.log-recent-open` 按钮带 `aria-label` / `title`（请求 ID、成功/失败、时间、状态码、耗时），点击打开该请求；未提供回调时保持原静态 `role="img"` 渲染。
+- 页面接线（`LogSamplesPage.tsx`、`StudioPageOutlet.tsx`）：新增 `onOpenRequestInLogs` 并传入 `LogSampleGroups`，由 Studio 的 `openLogRequest` 跳转日志页并展开对应请求。
+- 样式（`logs.css`）：`.log-recent-open` 透明按钮包裹原结果条，桌面 11×22，≤760px/粗指针 13×44；保留焦点可见轮廓。
+- 测试：扩展 `test/ui-log-status.test.ts`（最近结果对象与请求 ID 顺序）、`test/ui-log-sample-open-logs.test.tsx`（按钮组 aria、每个结果 aria-label 与点击回调）。
+
 ## 2026-12-30 · 路由试算结果复制
 
 路由试算结果区新增“复制试算结果”，把本次试算的路由判定字段按白名单序列化为 JSON，便于在排查或讨论分流时粘贴。

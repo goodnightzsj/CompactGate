@@ -5,11 +5,19 @@ import { routeLabel } from "../../shared/route-meta.js";
 import { streamOutcomeLabel } from "../../shared/stream-outcome.js";
 import { formatGenerationSpeed } from "../analytics/analytics-data.js";
 import { profileRowLabel, type AnalyticsProfileOption } from "../analytics/AnalyticsShared.js";
-import { formatDurationMs } from "../shared/format.js";
+import { formatDurationMs, formatShortDateTime } from "../shared/format.js";
 import { csvDocument, downloadCsv } from "../shared/csv.js";
 import { logPostFirstTokenMs, logStatusKind } from "./log-utils.js";
 import { readLogSamplePreferences, writeLogSamplePreferences, type LogSampleGroupDimension, type LogSampleGroupOrder } from "./log-sample-prefs.js";
 export type { LogSampleGroupDimension } from "./log-sample-prefs.js";
+
+export interface LogSampleRecentResult {
+  request_id: string;
+  success: boolean;
+  time: string;
+  status: number;
+  duration_ms: number;
+}
 
 export interface LogSampleGroup {
   key: string;
@@ -32,7 +40,7 @@ export interface LogSampleGroup {
   postFirstTokenCount: number;
   generationTotal: number;
   generationCount: number;
-  recent: boolean[];
+  recent: LogSampleRecentResult[];
 }
 
 export function buildLogSampleGroups(
@@ -91,7 +99,15 @@ export function buildLogSampleGroups(
       group.generationCount++;
     }
     // The log feed is newest-first. Retain only its first ten per group.
-    if (group.recent.length < 10) group.recent.push(success);
+    if (group.recent.length < 10) {
+      group.recent.push({
+        request_id: entry.request_id,
+        success,
+        time: entry.time,
+        status: entry.status,
+        duration_ms: entry.duration_ms
+      });
+    }
   }
   return [...groups.values()].sort((a, b) => b.count - a.count);
 }
@@ -134,7 +150,7 @@ const SAMPLE_METRIC_HEADERS = [
 
 function sampleMetricCells(group: LogSampleGroup): Array<string | number> {
   const failures = group.count - group.success;
-  const recent = [...group.recent].reverse().map((ok) => ok ? "OK" : "ERR").join(" ");
+  const recent = [...group.recent].reverse().map((result) => result.success ? "OK" : "ERR").join(" ");
   return [
     group.count,
     failures,
@@ -243,10 +259,11 @@ function sampleGroupView(group: LogSampleGroup, profileOptions?: readonly Analyt
   };
 }
 
-export function LogSampleGroups({ logs, stale, onOpenInLogs, profileOptions }: {
+export function LogSampleGroups({ logs, stale, onOpenInLogs, onOpenRequest, profileOptions }: {
   logs: RequestLogEntry[];
   stale: boolean;
   onOpenInLogs?: (target: LogSampleGroupTarget) => void;
+  onOpenRequest?: (requestId: string) => void;
   profileOptions?: readonly AnalyticsProfileOption[];
 }) {
   const headingId = useId();
@@ -324,6 +341,7 @@ export function LogSampleGroups({ logs, stale, onOpenInLogs, profileOptions }: {
     <div className="log-sample-list" role="region" aria-label="样本分组明细">
       <ul>{visible.map((group) => {
         const recent = [...group.recent].reverse();
+        const recentSummary = `最近 ${recent.length} 次，从旧到新：${recent.map((result) => result.success ? "成功" : "失败").join("、")}`;
         const failures = group.count - group.success;
         const view = sampleGroupView(group, profileOptions);
         const target = view.target;
@@ -347,9 +365,28 @@ export function LogSampleGroups({ logs, stale, onOpenInLogs, profileOptions }: {
           </dl>
           <div className="log-sample-recent">
             <small>最近 {recent.length} 次 · 旧 → 新</small>
-            <span className="log-recent-pattern" role="img" aria-label={`最近 ${recent.length} 次，从旧到新：${recent.map((ok) => ok ? "成功" : "失败").join("、")}`}>
-              {recent.map((ok, index) => <i key={index} className={ok ? "is-ok" : "is-err"} aria-hidden="true" />)}
-            </span>
+            {onOpenRequest ? (
+              <span className="log-recent-pattern is-interactive" role="group" aria-label={recentSummary}>
+                {recent.map((result) => {
+                  const detail = `${result.success ? "成功" : "失败"} · ${formatShortDateTime(result.time)} · ${result.status} · ${formatDurationMs(result.duration_ms)}`;
+                  const label = `打开请求 ${result.request_id}（${detail}）`;
+                  return <button
+                    key={result.request_id}
+                    type="button"
+                    className="log-recent-open"
+                    aria-label={label}
+                    title={label}
+                    onClick={() => onOpenRequest(result.request_id)}
+                  >
+                    <i className={result.success ? "is-ok" : "is-err"} aria-hidden="true" />
+                  </button>;
+                })}
+              </span>
+            ) : (
+              <span className="log-recent-pattern" role="img" aria-label={recentSummary}>
+                {recent.map((result) => <i key={result.request_id} className={result.success ? "is-ok" : "is-err"} aria-hidden="true" />)}
+              </span>
+            )}
           </div>
           {onOpenInLogs && target && <button
             type="button"

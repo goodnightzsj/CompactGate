@@ -15,13 +15,13 @@ type LogSamplesPageProps = Pick<ComponentProps<typeof LogsPage>,
   "hasStaleLogs" | "error" | "onRetryLogs" | "onLoadMore" | "drilldown" |
   "livePaused" | "pausedLiveCount" | "onToggleLivePaused" |
   "routeFilter" | "statusFilter" | "hostFilter" | "searchFilter" | "keyNameFilter" | "outcomeFilter" | "endpointFilter" | "statusCodeFilter" | "errorSummaryFilter" | "minDurationMs" | "maxDurationMs" | "minFirstTokenMs" | "maxFirstTokenMs" | "minPostFirstTokenMs" | "maxPostFirstTokenMs" | "minGenerationTps" | "maxGenerationTps" | "searchRecoveryFilter" | "sceneFilter" | "profileIdFilter" | "profileOptions"
-> & { onBack: () => void; onOpenGroupInLogs?: (target: LogSampleGroupTarget) => void };
+> & { onBack: () => void; onOpenGroupInLogs?: (target: LogSampleGroupTarget) => void; onOpenRequestInLogs?: (requestId: string) => void };
 
 export function LogSamplesPage({
   logs, totalLogCount, hasMoreLogs, isLoadingLogs, isLoadingMoreLogs, hasStaleLogs,
   livePaused = false, pausedLiveCount = 0, onToggleLivePaused,
   error, onRetryLogs, onLoadMore, drilldown, routeFilter, statusFilter, hostFilter, searchFilter, keyNameFilter, outcomeFilter, endpointFilter, statusCodeFilter, errorSummaryFilter, minDurationMs, maxDurationMs, minFirstTokenMs, maxFirstTokenMs, minPostFirstTokenMs, maxPostFirstTokenMs, minGenerationTps, maxGenerationTps, searchRecoveryFilter, sceneFilter, profileIdFilter, profileOptions, onBack,
-  onOpenGroupInLogs
+  onOpenGroupInLogs, onOpenRequestInLogs
 }: LogSamplesPageProps) {
   useLogLivePauseShortcut(onToggleLivePaused);
   const drilldownRange = drilldown ? logDrilldownRange(drilldown) : null;
@@ -86,7 +86,7 @@ export function LogSamplesPage({
       </button>
     </div>}
 
-    {logs.length > 0 ? <LogSampleGroups logs={logs} stale={hasStaleLogs || isLoadingLogs} onOpenInLogs={onOpenGroupInLogs} profileOptions={profileOptions} /> : (
+    {logs.length > 0 ? <LogSampleGroups logs={logs} stale={hasStaleLogs || isLoadingLogs} onOpenInLogs={onOpenGroupInLogs} onOpenRequest={onOpenRequestInLogs} profileOptions={profileOptions} /> : (
       <div className="empty-state" role="status">
         <strong>{isLoadingLogs ? "正在加载样本..." : error ? "尚无可显示的样本" : "暂无请求样本"}</strong>
         {!isLoadingLogs && <span>{error ? "可重试加载，已选筛选条件会保留。" : "当前范围内没有已加载记录，可返回请求日志调整筛选。"}</span>}

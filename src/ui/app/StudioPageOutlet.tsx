@@ -170,7 +170,7 @@ export function StudioPageOutlet({
       {currentPage === "samples" && <LogSamplesPage {...logsPage} onBack={() => onNavigate("logs")} onOpenGroupInLogs={(target) => {
         onLogSampleFilter(target);
         onNavigate("logs");
-      }} />}
+      }} onOpenRequestInLogs={openLogRequest} />}
     </div>
   );
 
