@@ -68,29 +68,44 @@ it("carries a drilldown route into the log route filter and resets it when absen
     expect(models.pageOutlet.logsPage.searchRecoveryFilter).toBe("any");
     expect(models.pageOutlet.logsPage.routeFilter).toBe("all");
     await act(async () => models.pageOutlet.onLogSampleFilter({
-      host: "upstream.example", model: "gpt-a", route: "primary", profile_id: "codex-a"
+      kind: "identity", host: "upstream.example", model: "gpt-a", route: "primary", profile_id: "codex-a"
     }));
     expect(models.pageOutlet.logsPage.routeFilter).toBe("primary");
     expect(models.pageOutlet.logsPage.hostFilter).toBe("upstream.example");
     expect(models.pageOutlet.logsPage.searchFilter).toBe("gpt-a");
     expect(models.pageOutlet.logsPage.profileIdFilter).toBe("codex-a");
     await act(async () => models.pageOutlet.onLogSampleFilter({
-      host: "upstream.example", model: null, route: "claude", profile_id: null
+      kind: "identity", host: "upstream.example", model: null, route: "claude", profile_id: null
     }));
     expect(models.pageOutlet.logsPage.routeFilter).toBe("claude");
     expect(models.pageOutlet.logsPage.searchFilter).toBe("");
     expect(models.pageOutlet.logsPage.profileIdFilter).toBeNull();
-    await act(async () => models.pageOutlet.onLogSampleFilter({ endpoint: "/v1/messages" }));
+    await act(async () => models.pageOutlet.onLogSampleFilter({ kind: "model", model: "gpt-a" }));
+    expect(models.pageOutlet.logsPage.searchFilter).toBe("gpt-a");
+    expect(models.pageOutlet.logsPage.profileIdFilter).toBeUndefined();
+    expect(models.pageOutlet.logsPage.routeFilter).toBe("all");
+    await act(async () => models.pageOutlet.onLogSampleFilter({ kind: "profile", profile_id: "codex-a" }));
+    expect(models.pageOutlet.logsPage.profileIdFilter).toBe("codex-a");
+    expect(models.pageOutlet.logsPage.searchFilter).toBe("");
+    await act(async () => models.pageOutlet.onLogSampleFilter({ kind: "profile", profile_id: null }));
+    expect(models.pageOutlet.logsPage.profileIdFilter).toBeNull();
+    await act(async () => models.pageOutlet.onLogSampleFilter({ kind: "credential", credential: "key-1" }));
+    expect(models.pageOutlet.logsPage.keyNameFilter).toBe("key-1");
+    expect(models.pageOutlet.logsPage.profileIdFilter).toBeUndefined();
+    await act(async () => models.pageOutlet.onLogSampleFilter({ kind: "credential", credential: null }));
+    expect(models.pageOutlet.logsPage.keyNameFilter).toBeNull();
+    await act(async () => models.pageOutlet.onLogSampleFilter({ kind: "endpoint", endpoint: "/v1/messages" }));
     expect(models.pageOutlet.logsPage.endpointFilter).toBe("/v1/messages");
     expect(models.pageOutlet.logsPage.hostFilter).toBe(ALL_HOSTS_FILTER);
     expect(models.pageOutlet.logsPage.routeFilter).toBe("all");
-    await act(async () => models.pageOutlet.onLogSampleFilter({ statusCode: 502 }));
+    expect(models.pageOutlet.logsPage.keyNameFilter).toBeUndefined();
+    await act(async () => models.pageOutlet.onLogSampleFilter({ kind: "statusCode", statusCode: 502 }));
     expect(models.pageOutlet.logsPage.statusCodeFilter).toBe(502);
     expect(models.pageOutlet.logsPage.endpointFilter).toBeUndefined();
-    await act(async () => models.pageOutlet.onLogSampleFilter({ outcome: null }));
+    await act(async () => models.pageOutlet.onLogSampleFilter({ kind: "outcome", outcome: null }));
     expect(models.pageOutlet.logsPage.outcomeFilter).toBeNull();
     expect(models.pageOutlet.logsPage.statusCodeFilter).toBeUndefined();
-    await act(async () => models.pageOutlet.onLogSampleFilter({ outcome: "timeout" }));
+    await act(async () => models.pageOutlet.onLogSampleFilter({ kind: "outcome", outcome: "timeout" }));
     expect(models.pageOutlet.logsPage.outcomeFilter).toBe("timeout");
   } finally {
     await act(async () => root.unmount());

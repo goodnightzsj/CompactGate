@@ -224,17 +224,31 @@ export function useStudioPageModels({
       },
       onLogSampleFilter: (target: LogSampleGroupTarget) => {
         resetLogFilters();
-        if ("endpoint" in target) {
-          logFeed.setEndpointFilter(target.endpoint);
-        } else if ("statusCode" in target) {
-          logFeed.setStatusCodeFilter(target.statusCode);
-        } else if ("outcome" in target) {
-          logFeed.setOutcomeFilter(target.outcome);
-        } else {
-          logFeed.setRouteFilter(target.route);
-          logFeed.setHostFilter(target.host);
-          logFeed.setSearchFilter(target.model ?? "");
-          logFeed.setProfileIdFilter(target.profile_id);
+        switch (target.kind) {
+          case "endpoint":
+            logFeed.setEndpointFilter(target.endpoint);
+            break;
+          case "statusCode":
+            logFeed.setStatusCodeFilter(target.statusCode);
+            break;
+          case "outcome":
+            logFeed.setOutcomeFilter(target.outcome);
+            break;
+          case "model":
+            logFeed.setSearchFilter(target.model);
+            break;
+          case "profile":
+            logFeed.setProfileIdFilter(target.profile_id);
+            break;
+          case "credential":
+            logFeed.setKeyNameFilter(target.credential);
+            break;
+          case "identity":
+            logFeed.setRouteFilter(target.route);
+            logFeed.setHostFilter(target.host);
+            logFeed.setSearchFilter(target.model ?? "");
+            logFeed.setProfileIdFilter(target.profile_id);
+            break;
         }
       },
       onSearchRecoveryLogs: () => {

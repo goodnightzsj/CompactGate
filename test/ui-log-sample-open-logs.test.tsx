@@ -57,7 +57,7 @@ describe("sample group open in logs", () => {
       expect(container.textContent).toContain("普通 · 未记录档案");
       expect(container.querySelector(".log-sample-export-csv")?.textContent).toBe("导出分组 CSV");
       await act(async () => { buttons[0].click(); });
-      expect(onOpenGroupInLogs).toHaveBeenCalledWith({ host: "upstream.example", model: "gpt-a", route: "primary", profile_id: null });
+      expect(onOpenGroupInLogs).toHaveBeenCalledWith({ kind: "identity", host: "upstream.example", model: "gpt-a", route: "primary", profile_id: null });
     } finally {
       await act(async () => root.unmount());
     }
@@ -107,7 +107,7 @@ describe("sample group open in logs", () => {
       const open = visible[0].querySelector<HTMLButtonElement>(".log-sample-open-logs")!;
       expect(open.getAttribute("aria-label")).toBe("在日志中查看 upstream.example gpt-a · Codex B · Codex");
       await act(async () => { open.click(); });
-      expect(onOpenGroupInLogs).toHaveBeenCalledWith({ host: "upstream.example", model: "gpt-a", route: "primary", profile_id: "codex-b" });
+      expect(onOpenGroupInLogs).toHaveBeenCalledWith({ kind: "identity", host: "upstream.example", model: "gpt-a", route: "primary", profile_id: "codex-b" });
     } finally {
       await act(async () => root.unmount());
     }
@@ -137,7 +137,7 @@ describe("sample group open in logs", () => {
       ));
       const dimension = container.querySelector<HTMLSelectElement>(".log-sample-dimension")!;
       expect([...dimension.options].map((option) => option.textContent)).toEqual([
-        "上游 · 凭据 · 通道 · 模型 · 档案", "端点", "状态码", "结果分类"
+        "上游 · 凭据 · 通道 · 模型 · 档案", "模型", "档案", "凭据", "端点", "状态码", "结果分类"
       ]);
       const choose = async (value: string) => {
         await act(async () => {
@@ -155,7 +155,7 @@ describe("sample group open in logs", () => {
       const endpointButton = item("/responses").querySelector<HTMLButtonElement>(".log-sample-open-logs")!;
       expect(endpointButton.getAttribute("aria-label")).toBe("在日志中查看 端点 /responses");
       await act(async () => endpointButton.click());
-      expect(onOpenGroupInLogs).toHaveBeenLastCalledWith({ endpoint: "/responses" });
+      expect(onOpenGroupInLogs).toHaveBeenLastCalledWith({ kind: "endpoint", endpoint: "/responses" });
 
       await choose("statusCode");
       expect(container.querySelectorAll(".log-sample-list li")).toHaveLength(2);
@@ -163,17 +163,17 @@ describe("sample group open in logs", () => {
       const statusButton = item("502").querySelector<HTMLButtonElement>(".log-sample-open-logs")!;
       expect(statusButton.getAttribute("aria-label")).toBe("在日志中查看 状态码 502");
       await act(async () => statusButton.click());
-      expect(onOpenGroupInLogs).toHaveBeenLastCalledWith({ statusCode: 502 });
+      expect(onOpenGroupInLogs).toHaveBeenLastCalledWith({ kind: "statusCode", statusCode: 502 });
 
       await choose("outcome");
       expect(container.querySelectorAll(".log-sample-list li")).toHaveLength(3);
       const timeoutButton = item("超时").querySelector<HTMLButtonElement>(".log-sample-open-logs")!;
       expect(timeoutButton.getAttribute("aria-label")).toBe("在日志中查看 结果 超时");
       await act(async () => timeoutButton.click());
-      expect(onOpenGroupInLogs).toHaveBeenLastCalledWith({ outcome: "timeout" });
+      expect(onOpenGroupInLogs).toHaveBeenLastCalledWith({ kind: "outcome", outcome: "timeout" });
       const unknownButton = item("未记录结果").querySelector<HTMLButtonElement>(".log-sample-open-logs")!;
       await act(async () => unknownButton.click());
-      expect(onOpenGroupInLogs).toHaveBeenLastCalledWith({ outcome: null });
+      expect(onOpenGroupInLogs).toHaveBeenLastCalledWith({ kind: "outcome", outcome: null });
     } finally {
       await act(async () => root.unmount());
     }
@@ -346,6 +346,70 @@ describe("sample group open in logs", () => {
       });
       expect([...select.options].map((option) => option.textContent)).toContain("平均生成速度最低");
       expect(order()).toEqual(["gpt-b", "gpt-a", "gpt-c"]);
+    } finally {
+      await act(async () => root.unmount());
+    }
+  });
+
+  it("groups samples by model, profile and credential with matching drilldown targets", async () => {
+    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+    const onOpenGroupInLogs = vi.fn();
+    const logs = [
+      log("a", { source_model: "src-a", target_model: "gpt-a", key_name: "key-1", profile_id: "codex-a", profile_name: "Codex A" }),
+      log("b", { source_model: "src-b", target_model: "gpt-b", key_name: null, profile_id: null, profile_name: null }),
+      log("c", { source_model: null, target_model: null, key_name: "key-1", profile_id: "codex-a", profile_name: "Codex A" })
+    ];
+    const container = document.createElement("div");
+    document.body.append(container);
+    const root = createRoot(container);
+    try {
+      await act(async () => root.render(
+        <LogSamplesPage
+          logs={logs} totalLogCount={logs.length} hasMoreLogs={false}
+          isLoadingLogs={false} isLoadingMoreLogs={false} hasStaleLogs={false} error={null}
+          onRetryLogs={() => {}} onLoadMore={() => {}} onBack={() => {}}
+          drilldown={undefined} routeFilter="all" statusFilter="all" hostFilter={ALL_HOSTS_FILTER} searchFilter=""
+          profileOptions={[{ value: "codex-a", label: "Codex A", meta: "Codex" }]}
+          onOpenGroupInLogs={onOpenGroupInLogs}
+        />
+      ));
+      const dimension = container.querySelector<HTMLSelectElement>(".log-sample-dimension")!;
+      const choose = async (value: string) => {
+        await act(async () => {
+          dimension.value = value;
+          dimension.dispatchEvent(new Event("change", { bubbles: true }));
+        });
+      };
+      const items = () => [...container.querySelectorAll(".log-sample-list li")];
+      const item = (primary: string) => items().find((element) => element.querySelector(".log-sample-identity strong")?.textContent === primary)!;
+
+      await choose("model");
+      expect(items()).toHaveLength(3);
+      expect(item("gpt-a").querySelector(".log-sample-identity span")?.textContent).toBe("模型");
+      expect(item("gpt-a").querySelector(".log-sample-source")?.textContent).toContain("按模型聚合");
+      expect(item("gpt-a").querySelector<HTMLButtonElement>(".log-sample-open-logs")!.getAttribute("aria-label")).toBe("在日志中查看 模型 gpt-a");
+      await act(async () => item("gpt-a").querySelector<HTMLButtonElement>(".log-sample-open-logs")!.click());
+      expect(onOpenGroupInLogs).toHaveBeenLastCalledWith({ kind: "model", model: "gpt-a" });
+      expect(item("未知模型").querySelector(".log-sample-open-logs")).toBeNull();
+
+      await choose("profile");
+      expect(items()).toHaveLength(2);
+      expect(item("Codex A · Codex").querySelector(".log-sample-identity span")?.textContent).toBe("档案");
+      expect(item("Codex A · Codex").querySelector(".log-sample-source")?.textContent).toContain("按档案聚合");
+      expect(item("未记录档案").querySelector(".log-sample-identity span")?.textContent).toBe("档案");
+      await act(async () => item("Codex A · Codex").querySelector<HTMLButtonElement>(".log-sample-open-logs")!.click());
+      expect(onOpenGroupInLogs).toHaveBeenLastCalledWith({ kind: "profile", profile_id: "codex-a" });
+      await act(async () => item("未记录档案").querySelector<HTMLButtonElement>(".log-sample-open-logs")!.click());
+      expect(onOpenGroupInLogs).toHaveBeenLastCalledWith({ kind: "profile", profile_id: null });
+
+      await choose("credential");
+      expect(items()).toHaveLength(2);
+      expect(item("key-1").querySelector(".log-sample-identity span")?.textContent).toBe("凭据");
+      expect(item("key-1").querySelector(".log-sample-source")?.textContent).toContain("按凭据标签聚合");
+      await act(async () => item("key-1").querySelector<HTMLButtonElement>(".log-sample-open-logs")!.click());
+      expect(onOpenGroupInLogs).toHaveBeenLastCalledWith({ kind: "credential", credential: "key-1" });
+      await act(async () => item("未标注凭据").querySelector<HTMLButtonElement>(".log-sample-open-logs")!.click());
+      expect(onOpenGroupInLogs).toHaveBeenLastCalledWith({ kind: "credential", credential: null });
     } finally {
       await act(async () => root.unmount());
     }

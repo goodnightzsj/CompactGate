@@ -26,6 +26,14 @@ describe("log sample preferences", () => {
     expect(readLogSamplePreferences(storage)).toEqual({ dimension: "endpoint", order: "failures" });
   });
 
+  it("accepts the model, profile and credential dimensions", () => {
+    for (const dimension of ["model", "profile", "credential"] as const) {
+      const storage = memoryStorage();
+      expect(writeLogSamplePreferences({ dimension, order: "calls" }, storage)).toBe(true);
+      expect(readLogSamplePreferences(storage)).toEqual({ dimension, order: "calls" });
+    }
+  });
+
   it("falls back per field for invalid values and malformed JSON", () => {
     expect(readLogSamplePreferences(memoryStorage(JSON.stringify({ dimension: "bogus", order: "duration" }))))
       .toEqual({ dimension: "identity", order: "duration" });

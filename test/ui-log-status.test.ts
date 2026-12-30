@@ -66,6 +66,25 @@ describe("UI log status helpers", () => {
     expect(outcomeCsv[1].startsWith("success,1,0,100.0,")).toBe(true);
   });
 
+  it("serializes model, profile and credential sample groups with dimension-specific columns", () => {
+    const logs = [
+      requestLog({ request_id: "a", source_model: "src", target_model: "gpt-a", profile_id: "codex-a", profile_name: "Codex A", key_name: "k1", duration_ms: 10 }),
+      requestLog({ request_id: "b", source_model: null, target_model: null, profile_id: null, profile_name: null, key_name: null, duration_ms: 30 })
+    ];
+    const modelCsv = serializeLogSampleGroupsCsv(buildLogSampleGroups(logs, "model")).replace(/^﻿/, "").trim().split("\n");
+    expect(modelCsv[0].startsWith("model,calls,failures,success_rate_pct,")).toBe(true);
+    expect(modelCsv[1].startsWith("gpt-a,1,0,100.0,10,")).toBe(true);
+    expect(modelCsv[2].startsWith(",1,0,100.0,30,")).toBe(true);
+    const profileCsv = serializeLogSampleGroupsCsv(buildLogSampleGroups(logs, "profile")).replace(/^﻿/, "").trim().split("\n");
+    expect(profileCsv[0].startsWith("profile_id,profile_name,calls,failures,success_rate_pct,")).toBe(true);
+    expect(profileCsv[1].startsWith("codex-a,Codex A,1,0,100.0,10,")).toBe(true);
+    expect(profileCsv[2].startsWith(",,1,0,100.0,30,")).toBe(true);
+    const credentialCsv = serializeLogSampleGroupsCsv(buildLogSampleGroups(logs, "credential")).replace(/^﻿/, "").trim().split("\n");
+    expect(credentialCsv[0].startsWith("credential,calls,failures,success_rate_pct,")).toBe(true);
+    expect(credentialCsv[1].startsWith("k1,1,0,100.0,10,")).toBe(true);
+    expect(credentialCsv[2].startsWith(",1,0,100.0,30,")).toBe(true);
+  });
+
   it("averages only valid first-token and post-first-token samples per sample group", () => {
     const groups = buildLogSampleGroups([
       requestLog({ request_id: "a", duration_ms: 10, first_token_ms: 5 }),

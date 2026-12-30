@@ -54,22 +54,28 @@ export function buildLogSampleGroups(
     const endpoint = entry.endpoint?.trim() || null;
     const key = dimension === "identity"
       ? JSON.stringify([entry.upstream_host, entry.key_name, entry.route, model, profileId])
-      : dimension === "endpoint"
-        ? JSON.stringify(["endpoint", endpoint])
-        : dimension === "statusCode"
-          ? JSON.stringify(["statusCode", entry.status])
-          : JSON.stringify(["outcome", entry.stream_outcome ?? null]);
+      : dimension === "model"
+        ? JSON.stringify(["model", model])
+        : dimension === "profile"
+          ? JSON.stringify(["profile", profileId])
+          : dimension === "credential"
+            ? JSON.stringify(["credential", entry.key_name])
+            : dimension === "endpoint"
+              ? JSON.stringify(["endpoint", endpoint])
+              : dimension === "statusCode"
+                ? JSON.stringify(["statusCode", entry.status])
+                : JSON.stringify(["outcome", entry.stream_outcome ?? null]);
     let group = groups.get(key);
     if (!group) {
       group = {
         key,
         dimension,
         host: dimension === "identity" ? entry.upstream_host : "",
-        credential: dimension === "identity" ? entry.key_name : null,
-        model: dimension === "identity" ? model : null,
+        credential: dimension === "identity" || dimension === "credential" ? entry.key_name : null,
+        model: dimension === "identity" || dimension === "model" ? model : null,
         route: dimension === "identity" ? entry.route : null,
-        profile_id: dimension === "identity" ? profileId : null,
-        profile_name: dimension === "identity" ? entry.profile_name ?? null : null,
+        profile_id: dimension === "identity" || dimension === "profile" ? profileId : null,
+        profile_name: dimension === "identity" || dimension === "profile" ? entry.profile_name ?? null : null,
         endpoint: dimension === "endpoint" ? endpoint : null,
         status_code: dimension === "statusCode" ? entry.status : null,
         outcome: dimension === "outcome" ? entry.stream_outcome ?? null : null,
@@ -178,9 +184,24 @@ export function serializeLogSampleGroupsCsv(groups: LogSampleGroup[]): string {
     ]);
     return csvDocument(LOG_SAMPLE_CSV_HEADER, rows);
   }
-  const keyHeader = dimension === "endpoint" ? "endpoint" : dimension === "statusCode" ? "status_code" : "stream_outcome";
+  if (dimension === "profile") {
+    const rows = groups.map((group) => [
+      group.profile_id ?? "",
+      group.profile_name ?? "",
+      ...sampleMetricCells(group)
+    ]);
+    return csvDocument(["profile_id", "profile_name", ...SAMPLE_METRIC_HEADERS], rows);
+  }
+  const keyHeader = dimension === "model" ? "model"
+    : dimension === "credential" ? "credential"
+      : dimension === "endpoint" ? "endpoint"
+        : dimension === "statusCode" ? "status_code" : "stream_outcome";
   const rows = groups.map((group) => [
-    dimension === "endpoint" ? group.endpoint ?? "" : dimension === "statusCode" ? group.status_code ?? "" : group.outcome ?? "",
+    dimension === "model" ? group.model ?? ""
+      : dimension === "credential" ? group.credential ?? ""
+        : dimension === "endpoint" ? group.endpoint ?? ""
+          : dimension === "statusCode" ? group.status_code ?? ""
+            : group.outcome ?? "",
     ...sampleMetricCells(group)
   ]);
   return csvDocument([keyHeader, ...SAMPLE_METRIC_HEADERS], rows);
@@ -204,12 +225,51 @@ export function downloadLogSampleGroupsCsv(
 
 /** Identity/filter target of one sample group, used to reopen it in the logs page. */
 export type LogSampleGroupTarget =
-  | { host: string; model: string | null; route: RequestLogEntry["route"]; profile_id: string | null }
-  | { endpoint: string }
-  | { statusCode: number }
-  | { outcome: StreamOutcome | null };
+  | { kind: "identity"; host: string; model: string | null; route: RequestLogEntry["route"]; profile_id: string | null }
+  | { kind: "model"; model: string }
+  | { kind: "profile"; profile_id: string | null }
+  | { kind: "credential"; credential: string | null }
+  | { kind: "endpoint"; endpoint: string }
+  | { kind: "statusCode"; statusCode: number }
+  | { kind: "outcome"; outcome: StreamOutcome | null };
 
 function sampleGroupView(group: LogSampleGroup, profileOptions?: readonly AnalyticsProfileOption[]) {
+  if (group.dimension === "model") {
+    const label = group.model ?? "未知模型";
+    return {
+      primary: label,
+      secondary: "模型",
+      sourcePrimary: "按模型聚合",
+      sourceSecondary: "目标模型优先 · 与请求日志共用筛选",
+      aria: `在日志中查看 模型 ${label}`,
+      searchText: `${label} 模型`,
+      target: group.model ? { kind: "model", model: group.model } as LogSampleGroupTarget : null
+    };
+  }
+  if (group.dimension === "profile") {
+    const label = profileRowLabel(profileOptions, group.profile_id, group.profile_name);
+    return {
+      primary: label,
+      secondary: "档案",
+      sourcePrimary: "按档案聚合",
+      sourceSecondary: "与请求日志共用筛选",
+      aria: `在日志中查看 档案 ${label}`,
+      searchText: `${label} 档案 ${group.profile_id ?? "未记录档案"}`,
+      target: { kind: "profile", profile_id: group.profile_id } as LogSampleGroupTarget
+    };
+  }
+  if (group.dimension === "credential") {
+    const label = group.credential ?? "未标注凭据";
+    return {
+      primary: label,
+      secondary: "凭据",
+      sourcePrimary: "按凭据标签聚合",
+      sourceSecondary: "与请求日志共用筛选",
+      aria: `在日志中查看 凭据 ${label}`,
+      searchText: `${label} 凭据`,
+      target: { kind: "credential", credential: group.credential } as LogSampleGroupTarget
+    };
+  }
   if (group.dimension === "endpoint") {
     const label = group.endpoint ?? "未记录端点";
     return {
@@ -219,7 +279,7 @@ function sampleGroupView(group: LogSampleGroup, profileOptions?: readonly Analyt
       sourceSecondary: "与请求日志共用筛选",
       aria: `在日志中查看 端点 ${label}`,
       searchText: `${label} 端点`,
-      target: group.endpoint ? { endpoint: group.endpoint } as LogSampleGroupTarget : null
+      target: group.endpoint ? { kind: "endpoint", endpoint: group.endpoint } as LogSampleGroupTarget : null
     };
   }
   if (group.dimension === "statusCode") {
@@ -231,7 +291,7 @@ function sampleGroupView(group: LogSampleGroup, profileOptions?: readonly Analyt
       sourceSecondary: "与请求日志共用筛选",
       aria: `在日志中查看 状态码 ${label}`,
       searchText: `${label} 状态码`,
-      target: group.status_code !== null ? { statusCode: group.status_code } as LogSampleGroupTarget : null
+      target: group.status_code !== null ? { kind: "statusCode", statusCode: group.status_code } as LogSampleGroupTarget : null
     };
   }
   if (group.dimension === "outcome") {
@@ -243,7 +303,7 @@ function sampleGroupView(group: LogSampleGroup, profileOptions?: readonly Analyt
       sourceSecondary: "与请求日志共用筛选",
       aria: `在日志中查看 结果 ${label}`,
       searchText: `${label} 结果分类 结果`,
-      target: { outcome: group.outcome } as LogSampleGroupTarget
+      target: { kind: "outcome", outcome: group.outcome } as LogSampleGroupTarget
     };
   }
   const route = group.route ?? "primary";
@@ -255,7 +315,7 @@ function sampleGroupView(group: LogSampleGroup, profileOptions?: readonly Analyt
     sourceSecondary: `${routeLabel(route)} · ${profileLabel}`,
     aria: `在日志中查看 ${group.host}${group.model ? ` ${group.model}` : ""} · ${profileLabel}`,
     searchText: `${group.host} ${group.model ?? "未知模型"} ${group.credential ?? "未记录凭据"} ${routeLabel(route)} ${profileLabel}`,
-    target: { host: group.host, model: group.model, route, profile_id: group.profile_id } as LogSampleGroupTarget
+    target: { kind: "identity", host: group.host, model: group.model, route, profile_id: group.profile_id } as LogSampleGroupTarget
   };
 }
 
@@ -294,16 +354,26 @@ export function LogSampleGroups({ logs, stale, onOpenInLogs, onOpenRequest, prof
     return (order === "generation" ? left - right : right - left) || b.count - a.count;
   });
   const placeholder = dimension === "identity" ? "上游、模型或凭据标签"
-    : dimension === "endpoint" ? "端点"
-      : dimension === "statusCode" ? "状态码"
-        : "结果分类";
-  const note = dimension === "identity"
-    ? "按上游、凭据标签、通道、模型与档案分组；模型优先取目标模型。平均首响应与平均首响应后只统计带有效样本的调用，无样本显示“-”；平均生成速度只统计带有效生成样本的调用，无样本显示“-”；同名凭据无法区分，以上不代表上游健康状态。"
-    : dimension === "endpoint"
-      ? "按端点分组；平均首响应与平均首响应后只统计带有效样本的调用，无样本显示“-”；平均生成速度只统计带有效生成样本的调用，无样本显示“-”；以上不代表上游健康状态。"
-      : dimension === "statusCode"
-        ? "按 HTTP 状态码分组；平均首响应与平均首响应后只统计带有效样本的调用，无样本显示“-”；平均生成速度只统计带有效生成样本的调用，无样本显示“-”；以上不代表上游健康状态。"
-        : "按结果分类分组；平均首响应与平均首响应后只统计带有效样本的调用，无样本显示“-”；平均生成速度只统计带有效生成样本的调用，无样本显示“-”；以上不代表上游健康状态。";
+    : dimension === "model" ? "模型"
+      : dimension === "profile" ? "档案"
+        : dimension === "credential" ? "凭据标签"
+          : dimension === "endpoint" ? "端点"
+            : dimension === "statusCode" ? "状态码"
+              : "结果分类";
+  const notePrefix = dimension === "identity"
+    ? "按上游、凭据标签、通道、模型与档案分组；模型优先取目标模型。同名凭据无法区分；"
+    : dimension === "model"
+      ? "按模型分组（优先目标模型，否则来源模型）；未知模型不提供下钻；"
+      : dimension === "profile"
+        ? "按路由档案分组（含未记录档案）；"
+        : dimension === "credential"
+          ? "按上游凭据标签分组（含未标注凭据）；同名凭据无法区分；"
+          : dimension === "endpoint"
+            ? "按端点分组；"
+            : dimension === "statusCode"
+              ? "按 HTTP 状态码分组；"
+              : "按结果分类分组；";
+  const note = `${notePrefix}平均首响应与平均首响应后只统计带有效样本的调用，无样本显示“-”；平均生成速度只统计带有效生成样本的调用，无样本显示“-”；以上不代表上游健康状态。`;
   return <section className="log-sample-groups" aria-labelledby={headingId} aria-describedby={descriptionId}>
     <header className="log-sample-heading">
       <h3 id={headingId}>分组明细</h3>
@@ -321,6 +391,9 @@ export function LogSampleGroups({ logs, stale, onOpenInLogs, onOpenRequest, prof
       </select></label>
       <label>分组方式<select className="input log-sample-dimension" value={dimension} onChange={(event) => setDimension(event.target.value as LogSampleGroupDimension)}>
         <option value="identity">上游 · 凭据 · 通道 · 模型 · 档案</option>
+        <option value="model">模型</option>
+        <option value="profile">档案</option>
+        <option value="credential">凭据</option>
         <option value="endpoint">端点</option>
         <option value="statusCode">状态码</option>
         <option value="outcome">结果分类</option>

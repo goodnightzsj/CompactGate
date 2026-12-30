@@ -1,3 +1,16 @@
+## 2026-12-31 · 样本概览按模型、档案与凭据分组
+
+样本概览“分组方式”新增“模型”“档案”“凭据”三个独立维度，可跨上游聚合查看调用、失败率与耗时，并按所选维度下钻日志或导出 CSV。
+
+- 维度与偏好（`src/ui/logs/log-sample-prefs.ts`）：`LogSampleGroupDimension` 扩展为 `identity | model | profile | credential | endpoint | statusCode | outcome`，`DIMENSIONS` 同步，本地偏好可直接持久化新维度。
+- 分组与 CSV（`src/ui/logs/LogSampleGroups.tsx`）：
+  - `buildLogSampleGroups` 新增 `model`（键为 `target_model ?? source_model`）、`profile`（`profile_id`，保留 `profile_name`）、`credential`（`key_name`）分组键与字段。
+  - `serializeLogSampleGroupsCsv`：模型/凭据维度列头为 `model` / `credential`；档案维度为 `profile_id,profile_name` 两列，其余指标列不变；文件名后缀沿用 `-model` / `-profile` / `-credential`。
+  - `LogSampleGroupTarget` 改为带 `kind` 判别字段的联合类型（identity / model / profile / credential / endpoint / statusCode / outcome）；模型视图按“目标模型优先”聚合，未知模型不提供下钻（与端点空值一致），档案与凭据含未记录/未标注组并可精确下钻。
+  - 查找框占位符与维度说明补齐三个新维度；分组方式下拉新增“模型 / 档案 / 凭据”选项。
+- Studio 接线（`src/ui/app/useStudioPageModels.ts`）：`onLogSampleFilter` 改为按 `kind` 分派：模型写入日志搜索（`q`），档案写入 `profile_id`（含空值），凭据写入 `key_name`（含空值）。
+- 测试：`test/ui-log-sample-open-logs.test.tsx`（新维度选项、分组标签、下钻目标与未知模型无按钮）、`test/ui-drilldown-route.test.tsx`（模型/档案/凭据筛选写入与清理）、`test/ui-log-status.test.ts`（三个新维度 CSV 列头与行）、`test/ui-log-sample-prefs.test.ts`（新维度偏好往返）。
+
 ## 2026-12-30 · 命令面板：错误日志入口与按请求 ID 打开
 
 命令面板新增“查看错误日志”操作；输入请求 UUID 或含 `open=<uuid>` 的日志链接时，追加并优先显示“打开请求 <uuid>”，执行后在日志页按该 ID 展开请求详情。
