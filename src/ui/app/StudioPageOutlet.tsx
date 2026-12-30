@@ -143,7 +143,7 @@ export function StudioPageOutlet({
         </div>
       )}
 
-      {currentPage === "dashboard" && <DashboardPage {...dashboardPage} onNavigate={onNavigate} onOpenLog={openLogRequest} onOpenErrorLogs={openErrorLogs} />}
+      {currentPage === "dashboard" && <DashboardPage {...dashboardPage} onNavigate={onNavigate} onOpenLog={openLogRequest} onOpenErrorLogs={openErrorLogs} onOpenLogs={openLogs} />}
 
       {currentPage === "analytics" && <AnalyticsDashboardPage preferences={analyticsPreferences} onPreferencesChange={setAnalyticsPreferences} onNavigate={onNavigate} onOpenLogs={openLogs} onOpenLog={openLogRequest} snapshot={analyticsSnapshot} profileOptions={profileOptions} />}
 

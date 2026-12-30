@@ -41,4 +41,6 @@ it("aggregates the recent pulse into 30 one-minute buckets", () => {
   expect(markup).toContain("66.7%");
   expect(markup.match(/class="pulse-bar(?: |")/g)?.length).toBe(30);
   expect(markup).toContain("最近 30 分钟 3 次请求，1 次错误");
+  expect(markup).toContain('role="img"');
+  expect(markup).not.toContain("is-clickable");
 });

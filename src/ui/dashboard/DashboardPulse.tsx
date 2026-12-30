@@ -1,4 +1,4 @@
-import type { RequestLogEntry } from "../../shared/types.js";
+import type { LogDrilldownFilter, RequestLogEntry } from "../../shared/types.js";
 import { logStatusKind } from "../logs/log-utils.js";
 
 const PULSE_WINDOW_MINUTES = 30;
@@ -14,7 +14,11 @@ interface PulseBucket {
  * last half hour, error share painted at the top of each bar. It is derived
  * from the loaded log page (not a full-database statistic) and says so.
  */
-export function DashboardPulse({ logs }: { logs: RequestLogEntry[] }) {
+export function DashboardPulse({ logs, onOpenLogs }: {
+  logs: RequestLogEntry[];
+  /** Opens logs filtered to one minute bucket's [from, to) window. */
+  onOpenLogs?: (filter: LogDrilldownFilter) => void;
+}) {
   const now = Date.now();
   const buckets: PulseBucket[] = Array.from({ length: PULSE_WINDOW_MINUTES }, () => ({ requests: 0, errors: 0 }));
   for (const entry of logs) {
@@ -49,20 +53,41 @@ export function DashboardPulse({ logs }: { logs: RequestLogEntry[] }) {
           <span><strong>{successRate}</strong> 成功</span>
         </div>
       </div>
-      <div className="dashboard-pulse-chart" role="img" aria-label={summary}>
+      <div className="dashboard-pulse-chart" role={onOpenLogs ? "group" : "img"} aria-label={summary}>
         {buckets.map((bucket, index) => {
           const height = bucket.requests === 0 ? 0 : Math.max(10, Math.round((bucket.requests / max) * 100));
           const errorShare = bucket.errors === 0 ? 0 : Math.min(100, Math.round((bucket.errors / Math.max(1, bucket.requests)) * 100));
           const minutesAgo = PULSE_WINDOW_MINUTES - 1 - index;
+          const relative = minutesAgo === 0 ? "刚刚" : `${minutesAgo} 分钟前`;
+          const title = `${relative}：${bucket.requests} 请求，${bucket.errors} 错误`;
+          const fill = (
+            <span className="pulse-bar-fill" style={{ height: `${height}%` }}>
+              {errorShare > 0 && <span className="pulse-bar-error" style={{ height: `${errorShare}%` }} />}
+            </span>
+          );
+          if (onOpenLogs && bucket.requests > 0) {
+            const to = now - minutesAgo * PULSE_BUCKET_MS;
+            const from = to - PULSE_BUCKET_MS;
+            return (
+              <button
+                key={index}
+                type="button"
+                className="pulse-bar has-requests is-clickable"
+                aria-label={`查看 ${relative}（${bucket.requests} 请求，${bucket.errors} 错误）的日志`}
+                title={`${title}。点击查看该分钟日志`}
+                onClick={() => onOpenLogs({ from: new Date(from).toISOString(), to: new Date(to).toISOString() })}
+              >
+                {fill}
+              </button>
+            );
+          }
           return (
             <span
               key={index}
               className={`pulse-bar ${bucket.requests > 0 ? "has-requests" : ""}`}
-              title={`${minutesAgo === 0 ? "刚刚" : `${minutesAgo} 分钟前`}：${bucket.requests} 请求，${bucket.errors} 错误`}
+              title={title}
             >
-              <span className="pulse-bar-fill" style={{ height: `${height}%` }}>
-                {errorShare > 0 && <span className="pulse-bar-error" style={{ height: `${errorShare}%` }} />}
-              </span>
+              {fill}
             </span>
           );
         })}

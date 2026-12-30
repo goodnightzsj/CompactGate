@@ -1715,6 +1715,18 @@ button.analytics-scene-legend-item:focus-visible {
   min-width: 0;
 }
 
+.pulse-bar.is-clickable {
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
+}
+
+.pulse-bar.is-clickable:hover .pulse-bar-fill { filter: brightness(1.08); }
+.pulse-bar.is-clickable:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+
 .pulse-bar-fill {
   position: relative;
   display: flex;

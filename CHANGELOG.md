@@ -1,3 +1,12 @@
+## 2026-12-30 · 总览实时脉搏按分钟下钻日志
+
+总览“实时脉搏”的 30 根分钟柱中，有请求的柱体现在可点击，按该分钟 `[from, to)` 范围打开日志页；无请求柱保持静态。
+
+- 脉搏图（`src/ui/dashboard/DashboardPulse.tsx`）：新增可选 `onOpenLogs?: (filter: LogDrilldownFilter) => void`；提供时容器 `role` 由 `img` 变为 `group`（保留汇总 aria-label），有请求的柱体渲染为 `.pulse-bar.has-requests.is-clickable` 按钮，`aria-label="查看 <刚刚/ N 分钟前>（X 请求，Y 错误）的日志"`，`title` 追加“点击查看该分钟日志”，点击传入 `{ from, to }`（该分钟起止 ISO 时间）；无请求柱与未提供回调时保持原静态 `<span>` 与 `role="img"`。
+- 总览接线（`DashboardPage.tsx`、`StudioPageOutlet.tsx`）：`DashboardPage` 新增可选 `onOpenLogs` 并传给 `DashboardPulse`，Studio 传入 `openLogs`。
+- 样式（`dashboard.css`）：`.pulse-bar.is-clickable` 重置按钮边框/背景/内边距，悬停提亮填充，键盘焦点可见轮廓。
+- 测试：新增 `test/ui-dashboard-pulse-drilldown.test.tsx`（按钮数量、aria/title、点击分钟范围）；扩展 `test/ui-decision-timeline.test.tsx`（无回调时保持 `role="img"` 与静态柱体）。
+
 ## 2026-12-30 · 健康页调度事件导出 CSV
 
 健康页“最近调度事件”区块新增“导出 CSV”，按页面顺序导出事件的结构化字段，空列表时禁用。
