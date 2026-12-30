@@ -1327,6 +1327,12 @@
   overflow-wrap: anywhere;
 }
 
+.config-preview-result-actions {
+  grid-column: 1 / -1;
+  display: flex;
+  justify-content: flex-end;
+}
+
 .config-preview-mono {
   font-family: var(--font-mono);
   font-size: 0.78rem;

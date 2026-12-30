@@ -142,7 +142,8 @@
     min-height: 44px;
   }
   .analytics-trend-open,
-  .analytics-scene-trend-open {
+  .analytics-scene-trend-open,
+  .config-preview-result-actions .btn {
     min-height: 44px;
   }
 }

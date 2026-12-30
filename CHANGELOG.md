@@ -1,3 +1,12 @@
+## 2026-12-30 · 路由试算结果复制
+
+路由试算结果区新增“复制试算结果”，把本次试算的路由判定字段按白名单序列化为 JSON，便于在排查或讨论分流时粘贴。
+
+- 摘要模块（`src/ui/config/route-preview-summary.ts`）：新增 `RoutePreviewSummary`、`buildRoutePreviewSummary(preview, now)` 与 `serializeRoutePreviewSummary`；显式挑选请求方法/路径、路由、压缩模式、判定来源、上游 origin 与 pathname（从 `upstream_url` 解析后只保留 `origin` / `pathname`，不复制原始 URL）、上游协议、协议转换方式、源/目标模型、改写标记、`used_draft`、档案/密钥选择与原因、Claude 场景及文本字节数。
+- 试算面板（`ConfigPreviewPanel.tsx`）：有试算结果时在结果区顶部渲染 `.config-preview-result-actions` 与 `CopyActionButton`“复制试算结果 / 已复制”（`aria-label="复制试算结果"`）。
+- 样式（`config.css`、`responsive.css`）：结果操作区跨两列右对齐；≤640px/粗指针下按钮最小高度 44px。
+- 测试：扩展 `test/ui-route-preview.test.ts`（按钮渲染、完整摘要字段、`upstream_url` 内嵌凭据/查询参数不进入复制内容）。
+
 ## 2026-12-30 · 手动创建配置版本备份
 
 “备份与迁移”页的版本备份区新增“立即备份”，可随时把当前已保存配置复制为一份新备份，与自动备份共享同一命名规则、0600 权限与最近 3 份轮换。

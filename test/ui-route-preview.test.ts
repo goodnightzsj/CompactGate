@@ -2,6 +2,10 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { ConfigPreviewPanel } from "../src/ui/config/ConfigPreviewPanel.js";
+import {
+  buildRoutePreviewSummary,
+  serializeRoutePreviewSummary
+} from "../src/ui/config/route-preview-summary.js";
 import { RouteRulesGrid } from "../src/ui/routes/RouteRulesGrid.js";
 
 describe("route preview request ordering", () => {
@@ -61,5 +65,73 @@ describe("route preview request ordering", () => {
     expect(markup).toContain("https://openai.example/v1/responses");
     expect(markup).not.toContain("synthetic-pass");
     expect(markup).not.toContain("synthetic-query");
+    expect(markup).toContain('aria-label="复制试算结果"');
+    expect(markup).toContain("复制试算结果");
+  });
+
+  it("builds a shareable route preview summary without upstream URL credentials or query tokens", () => {
+    const preview = {
+      route: "claude" as const,
+      compaction_mode: null,
+      detection_source: "path" as const,
+      method: "POST",
+      path: "/anthropic/v1/messages",
+      upstream_url: "https://synthetic-user:synthetic-pass@openai.example/v1/responses?token=synthetic-query",
+      upstream_host: "openai.example",
+      ingress_protocol: "anthropic_messages" as const,
+      upstream_protocol: "openai_responses" as const,
+      translation_mode: "translate" as const,
+      source_model: "claude-opus-4-1",
+      target_model: "gpt-5.5",
+      body_rewritten: true,
+      stream_removed: false,
+      used_draft: true,
+      profile_id: "profile-a",
+      profile_name: "Synthetic Claude",
+      profile_source: "scene" as const,
+      profile_selection_reason: "priority" as const,
+      key_id: "key-1",
+      key_label: "primary",
+      key_selection_reason: "priority_fill" as const,
+      claude_scene: "long_context" as const,
+      scene_text_bytes: 2048
+    };
+    const now = new Date("2026-12-30T00:00:00.000Z");
+    expect(buildRoutePreviewSummary(preview, now)).toEqual({
+      version: 1,
+      generated_at: "2026-12-30T00:00:00.000Z",
+      request: { method: "POST", path: "/anthropic/v1/messages" },
+      result: {
+        route: "claude",
+        compaction_mode: null,
+        detection_source: "path",
+        upstream_origin: "https://openai.example",
+        upstream_path: "/v1/responses",
+        upstream_host: "openai.example",
+        ingress_protocol: "anthropic_messages",
+        upstream_protocol: "openai_responses",
+        translation_mode: "translate",
+        source_model: "claude-opus-4-1",
+        target_model: "gpt-5.5",
+        body_rewritten: true,
+        stream_removed: false,
+        used_draft: true,
+        profile_id: "profile-a",
+        profile_name: "Synthetic Claude",
+        profile_source: "scene",
+        profile_selection_reason: "priority",
+        key_id: "key-1",
+        key_label: "primary",
+        key_selection_reason: "priority_fill",
+        claude_scene: "long_context",
+        scene_text_bytes: 2048
+      }
+    });
+    const serialized = serializeRoutePreviewSummary(preview, now);
+    expect(serialized).toContain('"upstream_path": "/v1/responses"');
+    expect(serialized).not.toContain("synthetic-user");
+    expect(serialized).not.toContain("synthetic-pass");
+    expect(serialized).not.toContain("synthetic-query");
+    expect(serialized).not.toContain("upstream_url");
   });
 });

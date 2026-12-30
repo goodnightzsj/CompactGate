@@ -3,6 +3,8 @@ import { CLAUDE_SCENE_LABELS } from "../../shared/claude-scheduling.js";
 import { routeLabel } from "../../shared/route-meta.js";
 import type { RoutePreviewResponse } from "../../shared/types.js";
 import type { RoutePreviewMethod } from "../hooks/useRoutePreviewAction.js";
+import { CopyActionButton } from "../shared/CopyActionButton.js";
+import { serializeRoutePreviewSummary } from "./route-preview-summary.js";
 import { upstreamProtocolLabel } from "./profile-utils.js";
 
 export function ConfigPreviewPanel({
@@ -114,6 +116,16 @@ export function ConfigPreviewPanel({
               : "基于已保存的配置，不包含未保存草稿。"}</p>
       {preview ? (
         <div className="config-preview-result">
+          <div className="config-preview-result-actions">
+            <CopyActionButton
+              className="config-preview-copy-result"
+              ariaLabel="复制试算结果"
+              idleText="复制试算结果"
+              copiedText="已复制"
+              copiedStatus="已复制试算结果"
+              getText={() => serializeRoutePreviewSummary(preview)}
+            />
+          </div>
           <div><span className="field-hint">路由</span><div><span className={`route-chip ${preview.route}`}>{routeLabel(preview.route)}</span></div></div>
           <div><span className="field-hint">压缩模式</span><div><code>{preview.compaction_mode ?? "-"}</code></div></div>
           <div><span className="field-hint">判定来源</span><div><code>{preview.detection_source ?? "-"}</code></div></div>
