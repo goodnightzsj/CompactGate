@@ -71,6 +71,70 @@ describe("LogSavedViews active state", () => {
     }
   });
 
+  it("renames a saved view in place and rejects duplicate names", async () => {
+    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+    const errorView = createLogSavedView("错误", {
+      route: "all",
+      status: "error",
+      host: ALL_HOSTS_FILTER,
+      search: ""
+    }, 11);
+    const slowView = createLogSavedView("慢请求", {
+      route: "all",
+      status: "all",
+      host: ALL_HOSTS_FILTER,
+      search: "",
+      minDurationMs: 5000
+    }, 12);
+    writeLogViews([errorView, slowView]);
+    const container = document.createElement("div");
+    document.body.append(container);
+    const root = createRoot(container);
+    const setValue = async (input: HTMLInputElement, value: string) => {
+      await act(async () => {
+        Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, "value")!.set!.call(input, value);
+        input.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+    };
+    try {
+      await act(async () => root.render(<Harness />));
+      await act(async () => container.querySelector<HTMLButtonElement>('button[aria-label="重命名视图 错误"]')!.click());
+      let input = container.querySelector<HTMLInputElement>(".logs-saved-view-rename-form input")!;
+      expect(input.value).toBe("错误");
+
+      await setValue(input, "慢请求");
+      await act(async () => {
+        container.querySelector<HTMLFormElement>(".logs-saved-view-rename-form")!
+          .dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+      });
+      expect(container.querySelector(".logs-saved-view-error")?.textContent).toBe("已存在同名视图。");
+      expect(readLogViews().map((view) => view.name)).toEqual(["错误", "慢请求"]);
+
+      input = container.querySelector<HTMLInputElement>(".logs-saved-view-rename-form input")!;
+      await setValue(input, "  错误 2  ");
+      await act(async () => {
+        container.querySelector<HTMLFormElement>(".logs-saved-view-rename-form")!
+          .dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+      });
+      expect(container.querySelector(".logs-saved-view-rename-form")).toBeNull();
+      expect(readLogViews().map((view) => ({ id: view.id, name: view.name }))).toEqual([
+        { id: errorView.id, name: "错误 2" },
+        { id: slowView.id, name: "慢请求" }
+      ]);
+      expect([...container.querySelectorAll(".logs-saved-view-apply")].map((button) => button.textContent)).toEqual(["错误 2", "慢请求"]);
+
+      await act(async () => container.querySelector<HTMLButtonElement>('button[aria-label="重命名视图 慢请求"]')!.click());
+      const renameInput = container.querySelector<HTMLInputElement>(".logs-saved-view-rename-form input")!;
+      await act(async () => {
+        renameInput.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+      });
+      expect(container.querySelector(".logs-saved-view-rename-form")).toBeNull();
+      expect(container.querySelectorAll(".logs-saved-view")).toHaveLength(2);
+    } finally {
+      await act(async () => root.unmount());
+    }
+  });
+
   it("tracks a view applied from outside the saved-view controls", async () => {
     vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
     const saved = createLogSavedView("超时", {

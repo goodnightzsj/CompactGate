@@ -1,3 +1,11 @@
+## 2026-12-30 · 已保存日志视图重命名
+
+日志页的已保存筛选视图支持原地重命名：保留原视图 ID、筛选条件与活动/已修改状态，名称冲突或为空时拒绝并提示。
+
+- 工具栏（`src/ui/logs/LogSavedViews.tsx`）：每个已存视图新增 `.logs-saved-view-rename` 按钮（`aria-label="重命名视图 <名称>"`，显示 `✎`）；点击后视图替换为 `.logs-saved-view-rename-form` 内联表单（输入框 `aria-label="重命名视图 <名称>"`、保存 / 取消），Enter 提交、Esc 取消；提交去除首尾空白并限制 `LOG_VIEW_NAME_MAX`，空名称提示“视图名称不能为空。”，与其他视图同名提示“已存在同名视图。”；成功后写回 localStorage 并保持 `activeViewId`。
+- 样式（`src/ui/styles/app/logs.css`）：`.logs-saved-view-rename` 与更新/删除按钮一致的 32px 高度与分隔线，`pointer: coarse` 下最小高度 44px。
+- 测试：扩展 `test/ui-log-saved-view-state.test.tsx`（重名拒绝且不落盘、原地重命名保留 ID、视图文本更新、Esc 取消）。
+
 ## 2026-12-30 · 样本概览最近结果可打开具体请求
 
 样本概览每组“最近 N 次”结果条现在可逐个点击，直接打开对应请求的日志详情，便于从失败分布定位到具体请求。

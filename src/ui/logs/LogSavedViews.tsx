@@ -32,10 +32,14 @@ export function LogSavedViews({
   const [views, setViews] = useState<LogSavedView[]>(() => readLogViews());
   const [naming, setNaming] = useState(false);
   const [name, setName] = useState("");
+  const [renamingId, setRenamingId] = useState<string | null>(null);
+  const [renameName, setRenameName] = useState("");
+  const [renameError, setRenameError] = useState<string | null>(null);
   const [activeViewId, setActiveViewId] = useState<string | null>(null);
   const [storageError, setStorageError] = useState<string | null>(null);
   const [importFeedback, setImportFeedback] = useState<{ tone: "ok" | "error"; text: string } | null>(null);
   const inputRef = useRef<HTMLInputElement>(null);
+  const renameInputRef = useRef<HTMLInputElement>(null);
   const importInputRef = useRef<HTMLInputElement>(null);
   const matchedView = views.find((view) => logViewMatchesFilters(view, filters)) ?? null;
   const matchedViewId = matchedView?.id ?? null;
@@ -49,6 +53,10 @@ export function LogSavedViews({
   useEffect(() => {
     if (naming) inputRef.current?.focus();
   }, [naming]);
+
+  useEffect(() => {
+    if (renamingId) renameInputRef.current?.focus();
+  }, [renamingId]);
 
   function persist(next: LogSavedView[]) {
     setViews(next);
@@ -84,6 +92,36 @@ export function LogSavedViews({
   function cancelNaming() {
     setNaming(false);
     setName("");
+  }
+
+  function startRename(view: LogSavedView) {
+    setNaming(false);
+    setName("");
+    setRenamingId(view.id);
+    setRenameName(view.name);
+    setRenameError(null);
+    setImportFeedback(null);
+  }
+
+  function cancelRename() {
+    setRenamingId(null);
+    setRenameName("");
+    setRenameError(null);
+  }
+
+  function submitRename(event: FormEvent, id: string) {
+    event.preventDefault();
+    const trimmed = renameName.trim();
+    if (!trimmed) {
+      setRenameError("视图名称不能为空。");
+      return;
+    }
+    if (views.some((view) => view.id !== id && view.name === trimmed)) {
+      setRenameError("已存在同名视图。");
+      return;
+    }
+    persist(views.map((view) => view.id === id ? { ...view, name: trimmed } : view));
+    cancelRename();
   }
 
   function exportViews() {
@@ -128,6 +166,37 @@ export function LogSavedViews({
       {views.map((view) => {
         const isActive = logViewMatchesFilters(view, filters);
         const isModified = activeView?.id === view.id && activeViewModified;
+        if (renamingId === view.id) {
+          return (
+            <form
+              className="logs-saved-view-form logs-saved-view-rename-form"
+              key={view.id}
+              onSubmit={(event) => submitRename(event, view.id)}
+            >
+              <input
+                ref={renameInputRef}
+                className="logs-saved-view-input"
+                type="text"
+                value={renameName}
+                maxLength={LOG_VIEW_NAME_MAX}
+                aria-label={`重命名视图 ${view.name}`}
+                onChange={(event) => {
+                  setRenameName(event.target.value);
+                  setRenameError(null);
+                }}
+                onKeyDown={(event) => {
+                  if (event.key === "Escape") {
+                    event.preventDefault();
+                    cancelRename();
+                  }
+                }}
+              />
+              <button type="submit" className="btn btn-sm logs-saved-view-submit" disabled={!renameName.trim()}>保存</button>
+              <button type="button" className="btn btn-sm logs-saved-view-cancel" onClick={cancelRename}>取消</button>
+              {renameError && <span className="logs-saved-view-error" role="alert">{renameError}</span>}
+            </form>
+          );
+        }
         return (
           <span
             className={`logs-saved-view${isActive ? " is-active" : ""}${isModified ? " is-modified" : ""}`}
@@ -156,6 +225,15 @@ export function LogSavedViews({
                 更新
               </button>
             )}
+            <button
+              type="button"
+              className="logs-saved-view-rename"
+              aria-label={`重命名视图 ${view.name}`}
+              title="重命名视图"
+              onClick={() => startRename(view)}
+            >
+              ✎
+            </button>
             <button
               type="button"
               className="logs-saved-view-remove"
@@ -194,7 +272,7 @@ export function LogSavedViews({
           className="btn btn-sm logs-saved-view-save"
           disabled={!hasActiveFilters}
           title={hasActiveFilters ? "把当前筛选保存为视图" : "先设置筛选条件再保存视图"}
-          onClick={() => { setName(""); setNaming(true); }}
+          onClick={() => { setRenamingId(null); setRenameError(null); setName(""); setNaming(true); }}
         >
           保存当前筛选
         </button>
