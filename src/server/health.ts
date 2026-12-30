@@ -22,6 +22,7 @@ import type { OAuthStore } from "./oauth-store.js";
 import { publicRouteUrl } from "../shared/route-url.js";
 import { mergeSchedulingEvents } from "./scheduling-events.js";
 import type { Server } from "node:net";
+import os from "node:os";
 
 export function tcpListenAddress(server: Server): string | null {
   const bound = server.address();
@@ -32,11 +33,19 @@ export function tcpListenAddress(server: Server): string | null {
 const PROCESS_STARTED_AT_MS = Date.now() - Math.round(process.uptime() * 1000);
 
 function processRuntime(): HealthProcessRuntime {
+  const memory = process.memoryUsage();
   return {
     pid: process.pid,
     node_version: process.version,
     started_at: new Date(PROCESS_STARTED_AT_MS).toISOString(),
-    uptime_ms: Math.max(0, Date.now() - PROCESS_STARTED_AT_MS)
+    uptime_ms: Math.max(0, Date.now() - PROCESS_STARTED_AT_MS),
+    memory: {
+      rss_bytes: Math.max(0, Math.round(memory.rss)),
+      heap_used_bytes: Math.max(0, Math.round(memory.heapUsed)),
+      heap_total_bytes: Math.max(0, Math.round(memory.heapTotal)),
+      system_total_bytes: os.totalmem(),
+      system_free_bytes: os.freemem()
+    }
   };
 }
 

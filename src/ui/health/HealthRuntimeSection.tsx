@@ -1,6 +1,6 @@
 import type { HealthResponse } from "../../shared/types.js";
 import { compactionModeLabel } from "../logs/log-utils.js";
-import { formatShortDateTime } from "../shared/format.js";
+import { formatByteSize, formatShortDateTime } from "../shared/format.js";
 import { StorageUsageMeter } from "../shared/StorageUsageMeter.js";
 import { formatUptime } from "./health-status.js";
 
@@ -142,6 +142,17 @@ export function HealthRuntimeSection({ health }: { health: HealthResponse | null
               <div><dt>Node.js</dt><dd>{runtime.node_version}</dd></div>
               <div><dt>启动时间</dt><dd>{formatShortDateTime(runtime.started_at)}</dd></div>
               <div><dt>运行时长</dt><dd>{formatUptime(runtime.uptime_ms)}</dd></div>
+              <div><dt>常驻内存 (RSS)</dt><dd>{formatByteSize(runtime.memory.rss_bytes)}</dd></div>
+              <StorageUsageMeter
+                label="堆内存"
+                bytes={runtime.memory.heap_used_bytes}
+                maxBytes={runtime.memory.heap_total_bytes}
+              />
+              <StorageUsageMeter
+                label="系统内存"
+                bytes={Math.max(0, runtime.memory.system_total_bytes - runtime.memory.system_free_bytes)}
+                maxBytes={runtime.memory.system_total_bytes}
+              />
             </dl>
           </article>
         )}

@@ -18,6 +18,13 @@ function health(overrides: {
       node_version: "v22.15.0",
       started_at: "2026-12-29T00:00:00.000Z",
       uptime_ms: 90061000,
+      memory: {
+        rss_bytes: 180 * 1024 * 1024,
+        heap_used_bytes: 64 * 1024 * 1024,
+        heap_total_bytes: 96 * 1024 * 1024,
+        system_total_bytes: 16 * 1024 * 1024 * 1024,
+        system_free_bytes: 6 * 1024 * 1024 * 1024
+      },
       ...overrides.runtime
     },
     logger: {
@@ -93,6 +100,20 @@ it("renders log persistence, Codex client and client identity details", () => {
   expect(markup).toContain("PID 4242");
   expect(markup).toContain("v22.15.0");
   expect(markup).toContain("1 天 1 小时 1 分 1 秒");
+});
+
+it("shows process and system memory usage in the service process card", () => {
+  const markup = renderToStaticMarkup(<HealthRuntimeSection health={health()} />);
+  expect(markup).toContain("常驻内存 (RSS)");
+  expect(markup).toContain("180 MiB");
+  expect(markup).toContain("堆内存");
+  expect(markup).toContain("64.0 MiB / 96.0 MiB · 67%");
+  expect(markup).toContain('aria-label="堆内存"');
+  expect(markup).toContain('aria-valuenow="67"');
+  expect(markup).toContain("系统内存");
+  expect(markup).toContain("10.0 GiB / 16.0 GiB · 63%");
+  expect(markup).toContain('aria-label="系统内存"');
+  expect(markup).toContain('aria-valuenow="63"');
 });
 
 it("shows SQLite and capture storage usage against configured limits", () => {

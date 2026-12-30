@@ -1462,11 +1462,23 @@ export interface HealthSearchFallback {
   };
 }
 
+export interface HealthProcessMemory {
+  /** Resident set size of the CompactGate process. */
+  rss_bytes: number;
+  /** V8 heap in use and the heap currently reserved for the process. */
+  heap_used_bytes: number;
+  heap_total_bytes: number;
+  /** Host memory from os.totalmem()/os.freemem(). */
+  system_total_bytes: number;
+  system_free_bytes: number;
+}
+
 export interface HealthProcessRuntime {
   pid: number;
   node_version: string;
   started_at: string;
   uptime_ms: number;
+  memory: HealthProcessMemory;
 }
 
 export interface HealthResponse {

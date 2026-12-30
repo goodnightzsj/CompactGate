@@ -1,3 +1,12 @@
+## 2026-12-30 · 健康页服务进程内存占用
+
+`/api/health` 与 SSE 快照的 `runtime` 新增进程与系统内存字段，健康页“服务进程”卡片展示常驻内存、堆内存与系统内存占用。
+
+- 共享类型（`src/shared/types.ts`）：新增 `HealthProcessMemory { rss_bytes, heap_used_bytes, heap_total_bytes, system_total_bytes, system_free_bytes }`，`HealthProcessRuntime` 新增 `memory`。
+- 服务端（`src/server/health.ts`）：`processRuntime()` 每次采样读取 `process.memoryUsage()` 与 `os.totalmem()/os.freemem()`，输出 `runtime.memory`；`/api/health`、SSE 快照与健康 JSON 导出均包含该字段。
+- 健康页（`src/ui/health/HealthRuntimeSection.tsx`）：“服务进程”卡片在运行时长后新增“常驻内存 (RSS)”（`formatByteSize`）、“堆内存”（`StorageUsageMeter`，已用/预留）与“系统内存”（`StorageUsageMeter`，已用/总量）三行。
+- 测试：扩展 `test/health-storage.test.ts`（`/api/health` 的 `runtime.memory` 数值范围）与 `test/ui-health-runtime.test.tsx`（服务进程卡片内存文案、百分比与进度条 aria）。
+
 ## 2026-12-30 · 总览实时脉搏按分钟下钻日志
 
 总览“实时脉搏”的 30 根分钟柱中，有请求的柱体现在可点击，按该分钟 `[from, to)` 范围打开日志页；无请求柱保持静态。

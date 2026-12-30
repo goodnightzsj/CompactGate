@@ -23,6 +23,13 @@ it("reports database and capture storage footprint in health", async () => {
   expect(health.runtime.node_version).toBe(process.version);
   expect(Number.isFinite(Date.parse(health.runtime.started_at))).toBe(true);
   expect(health.runtime.uptime_ms).toBeGreaterThanOrEqual(0);
+  const memory = health.runtime.memory;
+  expect(memory.rss_bytes).toBeGreaterThan(0);
+  expect(memory.heap_used_bytes).toBeGreaterThanOrEqual(0);
+  expect(memory.heap_total_bytes).toBeGreaterThan(0);
+  expect(memory.system_total_bytes).toBeGreaterThan(0);
+  expect(memory.system_free_bytes).toBeGreaterThanOrEqual(0);
+  expect(memory.system_free_bytes).toBeLessThanOrEqual(memory.system_total_bytes);
 });
 
 it("returns a zero footprint after scanning an empty capture directory", async () => {
