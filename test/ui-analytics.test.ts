@@ -8,6 +8,8 @@ import type {
 } from "../src/shared/types.js";
 import {
   dateInputsToRange,
+  distributionCsv,
+  distributionRow,
   durationBucketLabel,
   endpointLatencyCsv,
   fetchLogStats,
@@ -21,7 +23,9 @@ import {
   percentChangeLabel,
   periodDeltaLabel,
   platformBreakdown,
+  profileDistributionCsv,
   rangeForPreset,
+  searchRecoveryCsv,
   trendBucketRange,
   trendCsv,
   trendPeriodLogFilter,
@@ -1287,6 +1291,51 @@ describe("analytics data helpers", () => {
     expect(lines[0]).toBe("endpoint,requests,error_requests,average_duration_ms,average_first_token_ms,average_post_first_token_ms,duration_samples,first_token_samples,post_first_token_samples,duration_p50_ms,duration_p95_ms,first_token_p50_ms,first_token_p95_ms,post_first_token_p50_ms,post_first_token_p95_ms");
     expect(lines[1]).toBe("/v1/responses,3,1,1200,300,900,3,2,2,1000,2500,250,500,800,2000");
     expect(lines[2]).toBe("\"/v1/messages,quoted\",1,0,,,,0,0,0,,,,,,");
+  });
+
+  it("exports distribution, profile and search-recovery CSV rows", () => {
+    const distribution = distributionCsv("endpoint", [
+      distributionRow("/v1/responses", metric({ requests: 3, error_requests: 1, total_tokens: 120, average_duration_ms: 450 })),
+      distributionRow("/v1/messages,quoted", metric({ requests: 1 }))
+    ]);
+    expect(distribution.startsWith("﻿")).toBe(true);
+    const lines = distribution.trim().split("\n");
+    expect(lines[0]).toBe("endpoint,requests,error_requests,total_tokens,average_duration_ms");
+    expect(lines[1]).toBe("/v1/responses,3,1,120,450");
+    expect(lines[2]).toBe("\"/v1/messages,quoted\",1,0,0,");
+
+    const profiles = profileDistributionCsv([
+      {
+        profile_id: "codex-a", profile_name: "Codex A", requests: 2, error_requests: 1, usage_observed_requests: 2,
+        input_tokens: 10, output_tokens: 5, cache_read_tokens: 0, cache_creation_tokens: 0, reasoning_tokens: 0,
+        total_tokens: 15, average_duration_ms: 200, average_generation_tps: null
+      },
+      {
+        profile_id: null, profile_name: null, requests: 1, error_requests: 0, usage_observed_requests: 0,
+        input_tokens: 0, output_tokens: 0, cache_read_tokens: 0, cache_creation_tokens: 0, reasoning_tokens: 0,
+        total_tokens: 0, average_duration_ms: null, average_generation_tps: null
+      }
+    ]);
+    const profileLines = profiles.trim().split("\n");
+    expect(profileLines[0]).toBe("profile_id,profile_name,requests,error_requests,total_tokens,average_duration_ms");
+    expect(profileLines[1]).toBe("codex-a,Codex A,2,1,15,200");
+    expect(profileLines[2]).toBe(",,1,0,0,");
+
+    const recovery = searchRecoveryCsv({
+      requests: 4, success_requests: 3, failed_requests: 1, running_requests: 0, searches: 5,
+      reasons: [
+        { reason: "native_error", requests: 3, failed_requests: 1, searches: 4 },
+        { reason: "unsupported", requests: 1, failed_requests: 0, searches: 1 }
+      ],
+      providers: [{ provider: "mysearch", requests: 3 }, { provider: "tavily", requests: 1 }]
+    });
+    const recoveryLines = recovery.trim().split("\n");
+    expect(recoveryLines[0]).toBe("row_type,key,requests,success_requests,failed_requests,running_requests,searches");
+    expect(recoveryLines[1]).toBe("summary,,4,3,1,0,5");
+    expect(recoveryLines[2]).toBe("reason,native_error,3,,1,,4");
+    expect(recoveryLines[3]).toBe("reason,unsupported,1,,0,,1");
+    expect(recoveryLines[4]).toBe("provider,mysearch,3,,,,");
+    expect(recoveryLines[5]).toBe("provider,tavily,1,,,,");
   });
 
   it("formats a month of occupied and empty hours with the current browser timezone on each pass", () => {

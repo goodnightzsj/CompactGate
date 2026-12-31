@@ -928,6 +928,134 @@ describe("dashboard secondary breakdowns", () => {
     }
   });
 
+  it("exports distribution panels, profile distribution and search recovery as CSV", async () => {
+    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+    vi.stubGlobal("ResizeObserver", Observer);
+    const data = snapshot();
+    data.by_route = [
+      { ...metric({ requests: 2, error_requests: 1, total_tokens: 20, average_duration_ms: 100 }), route: "primary" },
+      { ...metric({ requests: 1, error_requests: 0, total_tokens: 10, average_duration_ms: 300 }), route: "claude" }
+    ];
+    data.by_host = [{ ...metric({ requests: 3, error_requests: 1, total_tokens: 30, average_duration_ms: 200 }), host: "api.example.test" }];
+    data.by_model = [{
+      model: "alpha", requests: 2, error_requests: 1, usage_observed_requests: 0,
+      input_tokens: 0, output_tokens: 0, cache_read_tokens: 0, cache_creation_tokens: 0, reasoning_tokens: 0, total_tokens: 10,
+      average_duration_ms: 120, average_first_token_ms: null, average_post_first_token_ms: null, average_generation_tps: null
+    }];
+    data.by_profile = [{
+      profile_id: "codex-a", profile_name: "Codex A", requests: 2, error_requests: 1, usage_observed_requests: 2,
+      input_tokens: 5, output_tokens: 5, cache_read_tokens: 0, cache_creation_tokens: 0, reasoning_tokens: 0,
+      total_tokens: 10, average_duration_ms: 150, average_generation_tps: null
+    }];
+    data.by_scene = [{ scene: "default", requests: 1, error_requests: 0, total_tokens: 5, average_duration_ms: 90 }];
+    data.by_outcome = [{ outcome: "success", requests: 2, error_requests: 0, total_tokens: 10, average_duration_ms: 100 }];
+    data.by_error = [{ error_summary: "upstream timeout", requests: 1, error_requests: 1, total_tokens: 0, average_duration_ms: 800 }];
+    data.search_recovery = {
+      requests: 2, success_requests: 1, failed_requests: 1, running_requests: 0, searches: 3,
+      reasons: [{ reason: "native_error", requests: 2, failed_requests: 1, searches: 3 }],
+      providers: [{ provider: "mysearch", requests: 2 }]
+    };
+    const distributionDownload = vi.spyOn(analyticsData, "downloadDistributionCsv").mockImplementation(() => undefined);
+    const profileDownload = vi.spyOn(analyticsData, "downloadProfileDistributionCsv").mockImplementation(() => undefined);
+    const recoveryDownload = vi.spyOn(analyticsData, "downloadSearchRecoveryCsv").mockImplementation(() => undefined);
+    vi.spyOn(analyticsData, "useLogStats").mockReturnValue({ data, preset: null, loading: false, error: null, refresh: vi.fn() });
+    const container = document.createElement("div");
+    document.body.append(container);
+    const root = createRoot(container);
+    try {
+      function Harness() {
+        const [preferences, setPreferences] = useState<AnalyticsPreferences | null>(null);
+        return (
+          <AnalyticsDashboardPage
+            preferences={preferences}
+            onPreferencesChange={setPreferences}
+            onNavigate={() => undefined}
+            onOpenLogs={() => undefined}
+          />
+        );
+      }
+      await act(async () => root.render(<Harness />));
+      const button = (label: string) => container.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`)!;
+      const labels = [
+        "导出来源分布 CSV", "导出模型分布 CSV", "导出端点分布 CSV", "导出状态码分布 CSV",
+        "导出凭据分布 CSV", "导出档案分布 CSV", "导出 Claude 场景分布 CSV",
+        "导出结果分布 CSV", "导出错误摘要 CSV", "导出搜索回退 CSV"
+      ];
+      for (const label of labels) {
+        expect(button(label).textContent).toBe("导出 CSV");
+      }
+
+      await act(async () => { button("导出来源分布 CSV").click(); });
+      expect(distributionDownload).toHaveBeenLastCalledWith(
+        "source-distribution", "platform",
+        [
+          { key: "GPT", requests: 2, error_requests: 1, total_tokens: 20, average_duration_ms: 100 },
+          { key: "Claude", requests: 1, error_requests: 0, total_tokens: 10, average_duration_ms: 300 }
+        ]
+      );
+      const hostTab = [...container.querySelectorAll<HTMLButtonElement>('[aria-label="来源维度"] button')]
+        .find((element) => element.textContent === "Host")!;
+      await act(async () => hostTab.click());
+      await act(async () => { button("导出来源分布 CSV").click(); });
+      expect(distributionDownload).toHaveBeenLastCalledWith(
+        "source-distribution", "host",
+        [{ key: "api.example.test", requests: 3, error_requests: 1, total_tokens: 30, average_duration_ms: 200 }]
+      );
+
+      await act(async () => { button("导出模型分布 CSV").click(); });
+      expect(distributionDownload).toHaveBeenLastCalledWith(
+        "model-distribution", "model",
+        [{ key: "alpha", requests: 2, error_requests: 1, total_tokens: 10, average_duration_ms: 120 }]
+      );
+      await act(async () => { button("导出端点分布 CSV").click(); });
+      expect(distributionDownload).toHaveBeenLastCalledWith(
+        "endpoint-distribution", "endpoint",
+        [{ key: "/responses", requests: 3, error_requests: 2, total_tokens: 0, average_duration_ms: 1200 }]
+      );
+      await act(async () => { button("导出状态码分布 CSV").click(); });
+      expect(distributionDownload).toHaveBeenLastCalledWith(
+        "status-distribution", "status",
+        [
+          { key: 502, requests: 2, error_requests: 2, total_tokens: 0, average_duration_ms: 800 },
+          { key: 200, requests: 1, error_requests: 0, total_tokens: 0, average_duration_ms: 300 }
+        ]
+      );
+      await act(async () => { button("导出凭据分布 CSV").click(); });
+      expect(distributionDownload).toHaveBeenLastCalledWith(
+        "credential-distribution", "credential",
+        [
+          { key: "primary-a", requests: 2, error_requests: 1, total_tokens: 10, average_duration_ms: 1500 },
+          { key: "", requests: 1, error_requests: 1, total_tokens: 0, average_duration_ms: null }
+        ]
+      );
+      await act(async () => { button("导出 Claude 场景分布 CSV").click(); });
+      expect(distributionDownload).toHaveBeenLastCalledWith(
+        "scene-distribution", "scene",
+        [{ key: "default", requests: 1, error_requests: 0, total_tokens: 5, average_duration_ms: 90 }]
+      );
+      await act(async () => { button("导出结果分布 CSV").click(); });
+      expect(distributionDownload).toHaveBeenLastCalledWith(
+        "outcome-distribution", "stream_outcome",
+        [{ key: "success", requests: 2, error_requests: 0, total_tokens: 10, average_duration_ms: 100 }]
+      );
+      await act(async () => { button("导出错误摘要 CSV").click(); });
+      expect(distributionDownload).toHaveBeenLastCalledWith(
+        "error-summary", "error_summary",
+        [{ key: "upstream timeout", requests: 1, error_requests: 1, total_tokens: 0, average_duration_ms: 800 }]
+      );
+
+      await act(async () => { button("导出档案分布 CSV").click(); });
+      expect(profileDownload).toHaveBeenCalledTimes(1);
+      expect(profileDownload.mock.calls[0][0]).toEqual(data.by_profile);
+
+      await act(async () => { button("导出搜索回退 CSV").click(); });
+      expect(recoveryDownload).toHaveBeenCalledTimes(1);
+      expect(recoveryDownload.mock.calls[0][0]).toEqual(data.search_recovery);
+    } finally {
+      await act(async () => root.unmount());
+    }
+  });
+
   it("renders the first-token histogram and slowest first-token requests with drilldowns", async () => {
     vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
     vi.stubGlobal("ResizeObserver", Observer);

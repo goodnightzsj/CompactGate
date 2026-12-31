@@ -1,3 +1,11 @@
+## 2026-12-31 · 仪表盘分布面板导出 CSV
+
+仪表盘剩余分布面板补齐“导出 CSV”：来源分布、响应模型、端点分布、状态码分布、凭据分布、档案分布、Claude 场景、结果分布、错误摘要与搜索回退。
+
+- 共享导出（`src/ui/analytics/analytics-data.ts`）：新增 `DistributionCsvRow`、`distributionRow(key, row)`、`distributionCsv(keyHeader, rows)`（`<key>,requests,error_requests,total_tokens,average_duration_ms`）、`downloadDistributionCsv(stem, keyHeader, rows)`（`compactgate-<stem>-YYYY-MM-DD.csv`）；`profileDistributionCsv` / `downloadProfileDistributionCsv`（`profile_id,profile_name` 两列键）；`searchRecoveryCsv` / `downloadSearchRecoveryCsv`（`row_type,key,requests,success_requests,failed_requests,running_requests,searches`，含 `summary`、`reason`、`provider` 行）。
+- 仪表盘（`src/ui/analytics/AnalyticsDashboardPage.tsx`）：来源分布按当前维度导出（`platform` 或 `host` 列）；响应模型（`model`，空值沿用“未识别模型”）、端点（`endpoint`）、状态码（`status`）、凭据（`credential`，空值为空串）、Claude 场景（`scene`）、结果分布（`stream_outcome`，空值为空串）、错误摘要（`error_summary`）各新增“导出 CSV”按钮；档案分布复用 `downloadProfileDistributionCsv`；搜索回退面板在存在回退记录时与“查看全部回退日志”并列新增导出按钮。
+- 测试：`test/ui-analytics.test.ts`（`distributionCsv` 转义、`profileDistributionCsv`、`searchRecoveryCsv` 分段行）；`test/ui-analytics-breakdowns.test.tsx`（10 个导出按钮与参数，含来源维度切换为 Host 后的行）。
+
 ## 2026-12-31 · 样本概览错误摘要分组与筛选链接一致性
 
 样本概览新增“错误摘要”分组维度并可下钻日志；范围文案补齐响应模型；日志页与样本概览互切时筛选查询串不再从地址栏 hash 丢失；样本页头部新增“复制筛选链接”。

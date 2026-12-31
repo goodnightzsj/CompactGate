@@ -47,11 +47,15 @@ import {
   compareSortValues,
   dateInputsToRange,
   defaultUsageDates,
+  distributionRow,
+  downloadDistributionCsv,
   downloadEndpointLatencyCsv,
   downloadHourProfileCsv,
   downloadModelLatencyCsv,
   downloadModelPathCsv,
+  downloadProfileDistributionCsv,
   downloadSceneTrendCsv,
+  downloadSearchRecoveryCsv,
   downloadTrendCsv,
   formatGenerationSpeed,
   groupSceneTrend,
@@ -613,6 +617,20 @@ export function AnalyticsDashboardPage({ preferences, onPreferencesChange, onNav
                       options={MEASURE_OPTIONS}
                       onChange={(sourceMeasure) => onPreferencesChange({ ...current, sourceMeasure })}
                     />
+                    <button
+                      type="button"
+                      className="btn btn-sm"
+                      aria-label="导出来源分布 CSV"
+                      onClick={() => downloadDistributionCsv(
+                        "source-distribution",
+                        sourceDimension === "platform" ? "platform" : "host",
+                        sourceDimension === "platform"
+                          ? platforms.map((row) => distributionRow(row.label, row))
+                          : stats.data!.by_host.map((row) => distributionRow(row.host, row))
+                      )}
+                    >
+                      导出 CSV
+                    </button>
                   </div>
                 )}
               >
@@ -640,12 +658,26 @@ export function AnalyticsDashboardPage({ preferences, onPreferencesChange, onNav
                 title="响应模型"
                 meta="请求量 Top 12 · 占当前范围"
                 actions={(
-                  <AnalyticsSegmented
-                    label="模型分布度量"
-                    value={modelMeasure}
-                    options={MEASURE_OPTIONS}
-                    onChange={(modelMeasure) => onPreferencesChange({ ...current, modelMeasure })}
-                  />
+                  <div className="analytics-panel-controls">
+                    <AnalyticsSegmented
+                      label="模型分布度量"
+                      value={modelMeasure}
+                      options={MEASURE_OPTIONS}
+                      onChange={(modelMeasure) => onPreferencesChange({ ...current, modelMeasure })}
+                    />
+                    <button
+                      type="button"
+                      className="btn btn-sm"
+                      aria-label="导出模型分布 CSV"
+                      onClick={() => downloadDistributionCsv(
+                        "model-distribution",
+                        "model",
+                        stats.data!.by_model.map((row) => distributionRow(row.model ?? "未识别模型", row))
+                      )}
+                    >
+                      导出 CSV
+                    </button>
+                  </div>
                 )}
               >
                 <AnalyticsDistribution total={stats.data.summary[modelMeasure]} rows={stats.data.by_model.map((row) => ({
@@ -838,7 +870,24 @@ export function AnalyticsDashboardPage({ preferences, onPreferencesChange, onNav
 
             {stats.data.summary.requests > 0 && (
               <div className="analytics-breakdown-grid analytics-secondary-breakdowns">
-                <AnalyticsPanel title="端点分布" meta="请求量 Top 8 · 点击查看该端点日志">
+                <AnalyticsPanel
+                  title="端点分布"
+                  meta="请求量 Top 8 · 点击查看该端点日志"
+                  actions={(
+                    <button
+                      type="button"
+                      className="btn btn-sm"
+                      aria-label="导出端点分布 CSV"
+                      onClick={() => downloadDistributionCsv(
+                        "endpoint-distribution",
+                        "endpoint",
+                        stats.data!.by_endpoint.map((row) => distributionRow(row.endpoint, row))
+                      )}
+                    >
+                      导出 CSV
+                    </button>
+                  )}
+                >
                   <AnalyticsDistribution total={stats.data.summary.requests} rows={stats.data.by_endpoint.map((row) => ({
                     label: row.endpoint,
                     value: row.requests,
@@ -849,7 +898,24 @@ export function AnalyticsDashboardPage({ preferences, onPreferencesChange, onNav
                     onOpenLogs: () => onOpenLogs({ ...stats.data!.range, endpoint: row.endpoint })
                   }))} />
                 </AnalyticsPanel>
-                <AnalyticsPanel title="状态码分布" meta="请求量 Top 12 · 点击查看该状态码日志">
+                <AnalyticsPanel
+                  title="状态码分布"
+                  meta="请求量 Top 12 · 点击查看该状态码日志"
+                  actions={(
+                    <button
+                      type="button"
+                      className="btn btn-sm"
+                      aria-label="导出状态码分布 CSV"
+                      onClick={() => downloadDistributionCsv(
+                        "status-distribution",
+                        "status",
+                        stats.data!.by_status.map((row) => distributionRow(row.status, row))
+                      )}
+                    >
+                      导出 CSV
+                    </button>
+                  )}
+                >
                   <AnalyticsDistribution total={stats.data.summary.requests} rows={stats.data.by_status.map((row) => ({
                     label: String(row.status),
                     value: row.requests,
@@ -861,7 +927,24 @@ export function AnalyticsDashboardPage({ preferences, onPreferencesChange, onNav
                     onOpenLogs: () => onOpenLogs({ ...stats.data!.range, statusCode: row.status })
                   }))} />
                 </AnalyticsPanel>
-                <AnalyticsPanel title="凭据分布" meta="请求量 Top 12 · 点击查看该凭据日志">
+                <AnalyticsPanel
+                  title="凭据分布"
+                  meta="请求量 Top 12 · 点击查看该凭据日志"
+                  actions={(
+                    <button
+                      type="button"
+                      className="btn btn-sm"
+                      aria-label="导出凭据分布 CSV"
+                      onClick={() => downloadDistributionCsv(
+                        "credential-distribution",
+                        "credential",
+                        stats.data!.by_credential.map((row) => distributionRow(row.credential ?? "", row))
+                      )}
+                    >
+                      导出 CSV
+                    </button>
+                  )}
+                >
                   <AnalyticsDistribution total={stats.data.summary.requests} rows={stats.data.by_credential.map((row) => ({
                     label: row.credential ?? "未标注凭据",
                     value: row.requests,
@@ -876,7 +959,20 @@ export function AnalyticsDashboardPage({ preferences, onPreferencesChange, onNav
             )}
 
             {stats.data.by_profile.length > 0 && (
-              <AnalyticsPanel title="档案分布" meta="请求量 Top 12 · 含未记录档案 · 点击查看该档案日志">
+              <AnalyticsPanel
+                title="档案分布"
+                meta="请求量 Top 12 · 含未记录档案 · 点击查看该档案日志"
+                actions={(
+                  <button
+                    type="button"
+                    className="btn btn-sm"
+                    aria-label="导出档案分布 CSV"
+                    onClick={() => downloadProfileDistributionCsv(stats.data!.by_profile)}
+                  >
+                    导出 CSV
+                  </button>
+                )}
+              >
                 <AnalyticsDistribution
                   total={stats.data.by_profile.reduce((sum, row) => sum + row.requests, 0)}
                   rows={stats.data.by_profile.map((row) => ({
@@ -898,7 +994,24 @@ export function AnalyticsDashboardPage({ preferences, onPreferencesChange, onNav
 
             {stats.data.by_scene.length > 0 && (
               <div className="analytics-chart-grid analytics-scene-grid">
-                <AnalyticsPanel title="Claude 场景" meta="Claude 请求按场景分布 · 点击查看该场景日志">
+                <AnalyticsPanel
+                  title="Claude 场景"
+                  meta="Claude 请求按场景分布 · 点击查看该场景日志"
+                  actions={(
+                    <button
+                      type="button"
+                      className="btn btn-sm"
+                      aria-label="导出 Claude 场景分布 CSV"
+                      onClick={() => downloadDistributionCsv(
+                        "scene-distribution",
+                        "scene",
+                        stats.data!.by_scene.map((row) => distributionRow(row.scene, row))
+                      )}
+                    >
+                      导出 CSV
+                    </button>
+                  )}
+                >
                   <AnalyticsDistribution
                     total={stats.data.by_scene.reduce((sum, row) => sum + row.requests, 0)}
                     rows={stats.data.by_scene.map((row) => ({
@@ -1064,7 +1177,24 @@ export function AnalyticsDashboardPage({ preferences, onPreferencesChange, onNav
 
             {stats.data.summary.requests > 0 && (
               <div className="analytics-chart-grid">
-                <AnalyticsPanel title="结果分布" meta="按结果分类 · 点击查看该结果日志">
+                <AnalyticsPanel
+                  title="结果分布"
+                  meta="按结果分类 · 点击查看该结果日志"
+                  actions={(
+                    <button
+                      type="button"
+                      className="btn btn-sm"
+                      aria-label="导出结果分布 CSV"
+                      onClick={() => downloadDistributionCsv(
+                        "outcome-distribution",
+                        "stream_outcome",
+                        stats.data!.by_outcome.map((row) => distributionRow(row.outcome ?? "", row))
+                      )}
+                    >
+                      导出 CSV
+                    </button>
+                  )}
+                >
                   <AnalyticsDistribution total={stats.data.summary.requests} rows={stats.data.by_outcome.map((row) => ({
                     label: streamOutcomeLabel(row.outcome),
                     value: row.requests,
@@ -1087,13 +1217,23 @@ export function AnalyticsDashboardPage({ preferences, onPreferencesChange, onNav
                 title="搜索回退"
                 meta="原生搜索失败后由 MCP 接管 · 点击原因查看日志"
                 actions={stats.data.search_recovery.requests > 0 ? (
-                  <button
-                    type="button"
-                    className="btn btn-sm"
-                    onClick={() => onOpenLogs({ ...stats.data!.range, searchRecovery: "any" })}
-                  >
-                    查看全部回退日志
-                  </button>
+                  <div className="analytics-panel-controls">
+                    <button
+                      type="button"
+                      className="btn btn-sm"
+                      aria-label="导出搜索回退 CSV"
+                      onClick={() => downloadSearchRecoveryCsv(stats.data!.search_recovery)}
+                    >
+                      导出 CSV
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-sm"
+                      onClick={() => onOpenLogs({ ...stats.data!.range, searchRecovery: "any" })}
+                    >
+                      查看全部回退日志
+                    </button>
+                  </div>
                 ) : undefined}
               >
                 <AnalyticsSearchRecovery
@@ -1104,7 +1244,24 @@ export function AnalyticsDashboardPage({ preferences, onPreferencesChange, onNav
             )}
 
             {stats.data.summary.requests > 0 && (
-              <AnalyticsPanel title="错误摘要" meta="错误请求 Top 12 · 占错误请求 · 点击按该错误摘要筛选日志">
+              <AnalyticsPanel
+                title="错误摘要"
+                meta="错误请求 Top 12 · 占错误请求 · 点击按该错误摘要筛选日志"
+                actions={(
+                  <button
+                    type="button"
+                    className="btn btn-sm"
+                    aria-label="导出错误摘要 CSV"
+                    onClick={() => downloadDistributionCsv(
+                      "error-summary",
+                      "error_summary",
+                      stats.data!.by_error.map((row) => distributionRow(row.error_summary, row))
+                    )}
+                  >
+                    导出 CSV
+                  </button>
+                )}
+              >
                 <AnalyticsDistribution total={stats.data.summary.error_requests} rows={stats.data.by_error.map((row) => ({
                   label: row.error_summary,
                   value: row.requests,

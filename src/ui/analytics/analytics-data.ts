@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, useSyncExternalStore, type RefObject } from "react";
 import { flushSync } from "react-dom";
-import type { ClaudeScene, LogDurationBucket, LogProfileBucket, LogSpeedBucket, LogStatsMetric, LogStatsSnapshot, LogTrendPercentiles, LogUsageStatsSnapshot, RouteKind } from "../../shared/types.js";
+import type { ClaudeScene, LogDurationBucket, LogProfileBucket, LogSearchRecoveryStats, LogSpeedBucket, LogStatsMetric, LogStatsSnapshot, LogTrendPercentiles, LogUsageStatsSnapshot, RouteKind } from "../../shared/types.js";
 import { DAY_MS, MAX_LOG_RANGE_DAYS } from "../../shared/log-range.js";
 import { CLAUDE_SCENES } from "../../shared/claude-scheduling.js";
 import { api, errorSummary } from "../shared/api.js";
@@ -731,6 +731,79 @@ export function hourProfileCsv(buckets: HourlyProfileBucket[]): string {
     bucket.error_requests,
     bucket.total_tokens
   ]));
+}
+
+/** One row of a distribution panel: its bucket key plus the totals the panel displays. */
+export interface DistributionCsvRow {
+  key: string | number;
+  requests: number;
+  error_requests: number;
+  total_tokens: number;
+  average_duration_ms: number | null;
+}
+
+export function distributionRow(
+  key: string | number,
+  row: Pick<LogStatsMetric, "requests" | "error_requests" | "total_tokens" | "average_duration_ms">
+): DistributionCsvRow {
+  return {
+    key,
+    requests: row.requests,
+    error_requests: row.error_requests,
+    total_tokens: row.total_tokens,
+    average_duration_ms: row.average_duration_ms
+  };
+}
+
+/** Distribution panels' displayed totals as CSV; `keyHeader` names the bucket column. */
+export function distributionCsv(keyHeader: string, rows: DistributionCsvRow[]): string {
+  return csvDocument(
+    [keyHeader, "requests", "error_requests", "total_tokens", "average_duration_ms"],
+    rows.map((row) => [row.key, row.requests, row.error_requests, row.total_tokens, row.average_duration_ms])
+  );
+}
+
+export function downloadDistributionCsv(
+  stem: string,
+  keyHeader: string,
+  rows: DistributionCsvRow[]
+): void {
+  downloadCsv(`compactgate-${stem}-${inputDate(new Date())}.csv`, distributionCsv(keyHeader, rows));
+}
+
+/** Profile distribution rows keep both the profile id and its latest recorded name. */
+export function profileDistributionCsv(rows: LogProfileBucket[]): string {
+  return csvDocument(
+    ["profile_id", "profile_name", "requests", "error_requests", "total_tokens", "average_duration_ms"],
+    rows.map((row) => [
+      row.profile_id ?? "",
+      row.profile_name ?? "",
+      row.requests,
+      row.error_requests,
+      row.total_tokens,
+      row.average_duration_ms
+    ])
+  );
+}
+
+export function downloadProfileDistributionCsv(rows: LogProfileBucket[]): void {
+  downloadCsv(`compactgate-profile-distribution-${inputDate(new Date())}.csv`, profileDistributionCsv(rows));
+}
+
+/** Search fallback summary, trigger reasons and final providers in one sectioned CSV. */
+export function searchRecoveryCsv(stats: LogSearchRecoveryStats): string {
+  return csvDocument(
+    ["row_type", "key", "requests", "success_requests", "failed_requests", "running_requests", "searches"],
+    [
+      ["summary", "", stats.requests, stats.success_requests, stats.failed_requests, stats.running_requests, stats.searches],
+      ...stats.reasons.map((row) => ["reason", row.reason, row.requests, null, row.failed_requests, null, row.searches]),
+      ...stats.providers.map((row) => ["provider", row.provider, row.requests, null, null, null, null])
+    ]
+  );
+}
+
+export function downloadSearchRecoveryCsv(stats: LogSearchRecoveryStats): void {
+  downloadCsv(`compactgate-search-recovery-${inputDate(new Date())}.csv`, searchRecoveryCsv(stats));
 }
 
 export function downloadModelLatencyCsv(rows: LogStatsSnapshot["by_model"]): void {
