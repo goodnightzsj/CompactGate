@@ -12,7 +12,7 @@ import {
   getProfileScopeState,
   profileConfigToRuntime
 } from "./config-profile-scope.js";
-import { enabledApiKeyPool, resolveRouteCredential, type ResolvedCredential } from "./credentials.js";
+import { enabledApiKeyPool, publicCredentialState, resolveRouteCredential, type ResolvedCredential } from "./credentials.js";
 import { publicRouteUrlPreset, routeUrlIdentity } from "./config-route-presets.js";
 import { modelAccessSummary } from "../shared/model-access.js";
 import { publicRouteUrl } from "../shared/route-url.js";
@@ -187,7 +187,6 @@ function publicUpstream(
     ])).digest("base64url"),
     base_url: publicRouteUrl(upstream.base_url),
     base_url_identity: routeUrlIdentity(upstream.base_url),
-    api_key_env: upstream.api_key_env,
     api_key_priority: upstream.api_key_priority ?? 0,
     host: safeHost(upstream.base_url),
     extra_header_names: Object.keys(upstream.extra_headers).sort(),
@@ -195,16 +194,7 @@ function publicUpstream(
     proxy_host: proxy?.host ?? null,
     proxy_authenticated: Boolean(proxy && (proxy.username || proxy.password)),
     upstream_protocol: upstream.upstream_protocol,
-    stored_api_key: directApiKeyConfigured(upstream.api_key),
-    stored_api_key_tail: upstream.api_key.trim().slice(-4),
-    api_key_configured: credential.oauthAccountId
-      ? ["connected", "expired"].includes(oauth?.status(credential.oauthAccountId) ?? "missing")
-      : credential.apiKeyConfigured,
-    api_key_source: credential.apiKeySource,
-    active_api_key_env: credential.activeApiKeyEnv,
-    active_credential_scope: credential.activeCredentialScope,
-    ...(upstream.oauth_account_id ? { oauth_account_id: upstream.oauth_account_id } : {}),
-    ...(credential.oauthAccountId ? { oauth_status: oauth?.status(credential.oauthAccountId) ?? "missing" } : {}),
+    ...publicCredentialState(upstream, credential, oauth),
     api_keys: upstream.api_keys && upstream.api_keys.length > 0
       ? upstream.api_keys.map((key) => ({
           id: key.id,

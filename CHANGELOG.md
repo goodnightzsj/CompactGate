@@ -1,3 +1,12 @@
+## 2027-01-01 · 公开凭据摘要共享（Round 136）
+
+`PublicCredentialState` 是 `/api/health` 与公开配置视图共用的凭据展示合同，但把 `(upstream, resolvedCredential, oauth)` 映射到该合同的 9 字段逻辑在 `config-public.ts` 的 `publicUpstream` 与 `health.ts` 的 `routeState` 各写一份（含 OAuth 状态到 `api_key_configured` 的判定、`oauth_status` 缺省 `missing`、key 尾四位）。本轮把它收到 `credentials.ts` 的 `publicCredentialState`。
+
+- `src/server/credentials.ts`：新增 `OAuthStatusLookup` 接口（`OAuthStore` 结构满足）与 `publicCredentialState(upstream, credential, oauth?)`，返回 `PublicCredentialState` 的 9 个字段（`api_key_env`、`stored_api_key`、`stored_api_key_tail`、`api_key_configured`、`api_key_source`、`active_api_key_env`、`active_credential_scope`、条件 `oauth_account_id` / `oauth_status`）。
+- `src/server/config-public.ts`：`publicUpstream` 改为 `...publicCredentialState(upstream, credential, oauth)`；`directApiKeyConfigured` 仍用于 `stored_api_key_count`。
+- `src/server/health.ts`：`routeState` 改为 `...publicCredentialState(upstream, credential, oauth)`。
+- 行为不变：字段名、取值与条件出现规则逐项一致（`config-public.ts` 返回对象键顺序略有调整，JSON 语义不变）。
+
 ## 2027-01-01 · 代理事务结果映射共享（Round 135）
 
 OpenAI primary 与 compact 两条代理路径在收尾时都把已完成的 `OpenAiProxyTransactionState` 映射成 `PrimaryRouteResult` 交给 `primaryFailover.recordResult`，两处各写一份 9–10 个字段的对象字面量（primary 含 `responseId: transaction.responseId`，compact 不含，响应 ID 由粘性层回退解析响应体）。本轮把共享字段收进 `openai-proxy-shared.ts` 的 `primaryResultFromTransaction(transaction)`。

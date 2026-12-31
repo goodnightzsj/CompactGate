@@ -8,7 +8,7 @@ import type {
   PublicCredentialState,
   UpstreamConfig
 } from "../shared/types.js";
-import { resolveRouteCredential } from "./credentials.js";
+import { publicCredentialState, resolveRouteCredential } from "./credentials.js";
 import { compactUpstreamBaseUrl } from "./routing.js";
 import type { RequestLogger } from "./logger.js";
 import type { DebugCaptureWriter } from "./debug-capture.js";
@@ -78,17 +78,7 @@ export function healthForConfig(
       status: isValidBaseUrl(effectiveBaseUrl) ? "configured" : "invalid",
       base_url: publicRouteUrl(upstream.base_url),
       host: hostOrNull(upstream.base_url),
-      api_key_env: upstream.api_key_env,
-      stored_api_key: upstream.api_key.trim().length > 0,
-      stored_api_key_tail: upstream.api_key.trim().slice(-4),
-      api_key_configured: credential.oauthAccountId
-        ? ["connected", "expired"].includes(oauth?.status(credential.oauthAccountId) ?? "missing")
-        : credential.apiKeyConfigured,
-      api_key_source: credential.apiKeySource,
-      active_api_key_env: credential.activeApiKeyEnv,
-      active_credential_scope: credential.activeCredentialScope,
-      ...(upstream.oauth_account_id ? { oauth_account_id: upstream.oauth_account_id } : {}),
-      ...(credential.oauthAccountId ? { oauth_status: oauth?.status(credential.oauthAccountId) ?? "missing" } : {})
+      ...publicCredentialState(upstream, credential, oauth)
     };
   };
 

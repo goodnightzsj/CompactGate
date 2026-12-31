@@ -2,6 +2,8 @@ import type {
   CompactGateConfig,
   CredentialScope,
   CredentialSource,
+  OAuthAccountStatus,
+  PublicCredentialState,
   UpstreamApiKey,
   UpstreamConfig
 } from "../shared/types.js";
@@ -31,6 +33,38 @@ export interface ResolvedCredential {
   activeApiKeyEnv: string | null;
   activeCredentialScope: CredentialScope;
   oauthAccountId?: string;
+}
+
+/** Minimal OAuth lookup the public credential summary needs; `OAuthStore` satisfies it. */
+export interface OAuthStatusLookup {
+  status(accountId: string): OAuthAccountStatus;
+}
+
+/**
+ * Public credential summary shared by `/api/health` and the public config view.
+ * Only the tail of the stored key is exposed; an OAuth route counts as
+ * configured while its account is connected or expired.
+ */
+export function publicCredentialState(
+  upstream: UpstreamConfig,
+  credential: ResolvedCredential,
+  oauth?: OAuthStatusLookup
+): PublicCredentialState {
+  const oauthAccountId = credential.oauthAccountId;
+  const oauthStatus = oauthAccountId ? oauth?.status(oauthAccountId) ?? "missing" : undefined;
+  return {
+    api_key_env: upstream.api_key_env,
+    stored_api_key: upstream.api_key.trim().length > 0,
+    stored_api_key_tail: upstream.api_key.trim().slice(-4),
+    api_key_configured: oauthStatus !== undefined
+      ? ["connected", "expired"].includes(oauthStatus)
+      : credential.apiKeyConfigured,
+    api_key_source: credential.apiKeySource,
+    active_api_key_env: credential.activeApiKeyEnv,
+    active_credential_scope: credential.activeCredentialScope,
+    ...(upstream.oauth_account_id ? { oauth_account_id: upstream.oauth_account_id } : {}),
+    ...(oauthStatus !== undefined ? { oauth_status: oauthStatus } : {})
+  };
 }
 
 /** Escape delimiters and UTF-16 surrogates without collapsing them during domain hashing. */
