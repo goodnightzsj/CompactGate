@@ -1,3 +1,13 @@
+## 2027-01-01 · 共享类型按领域拆分（Round 141）
+
+`src/shared/types.ts`（1,734 行、170 个类型声明）是 server、UI 与测试共用的唯一类型入口，全部声明堆在一个文件里。本轮按依赖 DAG 拆成四个领域模块，`types.ts` 保留为 barrel，既有 `shared/types.js` 导入点（127 处）不变。
+
+- `src/shared/types-core.ts`（97 行）：共享基础词汇与枚举（`RouteKind`、`StreamOutcome`、`RequestResultCategory`、`OAuthAccountStatus`、`ClaudeScene` 等）与 Codex 客户端 / 版本状态；`ClaudeKeySelectionReason` 从健康块移入此处，使路由预览类型只依赖 core。
+- `src/shared/types-config.ts`（540 行）：模型访问与密钥策略、`UpstreamConfig` / `CompactGateConfig`、Web 搜索配置与恢复、保存档案、公开配置、配置备份 / 导入差异、`PrimarySelectionReason` 与路由预览响应；只导入 core。
+- `src/shared/types-logs.ts`（691 行）：`RequestLogEntry`、抓包记录、分页、统计摘要与 `LogStatsSnapshot` 等；导入 core 与 config（Web 搜索恢复类型）。
+- `src/shared/types-health.ts`（437 行）：客户端身份、Primary / Claude 调度健康、健康响应、Studio SSE 事件与实时请求、能力探测；导入 core、config 与 logs。
+- `src/shared/types.ts`（9 行）：barrel，`export * from` 四个模块。拆分是逐行纯移动（config / logs / health 内容与原文件逐字一致，core 仅追加移入的 `ClaudeKeySelectionReason`）；依赖图为无环 DAG（core ← config ← logs ← health，架构边界测试通过）。
+
 ## 2027-01-01 · 分位查询引擎拆分为独立模块（Round 140）
 
 `src/server/logger-analytics.ts` 同时承载范围过滤、主聚合快照、摘要/概览、搜索回退、分位查询引擎与最慢列表；其中分位引擎（闭集列、有效性条件、排名公式与三个单次扫描查询）自包含且是 Round 129/139 反复演进的部分。本轮把它拆到 `src/server/logger-analytics-percentiles.ts`，并让调用方传入已计算的 `statsScopeFilter` 结果。
