@@ -35,6 +35,7 @@ import {
   RETAINED_RANGE_SQL,
   SLOWEST_QUERIES,
   modelOptionsSql,
+  overviewMetricsSql,
   searchRecoverySql,
   slowestListsSql,
   statsSnapshotSql,
@@ -408,6 +409,9 @@ export function readLogStatsOverview(
   return readOverview(db, options.to, generatedAt, options.calendar_tz, options);
 }
 
+const RETAINED_RANGE_FROM = "0000-01-01T00:00:00.000Z";
+const RETAINED_RANGE_TO = "9999-12-31T23:59:59.999Z";
+
 function readOverview(
   db: DatabaseSync,
   to: string,
@@ -432,32 +436,39 @@ function readOverview(
   } else today.setHours(0, 0, 0, 0);
   const generatedAtMs = Date.parse(generatedAt);
   const filter = statsScopeFilter(scope);
+  const oneMinuteFrom = new Date(generatedAtMs - 60_000).toISOString();
+  const fiveMinutesFrom = new Date(generatedAtMs - 5 * 60_000).toISOString();
+  const todayFrom = today.toISOString();
+  const statement = db.prepare(overviewMetricsSql(filter.sql));
+  statement.setReadBigInts(true);
+  const rows = statement.all(
+    RETAINED_RANGE_FROM,
+    RETAINED_RANGE_TO,
+    ...filter.params,
+    oneMinuteFrom,
+    generatedAt,
+    fiveMinutesFrom,
+    generatedAt,
+    todayFrom,
+    to
+  ) as Array<Record<string, unknown>>;
+  const metric = (dimension: string) => readMetric(rows.find(row => row.dimension === dimension) ?? {});
   return {
     recent: {
-      one_minute: readSummaryMetric(
-        db,
-        new Date(generatedAtMs - 60_000).toISOString(),
-        generatedAt,
-        filter
-      ),
+      one_minute: metric("one_minute"),
       five_minutes: readSummary(db, {
-        from: new Date(generatedAtMs - 5 * 60_000).toISOString(),
+        from: fiveMinutesFrom,
         to: generatedAt,
         ...scopeOptions(scope)
-      })
+      }, metric("five_minutes"))
     },
     today: {
-      from: today.toISOString(),
+      from: todayFrom,
       to,
-      summary: readSummaryMetric(db, today.toISOString(), to, filter)
+      summary: metric("today")
     },
     retained: {
-      summary: readSummaryMetric(
-        db,
-        "0000-01-01T00:00:00.000Z",
-        "9999-12-31T23:59:59.999Z",
-        filter
-      )
+      summary: metric("retained")
     }
   };
 }

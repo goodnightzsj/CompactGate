@@ -1,3 +1,11 @@
+## 2027-01-01 · 概览窗口合并为单次物化查询（Round 161）
+
+完整统计快照带 `includeOverview`（分析仪表盘每次刷新都带）时，`readOverview` 此前分别执行 4 条指标查询：近 1 分钟、近 5 分钟（`readSummary` 内含一次指标扫描）、今日、保留全量（`0000-01-01` 至 `9999-12-31`）。其中保留全量会物化整表 `analytics_rows`，另外 3 条再各自扫描一次。
+
+- `src/server/logger-analytics-sql.ts`（+12，363 → 375 行）：新增 `overviewMetricsSql(filterSql)`——`WITH analytics_rows AS MATERIALIZED` 物化一次范围内全部行，四个分支按 `time` 切片聚合 `METRIC_SQL`（`one_minute` / `five_minutes` / `today` 带时间条件，`retained` 无时间条件）。
+- `src/server/logger-analytics.ts`（+27 / −16，777 → 788 行）：`readOverview` 改为执行一次 `overviewMetricsSql`，按 `dimension` 读取四组指标；近 5 分钟 `readSummary` 复用该指标（不再触发 `readSummaryMetric`），百分位查询保持不变；新增 `RETAINED_RANGE_FROM` / `RETAINED_RANGE_TO` 常量。
+- 行为不变：四个窗口的指标、今日起止时间与 `average_rpm` / `average_tpm` 与旧实现一致；概览指标扫描由 4 次降为 1 次。
+
 ## 2027-01-01 · 无模型筛选时模型选项并入统计快照（Round 160）
 
 统计快照（`readStatsSnapshot`）除主快照查询外，还单独执行一条 `modelOptionsSql` 查询扫描 `request_logs` 来生成模型选择器的 `model_options`（范围忽略模型筛选）。当请求本身没有模型筛选（`options.model === undefined`）时，该范围与主快照 `analytics_rows` 完全相同，却多扫描一遍。

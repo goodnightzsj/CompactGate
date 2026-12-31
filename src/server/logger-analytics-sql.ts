@@ -228,6 +228,18 @@ export function statsSnapshotSql(
   `;
 }
 
+/** Overview windows share one scope-wide materialized projection instead of
+ * scanning request_logs once per window. */
+export function overviewMetricsSql(filterSql: string): string {
+  return `
+    WITH analytics_rows AS MATERIALIZED (${analyticsRowsSql(filterSql)})
+    SELECT 'one_minute' AS dimension, ${METRIC_SQL} FROM analytics_rows WHERE time >= ? AND time < ?
+    UNION ALL SELECT 'five_minutes', ${METRIC_SQL} FROM analytics_rows WHERE time >= ? AND time < ?
+    UNION ALL SELECT 'today', ${METRIC_SQL} FROM analytics_rows WHERE time >= ? AND time < ?
+    UNION ALL SELECT 'retained', ${METRIC_SQL} FROM analytics_rows
+  `;
+}
+
 /** Every model in the current route/scene/profile/status scope for the picker. */
 export function modelOptionsSql(filterSql: string): string {
   return `
