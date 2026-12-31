@@ -1,6 +1,7 @@
-import type { ClaudeScene, LogDrilldownFilter, LogSearchRecoveryFilter, LogStatusKind, RequestLogEntry, RequestLogPage, RequestResultCategory, RouteKind, StreamOutcome } from "../../shared/types.js";
+import type { RequestLogEntry, RequestLogPage } from "../../shared/types.js";
 import { buildLogDiagnosticsBundle, type LogDiagnosticsBundle } from "./log-diagnostics.js";
 import { csvDocument, downloadCsv } from "../shared/csv.js";
+import type { LogFilterCriteria } from "./log-utils.js";
 
 /** Hard cap for "export all matching rows"; protects the browser and the server. */
 export const LOG_EXPORT_ALL_MAX_ROWS = 2000;
@@ -54,30 +55,8 @@ export async function collectLogPages(
 }
 
 /** Filters active on the logs page when the export was requested. */
-export interface LogExportFilters {
-  route: "all" | RouteKind;
-  status: "all" | LogStatusKind;
+export interface LogExportFilters extends Omit<LogFilterCriteria, "host"> {
   host: string | null;
-  search: string;
-  responseModel?: string | null;
-  keyName?: string | null;
-  profileId?: string | null;
-  outcome?: StreamOutcome | null;
-  resultCategory?: RequestResultCategory | null;
-  endpoint?: string;
-  statusCode?: number;
-  errorSummary?: string;
-  minDurationMs?: number;
-  maxDurationMs?: number;
-  minFirstTokenMs?: number;
-  maxFirstTokenMs?: number;
-  minPostFirstTokenMs?: number;
-  maxPostFirstTokenMs?: number;
-  minGenerationTps?: number;
-  maxGenerationTps?: number;
-  searchRecovery?: LogSearchRecoveryFilter;
-  scene?: ClaudeScene;
-  drilldown?: LogDrilldownFilter;
 }
 
 /**

@@ -1,3 +1,13 @@
+## 2027-01-01 · 共享日志筛选字段类型（Round 151）
+
+同一组日志筛选字段（`route` / `status` / `host` / `search` + 19 个可选条件）在四处各声明了一遍：`LogFilterState`（URL 状态）、`LogPageQuery`（查询参数）、`fetchLogPage` 的匿名参数类型与 `LogExportFilters`（导出筛选，`host` 可为 `null`）。
+
+- `src/ui/logs/log-utils.ts`（+46 / −24）：新增导出接口 `LogFilterCriteria`（23 个公共筛选字段及 JSDoc 注释）；`fetchLogPage` 参数类型改为 `LogFilterCriteria & { limit: number; offset: number; beforeSequence?: number }`。
+- `src/ui/logs/log-filter-url.ts`（+3 / −45）：`export type LogFilterState = LogFilterCriteria;`；清理仅接口使用的 shared 类型导入。
+- `src/ui/logs/log-feed-query.ts`（+2 / −44）：`LogPageQuery extends LogFilterCriteria { limit: number; }`；删除仅接口使用的 shared 类型导入。
+- `src/ui/logs/log-export.ts`（+3 / −24）：`LogExportFilters extends Omit<LogFilterCriteria, "host"> { host: string | null; }`；shared 类型导入收缩为 `RequestLogEntry` / `RequestLogPage`。
+- 行为不变：纯类型层调整，四处展开后的字段集合、可选性与类型一致（净 −83 行）。
+
 ## 2027-01-01 · 共享按请求 ID 单行查询语义（Round 150）
 
 `RequestLogger.getByRequestId`、`getStoredBodies`、`getCaptureByRequestId` 与 `CaptureStateLogStore.markCapturePurgedByRequestId` 都按 `request_id` 查询 `LIMIT 2` 并各自重复「0 行 / 多行 / 单行」判定；其中 `getByRequestId` 与 `markCapturePurgedByRequestId` 还重复了 `SELECT ${RECENT_LOG_FIELDS}` 查询与 `rowToLogEntry` 映射。

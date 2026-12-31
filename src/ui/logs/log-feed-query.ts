@@ -1,48 +1,6 @@
-import type { ClaudeScene, LogDrilldownFilter, LogSearchRecoveryFilter, LogStatusKind, RequestResultCategory, RouteKind, StreamOutcome } from "../../shared/types.js";
-import { ALL_HOSTS_FILTER } from "./log-utils.js";
+import { ALL_HOSTS_FILTER, type LogFilterCriteria } from "./log-utils.js";
 
-export interface LogPageQuery {
-  route: "all" | RouteKind;
-  status: "all" | LogStatusKind;
-  host: string;
-  search: string;
-  /** Exact effective response model; null selects the unknown-model group. */
-  responseModel?: string | null;
-  /** Exact upstream credential label; null selects the unlabeled group. */
-  keyName?: string | null;
-  /** Exact stream outcome; null selects rows without a recorded outcome. */
-  outcome?: StreamOutcome | null;
-  /** Exact semantic result category; null selects legacy rows without one. */
-  resultCategory?: RequestResultCategory | null;
-  /** Exact display endpoint (path without its query string). */
-  endpoint?: string;
-  /** Exact HTTP status code (100–599). */
-  statusCode?: number;
-  /** Exact trimmed, non-empty error summary. */
-  errorSummary?: string;
-  /** Minimum request duration in milliseconds (positive integer). */
-  minDurationMs?: number;
-  /** Exclusive maximum request duration in milliseconds (positive integer). */
-  maxDurationMs?: number;
-  /** Minimum first-token latency in milliseconds (positive integer). */
-  minFirstTokenMs?: number;
-  /** Exclusive maximum first-token latency in milliseconds (positive integer). */
-  maxFirstTokenMs?: number;
-  /** Minimum post-first-token latency (duration minus first token) in milliseconds. */
-  minPostFirstTokenMs?: number;
-  /** Exclusive maximum post-first-token latency in milliseconds. */
-  maxPostFirstTokenMs?: number;
-  /** Minimum generation rate in output tokens per second (positive integer). */
-  minGenerationTps?: number;
-  /** Exclusive maximum generation rate in output tokens per second (positive integer). */
-  maxGenerationTps?: number;
-  /** Search fallback filter: any record, a fallback outcome, or a trigger reason. */
-  searchRecovery?: LogSearchRecoveryFilter;
-  /** Exact Claude scene recorded for Claude requests. */
-  scene?: ClaudeScene;
-  /** Exact routing profile id; null selects rows without a recorded profile. */
-  profileId?: string | null;
-  drilldown?: LogDrilldownFilter;
+export interface LogPageQuery extends LogFilterCriteria {
   limit: number;
 }
 

@@ -37,6 +37,51 @@ export type HostFilterOption = HostLogCount;
 export const ALL_HOSTS_FILTER = "__all_hosts__";
 export const DEFAULT_LOG_PAGE_LIMIT = 200;
 
+/** Log filter vocabulary shared by the URL state, page query, fetch and export. */
+export interface LogFilterCriteria {
+  route: "all" | RouteKind;
+  status: "all" | LogStatusKind;
+  host: string;
+  search: string;
+  /** Exact effective response model; null selects the unknown-model group. */
+  responseModel?: string | null;
+  /** Exact upstream credential label; null selects the unlabeled group. */
+  keyName?: string | null;
+  /** Exact stream outcome; null selects rows without a recorded outcome. */
+  outcome?: StreamOutcome | null;
+  /** Exact semantic result category; null selects legacy rows without one. */
+  resultCategory?: RequestResultCategory | null;
+  /** Exact display endpoint (path without its query string). */
+  endpoint?: string;
+  /** Exact HTTP status code (100–599). */
+  statusCode?: number;
+  /** Exact trimmed, non-empty error summary. */
+  errorSummary?: string;
+  /** Minimum request duration in milliseconds (positive integer). */
+  minDurationMs?: number;
+  /** Exclusive maximum request duration in milliseconds (positive integer). */
+  maxDurationMs?: number;
+  /** Minimum first-token latency in milliseconds (positive integer). */
+  minFirstTokenMs?: number;
+  /** Exclusive maximum first-token latency in milliseconds (positive integer). */
+  maxFirstTokenMs?: number;
+  /** Minimum post-first-token latency (duration minus first token) in milliseconds. */
+  minPostFirstTokenMs?: number;
+  /** Exclusive maximum post-first-token latency (duration minus first token) in milliseconds. */
+  maxPostFirstTokenMs?: number;
+  /** Minimum generation rate in output tokens per second (positive integer). */
+  minGenerationTps?: number;
+  /** Exclusive maximum generation rate in output tokens per second (positive integer). */
+  maxGenerationTps?: number;
+  /** Search fallback filter: any record, a fallback outcome, or a trigger reason. */
+  searchRecovery?: LogSearchRecoveryFilter;
+  /** Exact Claude scene recorded for Claude requests. */
+  scene?: ClaudeScene;
+  /** Exact routing profile id; null selects rows without a recorded profile. */
+  profileId?: string | null;
+  drilldown?: LogDrilldownFilter;
+}
+
 export function reasoningEffortLabel(entry: RequestLogEntry): string {
   return entry.reasoning_effort ?? "-";
 }
@@ -237,30 +282,7 @@ export async function fetchLogPage({
   limit,
   offset,
   beforeSequence
-}: {
-  route: "all" | RouteKind;
-  status: "all" | LogStatusKind;
-  host: string;
-  search: string;
-  responseModel?: string | null;
-  keyName?: string | null;
-  outcome?: StreamOutcome | null;
-  resultCategory?: RequestResultCategory | null;
-  endpoint?: string;
-  statusCode?: number;
-  errorSummary?: string;
-  minDurationMs?: number;
-  maxDurationMs?: number;
-  minFirstTokenMs?: number;
-  maxFirstTokenMs?: number;
-  minPostFirstTokenMs?: number;
-  maxPostFirstTokenMs?: number;
-  minGenerationTps?: number;
-  maxGenerationTps?: number;
-  searchRecovery?: LogSearchRecoveryFilter;
-  scene?: ClaudeScene;
-  profileId?: string | null;
-  drilldown?: LogDrilldownFilter;
+}: LogFilterCriteria & {
   limit: number;
   offset: number;
   beforeSequence?: number;
