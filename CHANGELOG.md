@@ -1,3 +1,10 @@
+## 2027-01-01 · 共享分面结果解析器（Round 163）
+
+`logger-page.ts` 的筛选分面查询（`readFilteredFacets`）与无筛选分面查询（`readUnfilteredFacets`）各自内联了一份相同的 `UNION ALL` 维度行解析循环（`total` / `all_total` / `route` / `status` / `host` / `model` 与排序）。
+
+- `src/server/logger-page.ts`（+27 / −49，280 → 258 行）：抽出 `parseFacetRows(rows)` 与 `FacetRowResult` 类型，统一解析六类维度、累加未知路由/状态桶、并在 JS 中复现 Host（`total DESC`、名称 BINARY 升序）与模型（`compareModelCounts`）排序；两个查询函数只保留 SQL 构造并调用该解析器。
+- 行为不变：两条路径的分面计数、Host 与模型顺序与旧实现一致。
+
 ## 2027-01-01 · 上一周期摘要指标与百分位合并为单次扫描（Round 162）
 
 完整统计快照带 `compare=previous`（分析仪表盘默认请求）时，`readPreviousPeriod` 对上一周期执行两条扫描：`readSummaryMetric`（物化 `analytics_rows` 聚合指标）与 `readSummary` 内的 `readRangePercentiles`（物化轻量 `base` 计算 P50/P95）。两段范围与筛选完全相同。

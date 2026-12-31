@@ -59,7 +59,7 @@ function readPageSnapshot(db: DatabaseSync, options: LogPageOptions): RequestLog
   };
 }
 
-function readFilteredFacets(db: DatabaseSync, options: LogPageOptions): Pick<RequestLogPage, "total" | "counts" | "status_counts" | "host_counts" | "model_counts"> & { all_total: number } {
+function readFilteredFacets(db: DatabaseSync, options: LogPageOptions): FacetRowResult {
   const baseFilters = {
     search: options.search,
     keyName: options.keyName,
@@ -133,7 +133,17 @@ function readFilteredFacets(db: DatabaseSync, options: LogPageOptions): Pick<Req
       FROM ${modelSource} ${models.sql} GROUP BY effective_model
     ORDER BY dimension, count DESC, value ASC
   `).all(...params) as Array<Record<string, unknown>>;
-  const result = { total: 0, all_total: 0, counts: { all: 0, primary: 0, compact: 0, claude: 0 },
+  return parseFacetRows(rows);
+}
+
+type FacetRowResult = Pick<RequestLogPage, "total" | "counts" | "status_counts" | "host_counts"> & {
+  all_total: number;
+  model_counts: ModelLogCount[];
+};
+
+/** Parses the dimension rows shared by the filtered and facet-table queries. */
+function parseFacetRows(rows: Array<Record<string, unknown>>): FacetRowResult {
+  const result: FacetRowResult = { total: 0, all_total: 0, counts: { all: 0, primary: 0, compact: 0, claude: 0 },
     status_counts: { all: 0, normal: 0, error: 0 }, host_counts: [] as HostLogCount[],
     model_counts: [] as ModelLogCount[] };
   for (const row of rows) {
@@ -141,15 +151,21 @@ function readFilteredFacets(db: DatabaseSync, options: LogPageOptions): Pick<Req
     if (row.dimension === "total") result.total = count;
     else if (row.dimension === "all_total") result.all_total = count;
     else if (row.dimension === "route") {
+      // Accumulated, not assigned: `normalizeRoute` folds an unrecognised route
+      // into `primary`, so two facet rows can land in the same bucket.
       result.counts[normalizeRoute(row.value)] += count;
       result.counts.all += count;
     } else if (row.dimension === "status") {
       result.status_counts[normalizeLogStatus(row.value)] += count;
       result.status_counts.all += count;
     } else if (row.dimension === "host") {
-      result.host_counts.push({ host: String(row.value), total: count,
-        primary: readNullableNumber(row.primary_count) ?? 0, compact: readNullableNumber(row.compact_count) ?? 0,
-        claude: readNullableNumber(row.claude_count) ?? 0 });
+      result.host_counts.push({
+        host: String(row.value),
+        total: count,
+        primary: readNullableNumber(row.primary_count) ?? 0,
+        compact: readNullableNumber(row.compact_count) ?? 0,
+        claude: readNullableNumber(row.claude_count) ?? 0
+      });
     } else if (row.dimension === "model") {
       result.model_counts.push({
         model: row.value === null || row.value === undefined ? null : String(row.value),
@@ -157,8 +173,10 @@ function readFilteredFacets(db: DatabaseSync, options: LogPageOptions): Pick<Req
       });
     }
   }
-  // The compound ORDER BY cannot use expressions, so the unknown model is
-  // moved behind named models here (ties keep the SQL order by name).
+  // Hosts match the old SQL `ORDER BY total DESC, upstream_host ASC`; the
+  // unknown model is moved behind named models (ties keep name order).
+  result.host_counts.sort((left, right) =>
+    right.total - left.total || (left.host < right.host ? -1 : left.host > right.host ? 1 : 0));
   result.model_counts.sort(compareModelCounts);
   return result;
 }
@@ -202,7 +220,7 @@ export function readLogRows(db: DatabaseSync,
 function readUnfilteredFacets(
   db: DatabaseSync,
   options: Omit<LogPageOptions, "limit" | "offset">
-): Pick<RequestLogPage, "total" | "counts" | "status_counts" | "host_counts" | "model_counts"> & { all_total: number } {
+): FacetRowResult {
   const total = buildFacetWhereClause(options);
   const routes = buildFacetWhereClause({ status: options.status, host: options.host });
   const statuses = buildFacetWhereClause({ route: options.route, host: options.host });
@@ -222,47 +240,7 @@ function readUnfilteredFacets(
     UNION ALL SELECT 'model', (${LOG_EFFECTIVE_MODEL_SQL}), COUNT(*), 0, 0, 0
       FROM request_logs ${models.sql} GROUP BY 2
   `).all(...total.params, ...routes.params, ...statuses.params, ...hosts.params, ...models.params) as Array<Record<string, unknown>>;
-  const result = {
-    all_total: 0,
-    total: 0,
-    counts: { all: 0, primary: 0, compact: 0, claude: 0 },
-    status_counts: { all: 0, normal: 0, error: 0 },
-    host_counts: [] as HostLogCount[],
-    model_counts: [] as ModelLogCount[]
-  };
-  for (const row of rows) {
-    const count = readCount(row);
-    if (row.dimension === "total") result.total = count;
-    else if (row.dimension === "all_total") result.all_total = count;
-    else if (row.dimension === "route") {
-      // Accumulated, not assigned: `normalizeRoute` folds an unrecognised route
-      // into `primary`, so two facet rows can land in the same bucket.
-      result.counts[normalizeRoute(row.value)] += count;
-      result.counts.all += count;
-    } else if (row.dimension === "status") {
-      result.status_counts[normalizeLogStatus(row.value)] += count;
-      result.status_counts.all += count;
-    } else if (row.dimension === "host") {
-      result.host_counts.push({
-        host: String(row.value),
-        total: count,
-        primary: readNullableNumber(row.primary_count) ?? 0,
-        compact: readNullableNumber(row.compact_count) ?? 0,
-        claude: readNullableNumber(row.claude_count) ?? 0
-      });
-    } else if (row.dimension === "model") {
-      result.model_counts.push({
-        model: row.value === null || row.value === undefined ? null : String(row.value),
-        total: count
-      });
-    }
-  }
-  // Match the old SQL ordering: hosts by total desc then name, models by total
-  // desc then named models before the unknown group then name (SQLite BINARY).
-  result.host_counts.sort((left, right) =>
-    right.total - left.total || (left.host < right.host ? -1 : left.host > right.host ? 1 : 0));
-  result.model_counts.sort(compareModelCounts);
-  return result;
+  return parseFacetRows(rows);
 }
 
 export function readFacetTotal(db: DatabaseSync, options: Omit<LogPageOptions, "limit" | "offset">): number {
