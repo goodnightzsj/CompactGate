@@ -116,6 +116,14 @@ export interface KeyRateLimitPolicy {
   window_ms: number;
 }
 
+/** Current sliding-window occupancy for a key with a local rate limit. */
+export interface KeyRateLimitUsage {
+  used: number;
+  remaining: number;
+  /** ISO wall-clock time when the oldest counted request leaves the window. */
+  reset_at: string | null;
+}
+
 /**
  * One credential inside a profile's key pool. `id` is the stable handle the
  * patch merge and the failover health key on; renaming a label or reordering
@@ -1390,6 +1398,8 @@ export interface PrimaryFailoverCandidateHealth {
   admission?: KeyAdmissionPolicy;
   /** Per-key local rate limit when configured for this candidate. */
   rate_limit?: KeyRateLimitPolicy;
+  /** Current window occupancy when the candidate has a local rate limit. */
+  rate_limit_usage?: KeyRateLimitUsage;
   sticky_sessions: number;
   successes: number;
   failures: number;
@@ -1445,6 +1455,8 @@ export interface HealthClaudeKey {
   admission?: KeyAdmissionPolicy;
   /** Per-key local rate limit when configured for this key. */
   rate_limit?: KeyRateLimitPolicy;
+  /** Current window occupancy when the key has a local rate limit. */
+  rate_limit_usage?: KeyRateLimitUsage;
   sticky_sessions: number;
   successes: number;
   failures: number;

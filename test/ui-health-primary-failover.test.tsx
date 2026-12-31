@@ -95,6 +95,24 @@ describe("HealthPrimaryFailoverSection", () => {
     expect(markup).toContain("准入 并发 1 / 等待 4 / 30000ms");
   });
 
+  it("shows local rate limit policy and window occupancy", () => {
+    const markup = renderToStaticMarkup(<HealthPrimaryFailoverSection health={failoverHealth({
+      candidates: [
+        candidate({
+          candidate_id: "pool#k1",
+          profile_id: "pool",
+          profile_name: "Pool",
+          name: "Pool · 主键",
+          key_id: "k1",
+          key_label: "主键",
+          rate_limit: { max_requests: 2, window_ms: 60_000 },
+          rate_limit_usage: { used: 2, remaining: 0, reset_at: "2026-12-31T12:01:00.000Z" }
+        })
+      ]
+    })} onRefresh={() => undefined} onConfigure={() => undefined} />);
+    expect(markup).toContain("速率 2 次 / 60000ms · 窗口 2/2 已满");
+  });
+
   it("shows candidate health, load, deadlines, model cooldowns and failure breakdown", () => {
     const markup = renderToStaticMarkup(<HealthPrimaryFailoverSection health={failoverHealth({
       candidates: [

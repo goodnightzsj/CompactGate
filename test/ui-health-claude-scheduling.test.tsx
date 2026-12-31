@@ -124,6 +124,31 @@ describe("HealthClaudeSchedulingSection", () => {
     expect(markup).toContain("准入 并发 1 / 等待 2 / 5000ms");
   });
 
+  it("shows local rate limit policy and window occupancy for a Claude key", () => {
+    const markup = renderToStaticMarkup(<HealthClaudeSchedulingSection
+      health={schedulingHealth({
+        profiles: [{
+          profile_id: null,
+          profile_name: null,
+          active: true,
+          key_strategy: "fill_first",
+          rotation_opt_out: false,
+          sticky_reserve_seconds: 0,
+          keys: [claudeKey({
+            key_id: "k1",
+            key_label: "主键",
+            rate_limit: { max_requests: 3, window_ms: 60_000 },
+            rate_limit_usage: { used: 1, remaining: 2, reset_at: "2026-12-31T12:01:00.000Z" }
+          })]
+        }]
+      })}
+      onRefresh={() => undefined}
+      onConfigure={() => undefined}
+    />);
+    expect(markup).toContain("速率 3 次 / 60000ms · 窗口 1/3");
+    expect(markup).not.toContain("窗口 1/3 已满");
+  });
+
   it("shows scene bindings, profile pools and per-key health", () => {
     const markup = renderToStaticMarkup(<HealthClaudeSchedulingSection health={schedulingHealth({
       active_profile_id: "claude-main",

@@ -284,7 +284,7 @@ function CandidateRow({
         {candidate.in_flight > 0 && <span>进行中 {candidate.in_flight}</span>}
         {(candidate.queued ?? 0) > 0 && <span>排队 {candidate.queued}</span>}
         {candidate.admission && <span>准入 并发 {candidate.admission.max_in_flight} / 等待 {candidate.admission.max_pending} / {candidate.admission.max_wait_ms}ms</span>}
-        {candidate.rate_limit && <span>速率 {candidate.rate_limit.max_requests} 次 / {candidate.rate_limit.window_ms}ms</span>}
+        {candidate.rate_limit && <span>速率 {candidate.rate_limit.max_requests} 次 / {candidate.rate_limit.window_ms}ms{candidate.rate_limit_usage ? ` · 窗口 ${candidate.rate_limit_usage.used}/${candidate.rate_limit.max_requests}${candidate.rate_limit_usage.remaining === 0 ? " 已满" : ""}` : ""}</span>}
         {candidate.sticky_sessions > 0 && <span>粘性会话 {candidate.sticky_sessions}</span>}
         {candidate.key_priority > 0 && <span>优先级 {candidate.key_priority}</span>}
         {candidate.last_first_token_ms !== null && <span>首字 {candidate.last_first_token_ms} ms</span>}

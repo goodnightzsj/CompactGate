@@ -7,7 +7,7 @@ import type {
   SchedulingEvent
 } from "../shared/types.js";
 import { AdmissionGate } from "./admission-queue.js";
-import { KeyRateLimiter } from "./rate-limit.js";
+import { KeyRateLimiter, KeyRateLimitError } from "./rate-limit.js";
 import {
   candidateSignatures,
   codexPrimaryCandidates
@@ -120,6 +120,16 @@ export class PrimaryFailoverState {
         return "acquired";
       }
       const instance = this.runtimeAdmissionInstance(selection.keyId ?? "");
+      if (selection.keyRateLimit) {
+        const waitMs = this.rateLimiter.retryAfterMs(instance, selection.keyRateLimit, this.elapsedNow());
+        if (waitMs > 0) {
+          throw new KeyRateLimitError(
+            selection.keyLabel || selection.keyId || "runtime",
+            selection.keyRateLimit,
+            waitMs
+          );
+        }
+      }
       const epoch = this.admissionEpoch;
       const isCurrent = () => this.admissionEpoch === epoch;
       const outcome = await this.admission.acquire(instance, selection.keyAdmission, {
@@ -147,6 +157,16 @@ export class PrimaryFailoverState {
     const health = this.health.get(candidateId);
     if (!health || selection.generation !== this.generation) {
       return "stale";
+    }
+    if (selection.keyRateLimit) {
+      const waitMs = this.rateLimiter.retryAfterMs(health, selection.keyRateLimit, this.elapsedNow());
+      if (waitMs > 0) {
+        throw new KeyRateLimitError(
+          selection.keyLabel || selection.keyId || selection.profileName || candidateId,
+          selection.keyRateLimit,
+          waitMs
+        );
+      }
     }
     const epoch = this.admissionEpoch;
     const isCurrent = () =>
@@ -545,6 +565,9 @@ export class PrimaryFailoverState {
       forced_profile_name: forced ? profileNames.get(forced.profileId) ?? forced.name : null,
       candidates: candidates.map((candidate) => {
         const health = this.health.get(candidate.id);
+        const rateLimitUsage = candidate.keyRateLimit
+          ? this.rateLimiter.status(health, candidate.keyRateLimit, elapsed)
+          : null;
         const modelCooldowns = health
           ? [...health.modelCooldowns.entries()]
               .filter(([, cooldown]) => cooldown.until > elapsed)
@@ -571,6 +594,13 @@ export class PrimaryFailoverState {
           ...(health && this.admission.pending(health) > 0 ? { queued: this.admission.pending(health) } : {}),
           ...(candidate.keyAdmission ? { admission: { ...candidate.keyAdmission } } : {}),
           ...(candidate.keyRateLimit ? { rate_limit: { ...candidate.keyRateLimit } } : {}),
+          ...(candidate.keyRateLimit && rateLimitUsage ? {
+            rate_limit_usage: {
+              used: rateLimitUsage.used,
+              remaining: rateLimitUsage.remaining,
+              reset_at: future(rateLimitUsage.resetAt)
+            }
+          } : {}),
           sticky_sessions: stickyCounts.get(candidate.id) ?? 0,
           successes: health?.successes ?? 0,
           failures: health?.failures ?? 0,
@@ -845,8 +875,11 @@ export class PrimaryFailoverState {
     );
     if (eligible.length === 0) {
       return {
-        candidate: firstRecoveringCandidate(selectionPool, candidate => this.health.blockedUntil(
-          candidate.id, deriveOpenAiModel(context.model, candidate, context.modelRoute), now
+        candidate: firstRecoveringCandidate(selectionPool, candidate => Math.max(
+          this.health.blockedUntil(
+            candidate.id, deriveOpenAiModel(context.model, candidate, context.modelRoute), now
+          ),
+          this.rateLimitUntil(candidate, now)
         ), now, this.random),
         reason: "recovering"
       };
@@ -914,7 +947,17 @@ export class PrimaryFailoverState {
     context: Required<PrimaryRouteRequestContext>,
     now: number
   ): boolean {
-    return this.health.blockedUntil(candidate.id, deriveOpenAiModel(context.model, candidate, context.modelRoute), now) <= now;
+    return this.health.blockedUntil(candidate.id, deriveOpenAiModel(context.model, candidate, context.modelRoute), now) <= now &&
+      this.rateLimitUntil(candidate, now) <= now;
+  }
+
+  /** Elapsed-clock deadline when this candidate's local sliding window has room again. */
+  private rateLimitUntil(candidate: PrimaryCandidate, now: number): number {
+    if (!candidate.keyRateLimit) return 0;
+    const health = this.health.get(candidate.id);
+    if (!health) return 0;
+    const waitMs = this.rateLimiter.retryAfterMs(health, candidate.keyRateLimit, now);
+    return waitMs > 0 ? now + waitMs : 0;
   }
 
   /**

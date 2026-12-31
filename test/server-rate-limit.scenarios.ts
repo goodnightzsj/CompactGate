@@ -194,4 +194,117 @@ describe("local per-key rate limits", () => {
       detail: expect.objectContaining({ key_id: "c1", key_label: "claude-alpha" })
     });
   });
+
+  it("fails over across free Codex pool keys before rejecting once every key is limited", async () => {
+    const { upstream, state } = await startCountingUpstream();
+    const app = await startApp(`${upstream.url}/v1`, undefined, {
+      primary: { api_key: "synthetic-key", api_key_env: "" }
+    });
+    const saved = await fetchJson<PublicConfig>(`${app.url}/api/config/profiles`, "POST", {
+      scope: "codex",
+      name: "Rate limit pool",
+      config: {
+        primary: {
+          base_url: `${upstream.url}/v1`,
+          api_key: "",
+          api_key_env: "",
+          api_keys: [
+            { id: "k1", label: "alpha", api_key: "synthetic-1", enabled: true, rate_limit: { max_requests: 1, window_ms: 60_000 } },
+            { id: "k2", label: "beta", api_key: "synthetic-2", enabled: true, rate_limit: { max_requests: 1, window_ms: 60_000 } }
+          ]
+        },
+        compact: { base_url: `${upstream.url}/v1`, api_key: "synthetic-key", api_key_env: "" }
+      }
+    });
+    expect(saved.response.status).toBe(200);
+    const profile = saved.body.profiles.find((candidate) => candidate.name === "Rate limit pool");
+    expect(profile).toBeTruthy();
+    const applied = await fetchJson<PublicConfig>(`${app.url}/api/config/profiles/apply`, "POST", {
+      scope: "codex",
+      profile_id: profile!.id
+    });
+    expect(applied.response.status).toBe(200);
+
+    expect((await postResponses(app.url, "gpt-first")).status).toBe(200);
+    expect((await postResponses(app.url, "gpt-second")).status).toBe(200);
+    const third = await postResponses(app.url, "gpt-third");
+    expect(third.status).toBe(429);
+    expect(third.headers.get("retry-after")).toBe("60");
+    expect(state.requests).toHaveLength(2);
+
+    const { body: health } = await fetchJson<HealthResponse>(`${app.url}/api/health`, "GET");
+    expect(health.primary_failover.candidates.map((candidate) => ({
+      key: candidate.key_id,
+      in_flight: candidate.in_flight,
+      successes: candidate.successes,
+      failures: candidate.failures,
+      used: candidate.rate_limit_usage?.used,
+      remaining: candidate.rate_limit_usage?.remaining,
+      hasReset: typeof candidate.rate_limit_usage?.reset_at === "string"
+    }))).toEqual([
+      { key: "k1", in_flight: 0, successes: 1, failures: 0, used: 1, remaining: 0, hasReset: true },
+      { key: "k2", in_flight: 0, successes: 1, failures: 0, used: 1, remaining: 0, hasReset: true }
+    ]);
+
+    const logs = await fetchJson<{ logs: Array<{ status: number; decision_trace?: { events: Array<{ outcome: string; detail?: Record<string, unknown> }> } }> }>(
+      `${app.url}/api/logs/recent?limit=10`, "GET"
+    );
+    const successKeys = logs.body.logs
+      .filter((entry) => entry.status === 200)
+      .flatMap((entry) => entry.decision_trace?.events ?? [])
+      .filter((event) => event.outcome === "profile_selected")
+      .map((event) => event.detail?.key_id);
+    expect(successKeys.sort()).toEqual(["k1", "k2"]);
+    const rejectedLog = await waitForLogEntry(app.url, (entry) => entry.status === 429);
+    expect(rejectedLog.result_category).toBe("rate_limit");
+    expect(rejectedLog.decision_trace?.events.map((event) => event.outcome)).toContain("rate_limit_rejected");
+  });
+
+  it("fails over across free Claude pool keys before rejecting once every key is limited", async () => {
+    const { upstream, state } = await startCountingUpstream();
+    const app = await startApp(undefined, undefined, {
+      claude: {
+        primary: {
+          base_url: upstream.url,
+          api_key: "",
+          api_key_env: "",
+          api_keys: [
+            { id: "c1", label: "claude-alpha", api_key: "synthetic-1", enabled: true, rate_limit: { max_requests: 1, window_ms: 60_000 } },
+            { id: "c2", label: "claude-beta", api_key: "synthetic-2", enabled: true, rate_limit: { max_requests: 1, window_ms: 60_000 } }
+          ]
+        }
+      }
+    });
+    expect((await postClaude(app.url, "claude-first")).status).toBe(200);
+    expect((await postClaude(app.url, "claude-second")).status).toBe(200);
+    const third = await postClaude(app.url, "claude-third");
+    expect(third.status).toBe(429);
+    expect(third.headers.get("retry-after")).toBe("60");
+    expect(state.requests).toHaveLength(2);
+
+    const { body: health } = await fetchJson<HealthResponse>(`${app.url}/api/health`, "GET");
+    expect(health.claude_scheduling.profiles[0].keys.map((key) => ({
+      key: key.key_id,
+      in_flight: key.in_flight,
+      successes: key.successes,
+      failures: key.failures,
+      used: key.rate_limit_usage?.used,
+      remaining: key.rate_limit_usage?.remaining
+    }))).toEqual([
+      { key: "c1", in_flight: 0, successes: 1, failures: 0, used: 1, remaining: 0 },
+      { key: "c2", in_flight: 0, successes: 1, failures: 0, used: 1, remaining: 0 }
+    ]);
+
+    const logs = await fetchJson<{ logs: Array<{ status: number; decision_trace?: { events: Array<{ outcome: string; detail?: Record<string, unknown> }> } }> }>(
+      `${app.url}/api/logs/recent?limit=10`, "GET"
+    );
+    const successKeys = logs.body.logs
+      .filter((entry) => entry.status === 200)
+      .flatMap((entry) => entry.decision_trace?.events ?? [])
+      .filter((event) => event.outcome === "key_selected")
+      .map((event) => event.detail?.key_id);
+    expect(successKeys.sort()).toEqual(["c1", "c2"]);
+    const rejectedLog = await waitForLogEntry(app.url, (entry) => entry.route === "claude" && entry.status === 429);
+    expect(rejectedLog.result_category).toBe("rate_limit");
+  });
 });

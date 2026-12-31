@@ -200,6 +200,16 @@ export class ClaudeKeyPoolState {
     const reason = selection.reason ?? "priority_fill";
     const modelOverride = selection.modelOverride ?? null;
     const keyLabel = entry.label.trim() || entry.id;
+    const composite = credentialCandidateId(profileId, entry.id);
+    const health = this.healthFor(composite);
+    if (entry.admission && entry.rate_limit) {
+      const waitMs = this.rateLimiter.retryAfterMs(health, entry.rate_limit, this.elapsedNow());
+      if (waitMs > 0) {
+        const error = new KeyRateLimitError(keyLabel, entry.rate_limit, waitMs);
+        options.onAdmissionEvent?.({ type: "rate_limited", keyId: entry.id, keyLabel, error });
+        throw error;
+      }
+    }
     if (!entry.admission) {
       try {
         return {
@@ -213,8 +223,6 @@ export class ClaudeKeyPoolState {
         throw error;
       }
     }
-    const composite = credentialCandidateId(profileId, entry.id);
-    const health = this.healthFor(composite);
     const epoch = this.admissionEpoch;
     const isCurrent = () =>
       this.admissionEpoch === epoch &&
@@ -384,8 +392,11 @@ export class ClaudeKeyPoolState {
       const pin = this.sessionStickiness.get(sessionKey);
       if (pin && pin.expiresAt > stickyNow) {
         const pinned = entries.find((entry) => credentialCandidateId(profileId, entry.id) === pin.keyId);
-        if (pinned && !this.isBlocked(credentialCandidateId(profileId, pinned.id), now)) {
-          return { entry: pinned, reason: "session_pin" };
+        if (pinned) {
+          const composite = credentialCandidateId(profileId, pinned.id);
+          if (!this.isBlocked(composite, now) && this.rateLimitUntil(composite, pinned, now) <= now) {
+            return { entry: pinned, reason: "session_pin" };
+          }
         }
       }
     }
@@ -403,7 +414,13 @@ export class ClaudeKeyPoolState {
     // quota being the single hot spot. A key inside its post-429 reserve window
     // is skipped here — it only serves the session already pinned to it above.
     const eligible = candidates
-      .map((candidate) => ({ ...candidate, blockedUntil: this.blockedUntil(candidate.id, now) }))
+      .map((candidate) => ({
+        ...candidate,
+        blockedUntil: Math.max(
+          this.blockedUntil(candidate.id, now),
+          this.rateLimitUntil(candidate.id, candidate.entry, now)
+        )
+      }))
       .filter((candidate) => candidate.blockedUntil <= now && !this.isStickyOnly(candidate.id, now))
       .sort((left, right) =>
         left.blockedUntil !== right.blockedUntil
@@ -413,7 +430,10 @@ export class ClaudeKeyPoolState {
     const priority = Math.max(...eligible.map((candidate) => candidate.entry.priority ?? 0));
     const pick = eligible.length > 0
       ? rollAmong(eligible.filter((candidate) => (candidate.entry.priority ?? 0) === priority), this.random)
-      : firstRecoveringCandidate(candidates, candidate => this.blockedUntil(candidate.id, now), now, this.random);
+      : firstRecoveringCandidate(candidates, candidate => Math.max(
+          this.blockedUntil(candidate.id, now),
+          this.rateLimitUntil(candidate.id, candidate.entry, now)
+        ), now, this.random);
 
     return {
       entry: pick.entry,
@@ -745,6 +765,9 @@ export class ClaudeKeyPoolState {
       const keys: HealthClaudeKey[] = enabledApiKeyPool(group.primary).map((entry) => {
         const composite = credentialCandidateId(group.profileId, entry.id);
         const health = this.health.get(composite);
+        const rateLimitUsage = entry.rate_limit
+          ? this.rateLimiter.status(health, entry.rate_limit, elapsed)
+          : null;
         return {
           key_id: entry.id,
           key_label: entry.label,
@@ -755,6 +778,13 @@ export class ClaudeKeyPoolState {
           ...(health && this.admission.pending(health) > 0 ? { queued: this.admission.pending(health) } : {}),
           ...(entry.admission ? { admission: { ...entry.admission } } : {}),
           ...(entry.rate_limit ? { rate_limit: { ...entry.rate_limit } } : {}),
+          ...(entry.rate_limit && rateLimitUsage ? {
+            rate_limit_usage: {
+              used: rateLimitUsage.used,
+              remaining: rateLimitUsage.remaining,
+              reset_at: future(rateLimitUsage.resetAt)
+            }
+          } : {}),
           sticky_sessions: stickyCounts.get(composite) ?? 0,
           successes: health?.successes ?? 0,
           failures: health?.failures ?? 0,
@@ -885,6 +915,15 @@ export class ClaudeKeyPoolState {
       return 0;
     }
     return Math.max(health.quarantineUntil, health.rateLimitUntil, health.cooldownUntil);
+  }
+
+  /** Elapsed-clock deadline when this key's local sliding window has room again. */
+  private rateLimitUntil(composite: string, entry: UpstreamApiKey, now: number): number {
+    if (!entry.rate_limit) return 0;
+    const health = this.health.get(composite);
+    if (!health) return 0;
+    const waitMs = this.rateLimiter.retryAfterMs(health, entry.rate_limit, now);
+    return waitMs > 0 ? now + waitMs : 0;
   }
 }
 

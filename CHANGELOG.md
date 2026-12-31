@@ -1,3 +1,20 @@
+## 2027-01-01 · 速率限制接入自动选钥与健康窗口状态（Round 121）
+
+本地速率限制从“单键拒绝”升级为池内调度约束：自动选钥跳过窗口已满的密钥，优先使用同池仍有余量的密钥；粘性/会话固定密钥限流时临时改选，窗口恢复后回到粘性规则；固定/强制档案与单密钥运行时保持固定目标。健康快照新增 `rate_limit_usage` 窗口占用，健康页同步显示窗口已用量；准入请求在窗口已满时立即拒绝，不再排队等待。
+
+- 限流器（`src/server/rate-limit.ts`）：
+  - `KeyRateLimiter` 新增非消费检查 `retryAfterMs` 与只读窗口占用 `status`（`used` / `remaining` / `resetAt`），`consume` 复用同一过期裁剪逻辑。
+- Primary 自动选钥（`src/server/primary-failover.ts`）：
+  - `isEligible` 纳入本地速率窗口检查，自动调度与粘性选择跳过窗口已满的候选；`selectCandidate` 全候选受限时按健康冷却与速率恢复时间的较大值选择最早恢复候选并返回 429。
+  - `admitSelection` 在进入准入等待前先检查速率窗口，已满立即抛出 `KeyRateLimitError`，不占用队列；快照候选在配置 `rate_limit` 时输出 `rate_limit_usage`（`reset_at` 为墙钟 ISO 或 `null`）。
+  - 固定档案、强制档案与运行时无档案路径保持固定目标，超限直接 429。
+- Claude 选钥（`src/server/claude-key-pool.ts`）：
+  - `chooseEntry` 的粘性分支与候选排序纳入 `rateLimitUntil`，优先选择未满密钥；全部受限时按健康阻塞与速率恢复时间选择最早恢复密钥；`rotation_opt_out` 固定选择不变。
+  - `selectAdmitted` 在进入准入等待前检查速率窗口，已满立即发出 `rate_limited` 事件并抛出 `KeyRateLimitError`；快照密钥输出 `rate_limit_usage`。
+- 健康 UI（`HealthPrimaryFailoverSection.tsx`、`HealthClaudeSchedulingSection.tsx`）：
+  - 速率摘要追加窗口占用：`速率 X 次 / Yms · 窗口 U/X`，`remaining === 0` 时追加 `已满`。
+- 测试：`test/rate-limit.test.ts` 扩展限流器状态、Primary/Claude 多键自动改选、粘性改选、固定/强制不切换、全限流最早恢复与准入队列跳过用例；`test/server-rate-limit.scenarios.ts` 新增 Codex 档案与 Claude 池双键 200/200/429 故障转移场景；`test/ui-health-primary-failover.test.tsx` 与 `test/ui-health-claude-scheduling.test.tsx` 新增窗口占用显示断言。
+
 ## 2027-01-01 · 池内密钥本地速率限制（`rate_limit`，Round 120）
 
 池内密钥（`api_keys[]`）新增可选本地滑动窗口速率限制 `rate_limit: { max_requests, window_ms }`（缺省关闭）：超限请求在预留前直接本地返回 HTTP 429 `rate_limit_exceeded`，附带按窗口计算的 `Retry-After`，不发送上游、不占用并发准入、不更新密钥健康；健康快照、健康页、配置编辑器与决策轨迹同步可见。
