@@ -117,6 +117,12 @@ it("carries a drilldown route into the log route filter and resets it when absen
     await act(async () => models.pageOutlet.onLogSampleFilter({ kind: "errorSummary", errorSummary: "upstream timeout" }));
     expect(models.pageOutlet.logsPage.errorSummaryFilter).toBe("upstream timeout");
     expect(models.pageOutlet.logsPage.outcomeFilter).toBeUndefined();
+    await act(async () => models.pageOutlet.onLogSampleFilter({ kind: "scene", scene: "web_search" }));
+    expect(models.pageOutlet.logsPage.sceneFilter).toBe("web_search");
+    expect(models.pageOutlet.logsPage.errorSummaryFilter).toBeUndefined();
+    await act(async () => models.pageOutlet.onLogSampleFilter({ kind: "searchRecovery", searchRecovery: "native_error" }));
+    expect(models.pageOutlet.logsPage.searchRecoveryFilter).toBe("native_error");
+    expect(models.pageOutlet.logsPage.sceneFilter).toBeUndefined();
   } finally {
     await act(async () => root.unmount());
     host.remove();

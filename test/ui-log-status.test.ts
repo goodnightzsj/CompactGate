@@ -80,6 +80,27 @@ describe("UI log status helpers", () => {
     expect(csv[2].startsWith(",1,0,100.0,20,,,,OK")).toBe(true);
   });
 
+  it("serializes Claude scene and search recovery sample groups with raw keys", () => {
+    const recovery = (reason: string, outcome: "success" | "failed") => ({
+      reason: reason as never, native_status: 500, providers: ["mysearch" as const],
+      searches: 1, model_rounds: 1, outcome
+    });
+    const logs = [
+      requestLog({ request_id: "a", claude_scene: "default", web_search_recovery: recovery("native_error", "success"), duration_ms: 10 }),
+      requestLog({ request_id: "b", claude_scene: "web_search", web_search_recovery: recovery("unsupported", "success"), duration_ms: 30 }),
+      requestLog({ request_id: "c", claude_scene: null, web_search_recovery: recovery("unknown", "success"), duration_ms: 20 })
+    ];
+    const sceneCsv = serializeLogSampleGroupsCsv(buildLogSampleGroups(logs, "scene")).replace(/^﻿/, "").trim().split("\n");
+    expect(sceneCsv[0].startsWith("claude_scene,calls,failures,success_rate_pct,")).toBe(true);
+    expect(sceneCsv.slice(1).map((line) => line.split(",").slice(0, 2).join(",")).sort()).toEqual([",1", "default,1", "web_search,1"]);
+    const recoveryGroups = buildLogSampleGroups(logs, "searchRecovery");
+    expect(recoveryGroups.map((group) => group.search_recovery)).toEqual(["native_error", "unsupported", null]);
+    const recoveryCsv = serializeLogSampleGroupsCsv(recoveryGroups).replace(/^﻿/, "").trim().split("\n");
+    expect(recoveryCsv[0].startsWith("search_recovery,calls,failures,success_rate_pct,")).toBe(true);
+    expect(recoveryCsv[1].startsWith("native_error,1,0,100.0,10,")).toBe(true);
+    expect(recoveryCsv[3].startsWith(",1,0,100.0,20,")).toBe(true);
+  });
+
   it("serializes model, profile and credential sample groups with dimension-specific columns", () => {
     const logs = [
       requestLog({ request_id: "a", source_model: "src", target_model: "gpt-a", profile_id: "codex-a", profile_name: "Codex A", key_name: "k1", duration_ms: 10 }),

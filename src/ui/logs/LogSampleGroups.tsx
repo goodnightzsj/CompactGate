@@ -1,8 +1,10 @@
 import { useEffect, useId, useMemo, useRef, useState } from "react";
-import type { RequestLogEntry, StreamOutcome } from "../../shared/types.js";
+import type { ClaudeScene, RequestLogEntry, StreamOutcome, WebSearchRecoveryReason } from "../../shared/types.js";
+import { CLAUDE_SCENE_LABELS } from "../../shared/claude-scheduling.js";
 import { generationTokensPerSecond } from "../../shared/generation-metrics.js";
 import { routeLabel } from "../../shared/route-meta.js";
 import { streamOutcomeLabel } from "../../shared/stream-outcome.js";
+import { matchesWebSearchRecovery, webSearchRecoveryReasonLabel } from "../../shared/web-search-recovery.js";
 import { formatGenerationSpeed } from "../analytics/analytics-data.js";
 import { profileRowLabel, type AnalyticsProfileOption } from "../analytics/AnalyticsShared.js";
 import { formatDurationMs, formatShortDateTime } from "../shared/format.js";
@@ -32,6 +34,8 @@ export interface LogSampleGroup {
   status_code: number | null;
   outcome: StreamOutcome | null;
   error_summary: string | null;
+  scene: ClaudeScene | null;
+  search_recovery: WebSearchRecoveryReason | null;
   count: number;
   success: number;
   durationTotal: number;
@@ -54,6 +58,11 @@ export function buildLogSampleGroups(
     const profileId = entry.profile_id ?? null;
     const endpoint = entry.endpoint?.trim() || null;
     const errorSummary = entry.error_summary?.trim() || null;
+    const scene = entry.claude_scene ?? null;
+    // Only records the server filter would accept drill down to a reason.
+    const recoveryReason = matchesWebSearchRecovery(entry.web_search_recovery, "any")
+      ? entry.web_search_recovery!.reason
+      : null;
     const key = dimension === "identity"
       ? JSON.stringify([entry.upstream_host, entry.key_name, entry.route, model, profileId])
       : dimension === "model"
@@ -68,7 +77,11 @@ export function buildLogSampleGroups(
                 ? JSON.stringify(["statusCode", entry.status])
                 : dimension === "outcome"
                   ? JSON.stringify(["outcome", entry.stream_outcome ?? null])
-                  : JSON.stringify(["errorSummary", errorSummary]);
+                  : dimension === "errorSummary"
+                    ? JSON.stringify(["errorSummary", errorSummary])
+                    : dimension === "scene"
+                      ? JSON.stringify(["scene", scene])
+                      : JSON.stringify(["searchRecovery", recoveryReason]);
     let group = groups.get(key);
     if (!group) {
       group = {
@@ -84,6 +97,8 @@ export function buildLogSampleGroups(
         status_code: dimension === "statusCode" ? entry.status : null,
         outcome: dimension === "outcome" ? entry.stream_outcome ?? null : null,
         error_summary: dimension === "errorSummary" ? errorSummary : null,
+        scene: dimension === "scene" ? scene : null,
+        search_recovery: dimension === "searchRecovery" ? recoveryReason : null,
         count: 0, success: 0, durationTotal: 0, firstTokenTotal: 0, firstTokenCount: 0,
         postFirstTokenTotal: 0, postFirstTokenCount: 0, generationTotal: 0, generationCount: 0, recent: []
       };
@@ -201,13 +216,17 @@ export function serializeLogSampleGroupsCsv(groups: LogSampleGroup[]): string {
     : dimension === "credential" ? "credential"
       : dimension === "endpoint" ? "endpoint"
         : dimension === "statusCode" ? "status_code"
-          : dimension === "outcome" ? "stream_outcome" : "error_summary";
+          : dimension === "outcome" ? "stream_outcome"
+            : dimension === "errorSummary" ? "error_summary"
+              : dimension === "scene" ? "claude_scene" : "search_recovery";
   const rows = groups.map((group) => [
     dimension === "model" ? group.model ?? ""
       : dimension === "credential" ? group.credential ?? ""
         : dimension === "endpoint" ? group.endpoint ?? ""
           : dimension === "statusCode" ? group.status_code ?? ""
-            : dimension === "outcome" ? group.outcome ?? "" : group.error_summary ?? "",
+            : dimension === "outcome" ? group.outcome ?? ""
+              : dimension === "errorSummary" ? group.error_summary ?? ""
+                : dimension === "scene" ? group.scene ?? "" : group.search_recovery ?? "",
     ...sampleMetricCells(group)
   ]);
   return csvDocument([keyHeader, ...SAMPLE_METRIC_HEADERS], rows);
@@ -238,7 +257,9 @@ export type LogSampleGroupTarget =
   | { kind: "endpoint"; endpoint: string }
   | { kind: "statusCode"; statusCode: number }
   | { kind: "outcome"; outcome: StreamOutcome | null }
-  | { kind: "errorSummary"; errorSummary: string };
+  | { kind: "errorSummary"; errorSummary: string }
+  | { kind: "scene"; scene: ClaudeScene }
+  | { kind: "searchRecovery"; searchRecovery: WebSearchRecoveryReason };
 
 function sampleGroupView(group: LogSampleGroup, profileOptions?: readonly AnalyticsProfileOption[]) {
   if (group.dimension === "model") {
@@ -325,6 +346,32 @@ function sampleGroupView(group: LogSampleGroup, profileOptions?: readonly Analyt
       target: group.error_summary ? { kind: "errorSummary", errorSummary: group.error_summary } as LogSampleGroupTarget : null
     };
   }
+  if (group.dimension === "scene") {
+    const label = group.scene ? CLAUDE_SCENE_LABELS[group.scene] : "未记录场景";
+    return {
+      primary: label,
+      secondary: "Claude 场景",
+      sourcePrimary: "按 Claude 场景聚合",
+      sourceSecondary: "与请求日志共用筛选",
+      aria: `在日志中查看 Claude 场景 ${label}`,
+      searchText: `${label} Claude 场景`,
+      target: group.scene ? { kind: "scene", scene: group.scene } as LogSampleGroupTarget : null
+    };
+  }
+  if (group.dimension === "searchRecovery") {
+    const label = group.search_recovery ? webSearchRecoveryReasonLabel(group.search_recovery) : "未记录搜索回退";
+    return {
+      primary: label,
+      secondary: "搜索回退",
+      sourcePrimary: "按搜索回退原因聚合",
+      sourceSecondary: "与请求日志共用筛选",
+      aria: `在日志中查看 搜索回退 ${label}`,
+      searchText: `${label} 搜索回退`,
+      target: group.search_recovery
+        ? { kind: "searchRecovery", searchRecovery: group.search_recovery } as LogSampleGroupTarget
+        : null
+    };
+  }
   const route = group.route ?? "primary";
   const profileLabel = profileRowLabel(profileOptions, group.profile_id, group.profile_name);
   return {
@@ -379,7 +426,8 @@ export function LogSampleGroups({ logs, stale, onOpenInLogs, onOpenRequest, prof
           : dimension === "endpoint" ? "端点"
             : dimension === "statusCode" ? "状态码"
               : dimension === "outcome" ? "结果分类"
-                : "错误摘要";
+                : dimension === "errorSummary" ? "错误摘要"
+                  : dimension === "scene" ? "Claude 场景" : "搜索回退";
   const notePrefix = dimension === "identity"
     ? "按上游、凭据标签、通道、模型与档案分组；模型优先取目标模型。同名凭据无法区分；"
     : dimension === "model"
@@ -394,7 +442,11 @@ export function LogSampleGroups({ logs, stale, onOpenInLogs, onOpenRequest, prof
               ? "按 HTTP 状态码分组；"
               : dimension === "outcome"
                 ? "按结果分类分组；"
-                : "按错误摘要分组（含无错误摘要）；";
+                : dimension === "errorSummary"
+                  ? "按错误摘要分组（含无错误摘要）；"
+                  : dimension === "scene"
+                    ? "按 Claude 场景分组（含未记录场景）；"
+                    : "按搜索回退触发原因分组（含未记录搜索回退）；";
   const note = `${notePrefix}平均首响应与平均首响应后只统计带有效样本的调用，无样本显示“-”；平均生成速度只统计带有效生成样本的调用，无样本显示“-”；以上不代表上游健康状态。`;
   return <section className="log-sample-groups" aria-labelledby={headingId} aria-describedby={descriptionId}>
     <header className="log-sample-heading">
@@ -420,6 +472,8 @@ export function LogSampleGroups({ logs, stale, onOpenInLogs, onOpenRequest, prof
         <option value="statusCode">状态码</option>
         <option value="outcome">结果分类</option>
         <option value="errorSummary">错误摘要</option>
+        <option value="scene">Claude 场景</option>
+        <option value="searchRecovery">搜索回退</option>
       </select></label>
       <span role="status">显示 {visible.length} / {groups.length} 组</span>
       <button

@@ -1,3 +1,17 @@
+## 2026-12-31 · 样本概览按 Claude 场景与搜索回退分组
+
+样本概览“分组方式”新增“Claude 场景”与“搜索回退”两个维度，可按场景或搜索回退触发原因聚合调用、失败率与耗时，并下钻日志或导出 CSV。
+
+- 维度与偏好（`src/ui/logs/log-sample-prefs.ts`）：`LogSampleGroupDimension` 扩展为 `identity | model | profile | credential | endpoint | statusCode | outcome | errorSummary | scene | searchRecovery`，`DIMENSIONS` 同步。
+- 分组与 CSV（`src/ui/logs/LogSampleGroups.tsx`）：
+  - `buildLogSampleGroups` 新增 `scene`（`entry.claude_scene ?? null`）与 `searchRecovery`（仅有效 `web_search_recovery` 记录取 `reason`，与 `matchesWebSearchRecovery(..., "any")` 同口径，畸形/未知记录归 `null`）分组键与字段。
+  - `serializeLogSampleGroupsCsv` 对应列头 `claude_scene` / `search_recovery`（原始键，空值为空串）。
+  - `LogSampleGroupTarget` 增加 `{ kind: "scene", scene }` 与 `{ kind: "searchRecovery", searchRecovery }`；`sampleGroupView` 提供“Claude 场景”（标签取 `CLAUDE_SCENE_LABELS`，未记录场景不提供下钻）与“搜索回退”（标签取 `webSearchRecoveryReasonLabel`，未记录搜索回退不提供下钻）视图与来源说明。
+  - 查找占位符、维度说明与下拉选项补齐两个维度。
+- Studio 接线（`src/ui/app/useStudioPageModels.ts`）：`onLogSampleFilter` 增加 `scene` → `setSceneFilter` 与 `searchRecovery` → `setSearchRecoveryFilter` 分支。
+- 样式（`src/ui/styles/app/responsive.css`）：≤640px / 粗指针下 `.log-sample-toolbar` 纳入 44px 按钮规则（“导出分组 CSV”“清除检索”触摸高度）。
+- 测试：`test/ui-log-sample-open-logs.test.tsx`（两个新维度的分组标签、来源说明、下钻目标、未记录组无按钮、占位符与说明）、`test/ui-log-status.test.ts`（两维度 CSV 列头与原始键）、`test/ui-log-sample-prefs.test.ts`、`test/ui-drilldown-route.test.tsx`（筛选写入与重置）。
+
 ## 2026-12-31 · 日志页导出全部诊断 JSON
 
 日志页在“导出全部 CSV”旁新增“导出全部 JSON”：按当前筛选游标分页读取全部匹配记录（上限 2000），以与“导出 JSON”相同的脱敏白名单生成诊断 JSON（`filters` 记录当前筛选）。

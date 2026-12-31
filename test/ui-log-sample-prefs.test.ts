@@ -26,8 +26,8 @@ describe("log sample preferences", () => {
     expect(readLogSamplePreferences(storage)).toEqual({ dimension: "endpoint", order: "failures" });
   });
 
-  it("accepts the model, profile, credential and error-summary dimensions", () => {
-    for (const dimension of ["model", "profile", "credential", "errorSummary"] as const) {
+  it("accepts the model, profile, credential, error-summary, scene and search-recovery dimensions", () => {
+    for (const dimension of ["model", "profile", "credential", "errorSummary", "scene", "searchRecovery"] as const) {
       const storage = memoryStorage();
       expect(writeLogSamplePreferences({ dimension, order: "calls" }, storage)).toBe(true);
       expect(readLogSamplePreferences(storage)).toEqual({ dimension, order: "calls" });

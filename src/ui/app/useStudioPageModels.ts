@@ -241,6 +241,12 @@ export function useStudioPageModels({
           case "errorSummary":
             logFeed.setErrorSummaryFilter(target.errorSummary);
             break;
+          case "scene":
+            logFeed.setSceneFilter(target.scene);
+            break;
+          case "searchRecovery":
+            logFeed.setSearchRecoveryFilter(target.searchRecovery);
+            break;
           case "model":
             logFeed.setSearchFilter(target.model);
             break;

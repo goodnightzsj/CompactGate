@@ -137,7 +137,7 @@
 }
 
 @media (max-width: 640px), (pointer: coarse) {
-  :where(.page-header, .dashboard-page, .config-preview-actions, .logs-toolbar, .health-card-status) .btn {
+  :where(.page-header, .dashboard-page, .config-preview-actions, .logs-toolbar, .log-sample-toolbar, .health-card-status) .btn {
     min-width: 44px;
     min-height: 44px;
   }

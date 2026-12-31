@@ -2,7 +2,7 @@
 import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { RequestLogEntry } from "../src/shared/types.js";
+import type { RequestLogEntry, WebSearchRecoveryReason } from "../src/shared/types.js";
 import { LogSamplesPage } from "../src/ui/logs/LogSamplesPage.js";
 import { LogSampleGroups } from "../src/ui/logs/LogSampleGroups.js";
 import { ALL_HOSTS_FILTER } from "../src/ui/logs/log-utils.js";
@@ -138,7 +138,7 @@ describe("sample group open in logs", () => {
       ));
       const dimension = container.querySelector<HTMLSelectElement>(".log-sample-dimension")!;
       expect([...dimension.options].map((option) => option.textContent)).toEqual([
-        "上游 · 凭据 · 通道 · 模型 · 档案", "模型", "档案", "凭据", "端点", "状态码", "结果分类", "错误摘要"
+        "上游 · 凭据 · 通道 · 模型 · 档案", "模型", "档案", "凭据", "端点", "状态码", "结果分类", "错误摘要", "Claude 场景", "搜索回退"
       ]);
       const choose = async (value: string) => {
         await act(async () => {
@@ -458,6 +458,80 @@ describe("sample group open in logs", () => {
       expect(none.querySelector(".log-sample-open-logs")).toBeNull();
       expect(container.querySelector(".log-sample-note")?.textContent).toContain("按错误摘要分组（含无错误摘要）");
       expect(container.querySelector<HTMLInputElement>(".log-sample-toolbar input")?.placeholder).toBe("错误摘要");
+    } finally {
+      await act(async () => root.unmount());
+    }
+  });
+
+  it("groups samples by Claude scene and search recovery reason with matching drilldowns", async () => {
+    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+    const onOpenGroupInLogs = vi.fn();
+    const recovery = (reason: "native_error" | "unsupported" | "unknown", outcome: "success" | "failed") => ({
+      reason: reason as WebSearchRecoveryReason, native_status: 500, providers: ["mysearch"] as Array<"mysearch" | "tavily">,
+      searches: 1, model_rounds: 1, outcome
+    });
+    const logs = [
+      log("a", { route: "claude", claude_scene: "default", web_search_recovery: recovery("native_error", "success") }),
+      log("b", { route: "claude", claude_scene: "default", web_search_recovery: recovery("native_error", "failed") }),
+      log("c", { route: "claude", claude_scene: "web_search", web_search_recovery: recovery("unsupported", "success") }),
+      log("d", { route: "primary", claude_scene: null, web_search_recovery: null }),
+      // Unknown reasons are malformed records the server filter would reject, so they group as unrecorded.
+      log("e", { route: "claude", claude_scene: "thinking", web_search_recovery: recovery("unknown", "success") })
+    ];
+    const container = document.createElement("div");
+    document.body.append(container);
+    const root = createRoot(container);
+    try {
+      await act(async () => root.render(
+        <LogSamplesPage
+          logs={logs} totalLogCount={logs.length} hasMoreLogs={false}
+          isLoadingLogs={false} isLoadingMoreLogs={false} hasStaleLogs={false} error={null}
+          onRetryLogs={() => {}} onLoadMore={() => {}} onBack={() => {}}
+          drilldown={undefined} routeFilter="all" statusFilter="all" hostFilter={ALL_HOSTS_FILTER} searchFilter=""
+          onOpenGroupInLogs={onOpenGroupInLogs}
+        />
+      ));
+      const dimension = container.querySelector<HTMLSelectElement>(".log-sample-dimension")!;
+      const choose = async (value: string) => {
+        await act(async () => {
+          dimension.value = value;
+          dimension.dispatchEvent(new Event("change", { bubbles: true }));
+        });
+      };
+      const items = () => [...container.querySelectorAll(".log-sample-list li")];
+      const item = (primary: string) => items().find((element) => element.querySelector(".log-sample-identity strong")?.textContent === primary)!;
+
+      await choose("scene");
+      expect(items()).toHaveLength(4);
+      expect(item("默认对话").querySelector(".log-sample-identity span")?.textContent).toBe("Claude 场景");
+      expect(item("默认对话").querySelector(".log-sample-source")?.textContent).toContain("按 Claude 场景聚合");
+      expect(item("默认对话").querySelector(".log-sample-metrics dd")?.textContent).toBe("2");
+      const defaultButton = item("默认对话").querySelector<HTMLButtonElement>(".log-sample-open-logs")!;
+      expect(defaultButton.getAttribute("aria-label")).toBe("在日志中查看 Claude 场景 默认对话");
+      await act(async () => defaultButton.click());
+      expect(onOpenGroupInLogs).toHaveBeenLastCalledWith({ kind: "scene", scene: "default" });
+      expect(item("思考").querySelector<HTMLButtonElement>(".log-sample-open-logs")!.getAttribute("aria-label"))
+        .toBe("在日志中查看 Claude 场景 思考");
+      expect(item("未记录场景").querySelector(".log-sample-open-logs")).toBeNull();
+      expect(container.querySelector(".log-sample-note")?.textContent).toContain("按 Claude 场景分组（含未记录场景）");
+      expect(container.querySelector<HTMLInputElement>(".log-sample-toolbar input")?.placeholder).toBe("Claude 场景");
+
+      await choose("searchRecovery");
+      expect(items()).toHaveLength(3);
+      expect(item("原生失败").querySelector(".log-sample-identity span")?.textContent).toBe("搜索回退");
+      expect(item("原生失败").querySelector(".log-sample-source")?.textContent).toContain("按搜索回退原因聚合");
+      const nativeButton = item("原生失败").querySelector<HTMLButtonElement>(".log-sample-open-logs")!;
+      expect(nativeButton.getAttribute("aria-label")).toBe("在日志中查看 搜索回退 原生失败");
+      await act(async () => nativeButton.click());
+      expect(onOpenGroupInLogs).toHaveBeenLastCalledWith({ kind: "searchRecovery", searchRecovery: "native_error" });
+      const unsupportedButton = item("原生不支持").querySelector<HTMLButtonElement>(".log-sample-open-logs")!;
+      await act(async () => unsupportedButton.click());
+      expect(onOpenGroupInLogs).toHaveBeenLastCalledWith({ kind: "searchRecovery", searchRecovery: "unsupported" });
+      const unrecorded = item("未记录搜索回退");
+      expect(unrecorded.querySelector(".log-sample-metrics dd")?.textContent).toBe("2");
+      expect(unrecorded.querySelector(".log-sample-open-logs")).toBeNull();
+      expect(container.querySelector(".log-sample-note")?.textContent).toContain("按搜索回退触发原因分组（含未记录搜索回退）");
+      expect(container.querySelector<HTMLInputElement>(".log-sample-toolbar input")?.placeholder).toBe("搜索回退");
     } finally {
       await act(async () => root.unmount());
     }

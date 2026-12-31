@@ -1,4 +1,4 @@
-export type LogSampleGroupDimension = "identity" | "model" | "profile" | "credential" | "endpoint" | "statusCode" | "outcome" | "errorSummary";
+export type LogSampleGroupDimension = "identity" | "model" | "profile" | "credential" | "endpoint" | "statusCode" | "outcome" | "errorSummary" | "scene" | "searchRecovery";
 
 export type LogSampleGroupOrder = "calls" | "failures" | "duration" | "firstToken" | "postFirstToken" | "generation";
 
@@ -9,7 +9,7 @@ export interface LogSamplePreferences {
 
 export const LOG_SAMPLE_PREFS_STORAGE_KEY = "compactgate-log-sample-prefs";
 
-const DIMENSIONS: readonly LogSampleGroupDimension[] = ["identity", "model", "profile", "credential", "endpoint", "statusCode", "outcome", "errorSummary"];
+const DIMENSIONS: readonly LogSampleGroupDimension[] = ["identity", "model", "profile", "credential", "endpoint", "statusCode", "outcome", "errorSummary", "scene", "searchRecovery"];
 const ORDERS: readonly LogSampleGroupOrder[] = ["calls", "failures", "duration", "firstToken", "postFirstToken", "generation"];
 
 type StorageLike = Pick<Storage, "getItem" | "setItem">;
