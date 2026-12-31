@@ -8,7 +8,7 @@ import type { UpstreamResponseTransform } from "./upstream-client.js";
 import { mergeUsage } from "./usage-merge.js";
 import { normalizeUsageRecord } from "./usage-record.js";
 import type { TokenUsageMetrics } from "./usage-types.js";
-import { StreamBlock, createSseTransform, createSequencedEmitter, bufferedJsonTransform, ensureIdentityEncoding, readIndex, translatedHeaders, headerText } from "./protocol-stream-shared.js";
+import { StreamBlock, createSseTransform, createSequencedEmitter, readIndex, sseOrBufferedResponseTransform } from "./protocol-stream-shared.js";
 
 export function createAnthropicToResponsesStream(): Transform {
   let responseId = `resp_${randomUUID()}`;
@@ -398,23 +398,11 @@ export function createAnthropicToResponsesResponseTransform(
   status: number,
   headers: IncomingHttpHeaders
 ): UpstreamResponseTransform {
-  ensureIdentityEncoding(headers);
-  const responseHeaders = translatedHeaders(headers);
-  const contentType = headerText(headers["content-type"]).toLowerCase();
-  if (contentType.includes("text/event-stream")) {
-    responseHeaders["content-type"] = "text/event-stream; charset=utf-8";
-    return {
-      stream: createAnthropicToResponsesStream(),
-      responseHeaders,
-      streamProtocol: "openai"
-    };
-  }
-  return bufferedJsonTransform(
-    status,
-    responseHeaders,
-    (body) => anthropicMessageToResponses(body, status),
-    "openai"
-  );
+  return sseOrBufferedResponseTransform(status, headers, {
+    streamProtocol: "openai",
+    stream: createAnthropicToResponsesStream,
+    convert: (body) => anthropicMessageToResponses(body, status)
+  });
 }
 
 export function createAnthropicToResponsesCompactionStream(): Transform {
@@ -558,21 +546,9 @@ export function createAnthropicToResponsesCompactionResponseTransform(
   status: number,
   headers: IncomingHttpHeaders
 ): UpstreamResponseTransform {
-  ensureIdentityEncoding(headers);
-  const responseHeaders = translatedHeaders(headers);
-  const contentType = headerText(headers["content-type"]).toLowerCase();
-  if (contentType.includes("text/event-stream")) {
-    responseHeaders["content-type"] = "text/event-stream; charset=utf-8";
-    return {
-      stream: createAnthropicToResponsesCompactionStream(),
-      responseHeaders,
-      streamProtocol: "openai"
-    };
-  }
-  return bufferedJsonTransform(
-    status,
-    responseHeaders,
-    (body) => anthropicMessageToResponsesCompaction(body, status),
-    "openai"
-  );
+  return sseOrBufferedResponseTransform(status, headers, {
+    streamProtocol: "openai",
+    stream: createAnthropicToResponsesCompactionStream,
+    convert: (body) => anthropicMessageToResponsesCompaction(body, status)
+  });
 }

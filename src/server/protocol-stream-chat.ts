@@ -10,7 +10,7 @@ import { mergeUsage } from "./usage-merge.js";
 import { normalizeUsageRecord } from "./usage-record.js";
 import { responseFailureSummary } from "./usage-error.js";
 import type { TokenUsageMetrics } from "./usage-types.js";
-import { ChatStreamToolCall, compactionJsonToSse, createAnthropicTerminatorRepairStream, createSseTransform, createSequencedEmitter, bufferedJsonTransform, composeTransforms, ensureIdentityEncoding, nonNegativeStreamInteger, translatedHeaders, headerText } from "./protocol-stream-shared.js";
+import { ChatStreamToolCall, compactionJsonToSse, createAnthropicTerminatorRepairStream, createSseTransform, createSequencedEmitter, bufferedJsonTransform, composeTransforms, ensureIdentityEncoding, nonNegativeStreamInteger, translatedHeaders, headerText, sseOrBufferedResponseTransform } from "./protocol-stream-shared.js";
 import { createResponsesToAnthropicStream } from "./protocol-stream-responses-to-anthropic.js";
 
 export function createChatToResponsesStream(): Transform {
@@ -378,23 +378,11 @@ export function createChatToResponsesResponseTransform(
   status: number,
   headers: IncomingHttpHeaders
 ): UpstreamResponseTransform {
-  ensureIdentityEncoding(headers);
-  const responseHeaders = translatedHeaders(headers);
-  const contentType = headerText(headers["content-type"]).toLowerCase();
-  if (contentType.includes("text/event-stream")) {
-    responseHeaders["content-type"] = "text/event-stream; charset=utf-8";
-    return {
-      stream: createChatToResponsesStream(),
-      responseHeaders,
-      streamProtocol: "openai"
-    };
-  }
-  return bufferedJsonTransform(
-    status,
-    responseHeaders,
-    (body) => chatCompletionToResponses(body, status),
-    "openai"
-  );
+  return sseOrBufferedResponseTransform(status, headers, {
+    streamProtocol: "openai",
+    stream: createChatToResponsesStream,
+    convert: (body) => chatCompletionToResponses(body, status)
+  });
 }
 
 export function createChatToResponsesCompactionResponseTransform(
@@ -424,26 +412,14 @@ export function createChatToAnthropicResponseTransform(
   status: number,
   headers: IncomingHttpHeaders
 ): UpstreamResponseTransform {
-  ensureIdentityEncoding(headers);
-  const responseHeaders = translatedHeaders(headers);
-  const contentType = headerText(headers["content-type"]).toLowerCase();
-  if (contentType.includes("text/event-stream")) {
-    responseHeaders["content-type"] = "text/event-stream; charset=utf-8";
-    return {
-      stream: composeTransforms(
-        createChatToResponsesStream(),
-        createResponsesToAnthropicStream()
-      ),
-      responseHeaders,
-      streamProtocol: "anthropic"
-    };
-  }
-  return bufferedJsonTransform(
-    status,
-    responseHeaders,
-    (body) => chatCompletionToAnthropic(body, status),
-    "anthropic"
-  );
+  return sseOrBufferedResponseTransform(status, headers, {
+    streamProtocol: "anthropic",
+    stream: () => composeTransforms(
+      createChatToResponsesStream(),
+      createResponsesToAnthropicStream()
+    ),
+    convert: (body) => chatCompletionToAnthropic(body, status)
+  });
 }
 
 /**

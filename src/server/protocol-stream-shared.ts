@@ -327,6 +327,34 @@ export function bufferedJsonTransform(
 }
 
 /**
+ * Response transform shared by the translated streaming routes: an SSE upstream
+ * keeps streaming through `stream` (created only for SSE responses), anything
+ * else is buffered and converted by `convert`.
+ */
+export function sseOrBufferedResponseTransform(
+  status: number,
+  headers: IncomingHttpHeaders,
+  options: {
+    streamProtocol: "openai" | "anthropic";
+    stream: () => Duplex;
+    convert: (body: Buffer) => Buffer;
+  }
+): UpstreamResponseTransform {
+  ensureIdentityEncoding(headers);
+  const responseHeaders = translatedHeaders(headers);
+  const contentType = headerText(headers["content-type"]).toLowerCase();
+  if (contentType.includes("text/event-stream")) {
+    responseHeaders["content-type"] = "text/event-stream; charset=utf-8";
+    return {
+      stream: options.stream(),
+      responseHeaders,
+      streamProtocol: options.streamProtocol
+    };
+  }
+  return bufferedJsonTransform(status, responseHeaders, options.convert, options.streamProtocol);
+}
+
+/**
  * A last-resort body in the protocol the client is expecting, carrying whatever
  * the upstream actually sent. Framed as SSE when the response already announced
  * a stream, because a bare JSON object mid-stream is no more parseable to the

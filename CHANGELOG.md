@@ -1,3 +1,13 @@
+## 2027-01-01 · 协议响应转换构造共享（Round 132）
+
+五个跨协议响应转换入口各自重复同一段 20 余行模板：`ensureIdentityEncoding` → `translatedHeaders` → 读上游 `content-type`，SSE 响应改写 `content-type` 并返回 `{ stream, responseHeaders, streamProtocol }`，其余走 `bufferedJsonTransform`。本轮把该模板收进 `protocol-stream-shared.ts` 的 `sseOrBufferedResponseTransform`，五个入口只保留各自的流工厂与 JSON 转换函数。
+
+- `src/server/protocol-stream-shared.ts`：新增 `sseOrBufferedResponseTransform(status, headers, { streamProtocol, stream, convert })`（`stream: () => Duplex`，仅在确认 SSE 响应时调用，与原实现一样延迟创建流；非 SSE 走 `bufferedJsonTransform`）。
+- `src/server/protocol-stream-anthropic.ts`：`createAnthropicToResponsesResponseTransform` 与 `createAnthropicToResponsesCompactionResponseTransform` 改用共享 helper；清理不再使用的 `bufferedJsonTransform` / `ensureIdentityEncoding` / `translatedHeaders` / `headerText` import。
+- `src/server/protocol-stream-responses-to-anthropic.ts`：`createResponsesToAnthropicResponseTransform` 改用 helper；清理不再使用的 `headerText` import。
+- `src/server/protocol-stream-chat.ts`：`createChatToResponsesResponseTransform` 与 `createChatToAnthropicResponseTransform`（流为 `composeTransforms(createChatToResponsesStream(), createResponsesToAnthropicStream())`）改用 helper。
+- 行为不变：SSE 判定、`content-type` 改写值、`streamProtocol` 与 `bufferedJsonTransform` 的 `convert` 回调逐项一致；`createOpenAiInputTokensToAnthropicResponseTransform`（仅缓冲 JSON）与 Chat compaction（按 `stream` 参数决定成帧）形状不同，保持原样。净减 32 行（+59 / −91）。
+
 ## 2027-01-01 · Studio 浏览器小工具共享（Round 131）
 
 Studio 前端有几组小函数在两个模块里各写一份：hash 页面名与查询串解析、`document` 可见性订阅与快照、带 try/catch 的 `localStorage` 访问，以及上游地址 host 展示标签 `hostLabel`。本轮把这些收到共享模块或既有 config helper，行为与文案不变。

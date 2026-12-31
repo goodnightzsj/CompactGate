@@ -8,7 +8,7 @@ import type { UpstreamResponseTransform } from "./upstream-client.js";
 import { mergeUsage } from "./usage-merge.js";
 import { normalizeUsageRecord } from "./usage-record.js";
 import type { TokenUsageMetrics } from "./usage-types.js";
-import { AnthropicStreamBlock, createSseTransform, bufferedJsonTransform, ensureIdentityEncoding, readIndex, translatedHeaders, headerText } from "./protocol-stream-shared.js";
+import { AnthropicStreamBlock, createSseTransform, bufferedJsonTransform, ensureIdentityEncoding, readIndex, translatedHeaders, sseOrBufferedResponseTransform } from "./protocol-stream-shared.js";
 
 export function createResponsesToAnthropicStream(): Transform {
   const messageId = `msg_${randomUUID()}`;
@@ -637,23 +637,11 @@ export function createResponsesToAnthropicResponseTransform(
   status: number,
   headers: IncomingHttpHeaders
 ): UpstreamResponseTransform {
-  ensureIdentityEncoding(headers);
-  const responseHeaders = translatedHeaders(headers);
-  const contentType = headerText(headers["content-type"]).toLowerCase();
-  if (contentType.includes("text/event-stream")) {
-    responseHeaders["content-type"] = "text/event-stream; charset=utf-8";
-    return {
-      stream: createResponsesToAnthropicStream(),
-      responseHeaders,
-      streamProtocol: "anthropic"
-    };
-  }
-  return bufferedJsonTransform(
-    status,
-    responseHeaders,
-    (body) => openAiResponseToAnthropic(body, status),
-    "anthropic"
-  );
+  return sseOrBufferedResponseTransform(status, headers, {
+    streamProtocol: "anthropic",
+    stream: createResponsesToAnthropicStream,
+    convert: (body) => openAiResponseToAnthropic(body, status)
+  });
 }
 
 export function createOpenAiInputTokensToAnthropicResponseTransform(
