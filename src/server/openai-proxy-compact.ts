@@ -16,6 +16,7 @@ import { ConfigError } from "./config.js";
 import { KeyRateLimitError } from "./rate-limit.js";
 import { traceRateLimitRejected } from "./rate-limit-trace.js";
 import { ModelAccessDeniedError } from "./model-access.js";
+import { localRejectionError, localRejectionRetryAfter } from "./local-rejection.js";
 import { enabledApiKeyPool, upstreamResourceHeaderIdentity } from "./credentials.js";
 import { prepareOAuthRequest } from "./oauth-transport.js";
 import { waitForRequestPreparation } from "./request-preparation.js";
@@ -456,19 +457,10 @@ export async function proxyCompactRequest(
     }
 
     if (!res.headersSent) {
-      if (error instanceof AdmissionError) {
-        res.setHeader("retry-after", error.code === "admission_closed" ? "5" : "1");
-      } else if (error instanceof KeyRateLimitError) {
-        res.setHeader("retry-after", String(error.retryAfterSeconds));
-      }
+      const retryAfter = localRejectionRetryAfter(error);
+      if (retryAfter !== null) res.setHeader("retry-after", retryAfter);
       sendTransactionJson(transaction, res, {
-        error: error instanceof AdmissionError
-          ? { type: error.type, code: error.code, message: transaction.errorSummary }
-          : error instanceof KeyRateLimitError
-          ? { type: error.type, code: error.code, message: transaction.errorSummary }
-          : error instanceof ModelAccessDeniedError
-          ? { type: "invalid_request_error", code: error.code, message: transaction.errorSummary }
-          : transaction.errorSummary,
+        error: localRejectionError(error, transaction.errorSummary),
         request_id: requestId
       });
     } else {

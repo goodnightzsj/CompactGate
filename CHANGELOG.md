@@ -1,3 +1,10 @@
+## 2027-01-01 · 本地拒绝响应统一（Round 125）
+
+三个代理（OpenAI primary / compact、Claude）的本地拒绝响应此前各有一份 instanceof 链：准入/限流错误的 `Retry-After` 与 `ProviderStateRecoveryUnavailableError` / `AdmissionError` / `KeyRateLimitError` / `ModelAccessDeniedError` / `UnsupportedClientProtocolError` 的结构化 `error` 对象。本轮收到一个模块，三个代理共用同一契约。
+
+- 新增 `src/server/local-rejection.ts`：`localRejectionRetryAfter(error)`（`AdmissionError` → `admission_closed` 为 `"5"` 其余 `"1"`；`KeyRateLimitError` → `retryAfterSeconds`）与 `localRejectionError(error, errorSummary)`（`ProviderStateRecoveryUnavailableError` / `ModelAccessDeniedError` → `invalid_request_error` + `code`；`AdmissionError` / `KeyRateLimitError` → `type` + `code`；`UnsupportedClientProtocolError` → `invalid_request_error` + `unsupported_protocol`；其余返回纯字符串摘要）。
+- `src/server/openai-proxy-primary.ts`、`src/server/openai-proxy-compact.ts`、`src/server/claude-proxy.ts` 的 catch 块改为调用同一组 helper，并清理不再使用的 import。响应状态码、`Retry-After` 与 `error` 结构逐项不变（Compact 路径不抛出的两类错误仍由同一 helper 覆盖）。
+
 ## 2027-01-01 · 共享凭据调度核心与抓包原子发布（Round 124）
 
 Codex Primary 与 Claude 密钥池此前各自维护一份相同的凭据调度语义（14 字段健康记录、五态推导、8 个跳过原因码、`AdmissionGate + KeyRateLimiter + epoch` 闸门接线），117–123 轮的准入、限流与跳过诊断都写了两遍。本轮把共享部分收进一个模块，两个池只保留各自的选择策略；抓包文件改为临时文件 + `rename` 原子发布，消除场景测试轮询读到半写文件的偶发失败。

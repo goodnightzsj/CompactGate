@@ -1,10 +1,9 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { randomUUID } from "node:crypto";
 import { profileIdHeader } from "./profile-id-header.js";
+import { localRejectionError, localRejectionRetryAfter } from "./local-rejection.js";
 import type { RouteKind } from "../shared/types.js";
 import { ConfigError } from "./config.js";
-import { AdmissionError } from "./admission-queue.js";
-import { KeyRateLimitError } from "./rate-limit.js";
 import { traceRateLimitRejected } from "./rate-limit-trace.js";
 import {
   traceAdmissionAdmitted,
@@ -12,7 +11,6 @@ import {
   traceAdmissionStale,
   traceAdmissionWaiting
 } from "./admission-trace.js";
-import { ModelAccessDeniedError } from "./model-access.js";
 import { prepareOAuthRequest } from "./oauth-transport.js";
 import { waitForRequestPreparation } from "./request-preparation.js";
 import { createCodexResponseTransform } from "./oauth-response.js";
@@ -72,8 +70,7 @@ import type { BufferedUpstreamResult } from "./upstream-client.js";
 import {
   anthropicRequestToChat,
   anthropicRequestToResponses,
-  ProtocolConversionError,
-  UnsupportedClientProtocolError
+  ProtocolConversionError
 } from "./protocol-conversion.js";
 import {
   createAnthropicPassthroughResponseTransform,
@@ -533,21 +530,10 @@ export async function proxyClaudeRequest(
         : 502;
     transaction.errorSummary = summaryForError(error);
     if (!res.headersSent) {
-      if (error instanceof AdmissionError) {
-        res.setHeader("retry-after", error.code === "admission_closed" ? "5" : "1");
-      } else if (error instanceof KeyRateLimitError) {
-        res.setHeader("retry-after", String(error.retryAfterSeconds));
-      }
+      const retryAfter = localRejectionRetryAfter(error);
+      if (retryAfter !== null) res.setHeader("retry-after", retryAfter);
       sendTransactionJson(transaction, res, {
-        error: error instanceof AdmissionError
-          ? { type: error.type, code: error.code, message: transaction.errorSummary }
-          : error instanceof KeyRateLimitError
-          ? { type: error.type, code: error.code, message: transaction.errorSummary }
-          : error instanceof ModelAccessDeniedError
-          ? { type: "invalid_request_error", code: error.code, message: transaction.errorSummary }
-          : error instanceof UnsupportedClientProtocolError
-          ? { type: "invalid_request_error", code: "unsupported_protocol", message: transaction.errorSummary }
-          : transaction.errorSummary,
+        error: localRejectionError(error, transaction.errorSummary),
         request_id: requestId
       });
     } else {

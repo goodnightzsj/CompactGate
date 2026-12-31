@@ -3,6 +3,7 @@
  * and settlement. Extracted from `openai-proxy.ts`; behavior is unchanged.
  */
 import type { IncomingMessage, ServerResponse } from "node:http";
+import { localRejectionError, localRejectionRetryAfter } from "./local-rejection.js";
 import { sendWithWebSearch, sumRoundUsage, webSearchConfigured, webSearchRequest } from "./web-search-fallback.js";
 import { webSearchScopeHash } from "./web-search-capabilities.js";
 import type { CompactGateConfig, ProviderStatePortabilityLog, RouteKind } from "../shared/types.js";
@@ -17,7 +18,6 @@ import {
 import { ConfigError } from "./config.js";
 import { KeyRateLimitError } from "./rate-limit.js";
 import { traceRateLimitRejected } from "./rate-limit-trace.js";
-import { ModelAccessDeniedError } from "./model-access.js";
 import { credentialCandidateId, DIRECT_API_KEY_ID, enabledApiKeyPool, upstreamResourceHeaderIdentity } from "./credentials.js";
 import { codexPrimaryCandidates } from "./primary-failover-candidates.js";
 import { prepareOAuthRequest } from "./oauth-transport.js";
@@ -36,7 +36,7 @@ import { recordTraceResult, traceErrorSummary } from "./decision-trace.js";
 import { extractRequestMetadata, responseTransport } from "./usage.js";
 import type { TokenUsageMetrics } from "./usage.js";
 import { classifyAnthropicUpstreamResult, classifyOpenAiUpstreamResult, sendOpenAiUpstreamRequest, UpstreamRequestError, writeBufferedUpstreamResult, type BufferedUpstreamResult } from "./upstream-client.js";
-import { ProtocolConversionError, UnsupportedClientProtocolError } from "./protocol-conversion.js";
+import { ProtocolConversionError } from "./protocol-conversion.js";
 import { DEFAULT_MAX_BUFFERED_UPSTREAM_RESPONSE_BYTES } from "./upstream-response-buffer.js";
 import { analyzeProviderState, hashProviderStateBody, lowerFidelity, ProviderStateRecoveryUnavailableError, type CompileProviderStateOptions, type ProviderStateFidelity } from "./provider-state-portability.js";
 import { sendRecoveringResponsesRequest } from "./provider-state-request.js";
@@ -631,23 +631,10 @@ export async function proxyPrimaryRequest(
         : 502;
     transaction.errorSummary = summaryForError(error);
     if (!res.headersSent) {
-      if (error instanceof AdmissionError) {
-        res.setHeader("retry-after", error.code === "admission_closed" ? "5" : "1");
-      } else if (error instanceof KeyRateLimitError) {
-        res.setHeader("retry-after", String(error.retryAfterSeconds));
-      }
+      const retryAfter = localRejectionRetryAfter(error);
+      if (retryAfter !== null) res.setHeader("retry-after", retryAfter);
       sendTransactionJson(transaction, res, {
-        error: error instanceof ProviderStateRecoveryUnavailableError
-          ? { type: "invalid_request_error", code: error.code, message: transaction.errorSummary }
-          : error instanceof AdmissionError
-          ? { type: error.type, code: error.code, message: transaction.errorSummary }
-          : error instanceof KeyRateLimitError
-          ? { type: error.type, code: error.code, message: transaction.errorSummary }
-          : error instanceof ModelAccessDeniedError
-          ? { type: "invalid_request_error", code: error.code, message: transaction.errorSummary }
-          : error instanceof UnsupportedClientProtocolError
-          ? { type: "invalid_request_error", code: "unsupported_protocol", message: transaction.errorSummary }
-          : transaction.errorSummary,
+        error: localRejectionError(error, transaction.errorSummary),
         request_id: requestId
       });
     } else {
