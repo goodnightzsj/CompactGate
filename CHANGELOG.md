@@ -1,3 +1,13 @@
+## 2027-01-01 · 共享按请求 ID 单行查询语义（Round 150）
+
+`RequestLogger.getByRequestId`、`getStoredBodies`、`getCaptureByRequestId` 与 `CaptureStateLogStore.markCapturePurgedByRequestId` 都按 `request_id` 查询 `LIMIT 2` 并各自重复「0 行 / 多行 / 单行」判定；其中 `getByRequestId` 与 `markCapturePurgedByRequestId` 还重复了 `SELECT ${RECENT_LOG_FIELDS}` 查询与 `rowToLogEntry` 映射。
+
+- `src/server/logger-helpers.ts`（+12）：新增 `SingleRowLookup<T>` 类型与 `lookupSingleRow(rows)`，把单行判定收敛为 `{ status: "found"; row }` 联合。
+- `src/server/logger-schema.ts`（+20 / −1）：新增 `readLogEntriesByRequestId(db, requestId)`，按 `request_id` 执行 `LIMIT 2` 查询并映射为日志条目。
+- `src/server/logger.ts`（+16 / −37）：三个按 ID 读取方法改用 `lookupSingleRow`，`getByRequestId` 改用 `readLogEntriesByRequestId`；不再直接引用 `RECENT_LOG_FIELDS` 与 `rowToLogEntry`。
+- `src/server/logger-capture-state.ts`（+5 / −16）：`markCapturePurgedByRequestId` 改用 `lookupSingleRow(readLogEntriesByRequestId(...))`。
+- 行为不变：`not_found` / `multiple` / `found` 判定与 `LIMIT 2` 上限不变。
+
 ## 2027-01-01 · 日志详情筛选回调共享对象（Round 149）
 
 `LogsPage.tsx` 把同一组 10 个筛选回调（`onFilterHost`、`onFilterKeyName`、`onFilterProfileId`、`onFilterOutcome`、`onFilterResultCategory`、`onFilterEndpoint`、`onFilterStatus`、`onFilterErrorSummary`、`onFilterSearchRecovery`、`onFilterScene`）逐项手写给移动卡片、桌面详情面板与固定链接详情面板三处，新增筛选回调要改三处。

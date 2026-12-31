@@ -17,16 +17,16 @@ import type {
 } from "../shared/types.js";
 import {
   type LogPageOptions,
+  lookupSingleRow,
   readBodyStatus,
   readCount,
-  readCaptureStatus,
-  rowToLogEntry
+  readCaptureStatus
 } from "./logger-helpers.js";
 import {
   LOG_TABLE_SQL,
   PROVIDER_STATE_BINDING_SCHEMA_SQL,
   PROVIDER_STATE_RECOVERY_EVIDENCE_SCHEMA_SQL,
-  RECENT_LOG_FIELDS,
+  readLogEntriesByRequestId,
   STORED_BODIES_SQL
 } from "./logger-schema.js";
 import {
@@ -450,26 +450,11 @@ export class RequestLogger extends EventTarget {
     | { status: "found"; entry: RequestLogEntry }
     | { status: "not_found" }
     | { status: "multiple" } {
-    const rows = (
-      this.db
-        .prepare(
-          `
-            SELECT ${RECENT_LOG_FIELDS}
-            FROM request_logs
-            WHERE request_id = ?
-            LIMIT 2
-          `
-        )
-        .all(requestId) as Array<Record<string, unknown>>
-    ).map(rowToLogEntry);
-
-    if (rows.length === 0) {
-      return { status: "not_found" };
+    const lookup = lookupSingleRow(readLogEntriesByRequestId(this.db, requestId));
+    if (lookup.status !== "found") {
+      return lookup;
     }
-    if (rows.length > 1) {
-      return { status: "multiple" };
-    }
-    return { status: "found", entry: rows[0] };
+    return { status: "found", entry: lookup.row };
   }
 
   /**
@@ -491,14 +476,11 @@ export class RequestLogger extends EventTarget {
         `
       )
       .all(requestId) as Array<Record<string, unknown>>;
-
-    if (rows.length === 0) {
-      return { status: "not_found" };
+    const lookup = lookupSingleRow(rows);
+    if (lookup.status !== "found") {
+      return lookup;
     }
-    if (rows.length > 1) {
-      return { status: "multiple" };
-    }
-    const row = rows[0];
+    const row = lookup.row;
     const text = (value: unknown) => (typeof value === "string" ? value : null);
     return {
       status: "found",
@@ -531,18 +513,15 @@ export class RequestLogger extends EventTarget {
         `
       )
       .all(requestId) as Array<Record<string, unknown>>;
-
-    if (rows.length === 0) {
-      return { status: "not_found" };
-    }
-    if (rows.length > 1) {
-      return { status: "multiple" };
+    const lookup = lookupSingleRow(rows);
+    if (lookup.status !== "found") {
+      return lookup;
     }
 
     return {
       status: "found",
-      capturePath: typeof rows[0].capture_path === "string" ? rows[0].capture_path : null,
-      captureStatus: readCaptureStatus(rows[0].capture_status)
+      capturePath: typeof lookup.row.capture_path === "string" ? lookup.row.capture_path : null,
+      captureStatus: readCaptureStatus(lookup.row.capture_status)
     };
   }
 

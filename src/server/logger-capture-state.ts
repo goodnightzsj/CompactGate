@@ -1,7 +1,7 @@
 import type { DatabaseSync } from "node:sqlite";
 import type { RequestLogEntry } from "../shared/types.js";
-import { RECENT_LOG_FIELDS } from "./logger-schema.js";
-import { rowToLogEntry } from "./logger-helpers.js";
+import { readLogEntriesByRequestId, RECENT_LOG_FIELDS } from "./logger-schema.js";
+import { lookupSingleRow, rowToLogEntry } from "./logger-helpers.js";
 
 const CAPTURE_PURGE_CHUNK_SIZE = 400;
 
@@ -96,19 +96,8 @@ export class CaptureStateLogStore {
 
   markCapturePurgedByRequestId(requestId: string): RequestLogEntry | null {
     try {
-      const rows = (
-        this.options.db
-          .prepare(
-            `
-              SELECT ${RECENT_LOG_FIELDS}
-              FROM request_logs
-              WHERE request_id = ?
-              LIMIT 2
-            `
-          )
-          .all(requestId) as Array<Record<string, unknown>>
-      ).map(rowToLogEntry);
-      if (rows.length !== 1) {
+      const lookup = lookupSingleRow(readLogEntriesByRequestId(this.options.db, requestId));
+      if (lookup.status !== "found") {
         return null;
       }
       const result = this.options.db
@@ -120,7 +109,7 @@ export class CaptureStateLogStore {
         return null;
       }
       return {
-        ...rows[0],
+        ...lookup.row,
         capture_path: null,
         capture_status: "purged"
       };

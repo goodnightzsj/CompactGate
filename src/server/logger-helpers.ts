@@ -477,6 +477,18 @@ export function rowToLogEntry(row: Record<string, unknown>): RequestLogEntry {
   return entry;
 }
 
+/** Single-row request lookup result; duplicate `request_id` rows surface as `multiple`. */
+export type SingleRowLookup<T> =
+  | { status: "found"; row: T }
+  | { status: "not_found" }
+  | { status: "multiple" };
+
+export function lookupSingleRow<T>(rows: T[]): SingleRowLookup<T> {
+  if (rows.length === 0) return { status: "not_found" };
+  if (rows.length > 1) return { status: "multiple" };
+  return { status: "found", row: rows[0] };
+}
+
 export function stripLogEntryBodies(entry: RequestLogEntry): RequestLogEntry {
   return {
     ...entry,

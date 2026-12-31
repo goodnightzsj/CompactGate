@@ -1,7 +1,10 @@
+import type { DatabaseSync } from "node:sqlite";
+import type { RequestLogEntry } from "../shared/types.js";
 import {
   LOG_STANDALONE_ERROR_SQL,
   LOG_TOKEN_FIELDS,
-  logStandaloneErrorSql
+  logStandaloneErrorSql,
+  rowToLogEntry
 } from "./logger-helpers.js";
 
 export const LOG_TABLE_SQL = `
@@ -212,6 +215,22 @@ export const RECENT_LOG_FIELDS = `
   NULL AS capture_path,
   capture_status
 `;
+
+/** Rows for one request id, capped at two so duplicate ids surface as `multiple`. */
+export function readLogEntriesByRequestId(db: DatabaseSync, requestId: string): RequestLogEntry[] {
+  return (
+    db
+      .prepare(
+        `
+          SELECT ${RECENT_LOG_FIELDS}
+          FROM request_logs
+          WHERE request_id = ?
+          LIMIT 2
+        `
+      )
+      .all(requestId) as Array<Record<string, unknown>>
+  ).map(rowToLogEntry);
+}
 
 /** Request rows that still hold at least one stored body segment. */
 export const STORED_BODIES_SQL = `incoming_request_body IS NOT NULL
