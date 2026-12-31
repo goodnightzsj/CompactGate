@@ -14,7 +14,7 @@ import { writeOpenLogIdToHash } from "../logs/log-filter-url.js";
 import { previewInputFromLog } from "../routes/route-preview-from-log.js";
 import type { LogSampleGroupTarget } from "../logs/LogSampleGroups.js";
 import { useStaggeredLogs } from "../logs/useStaggeredLogs.js";
-import type { HealthResponse, RequestLogEntry } from "../../shared/types.js";
+import type { HealthResponse, RequestLogEntry, RouteKind } from "../../shared/types.js";
 import type { ProfileDeleteDialogHostProps } from "./ProfileDeleteDialogHost.js";
 import type { StudioPageOutletProps } from "./StudioPageOutlet.js";
 
@@ -205,6 +205,10 @@ export function useStudioPageModels({
       onLogErrorFilter: () => {
         resetLogFilters();
         logFeed.setStatusFilter("error");
+      },
+      onLogRouteFilter: (route: RouteKind) => {
+        resetLogFilters();
+        logFeed.setRouteFilter(route);
       },
       onLogSearch: (search: string) => {
         resetLogFilters();

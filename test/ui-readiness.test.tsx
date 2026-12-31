@@ -40,6 +40,21 @@ describe("unavailable studio snapshots", () => {
     expect(markup).toContain("等待健康数据");
   });
 
+  it("renders retained route counts as log drilldown buttons only when a handler is provided", () => {
+    const counts = { all: 12, primary: 7, compact: 3, claude: 2 };
+    const plain = renderToStaticMarkup(<DashboardStatsGrid health={null} listen="127.0.0.1:7865" logCounts={counts} onNavigate={() => undefined} />);
+    expect(plain).not.toContain("dashboard-stat-count-button");
+    expect(plain).toContain("Codex 主路由");
+    const linked = renderToStaticMarkup(<DashboardStatsGrid health={null} listen="127.0.0.1:7865" logCounts={counts} onNavigate={() => undefined} onOpenRouteLogs={() => undefined} />);
+    expect(linked).toContain('class="dashboard-stat-count-button"');
+    expect(linked).toContain('aria-label="查看 Codex 主路由 日志（保留 7 条）"');
+    expect(linked).toContain('aria-label="查看 Compact 压缩 日志（保留 3 条）"');
+    expect(linked).toContain('aria-label="查看 Claude 路由 日志（保留 2 条）"');
+    const loading = renderToStaticMarkup(<DashboardStatsGrid health={null} listen="127.0.0.1:7865" logCounts={null} onNavigate={() => undefined} onOpenRouteLogs={() => undefined} />);
+    expect(loading).toContain('aria-label="查看 Codex 主路由 日志"');
+    expect(loading).toContain('class="dashboard-stat-count-button" disabled=""');
+  });
+
   it("does not claim missing credentials or zero readiness before a health snapshot", () => {
     const markup = renderToStaticMarkup(<HealthPage health={null} error={null} isRefreshing={false}
       onRefresh={() => undefined} onConfigure={() => undefined} />);

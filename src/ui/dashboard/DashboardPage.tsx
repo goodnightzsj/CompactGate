@@ -28,7 +28,8 @@ export function DashboardPage({
   onNavigate,
   onOpenLog,
   onOpenErrorLogs,
-  onOpenLogs
+  onOpenLogs,
+  onOpenRouteLogs
 }: {
   config: PublicConfig | null;
   health: HealthResponse | null;
@@ -45,6 +46,8 @@ export function DashboardPage({
   onOpenErrorLogs?: () => void;
   /** Opens the logs page filtered to a drilldown range (e.g. one pulse minute). */
   onOpenLogs?: (filter: LogDrilldownFilter) => void;
+  /** Clears log filters and opens the logs page filtered to one route. */
+  onOpenRouteLogs?: (route: RouteKind) => void;
 }) {
   const listen = health?.listen ?? null;
 
@@ -75,6 +78,7 @@ export function DashboardPage({
         listen={listen}
         logCounts={logCounts}
         onNavigate={onNavigate}
+        onOpenRouteLogs={onOpenRouteLogs}
       />
 
       <DashboardLiveRequests />

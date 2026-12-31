@@ -1,3 +1,12 @@
+## 2026-12-31 · 总览保留日志累计按通道下钻
+
+总览“保留日志累计”卡片的三个通道计数（Codex 主路由 / Compact 压缩 / Claude 路由）变为可点击按钮，点击清空其他日志筛选并按该通道打开日志页。
+
+- 统计卡（`src/ui/dashboard/DashboardStatsGrid.tsx`）：新增可选 `onOpenRouteLogs?: (route: RouteKind) => void`；提供时三个计数渲染为 `.dashboard-stat-count-button` 按钮（`aria-label="查看 <通道> 日志（保留 N 条）"`、`title="查看 <通道> 日志"`、标签后带 `↗`），日志计数尚未加载时按钮禁用；未提供回调时保持原静态计数。
+- 总览与接线（`DashboardPage.tsx`、`StudioPageOutlet.tsx`、`useStudioPageModels.ts`）：新增 `onLogRouteFilter(route)`（清空其他日志筛选并设置通道筛选）与 `openRouteLogs`（应用筛选后跳转日志页），经 `DashboardPage` 传入统计卡。
+- 样式（`dashboard.css`）：`.dashboard-stat-count-button` 按钮重置、悬停强调色与键盘焦点轮廓。
+- 测试：`test/ui-drilldown-route.test.tsx`（`onLogRouteFilter` 写入与重置、统计卡按钮点击回调与 aria）、`test/ui-readiness.test.tsx`（仅提供回调时渲染按钮、aria 与禁用态）。
+
 ## 2026-12-31 · 日志页导出全部筛选 CSV
 
 日志页新增“导出全部 CSV”：当服务端还有更多匹配记录时，按当前筛选通过游标分页读取全部匹配日志（最多 2000 条）并下载脱敏 CSV，完成后在页面提示导出条数。

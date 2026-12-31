@@ -8,16 +8,25 @@ import { pagePathForStudioPage } from "../routing.js";
 import { errorSummary } from "../shared/api.js";
 import type { StudioPage } from "../app-types.js";
 
+const ROUTE_COUNT_CARDS: ReadonlyArray<{ route: RouteKind; label: string }> = [
+  { route: "primary", label: "Codex 主路由" },
+  { route: "compact", label: "Compact 压缩" },
+  { route: "claude", label: "Claude 路由" }
+];
+
 export function DashboardStatsGrid({
   health,
   listen,
   logCounts,
-  onNavigate
+  onNavigate,
+  onOpenRouteLogs
 }: {
   health: HealthResponse | null;
   listen: string | null;
   logCounts: Record<"all" | RouteKind, number> | null;
   onNavigate: (page: StudioPage) => void;
+  /** Clears log filters and opens the logs page filtered to one route. */
+  onOpenRouteLogs?: (route: RouteKind) => void;
 }) {
   const codexPrimaryOk = upstreamHealthBadge(health?.primary).tone === "good";
   const codexCompactOk = upstreamHealthBadge(health?.compact).tone === "good";
@@ -39,18 +48,27 @@ export function DashboardStatsGrid({
       <div className="stat-card">
         <div className="stat-card-label">保留日志累计</div>
         <div className="dashboard-stat-count-grid">
-          <div>
-            <div className="stat-card-value">{logCounts?.primary ?? "—"}</div>
-            <div className="stat-card-meta">Codex 主路由</div>
-          </div>
-          <div>
-            <div className="stat-card-value">{logCounts?.compact ?? "—"}</div>
-            <div className="stat-card-meta">Compact 压缩</div>
-          </div>
-          <div>
-            <div className="stat-card-value">{logCounts?.claude ?? "—"}</div>
-            <div className="stat-card-meta">Claude 路由</div>
-          </div>
+          {ROUTE_COUNT_CARDS.map(({ route, label }) => {
+            const value = logCounts?.[route];
+            if (!onOpenRouteLogs) {
+              return <div key={route}>
+                <div className="stat-card-value">{value ?? "—"}</div>
+                <div className="stat-card-meta">{label}</div>
+              </div>;
+            }
+            return <button
+              key={route}
+              type="button"
+              className="dashboard-stat-count-button"
+              disabled={!logCounts}
+              title={`查看 ${label} 日志`}
+              aria-label={value === undefined ? `查看 ${label} 日志` : `查看 ${label} 日志（保留 ${value} 条）`}
+              onClick={() => onOpenRouteLogs(route)}
+            >
+              <span className="stat-card-value">{value ?? "—"}</span>
+              <span className="stat-card-meta">{label} <span aria-hidden="true">↗</span></span>
+            </button>;
+          })}
         </div>
       </div>
 

@@ -1914,3 +1914,29 @@ button.analytics-scene-legend-item:focus-visible {
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
+
+.dashboard-stat-count-button {
+  display: grid;
+  justify-items: start;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.dashboard-stat-count-button:hover:not(:disabled) .stat-card-value {
+  color: var(--accent);
+}
+
+.dashboard-stat-count-button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 3px;
+}
+
+.dashboard-stat-count-button:disabled {
+  cursor: default;
+}

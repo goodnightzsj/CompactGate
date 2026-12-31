@@ -5,6 +5,7 @@ import { createRoot } from "react-dom/client";
 import { expect, it, vi } from "vitest";
 import { ConfigStore } from "../src/server/config.js";
 import { useStudioPageModels } from "../src/ui/app/useStudioPageModels.js";
+import { DashboardStatsGrid } from "../src/ui/dashboard/DashboardStatsGrid.js";
 import { ALL_HOSTS_FILTER, emptyLogPage } from "../src/ui/logs/log-utils.js";
 import { makeConfigDir } from "./helpers/config-test-utils.js";
 
@@ -67,6 +68,12 @@ it("carries a drilldown route into the log route filter and resets it when absen
     await act(async () => models.pageOutlet.onSearchRecoveryLogs());
     expect(models.pageOutlet.logsPage.searchRecoveryFilter).toBe("any");
     expect(models.pageOutlet.logsPage.routeFilter).toBe("all");
+    await act(async () => models.pageOutlet.onLogRouteFilter("claude"));
+    expect(models.pageOutlet.logsPage.routeFilter).toBe("claude");
+    expect(models.pageOutlet.logsPage.statusFilter).toBe("all");
+    expect(models.pageOutlet.logsPage.searchFilter).toBe("");
+    await act(async () => models.pageOutlet.onLogRouteFilter("compact"));
+    expect(models.pageOutlet.logsPage.routeFilter).toBe("compact");
     await act(async () => models.pageOutlet.onLogSampleFilter({
       kind: "identity", host: "upstream.example", model: "gpt-a", route: "primary", profile_id: "codex-a"
     }));
@@ -113,5 +120,33 @@ it("carries a drilldown route into the log route filter and resets it when absen
     vi.clearAllTimers();
     vi.useRealTimers();
     vi.unstubAllGlobals();
+  }
+});
+
+it("opens the logs page filtered to the clicked dashboard route count", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  const onOpenRouteLogs = vi.fn();
+  const container = document.createElement("div");
+  document.body.append(container);
+  const root = createRoot(container);
+  try {
+    await act(async () => root.render(
+      <DashboardStatsGrid
+        health={null}
+        listen="127.0.0.1:7865"
+        logCounts={{ all: 3, primary: 2, compact: 1, claude: 0 }}
+        onNavigate={() => undefined}
+        onOpenRouteLogs={onOpenRouteLogs}
+      />
+    ));
+    const buttons = [...container.querySelectorAll<HTMLButtonElement>(".dashboard-stat-count-button")];
+    expect(buttons).toHaveLength(3);
+    expect(buttons[0].getAttribute("aria-label")).toBe("查看 Codex 主路由 日志（保留 2 条）");
+    await act(async () => { buttons[2].click(); });
+    expect(onOpenRouteLogs).toHaveBeenCalledWith("claude");
+    await act(async () => { buttons[0].click(); });
+    expect(onOpenRouteLogs).toHaveBeenLastCalledWith("primary");
+  } finally {
+    await act(async () => root.unmount());
   }
 });

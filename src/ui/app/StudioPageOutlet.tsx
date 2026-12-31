@@ -63,6 +63,8 @@ export type StudioPageOutletProps = {
   onLogDrilldown: (filter: LogDrilldownTarget) => void;
   /** Clears log filters and selects the error status for the logs page. */
   onLogErrorFilter: () => void;
+  /** Clears log filters and selects one route (codex primary / compact / claude). */
+  onLogRouteFilter: (route: RouteKind) => void;
   /** Clears other log filters and applies a free-text search (command palette). */
   onLogSearch: (search: string) => void;
   /** Resets log filters and writes `open=<request_id>` for the logs page. */
@@ -91,6 +93,7 @@ export function StudioPageOutlet({
   onNavigate,
   onLogDrilldown,
   onLogErrorFilter,
+  onLogRouteFilter,
   onLogOpen,
   onLogPreview,
   onLogSampleFilter,
@@ -122,6 +125,10 @@ export function StudioPageOutlet({
     onLogErrorFilter();
     onNavigate("logs");
   };
+  const openRouteLogs = (route: RouteKind) => {
+    onLogRouteFilter(route);
+    onNavigate("logs");
+  };
   const previewLogRequest = (entry: RequestLogEntry) => {
     onLogPreview(entry);
     onNavigate("routes");
@@ -143,7 +150,7 @@ export function StudioPageOutlet({
         </div>
       )}
 
-      {currentPage === "dashboard" && <DashboardPage {...dashboardPage} onNavigate={onNavigate} onOpenLog={openLogRequest} onOpenErrorLogs={openErrorLogs} onOpenLogs={openLogs} />}
+      {currentPage === "dashboard" && <DashboardPage {...dashboardPage} onNavigate={onNavigate} onOpenLog={openLogRequest} onOpenErrorLogs={openErrorLogs} onOpenLogs={openLogs} onOpenRouteLogs={openRouteLogs} />}
 
       {currentPage === "analytics" && <AnalyticsDashboardPage preferences={analyticsPreferences} onPreferencesChange={setAnalyticsPreferences} onNavigate={onNavigate} onOpenLogs={openLogs} onOpenLog={openLogRequest} snapshot={analyticsSnapshot} profileOptions={profileOptions} />}
 
