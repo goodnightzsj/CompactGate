@@ -56,7 +56,7 @@ function snapshot(): LogStatsSnapshot {
       { credential: "primary-a", requests: 2, error_requests: 1, total_tokens: 10, average_duration_ms: 1_500 },
       { credential: null, requests: 1, error_requests: 1, total_tokens: 0, average_duration_ms: null }
     ],
-    by_outcome: [], by_scene: [], by_profile: [], scene_trend: [],
+    by_outcome: [], by_result_category: [], by_scene: [], by_profile: [], scene_trend: [],
     by_error: [],
     search_recovery: { requests: 0, success_requests: 0, failed_requests: 0, running_requests: 0, searches: 0, reasons: [], providers: [] },
     duration_histogram: [],
@@ -298,6 +298,51 @@ describe("dashboard secondary breakdowns", () => {
       expect(onOpenLogs).toHaveBeenLastCalledWith({ ...data.range, outcome: null });
       await act(async () => { buttons[0].click(); });
       expect(onOpenLogs).toHaveBeenLastCalledWith({ ...data.range, outcome: "success" });
+    } finally {
+      await act(async () => root.unmount());
+    }
+  });
+
+  it("renders semantic result category buckets and opens logs by category", async () => {
+    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+    vi.stubGlobal("ResizeObserver", Observer);
+    const data = snapshot();
+    data.by_result_category = [
+      { category: "success", requests: 1, error_requests: 0, total_tokens: 20, average_duration_ms: 400 },
+      { category: "rate_limit", requests: 1, error_requests: 1, total_tokens: 0, average_duration_ms: 900 },
+      { category: null, requests: 1, error_requests: 1, total_tokens: 0, average_duration_ms: null }
+    ];
+    vi.spyOn(analyticsData, "useLogStats").mockReturnValue({ data, preset: null, loading: false, error: null, refresh: vi.fn() });
+    const onOpenLogs = vi.fn();
+    const container = document.createElement("div");
+    document.body.append(container);
+    const root = createRoot(container);
+    try {
+      await act(async () => root.render(
+        <AnalyticsDashboardPage
+          preferences={null}
+          onPreferencesChange={() => undefined}
+          onNavigate={() => undefined}
+          onOpenLogs={onOpenLogs}
+        />
+      ));
+      const panel = [...container.querySelectorAll(".analytics-panel")]
+        .find((element) => element.querySelector("h3")?.textContent === "结果类别")!;
+      expect(panel).not.toBeUndefined();
+      expect(panel.querySelector(".analytics-panel-meta")?.textContent).toBe("按请求结果类别 · 点击查看该类别日志");
+      const rows = [...panel.querySelectorAll(".analytics-distribution-row")];
+      expect(rows.map((row) => row.querySelector(".analytics-distribution-label button")?.textContent))
+        .toEqual(["成功 ↗", "限流 ↗", "未记录类别 ↗"]);
+      expect(rows[0].querySelector(".analytics-distribution-track .is-error")).toBeNull();
+      expect(rows[1].querySelector(".analytics-distribution-track .is-error")).not.toBeNull();
+      expect(rows[2].querySelector(".analytics-distribution-track .is-error")).not.toBeNull();
+      const buttons = rows.map((row) => row.querySelector<HTMLButtonElement>(".analytics-drilldown")!);
+      await act(async () => { buttons[1].click(); });
+      expect(onOpenLogs).toHaveBeenLastCalledWith({ ...data.range, resultCategory: "rate_limit" });
+      await act(async () => { buttons[2].click(); });
+      expect(onOpenLogs).toHaveBeenLastCalledWith({ ...data.range, resultCategory: null });
+      await act(async () => { buttons[0].click(); });
+      expect(onOpenLogs).toHaveBeenLastCalledWith({ ...data.range, resultCategory: "success" });
     } finally {
       await act(async () => root.unmount());
     }
@@ -949,6 +994,7 @@ describe("dashboard secondary breakdowns", () => {
     }];
     data.by_scene = [{ scene: "default", requests: 1, error_requests: 0, total_tokens: 5, average_duration_ms: 90 }];
     data.by_outcome = [{ outcome: "success", requests: 2, error_requests: 0, total_tokens: 10, average_duration_ms: 100 }];
+    data.by_result_category = [{ category: "rate_limit", requests: 1, error_requests: 1, total_tokens: 0, average_duration_ms: 800 }];
     data.by_error = [{ error_summary: "upstream timeout", requests: 1, error_requests: 1, total_tokens: 0, average_duration_ms: 800 }];
     data.search_recovery = {
       requests: 2, success_requests: 1, failed_requests: 1, running_requests: 0, searches: 3,
@@ -979,7 +1025,7 @@ describe("dashboard secondary breakdowns", () => {
       const labels = [
         "导出来源分布 CSV", "导出模型分布 CSV", "导出端点分布 CSV", "导出状态码分布 CSV",
         "导出凭据分布 CSV", "导出档案分布 CSV", "导出 Claude 场景分布 CSV",
-        "导出结果分布 CSV", "导出错误摘要 CSV", "导出搜索回退 CSV"
+        "导出结果分布 CSV", "导出结果类别 CSV", "导出错误摘要 CSV", "导出搜索回退 CSV"
       ];
       for (const label of labels) {
         expect(button(label).textContent).toBe("导出 CSV");
@@ -1037,6 +1083,11 @@ describe("dashboard secondary breakdowns", () => {
       expect(distributionDownload).toHaveBeenLastCalledWith(
         "outcome-distribution", "stream_outcome",
         [{ key: "success", requests: 2, error_requests: 0, total_tokens: 10, average_duration_ms: 100 }]
+      );
+      await act(async () => { button("导出结果类别 CSV").click(); });
+      expect(distributionDownload).toHaveBeenLastCalledWith(
+        "result-category-distribution", "result_category",
+        [{ key: "rate_limit", requests: 1, error_requests: 1, total_tokens: 0, average_duration_ms: 800 }]
       );
       await act(async () => { button("导出错误摘要 CSV").click(); });
       expect(distributionDownload).toHaveBeenLastCalledWith(

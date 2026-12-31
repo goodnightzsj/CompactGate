@@ -7,6 +7,7 @@ import type {
   LogDrilldownFilter,
   PublicConfig,
   RequestLogPage,
+  RequestResultCategory,
   RouteKind,
   StreamOutcome,
   StudioKeyActivityEvent,
@@ -92,7 +93,8 @@ export async function fetchPendingLogPage(
     query.maxGenerationTps,
     query.searchRecovery,
     query.scene,
-    query.profileId
+    query.profileId,
+    query.resultCategory
   );
 }
 
@@ -109,7 +111,7 @@ export async function fetchMoreLogPage(
   // pending. Start from its original window and grow it before replaying.
   const merged = replayLiveLogEvents({
     ...appendLogPage(baseline, next), limit: baseline.logs.length + query.limit
-  }, pending.liveEvents, query.route, query.status, query.host, query.search, query.drilldown, query.responseModel, query.keyName, query.minDurationMs, query.maxDurationMs, query.outcome, query.endpoint, query.statusCode, query.errorSummary, query.minFirstTokenMs, query.maxFirstTokenMs, query.minPostFirstTokenMs, query.maxPostFirstTokenMs, query.minGenerationTps, query.maxGenerationTps, query.searchRecovery, query.scene, query.profileId);
+  }, pending.liveEvents, query.route, query.status, query.host, query.search, query.drilldown, query.responseModel, query.keyName, query.minDurationMs, query.maxDurationMs, query.outcome, query.endpoint, query.statusCode, query.errorSummary, query.minFirstTokenMs, query.maxFirstTokenMs, query.minPostFirstTokenMs, query.maxPostFirstTokenMs, query.minGenerationTps, query.maxGenerationTps, query.searchRecovery, query.scene, query.profileId, query.resultCategory);
   return { ...merged, limit: query.limit };
 }
 
@@ -158,6 +160,7 @@ export function useLogFeed({
   const [responseModelFilter, setResponseModelFilter] = useState<string | null | undefined>(initialFilters.responseModel);
   const [keyNameFilter, setKeyNameFilter] = useState<string | null | undefined>(initialFilters.keyName);
   const [outcomeFilter, setOutcomeFilter] = useState<StreamOutcome | null | undefined>(initialFilters.outcome);
+  const [resultCategoryFilter, setResultCategoryFilter] = useState<RequestResultCategory | null | undefined>(initialFilters.resultCategory);
   const [endpointFilter, setEndpointFilter] = useState<string | undefined>(initialFilters.endpoint);
   const [statusCodeFilter, setStatusCodeFilter] = useState<number | undefined>(initialFilters.statusCode);
   const [errorSummaryFilter, setErrorSummaryFilter] = useState<string | undefined>(initialFilters.errorSummary);
@@ -199,6 +202,7 @@ export function useLogFeed({
     responseModel: initialFilters.responseModel,
     keyName: initialFilters.keyName,
     outcome: initialFilters.outcome,
+    resultCategory: initialFilters.resultCategory,
     endpoint: initialFilters.endpoint,
     statusCode: initialFilters.statusCode,
     errorSummary: initialFilters.errorSummary,
@@ -223,10 +227,10 @@ export function useLogFeed({
   // hash with the bare page path, which would otherwise drop the query.
   useEffect(() => {
     if (logView === null) return;
-    writeLogFiltersToHash({ route: routeFilter, status: statusFilter, host: hostFilter, search: searchFilter, responseModel: responseModelFilter, keyName: keyNameFilter, outcome: outcomeFilter, endpoint: endpointFilter, statusCode: statusCodeFilter, errorSummary: errorSummaryFilter, minDurationMs, maxDurationMs, minFirstTokenMs, maxFirstTokenMs, minPostFirstTokenMs, maxPostFirstTokenMs, minGenerationTps, maxGenerationTps, searchRecovery: searchRecoveryFilter, scene: sceneFilter, profileId: profileIdFilter, drilldown });
-  }, [logView, routeFilter, statusFilter, hostFilter, searchFilter, responseModelFilter, keyNameFilter, outcomeFilter, endpointFilter, statusCodeFilter, errorSummaryFilter, minDurationMs, maxDurationMs, minFirstTokenMs, maxFirstTokenMs, minPostFirstTokenMs, maxPostFirstTokenMs, minGenerationTps, maxGenerationTps, searchRecoveryFilter, sceneFilter, profileIdFilter, drilldown]);
+    writeLogFiltersToHash({ route: routeFilter, status: statusFilter, host: hostFilter, search: searchFilter, responseModel: responseModelFilter, keyName: keyNameFilter, outcome: outcomeFilter, resultCategory: resultCategoryFilter, endpoint: endpointFilter, statusCode: statusCodeFilter, errorSummary: errorSummaryFilter, minDurationMs, maxDurationMs, minFirstTokenMs, maxFirstTokenMs, minPostFirstTokenMs, maxPostFirstTokenMs, minGenerationTps, maxGenerationTps, searchRecovery: searchRecoveryFilter, scene: sceneFilter, profileId: profileIdFilter, drilldown });
+  }, [logView, routeFilter, statusFilter, hostFilter, searchFilter, responseModelFilter, keyNameFilter, outcomeFilter, resultCategoryFilter, endpointFilter, statusCodeFilter, errorSummaryFilter, minDurationMs, maxDurationMs, minFirstTokenMs, maxFirstTokenMs, minPostFirstTokenMs, maxPostFirstTokenMs, minGenerationTps, maxGenerationTps, searchRecoveryFilter, sceneFilter, profileIdFilter, drilldown]);
   const requestedQuery = logQueryForView({
-    route: routeFilter, status: statusFilter, host: hostFilter, search: searchFilter, responseModel: responseModelFilter, keyName: keyNameFilter, outcome: outcomeFilter, endpoint: endpointFilter, statusCode: statusCodeFilter, errorSummary: errorSummaryFilter, minDurationMs, maxDurationMs, minFirstTokenMs, maxFirstTokenMs, minPostFirstTokenMs, maxPostFirstTokenMs, minGenerationTps, maxGenerationTps, searchRecovery: searchRecoveryFilter, scene: sceneFilter, profileId: profileIdFilter, drilldown, limit: logPageLimit
+    route: routeFilter, status: statusFilter, host: hostFilter, search: searchFilter, responseModel: responseModelFilter, keyName: keyNameFilter, outcome: outcomeFilter, resultCategory: resultCategoryFilter, endpoint: endpointFilter, statusCode: statusCodeFilter, errorSummary: errorSummaryFilter, minDurationMs, maxDurationMs, minFirstTokenMs, maxFirstTokenMs, minPostFirstTokenMs, maxPostFirstTokenMs, minGenerationTps, maxGenerationTps, searchRecovery: searchRecoveryFilter, scene: sceneFilter, profileId: profileIdFilter, drilldown, limit: logPageLimit
   }, filterLogs);
   const hasStaleLogs = (requestError !== null && requestError.operation !== "more") || pageQueryKey !== logPageQueryKey(requestedQuery);
 
@@ -267,6 +271,7 @@ export function useLogFeed({
       responseModel: requestedQuery.responseModel,
       keyName: requestedQuery.keyName,
       outcome: requestedQuery.outcome,
+      resultCategory: requestedQuery.resultCategory,
       endpoint: requestedQuery.endpoint,
       statusCode: requestedQuery.statusCode,
       errorSummary: requestedQuery.errorSummary,
@@ -343,7 +348,7 @@ export function useLogFeed({
       pendingRefreshRef.current?.controller.abort();
       pendingRefreshRef.current = null;
     };
-  }, [requestedQuery.route, requestedQuery.status, requestedQuery.host, requestedQuery.search, requestedQuery.responseModel, requestedQuery.keyName, requestedQuery.outcome, requestedQuery.endpoint, requestedQuery.statusCode, requestedQuery.errorSummary, requestedQuery.minDurationMs, requestedQuery.maxDurationMs, requestedQuery.minFirstTokenMs, requestedQuery.maxFirstTokenMs, requestedQuery.minPostFirstTokenMs, requestedQuery.maxPostFirstTokenMs, requestedQuery.minGenerationTps, requestedQuery.maxGenerationTps, requestedQuery.searchRecovery, requestedQuery.scene, requestedQuery.profileId, requestedQuery.drilldown, enabled, hasConfig, logPageLimit, reloadToken]);
+  }, [requestedQuery.route, requestedQuery.status, requestedQuery.host, requestedQuery.search, requestedQuery.responseModel, requestedQuery.keyName, requestedQuery.outcome, requestedQuery.resultCategory, requestedQuery.endpoint, requestedQuery.statusCode, requestedQuery.errorSummary, requestedQuery.minDurationMs, requestedQuery.maxDurationMs, requestedQuery.minFirstTokenMs, requestedQuery.maxFirstTokenMs, requestedQuery.minPostFirstTokenMs, requestedQuery.maxPostFirstTokenMs, requestedQuery.minGenerationTps, requestedQuery.maxGenerationTps, requestedQuery.searchRecovery, requestedQuery.scene, requestedQuery.profileId, requestedQuery.drilldown, enabled, hasConfig, logPageLimit, reloadToken]);
 
   useEffect(() => {
     setKeyActivity([]);
@@ -553,7 +558,8 @@ export function useLogFeed({
             appliedQuery.maxGenerationTps,
             appliedQuery.searchRecovery,
             appliedQuery.scene,
-            appliedQuery.profileId
+            appliedQuery.profileId,
+            appliedQuery.resultCategory
           );
           const existing = previous.page.logs.some(
             (entry) => entry.request_id === payload.entry.request_id
@@ -655,6 +661,7 @@ export function useLogFeed({
     setResponseModelFilter(filters.responseModel);
     setKeyNameFilter(filters.keyName);
     setOutcomeFilter(filters.outcome);
+    setResultCategoryFilter(filters.resultCategory);
     setEndpointFilter(filters.endpoint);
     setStatusCodeFilter(filters.statusCode);
     setErrorSummaryFilter(filters.errorSummary);
@@ -737,6 +744,8 @@ export function useLogFeed({
     setKeyNameFilter,
     outcomeFilter,
     setOutcomeFilter,
+    resultCategoryFilter,
+    setResultCategoryFilter,
     endpointFilter,
     setEndpointFilter,
     statusCodeFilter,

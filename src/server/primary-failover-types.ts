@@ -1,18 +1,10 @@
 import type { IncomingHttpHeaders } from "node:http";
-import type { CompactGateConfig, KeyAdmissionPolicy, ModelAccessPolicy, PrimarySelectionReason, StreamOutcome } from "../shared/types.js";
+import type { CompactGateConfig, KeyAdmissionPolicy, ModelAccessPolicy, PrimarySelectionReason, RequestResultCategory, StreamOutcome } from "../shared/types.js";
 import type { TokenUsageMetrics } from "./usage-types.js";
 
 export type { PrimarySelectionReason };
 
-export type PrimaryResultCategory =
-  | "success"
-  | "auth"
-  | "quota"
-  | "rate_limit"
-  | "transient"
-  | "model_incompatible"
-  | "request_shape"
-  | "client_cancel";
+export type PrimaryResultCategory = RequestResultCategory;
 
 export interface PrimaryRouteRequestContext {
   endpoint?: string | null;

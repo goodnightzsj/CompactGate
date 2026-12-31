@@ -1,6 +1,7 @@
 import { CLAUDE_SCENE_LABELS, isClaudeScene } from "../../shared/claude-scheduling.js";
 import { routeLabel } from "../../shared/route-meta.js";
 import { isStreamOutcome, streamOutcomeLabel } from "../../shared/stream-outcome.js";
+import { isRequestResultCategory, requestResultCategoryLabel } from "../../shared/result-category.js";
 import { isLogSearchRecoveryFilter, logSearchRecoveryFilterLabel } from "../../shared/web-search-recovery.js";
 import { formatDurationMs } from "../shared/format.js";
 import type { LogDrilldownFilter } from "../../shared/types.js";
@@ -50,6 +51,7 @@ export function sanitizeLogFilters(value: unknown): LogFilterState {
   if (record.keyName === null || typeof record.keyName === "string") state.keyName = record.keyName;
   if (record.profileId === null || typeof record.profileId === "string") state.profileId = record.profileId === "" ? null : record.profileId;
   if (record.outcome === null || isStreamOutcome(record.outcome)) state.outcome = record.outcome;
+  if (record.resultCategory === null || isRequestResultCategory(record.resultCategory)) state.resultCategory = record.resultCategory;
   if (typeof record.endpoint === "string" && record.endpoint) state.endpoint = record.endpoint;
   if (typeof record.statusCode === "number" && Number.isSafeInteger(record.statusCode) && record.statusCode >= 100 && record.statusCode <= 599) {
     state.statusCode = record.statusCode;
@@ -228,6 +230,7 @@ export function logViewSummary(filters: LogFilterState): string {
     filters.keyName !== undefined ? `凭据：${filters.keyName ?? "未标注凭据"}` : null,
     filters.profileId !== undefined ? `档案：${filters.profileId || "未记录档案"}` : null,
     filters.outcome !== undefined ? `结果：${streamOutcomeLabel(filters.outcome)}` : null,
+    filters.resultCategory !== undefined ? `结果类别：${requestResultCategoryLabel(filters.resultCategory)}` : null,
     filters.endpoint !== undefined ? `端点：${filters.endpoint}` : null,
     filters.statusCode !== undefined ? `状态码：${filters.statusCode}` : null,
     filters.errorSummary !== undefined ? `错误：${filters.errorSummary}` : null,

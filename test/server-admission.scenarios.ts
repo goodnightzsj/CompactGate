@@ -147,10 +147,12 @@ describe("bounded admission control", () => {
     expect(health.primary_failover.candidates[0].queued ?? 0).toBe(0);
 
     const admittedLog = await waitForLogEntry(app.url, (entry) => entry.status === 200);
+    expect(admittedLog.result_category).toBe("success");
     const admittedOutcomes = admittedLog.decision_trace?.events.map((event) => event.outcome) ?? [];
     expect(admittedOutcomes).toContain("admission_waiting");
     expect(admittedOutcomes).toContain("admission_admitted");
     const rejectedLog = await waitForLogEntry(app.url, (entry) => entry.status === 429);
+    expect(rejectedLog.result_category).toBe("rate_limit");
     const rejectedOutcomes = rejectedLog.decision_trace?.events.map((event) => event.outcome) ?? [];
     expect(rejectedOutcomes).toContain("admission_waiting");
     expect(rejectedOutcomes).toContain("admission_rejected");
@@ -285,10 +287,12 @@ describe("bounded admission control", () => {
     expect(health.claude_scheduling.profiles[0].keys[0].queued ?? 0).toBe(0);
 
     const claudeAdmittedLog = await waitForLogEntry(app.url, (entry) => entry.route === "claude" && entry.status === 200);
+    expect(claudeAdmittedLog.result_category).toBe("success");
     const claudeAdmittedOutcomes = claudeAdmittedLog.decision_trace?.events.map((event) => event.outcome) ?? [];
     expect(claudeAdmittedOutcomes).toContain("admission_waiting");
     expect(claudeAdmittedOutcomes).toContain("admission_admitted");
     const claudeRejectedLog = await waitForLogEntry(app.url, (entry) => entry.route === "claude" && entry.status === 429);
+    expect(claudeRejectedLog.result_category).toBe("rate_limit");
     const claudeRejectedOutcomes = claudeRejectedLog.decision_trace?.events.map((event) => event.outcome) ?? [];
     expect(claudeRejectedOutcomes).toContain("admission_waiting");
     expect(claudeRejectedOutcomes).toContain("admission_rejected");

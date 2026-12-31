@@ -1,8 +1,9 @@
 import { useMemo, useState, type RefObject } from "react";
 import type { StudioPage } from "../app-types.js";
-import type { ClaudeScene, LogDrilldownFilter, LogSearchRecoveryFilter, LogStatsSnapshot, LogStatusKind, RouteKind, StreamOutcome } from "../../shared/types.js";
+import type { ClaudeScene, LogDrilldownFilter, LogSearchRecoveryFilter, LogStatsSnapshot, LogStatusKind, RequestResultCategory, RouteKind, StreamOutcome } from "../../shared/types.js";
 import { CLAUDE_SCENE_LABELS, isClaudeScene } from "../../shared/claude-scheduling.js";
 import { streamOutcomeLabel } from "../../shared/stream-outcome.js";
+import { requestResultCategoryLabel } from "../../shared/result-category.js";
 import { routeLabel } from "../../shared/route-meta.js";
 import { DAY_MS } from "../../shared/log-range.js";
 import {
@@ -169,7 +170,7 @@ export function AnalyticsDashboardPage({ preferences, onPreferencesChange, onNav
   preferences: AnalyticsPreferences | null;
   onPreferencesChange: (preferences: AnalyticsPreferences) => void;
   onNavigate: (page: StudioPage) => void;
-  onOpenLogs: (filter: LogDrilldownFilter & { host?: string; search?: string; keyName?: string | null; outcome?: StreamOutcome | null; endpoint?: string; statusCode?: number; errorSummary?: string; minDurationMs?: number; maxDurationMs?: number; minFirstTokenMs?: number; maxFirstTokenMs?: number; minPostFirstTokenMs?: number; maxPostFirstTokenMs?: number; minGenerationTps?: number; maxGenerationTps?: number; searchRecovery?: LogSearchRecoveryFilter; scene?: ClaudeScene; route?: RouteKind; profile_id?: string | null; status?: LogStatusKind }) => void;
+  onOpenLogs: (filter: LogDrilldownFilter & { host?: string; search?: string; keyName?: string | null; outcome?: StreamOutcome | null; resultCategory?: RequestResultCategory | null; endpoint?: string; statusCode?: number; errorSummary?: string; minDurationMs?: number; maxDurationMs?: number; minFirstTokenMs?: number; maxFirstTokenMs?: number; minPostFirstTokenMs?: number; maxPostFirstTokenMs?: number; minGenerationTps?: number; maxGenerationTps?: number; searchRecovery?: LogSearchRecoveryFilter; scene?: ClaudeScene; route?: RouteKind; profile_id?: string | null; status?: LogStatusKind }) => void;
   onOpenLog?: (requestId: string) => void;
   snapshot?: RefObject<AnalyticsSnapshotCache | null>;
   profileOptions?: readonly AnalyticsProfileOption[];
@@ -1287,35 +1288,66 @@ export function AnalyticsDashboardPage({ preferences, onPreferencesChange, onNav
             )}
 
             {stats.data.summary.requests > 0 && (
-              <AnalyticsPanel
-                title="错误摘要"
-                meta="错误请求 Top 12 · 占错误请求 · 点击按该错误摘要筛选日志"
-                actions={(
-                  <button
-                    type="button"
-                    className="btn btn-sm"
-                    aria-label="导出错误摘要 CSV"
-                    onClick={() => downloadDistributionCsv(
-                      "error-summary",
-                      "error_summary",
-                      stats.data!.by_error.map((row) => distributionRow(row.error_summary, row))
-                    )}
-                  >
-                    导出 CSV
-                  </button>
-                )}
-              >
-                <AnalyticsDistribution total={stats.data.summary.error_requests} rows={stats.data.by_error.map((row) => ({
-                  label: row.error_summary,
-                  value: row.requests,
-                  meta: [
-                    `${formatCompactMetricNumber(row.total_tokens)} Token`,
-                    averageDurationMeta(row.average_duration_ms)
-                  ].filter(Boolean).join(" · "),
-                  tone: "is-error",
-                  onOpenLogs: () => onOpenLogs({ ...stats.data!.range, errorSummary: row.error_summary })
-                }))} />
-              </AnalyticsPanel>
+              <div className="analytics-chart-grid">
+                <AnalyticsPanel
+                  title="结果类别"
+                  meta="按请求结果类别 · 点击查看该类别日志"
+                  actions={(
+                    <button
+                      type="button"
+                      className="btn btn-sm"
+                      aria-label="导出结果类别 CSV"
+                      onClick={() => downloadDistributionCsv(
+                        "result-category-distribution",
+                        "result_category",
+                        stats.data!.by_result_category.map((row) => distributionRow(row.category ?? "", row))
+                      )}
+                    >
+                      导出 CSV
+                    </button>
+                  )}
+                >
+                  <AnalyticsDistribution total={stats.data.summary.requests} rows={stats.data.by_result_category.map((row) => ({
+                    label: requestResultCategoryLabel(row.category),
+                    value: row.requests,
+                    meta: [
+                      `${formatCompactMetricNumber(row.error_requests)} 错误 · ${formatCompactMetricNumber(row.total_tokens)} Token`,
+                      averageDurationMeta(row.average_duration_ms)
+                    ].filter(Boolean).join(" · "),
+                    tone: (row.category !== null && row.category !== "success") || row.error_requests > 0 ? "is-error" : undefined,
+                    onOpenLogs: () => onOpenLogs({ ...stats.data!.range, resultCategory: row.category })
+                  }))} />
+                </AnalyticsPanel>
+                <AnalyticsPanel
+                  title="错误摘要"
+                  meta="错误请求 Top 12 · 占错误请求 · 点击按该错误摘要筛选日志"
+                  actions={(
+                    <button
+                      type="button"
+                      className="btn btn-sm"
+                      aria-label="导出错误摘要 CSV"
+                      onClick={() => downloadDistributionCsv(
+                        "error-summary",
+                        "error_summary",
+                        stats.data!.by_error.map((row) => distributionRow(row.error_summary, row))
+                      )}
+                    >
+                      导出 CSV
+                    </button>
+                  )}
+                >
+                  <AnalyticsDistribution total={stats.data.summary.error_requests} rows={stats.data.by_error.map((row) => ({
+                    label: row.error_summary,
+                    value: row.requests,
+                    meta: [
+                      `${formatCompactMetricNumber(row.total_tokens)} Token`,
+                      averageDurationMeta(row.average_duration_ms)
+                    ].filter(Boolean).join(" · "),
+                    tone: "is-error",
+                    onOpenLogs: () => onOpenLogs({ ...stats.data!.range, errorSummary: row.error_summary })
+                  }))} />
+                </AnalyticsPanel>
+              </div>
             )}
 
             {stats.data.summary.requests > 0 && (

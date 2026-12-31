@@ -2,12 +2,13 @@ import type { ReactNode } from "react";
 import { useEffect, useRef, useState } from "react";
 import { routeLabel } from "../../shared/route-meta.js";
 import { streamOutcomeLabel } from "../../shared/stream-outcome.js";
+import { requestResultCategoryLabel } from "../../shared/result-category.js";
 import {
   WEB_SEARCH_RECOVERY_PROVIDER_LABELS,
   webSearchRecoveryOutcomeLabel,
   webSearchRecoveryReasonLabel
 } from "../../shared/web-search-recovery.js";
-import type { ClaudeScene, LogSearchRecoveryFilter, RequestLogEntry, StreamOutcome } from "../../shared/types.js";
+import type { ClaudeScene, LogSearchRecoveryFilter, RequestLogEntry, RequestResultCategory, StreamOutcome } from "../../shared/types.js";
 import { CLAUDE_SCENE_LABELS } from "../../shared/claude-scheduling.js";
 import { formatDateTime, formatDurationMs, formatMetricNumber } from "../shared/format.js";
 import { errorSummary } from "../shared/api.js";
@@ -134,7 +135,7 @@ function DetailField({ label, children }: { label: string; children: ReactNode }
   return <div className="log-detail-field"><dt>{label}</dt><dd>{children}</dd></div>;
 }
 
-export function LogDetailPanel({ entry, onCollapse, onFilterHost, onFilterModel, onFilterKeyName, onFilterProfileId, onFilterOutcome, onFilterEndpoint, onFilterStatus, onFilterErrorSummary, onFilterSearchRecovery, onFilterScene, onPreviewRoute }: {
+export function LogDetailPanel({ entry, onCollapse, onFilterHost, onFilterModel, onFilterKeyName, onFilterProfileId, onFilterOutcome, onFilterResultCategory, onFilterEndpoint, onFilterStatus, onFilterErrorSummary, onFilterSearchRecovery, onFilterScene, onPreviewRoute }: {
   entry: RequestLogEntry;
   onCollapse?: () => void;
   onFilterHost?: (host: string) => void;
@@ -146,6 +147,8 @@ export function LogDetailPanel({ entry, onCollapse, onFilterHost, onFilterModel,
   onFilterProfileId?: (profileId: string | null) => void;
   /** Filters the log list to this request's stream outcome (null = unrecorded). */
   onFilterOutcome?: (outcome: StreamOutcome | null) => void;
+  /** Filters the log list to this request's semantic result category (null = unrecorded). */
+  onFilterResultCategory?: (category: RequestResultCategory | null) => void;
   /** Filters the log list to this request's display endpoint. */
   onFilterEndpoint?: (endpoint: string) => void;
   /** Filters the log list to this request's HTTP status code. */
@@ -237,6 +240,16 @@ export function LogDetailPanel({ entry, onCollapse, onFilterHost, onFilterModel,
               aria-label={`筛选同结果 ${streamOutcomeLabel(entry.stream_outcome ?? null)}`}
             >
               筛同结果
+            </button>
+          )}
+          {onFilterResultCategory && (
+            <button
+              type="button"
+              className="btn btn-sm log-detail-filter-result-category"
+              onClick={() => onFilterResultCategory(entry.result_category ?? null)}
+              aria-label={`筛选同结果类别 ${requestResultCategoryLabel(entry.result_category ?? null)}`}
+            >
+              筛同结果类别
             </button>
           )}
           {onFilterEndpoint && (
@@ -425,7 +438,8 @@ export function LogDetailPanel({ entry, onCollapse, onFilterHost, onFilterModel,
           <DetailField label="上游状态">{entry.upstream_status ?? "-"}</DetailField>
           <DetailField label="流完成">{entry.stream_terminal_event ?? "-"}</DetailField>
           <DetailField label="断开阶段">{entry.client_disconnect_phase ?? "none"}</DetailField>
-          <DetailField label="结果分类">{entry.stream_outcome ?? "-"}</DetailField>
+          <DetailField label="流结果">{entry.stream_outcome ?? "-"}</DetailField>
+          <DetailField label="结果类别">{entry.result_category ? `${requestResultCategoryLabel(entry.result_category)} · ${entry.result_category}` : "未记录类别"}</DetailField>
           <DetailField label="超大流事件">{entry.stream_oversized_event_count ?? 0}</DetailField>
           <DetailField label="响应缓冲">{entry.upstream_response_truncated ? "已截断" : "完整"}</DetailField>
           {entry.codex_client && <DetailField label="Codex 客户端">{codexClientDisplay(entry)}</DetailField>}

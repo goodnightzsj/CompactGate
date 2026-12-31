@@ -1,6 +1,7 @@
 import type { DatabaseSync } from "node:sqlite";
 import { DAY_MS } from "../shared/log-range.js";
 import { isStreamOutcome, STREAM_OUTCOMES } from "../shared/stream-outcome.js";
+import { isRequestResultCategory, REQUEST_RESULT_CATEGORIES } from "../shared/result-category.js";
 import { CLAUDE_SCENES, isClaudeScene } from "../shared/claude-scheduling.js";
 import {
   isWebSearchRecoveryOutcome,
@@ -19,6 +20,7 @@ import type {
   LogTrendPercentiles,
   LogUsageStatsSnapshot,
   LogAnalyticsSnapshot,
+  RequestResultCategory,
   RouteKind,
   StreamOutcome,
   WebSearchRecoveryReason
@@ -161,6 +163,7 @@ const analyticsRowsSql = (filterSql: string) => `
       upstream_host,
       key_name,
       stream_outcome,
+      result_category,
       error_summary,
       ${LOG_DISPLAY_ENDPOINT_SQL} AS endpoint,
       source_model,
@@ -239,6 +242,7 @@ const GENERATION_TPS_BUCKET_KEY_SQL = `CASE ${GENERATION_TPS_BUCKETS.map((bucket
 const SLOWEST_REQUEST_LIMIT = 5;
 // Unknown legacy values fold into the unrecorded (null) outcome bucket.
 const STREAM_OUTCOME_SQL = STREAM_OUTCOMES.map((outcome) => `'${outcome}'`).join(", ");
+const RESULT_CATEGORY_SQL = REQUEST_RESULT_CATEGORIES.map((category) => `'${category}'`).join(", ");
 // Only known scenes form buckets; unknown or legacy values stay out of by_scene.
 const CLAUDE_SCENE_SQL = CLAUDE_SCENES.map((scene) => `'${scene}'`).join(", ");
 
@@ -304,6 +308,11 @@ function readStatsSnapshot(db: DatabaseSync, options: LogStatsOptions): LogAnaly
         NULL, NULL, NULL, ${METRIC_SQL}
       FROM analytics_rows GROUP BY key1 ORDER BY requests DESC, key1 LIMIT 12
     )
+    UNION ALL SELECT 'result_category', * FROM (
+      SELECT CASE WHEN result_category IN (${RESULT_CATEGORY_SQL}) THEN result_category ELSE NULL END AS key1,
+        NULL, NULL, NULL, ${METRIC_SQL}
+      FROM analytics_rows GROUP BY key1 ORDER BY requests DESC, key1 LIMIT 12
+    )
     UNION ALL SELECT 'scene', * FROM (
       SELECT claude_scene AS key1, NULL, NULL, NULL, ${METRIC_SQL}
       FROM analytics_rows WHERE claude_scene IN (${CLAUDE_SCENE_SQL})
@@ -359,6 +368,7 @@ function readStatsSnapshot(db: DatabaseSync, options: LogStatsOptions): LogAnaly
   const statuses = rows.filter(row => row.dimension === "status");
   const credentials = rows.filter(row => row.dimension === "credential");
   const outcomes = rows.filter(row => row.dimension === "outcome");
+  const resultCategories = rows.filter(row => row.dimension === "result_category");
   const scenes = rows.filter(row => row.dimension === "scene");
   const profiles = rows.filter(row => row.dimension === "profile");
   const sceneTrend = rows.filter(row => row.dimension === "scene_trend");
@@ -551,6 +561,13 @@ function readStatsSnapshot(db: DatabaseSync, options: LogStatsOptions): LogAnaly
     })),
     by_outcome: outcomes.map((row) => ({
       outcome: readOutcome(row.key1),
+      requests: readNumber(row.requests),
+      error_requests: readNumber(row.error_requests),
+      total_tokens: readNumber(row.total_tokens),
+      average_duration_ms: readFiniteNumber(row.average_duration_ms)
+    })),
+    by_result_category: resultCategories.map((row) => ({
+      category: readResultCategory(row.key1),
       requests: readNumber(row.requests),
       error_requests: readNumber(row.error_requests),
       total_tokens: readNumber(row.total_tokens),
@@ -1211,4 +1228,8 @@ function readString(value: unknown): string | null {
 
 function readOutcome(value: unknown): StreamOutcome | null {
   return isStreamOutcome(value) ? value : null;
+}
+
+function readResultCategory(value: unknown): RequestResultCategory | null {
+  return isRequestResultCategory(value) ? value : null;
 }

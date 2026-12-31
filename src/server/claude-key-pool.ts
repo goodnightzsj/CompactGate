@@ -31,6 +31,7 @@ import { readTrimmedString } from "./http-utils.js";
 import { enforceMaxEntries, rememberMapEntry } from "./primary-failover-limits.js";
 import { firstRecoveringCandidate } from "./primary-failover-health.js";
 import { rateLimitCooldownMs } from "./primary-failover-result.js";
+import { classifyRequestResult } from "./result-category.js";
 import { SchedulingEventBuffer } from "./scheduling-events.js";
 
 /**
@@ -465,12 +466,17 @@ export class ClaudeKeyPoolState {
         });
       }
     };
-    const status = result.status;
-    if (result.streamOutcome === "client_cancel" || result.streamOutcome === "client_cancel_after_terminal") return;
-    const streamFailed = Boolean(result.errorSummary || result.accountFailure) ||
-      (result.streamOutcome != null && result.streamOutcome !== "success");
+    const category = classifyRequestResult({
+      status: result.status,
+      errorSummary: result.errorSummary ?? null,
+      streamOutcome: result.streamOutcome ?? null,
+      accountFailure: result.accountFailure ?? null,
+      responseHeaders: result.responseHeaders,
+      unmatchedClientError: "request_shape"
+    });
+    if (category === "client_cancel") return;
 
-    if (status >= 200 && status < 300 && !streamFailed) {
+    if (category === "success") {
       health.successes += 1;
       health.lastResultAt = now;
       health.lastFirstTokenMs = result.firstTokenMs ?? health.lastFirstTokenMs;
@@ -496,11 +502,10 @@ export class ClaudeKeyPoolState {
       return;
     }
 
-    const accountFailure = status === 400 || status === 422 || status === 429 ? null : result.accountFailure;
-    if (status === 401 || status === 402 || status === 403 || accountFailure) {
+    if (category === "auth" || category === "quota") {
       health.failures += 1;
       health.lastResultAt = now;
-      if (status === 401 || accountFailure === "auth") health.authFailures += 1;
+      if (category === "auth") health.authFailures += 1;
       else health.quotaFailures += 1;
       health.version += 1;
       // Self-describing: the upstream says this credential — or its budget, in
@@ -512,11 +517,11 @@ export class ClaudeKeyPoolState {
       // many doomed requests per dead key. Never disable permanently; recovery
       // is a timer or a success.
       health.quarantineUntil = Math.max(health.quarantineUntil, now + AUTH_QUARANTINE_MS);
-      recordTransition(status === 401 || accountFailure === "auth" ? "auth" : "quota");
+      recordTransition(category);
       return;
     }
 
-    if (status === 429) {
+    if (category === "rate_limit") {
       health.failures += 1;
       health.rateLimitFailures += 1;
       health.lastResultAt = now;
@@ -535,7 +540,7 @@ export class ClaudeKeyPoolState {
       return;
     }
 
-    if ((status >= 300 && status < 400) || status === 408 || status >= 500 || (status >= 200 && status < 300 && streamFailed)) {
+    if (category === "transient") {
       health.failures += 1;
       health.transientFailures += 1;
       health.lastResultAt = now;
@@ -551,8 +556,7 @@ export class ClaudeKeyPoolState {
       return;
     }
 
-    // Everything else — request-shape 4xx, model-not-found 404, cancellations —
-    // is the client's or the model's business, not the key's.
+    // Request-shape and model verdicts belong to the client/model, not the key.
   }
 
   private reconcile(config: CompactGateConfig, profileId: string | null): void {

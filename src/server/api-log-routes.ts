@@ -18,10 +18,11 @@ import { LogStatsBusyError } from "./log-stats-reader.js";
 import type { CaptureReadResult, DebugCaptureWriter } from "./debug-capture.js";
 import type { StudioEventBroadcaster } from "./studio-events.js";
 import type { ServerRuntime } from "./server-runtime.js";
-import type { ClaudeScene, LogDrilldownFilter, LogSearchRecoveryFilter, StreamOutcome } from "../shared/types.js";
+import type { ClaudeScene, LogDrilldownFilter, LogSearchRecoveryFilter, RequestResultCategory, StreamOutcome } from "../shared/types.js";
 import { isClaudeScene } from "../shared/claude-scheduling.js";
 import { DAY_MS, MAX_LOG_RANGE_DAYS } from "../shared/log-range.js";
 import { isStreamOutcome } from "../shared/stream-outcome.js";
+import { isRequestResultCategory } from "../shared/result-category.js";
 import { isLogSearchRecoveryFilter } from "../shared/web-search-recovery.js";
 
 export async function handleLogApi(
@@ -350,6 +351,13 @@ function readLogPageQuery(url: URL, configStore: ConfigStore) {
     else if (isStreamOutcome(outcomeParam)) outcome = outcomeParam;
     else throw new ConfigError("Log outcome must be a known stream outcome or empty.");
   }
+  const resultCategoryParam = url.searchParams.get("result_category");
+  let resultCategory: RequestResultCategory | null | undefined;
+  if (resultCategoryParam !== null) {
+    if (resultCategoryParam === "") resultCategory = null;
+    else if (isRequestResultCategory(resultCategoryParam)) resultCategory = resultCategoryParam;
+    else throw new ConfigError("Log result_category must be a known result category or empty.");
+  }
   const endpointParam = url.searchParams.get("endpoint");
   let endpoint: string | undefined;
   if (endpointParam !== null) {
@@ -426,6 +434,7 @@ function readLogPageQuery(url: URL, configStore: ConfigStore) {
     ...(minGenerationTps !== undefined ? { minGenerationTps } : {}),
     ...(maxGenerationTps !== undefined ? { maxGenerationTps } : {}),
     ...(outcome !== undefined ? { outcome } : {}),
+    ...(resultCategory !== undefined ? { resultCategory } : {}),
     ...(endpoint !== undefined ? { endpoint } : {}),
     ...(statusCode !== undefined ? { statusCode } : {}),
     ...(errorSummary !== undefined ? { errorSummary } : {}),

@@ -1,6 +1,7 @@
 import { isClaudeScene } from "../shared/claude-scheduling.js";
 import { routeProvider } from "../shared/route-meta.js";
 import { isStreamOutcome } from "../shared/stream-outcome.js";
+import { isRequestResultCategory } from "../shared/result-category.js";
 import {
   isWebSearchRecoveryOutcome,
   isWebSearchRecoveryReason,
@@ -19,6 +20,7 @@ import type {
   ProviderLogCounts,
   ProviderStatePortabilityLog,
   RequestLogEntry,
+  RequestResultCategory,
   ResponseModelSource,
   RequestTransport,
   RouteKind,
@@ -79,6 +81,8 @@ export interface LogPageOptions {
   maxGenerationTps?: number;
   /** Exact stream outcome; null selects rows without a recorded outcome. */
   outcome?: StreamOutcome | null;
+  /** Exact semantic result category; null selects legacy rows without one. */
+  resultCategory?: RequestResultCategory | null;
   /** Exact display endpoint (path without its query string, falling back to endpoint). */
   endpoint?: string;
   /** Exact HTTP status code. */
@@ -111,6 +115,7 @@ export const LOG_SEARCH_COLUMNS = [
   "response_model",
   "compaction_mode",
   "stream_outcome",
+  "result_category",
   "claude_scene",
   "request_summary",
   "upstream_host",
@@ -317,6 +322,15 @@ export function buildWhereClause(options: Omit<LogPageOptions, "limit" | "offset
     }
   }
 
+  if (options.resultCategory !== undefined) {
+    if (options.resultCategory === null) {
+      conditions.push("result_category IS NULL");
+    } else {
+      conditions.push("result_category = ?");
+      params.push(options.resultCategory);
+    }
+  }
+
   if (options.endpoint !== undefined) {
     conditions.push(`(${LOG_DISPLAY_ENDPOINT_SQL}) = ?`);
     params.push(options.endpoint);
@@ -442,6 +456,7 @@ export function rowToLogEntry(row: Record<string, unknown>): RequestLogEntry {
     stream_terminal_event: readNullableString(row.stream_terminal_event),
     client_disconnect_phase: readClientDisconnectPhase(row.client_disconnect_phase),
     stream_outcome: readStreamOutcome(row.stream_outcome),
+    result_category: readRequestResultCategory(row.result_category),
     stream_oversized_event_count: readNullableNumber(row.stream_oversized_event_count) ?? 0,
     upstream_response_truncated: readBoolean(row.upstream_response_truncated),
     duration_ms: readNullableNumber(row.duration_ms) ?? 0,
@@ -497,6 +512,10 @@ function readClientDisconnectPhase(value: unknown): ClientDisconnectPhase {
 
 function readStreamOutcome(value: unknown): StreamOutcome | null {
   return isStreamOutcome(value) ? value : null;
+}
+
+function readRequestResultCategory(value: unknown): RequestResultCategory | null {
+  return isRequestResultCategory(value) ? value : null;
 }
 
 function readResponseModelSource(value: unknown): ResponseModelSource {

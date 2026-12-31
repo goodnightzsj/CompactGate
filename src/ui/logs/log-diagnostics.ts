@@ -24,6 +24,7 @@ export interface LogDiagnosticsBundle {
     status: number;
     upstream_status: number | null;
     stream_outcome: RequestLogEntry["stream_outcome"];
+    result_category: RequestLogEntry["result_category"];
     stream_terminal_event: string | null;
     client_disconnect_phase: RequestLogEntry["client_disconnect_phase"];
     duration_ms: number;
@@ -83,6 +84,7 @@ export function buildLogDiagnosticsBundle(
       status: entry.status,
       upstream_status: entry.upstream_status ?? null,
       stream_outcome: entry.stream_outcome ?? null,
+      result_category: entry.result_category ?? null,
       stream_terminal_event: entry.stream_terminal_event ?? null,
       client_disconnect_phase: entry.client_disconnect_phase ?? "none",
       duration_ms: entry.duration_ms,

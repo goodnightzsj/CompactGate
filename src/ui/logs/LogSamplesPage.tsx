@@ -2,6 +2,7 @@ import { useMemo, type ComponentProps } from "react";
 import { CLAUDE_SCENE_LABELS } from "../../shared/claude-scheduling.js";
 import { routeLabel } from "../../shared/route-meta.js";
 import { streamOutcomeLabel } from "../../shared/stream-outcome.js";
+import { requestResultCategoryLabel } from "../../shared/result-category.js";
 import type { LogStatusKind, RouteKind } from "../../shared/types.js";
 import { logSearchRecoveryFilterLabel } from "../../shared/web-search-recovery.js";
 import { formatDurationMs } from "../shared/format.js";
@@ -28,7 +29,7 @@ type LogSamplesPageProps = Pick<LogsPageProps,
   "logs" | "totalLogCount" | "hasMoreLogs" | "isLoadingLogs" | "isLoadingMoreLogs" |
   "hasStaleLogs" | "error" | "onRetryLogs" | "onLoadMore" | "drilldown" |
   "livePaused" | "pausedLiveCount" | "onToggleLivePaused" |
-  "routeFilter" | "statusFilter" | "hostFilter" | "searchFilter" | "responseModelFilter" | "keyNameFilter" | "outcomeFilter" | "endpointFilter" | "statusCodeFilter" | "errorSummaryFilter" | "minDurationMs" | "maxDurationMs" | "minFirstTokenMs" | "maxFirstTokenMs" | "minPostFirstTokenMs" | "maxPostFirstTokenMs" | "minGenerationTps" | "maxGenerationTps" | "searchRecoveryFilter" | "sceneFilter" | "profileIdFilter" | "profileOptions"
+  "routeFilter" | "statusFilter" | "hostFilter" | "searchFilter" | "responseModelFilter" | "keyNameFilter" | "outcomeFilter" | "resultCategoryFilter" | "endpointFilter" | "statusCodeFilter" | "errorSummaryFilter" | "minDurationMs" | "maxDurationMs" | "minFirstTokenMs" | "maxFirstTokenMs" | "minPostFirstTokenMs" | "maxPostFirstTokenMs" | "minGenerationTps" | "maxGenerationTps" | "searchRecoveryFilter" | "sceneFilter" | "profileIdFilter" | "profileOptions"
 > & {
   onBack: () => void;
   onOpenGroupInLogs?: (target: LogSampleGroupTarget) => void;
@@ -50,7 +51,7 @@ const EMPTY_STATUS_COUNTS = { all: 0, normal: 0, error: 0 };
 export function LogSamplesPage({
   logs, totalLogCount, hasMoreLogs, isLoadingLogs, isLoadingMoreLogs, hasStaleLogs,
   livePaused = false, pausedLiveCount = 0, onToggleLivePaused,
-  error, onRetryLogs, onLoadMore, drilldown, routeFilter, statusFilter, hostFilter, searchFilter, responseModelFilter, keyNameFilter, outcomeFilter, endpointFilter, statusCodeFilter, errorSummaryFilter, minDurationMs, maxDurationMs, minFirstTokenMs, maxFirstTokenMs, minPostFirstTokenMs, maxPostFirstTokenMs, minGenerationTps, maxGenerationTps, searchRecoveryFilter, sceneFilter, profileIdFilter, profileOptions, onBack,
+  error, onRetryLogs, onLoadMore, drilldown, routeFilter, statusFilter, hostFilter, searchFilter, responseModelFilter, keyNameFilter, outcomeFilter, resultCategoryFilter, endpointFilter, statusCodeFilter, errorSummaryFilter, minDurationMs, maxDurationMs, minFirstTokenMs, maxFirstTokenMs, minPostFirstTokenMs, maxPostFirstTokenMs, minGenerationTps, maxGenerationTps, searchRecoveryFilter, sceneFilter, profileIdFilter, profileOptions, onBack,
   onOpenGroupInLogs, onOpenRequestInLogs,
   logCounts = EMPTY_ROUTE_COUNTS, statusCounts = EMPTY_STATUS_COUNTS, modelCounts = [],
   onRouteFilterChange, onStatusFilterChange, onSearchFilterChange, onResponseModelFilterChange, onDrilldownChange
@@ -72,6 +73,7 @@ export function LogSamplesPage({
     keyNameFilter !== undefined ? `凭据：${keyNameFilter ?? "未标注凭据"}` : null,
     profileLabel !== null ? `档案：${profileLabel}` : null,
     outcomeFilter !== undefined ? `结果：${streamOutcomeLabel(outcomeFilter)}` : null,
+    resultCategoryFilter !== undefined ? `结果类别：${requestResultCategoryLabel(resultCategoryFilter)}` : null,
     endpointFilter !== undefined ? `端点：${endpointFilter}` : null,
     statusCodeFilter !== undefined ? `状态码：${statusCodeFilter}` : null,
     errorSummaryFilter !== undefined ? `错误：${errorSummaryFilter}` : null,

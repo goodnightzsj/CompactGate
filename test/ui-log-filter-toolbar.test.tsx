@@ -125,7 +125,7 @@ describe("logs filter toolbar", () => {
       const panel = container.querySelector(".logs-filter-panel")!;
       expect([...panel.querySelectorAll(".logs-filter-group")].map((group) => group.getAttribute("aria-label")))
         .toEqual(["来源", "结果", "耗时与速度"]);
-      expect(panel.querySelectorAll(".custom-select")).toHaveLength(16);
+      expect(panel.querySelectorAll(".custom-select")).toHaveLength(17);
       expect(container.querySelector(".logs-filter-options summary")?.textContent).toContain("更多筛选");
     } finally {
       await act(async () => root.unmount());

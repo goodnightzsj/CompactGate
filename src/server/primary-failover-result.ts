@@ -1,14 +1,13 @@
 import type { IncomingHttpHeaders } from "node:http";
 import { isRecord, looksLikeZstd, readTrimmedString } from "./http-utils.js";
-import { conversationResourceId, responseResourceId } from "./primary-failover-context.js";
 import type {
   PrimaryResultCategory,
   PrimaryRouteRequestContext,
   PrimaryRouteResult
 } from "./primary-failover-types.js";
 import { sseDataFrames } from "./sse-frames.js";
-import { decodeResponseText, parseJsonRecord } from "./usage-utils.js";
-import { classifyAccountFailure } from "./provider-state-errors.js";
+import { classifyRequestResult } from "./result-category.js";
+import { decodeResponseText } from "./usage-utils.js";
 
 const RATE_LIMIT_FALLBACK_MS = 60 * 1000;
 const RATE_LIMIT_MAX_MS = 10 * 60 * 1000;
@@ -18,52 +17,17 @@ export function classifyPrimaryRouteResult(
   context: PrimaryRouteRequestContext = {},
   targetModel: string | null = context.model ?? null
 ): PrimaryResultCategory {
-  const summary = result.errorSummary?.toLowerCase() ?? "";
-
-  // Explicit transport ownership wins over text from an upstream error body.
-  if (
-    result.streamOutcome === "client_cancel" ||
-    result.streamOutcome === "client_cancel_after_terminal" ||
-    (result.streamOutcome == null && isClientCancelSummary(summary))
-  ) {
-    return "client_cancel";
-  }
-
-  const failed = Boolean(result.errorSummary || result.accountFailure) ||
-    (result.streamOutcome != null && result.streamOutcome !== "success");
-  if (result.status >= 200 && result.status < 300 && !failed) {
-    return "success";
-  }
-
-  if (result.status === 400 || result.status === 404) {
-    const requestFailure = classifyModelFailure(result, summary, targetModel);
-    if (requestFailure) return requestFailure;
-  }
-
-  if (result.status === 400 || result.status === 422) {
-    return "request_shape";
-  }
-
-  if (result.status === 429) {
-    return "rate_limit";
-  }
-
-  const body = result.responseBody && parseJsonRecord(result.responseBody, result.responseHeaders);
-  const error = isRecord(body?.error) ? body.error : body;
-  const accountFailure = result.accountFailure ?? classifyAccountFailure(error?.message ?? summary, [error?.code, error?.type, body?.code, body?.type]);
-  if (result.status === 401 || accountFailure === "auth") {
-    return "auth";
-  }
-
-  if (result.status === 402 || result.status === 403 || accountFailure === "quota") {
-    return "quota";
-  }
-
-  if (result.status === 404 && (responseResourceId(context.endpoint ?? null, context.method ?? "POST") || conversationResourceId(context))) {
-    return "request_shape";
-  }
-
-  return "transient";
+  return classifyRequestResult({
+    status: result.status,
+    errorSummary: result.errorSummary,
+    streamOutcome: result.streamOutcome,
+    accountFailure: result.accountFailure,
+    responseBody: result.responseBody,
+    responseHeaders: result.responseHeaders,
+    endpoint: context.endpoint ?? null,
+    method: context.method ?? "POST",
+    model: targetModel
+  });
 }
 
 export function isReconnectLikePrimaryFailure(status: number, errorSummary: string | null): boolean {
@@ -192,33 +156,6 @@ export function readResponseIdFromRecord(value: unknown): string | null {
   if (!isRecord(value)) return null;
   return readTrimmedString(value.id) ??
     (isRecord(value.response) ? readTrimmedString(value.response.id) : null);
-}
-
-function isClientCancelSummary(summary: string): boolean {
-  return (
-    summary.includes("client disconnected before upstream response completed") ||
-    summary.includes("client canceled") ||
-    summary.includes("client cancelled")
-  );
-}
-
-function classifyModelFailure(result: PrimaryRouteResult, summary: string, targetModel: string | null): "request_shape" | "model_incompatible" | null {
-  const body = result.responseBody && parseJsonRecord(result.responseBody, result.responseHeaders);
-  const error = isRecord(body?.error) ? body.error : body;
-  const code = readTrimmedString(error?.code)?.toLowerCase();
-  const param = readTrimmedString(error?.param)?.toLowerCase();
-  if (param && param !== "model" || code && /^(?:unsupported|unknown|invalid|missing|required)_parameter$/.test(code)) return "request_shape";
-  if (code && /^(?:model_(?:not_found|not_supported|unavailable|unsupported)|(?:unknown|unsupported)_model)$/.test(code)) return "model_incompatible";
-  // A parameter may be unsupported *with* a model; only a verdict about the model cools it.
-  const message = summary.replace(/^upstream returned http (?:400|404):\s*/, "");
-  if (/^(?:(?:the|this|requested|unknown|unsupported) )?model (?:parameters?|arguments?|options?|fields?|features?)\b/.test(message)) return "request_shape";
-  const bareModel = /^(?:unknown|unsupported) model\s+([\w./:-]+?)[.!]?$/.exec(message)?.[1];
-  if (bareModel && (param === "model" || (targetModel ? bareModel === targetModel.toLowerCase() : /[\d./:-]/.test(bareModel)))) {
-    return "model_incompatible";
-  }
-  return /^(?:(?:the|this|requested) )?model(?:\s+['"`]?[\w./:-]+['"`]?)?\s+(?:(?:is|was)\s+)?(?:not found|does not exist|unavailable|unsupported|not supported)\b/.test(message) ||
-    /^(?:unknown|unsupported) model(?:$|\s*[:.(]|\s+['"`]|\s+(?:for|on) (?:this|the) endpoint\b)/.test(message)
-    ? "model_incompatible" : null;
 }
 
 function readHeader(value: IncomingHttpHeaders[string]): string | null {

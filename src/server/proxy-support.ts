@@ -13,6 +13,7 @@ import type {
   ProviderStatePortabilityLog,
   RequestDecisionTrace,
   RequestLogEntry,
+  RequestResultCategory,
   ResponseModelSource,
   RequestTransport,
   RouteKind,
@@ -28,6 +29,7 @@ import { effectiveResponseModel } from "./response-model.js";
 import { parseCodexClientUserAgent } from "./codex-version.js";
 import { redactRouteUrl } from "../shared/route-url.js";
 import { readLogUsage } from "./logger-helpers.js";
+import { classifyRequestResult } from "./result-category.js";
 
 export { emptyUsageMetrics } from "./usage.js";
 
@@ -98,6 +100,7 @@ export function addLog(
     generationSample?: GenerationSample | null;
     usage: TokenUsageMetrics;
     errorSummary: string | null;
+    accountFailure?: "auth" | "quota" | null;
     providerStatePortability?: ProviderStatePortabilityLog | null;
     webSearchRecovery?: WebSearchRecoveryLog | null;
     claudeScene?: ClaudeScene | null;
@@ -127,6 +130,22 @@ export function addLog(
     requestType: input.requestType
   });
   const userAgent = readHeaderString(input.req.headers["user-agent"]);
+  const classificationBody = input.clientResponseBody ?? input.upstreamResponseBody;
+  const classificationHeaders = input.clientResponseBody
+    ? input.clientResponseHeaders ?? input.upstreamResponseHeaders ?? {}
+    : input.upstreamResponseHeaders ?? {};
+  const resultCategory: RequestResultCategory = classifyRequestResult({
+    status: input.status,
+    errorSummary: input.errorSummary,
+    streamOutcome: input.streamOutcome ?? null,
+    accountFailure: input.accountFailure ?? null,
+    responseBody: classificationBody,
+    responseHeaders: classificationHeaders,
+    endpoint: input.endpoint,
+    method: input.req.method ?? "POST",
+    model: input.targetModel,
+    unmatchedClientError: input.route === "claude" ? "request_shape" : "transient"
+  });
   const entry: RequestLogEntry = {
     time: input.startedAtIso,
     completed_at: input.completedAtIso,
@@ -162,6 +181,7 @@ export function addLog(
     stream_terminal_event: input.streamTerminalEvent ?? null,
     client_disconnect_phase: input.clientDisconnectPhase ?? "none",
     stream_outcome: input.streamOutcome ?? null,
+    result_category: resultCategory,
     stream_oversized_event_count: input.streamOversizedEventCount ?? 0,
     upstream_response_truncated: input.upstreamResponseTruncated ?? false,
     duration_ms: Math.max(0, Math.round(performance.now() - input.startedAt)),

@@ -1,4 +1,4 @@
-import type { ClaudeScene, LogDrilldownFilter, LogSearchRecoveryFilter, LogStatusKind, RouteKind, StreamOutcome } from "../../shared/types.js";
+import type { ClaudeScene, LogDrilldownFilter, LogSearchRecoveryFilter, LogStatusKind, RequestResultCategory, RouteKind, StreamOutcome } from "../../shared/types.js";
 import { ALL_HOSTS_FILTER } from "./log-utils.js";
 
 export interface LogPageQuery {
@@ -12,6 +12,8 @@ export interface LogPageQuery {
   keyName?: string | null;
   /** Exact stream outcome; null selects rows without a recorded outcome. */
   outcome?: StreamOutcome | null;
+  /** Exact semantic result category; null selects legacy rows without one. */
+  resultCategory?: RequestResultCategory | null;
   /** Exact display endpoint (path without its query string). */
   endpoint?: string;
   /** Exact HTTP status code (100–599). */
@@ -53,6 +55,7 @@ export function isUnfilteredQuery(query: LogPageQuery): boolean {
   return query.route === "all" && query.status === "all" &&
     query.host === ALL_HOSTS_FILTER && query.search === "" &&
     query.responseModel === undefined && query.keyName === undefined && query.outcome === undefined &&
+    query.resultCategory === undefined &&
     query.endpoint === undefined && query.statusCode === undefined && query.errorSummary === undefined &&
     query.minDurationMs === undefined && query.maxDurationMs === undefined &&
     query.minFirstTokenMs === undefined && query.maxFirstTokenMs === undefined &&
@@ -67,6 +70,7 @@ export function logPageQueryKey(query: LogPageQuery): string {
     query.responseModel === undefined ? [] : [query.responseModel],
     query.keyName === undefined ? [] : [query.keyName],
     query.outcome === undefined ? [] : [query.outcome],
+    query.resultCategory === undefined ? [] : [query.resultCategory],
     query.endpoint === undefined ? [] : [query.endpoint],
     query.statusCode === undefined ? [] : [query.statusCode],
     query.errorSummary === undefined ? [] : [query.errorSummary],

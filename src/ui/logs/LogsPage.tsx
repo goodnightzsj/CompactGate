@@ -5,6 +5,7 @@ import type { HTMLMotionProps } from "framer-motion";
 import { CLAUDE_SCENES, CLAUDE_SCENE_LABELS, isClaudeScene } from "../../shared/claude-scheduling.js";
 import { PROVIDER_LABELS, routeLabel } from "../../shared/route-meta.js";
 import { STREAM_OUTCOMES, streamOutcomeLabel } from "../../shared/stream-outcome.js";
+import { REQUEST_RESULT_CATEGORIES, requestResultCategoryLabel } from "../../shared/result-category.js";
 import { LOG_SEARCH_RECOVERY_FILTERS, logSearchRecoveryFilterLabel } from "../../shared/web-search-recovery.js";
 import type {
   ClaudeScene,
@@ -14,6 +15,7 @@ import type {
   ModelLogCount,
   ProviderLogCounts,
   RequestLogEntry,
+  RequestResultCategory,
   RouteKind,
   StatusLogCounts,
   StreamOutcome
@@ -119,8 +121,8 @@ export function LogsPage({
   livePaused = false, pausedLiveCount = 0, onToggleLivePaused, onApplyLogView,
   logCounts, providerCounts, statusCounts, totalLogCount, allLogCount,
   hostOptions, modelCounts = [], profileOptions, hasMoreLogs, isLoadingLogs, isLoadingMoreLogs, hasStaleLogs,
-  routeFilter, statusFilter, hostFilter, searchFilter, responseModelFilter, keyNameFilter, outcomeFilter, endpointFilter, statusCodeFilter, errorSummaryFilter, minDurationMs, maxDurationMs, minFirstTokenMs, maxFirstTokenMs, minPostFirstTokenMs, maxPostFirstTokenMs, minGenerationTps, maxGenerationTps, searchRecoveryFilter, sceneFilter, profileIdFilter, drilldown, onDrilldownChange,
-  onRouteFilterChange, onStatusFilterChange, onHostFilterChange, onSearchFilterChange, onResponseModelFilterChange, onKeyNameFilterChange, onOutcomeFilterChange, onEndpointFilterChange, onStatusCodeFilterChange, onErrorSummaryFilterChange, onMinDurationMsChange, onMaxDurationMsChange, onMinFirstTokenMsChange, onMaxFirstTokenMsChange, onMinPostFirstTokenMsChange, onMaxPostFirstTokenMsChange, onMinGenerationTpsChange, onMaxGenerationTpsChange, onSearchRecoveryFilterChange, onSceneFilterChange, onProfileIdFilterChange,
+  routeFilter, statusFilter, hostFilter, searchFilter, responseModelFilter, keyNameFilter, outcomeFilter, resultCategoryFilter, endpointFilter, statusCodeFilter, errorSummaryFilter, minDurationMs, maxDurationMs, minFirstTokenMs, maxFirstTokenMs, minPostFirstTokenMs, maxPostFirstTokenMs, minGenerationTps, maxGenerationTps, searchRecoveryFilter, sceneFilter, profileIdFilter, drilldown, onDrilldownChange,
+  onRouteFilterChange, onStatusFilterChange, onHostFilterChange, onSearchFilterChange, onResponseModelFilterChange, onKeyNameFilterChange, onOutcomeFilterChange, onResultCategoryFilterChange, onEndpointFilterChange, onStatusCodeFilterChange, onErrorSummaryFilterChange, onMinDurationMsChange, onMaxDurationMsChange, onMinFirstTokenMsChange, onMaxFirstTokenMsChange, onMinPostFirstTokenMsChange, onMaxPostFirstTokenMsChange, onMinGenerationTpsChange, onMaxGenerationTpsChange, onSearchRecoveryFilterChange, onSceneFilterChange, onProfileIdFilterChange,
   onLoadMore, onRetryLogs, onOpenSamples, onPreviewRoute, error
 }: {
   logs: RequestLogEntry[];
@@ -145,6 +147,8 @@ export function LogsPage({
   keyNameFilter?: string | null;
   /** Exact stream outcome filter; null means rows without a recorded outcome. */
   outcomeFilter?: StreamOutcome | null;
+  /** Exact semantic result category filter; null means legacy rows without one. */
+  resultCategoryFilter?: RequestResultCategory | null;
   /** Exact display endpoint filter (path without its query string). */
   endpointFilter?: string;
   /** Exact HTTP status code filter (100–599). */
@@ -182,6 +186,7 @@ export function LogsPage({
   onResponseModelFilterChange?: (model: string | null | undefined) => void;
   onKeyNameFilterChange?: (keyName: string | null | undefined) => void;
   onOutcomeFilterChange?: (outcome: StreamOutcome | null | undefined) => void;
+  onResultCategoryFilterChange?: (category: RequestResultCategory | null | undefined) => void;
   onEndpointFilterChange?: (endpoint: string | undefined) => void;
   onStatusCodeFilterChange?: (statusCode: number | undefined) => void;
   onErrorSummaryFilterChange?: (errorSummary: string | undefined) => void;
@@ -310,12 +315,13 @@ export function LogsPage({
   const profileFilterLabel = (profileId: string | null) => profileId
     ? profileOptions?.find((option) => option.value === profileId)?.label ?? profileId
     : "未记录档案";
-  const hasActiveFilters = Boolean(drilldown) || responseModelFilter !== undefined || keyNameFilter !== undefined || outcomeFilter !== undefined || endpointFilter !== undefined || statusCodeFilter !== undefined || errorSummaryFilter !== undefined || minDurationMs !== undefined || maxDurationMs !== undefined || minFirstTokenMs !== undefined || maxFirstTokenMs !== undefined || minPostFirstTokenMs !== undefined || maxPostFirstTokenMs !== undefined || minGenerationTps !== undefined || maxGenerationTps !== undefined || searchRecoveryFilter !== undefined || sceneFilter !== undefined || profileIdFilter !== undefined || routeFilter !== "all" || statusFilter !== "all" || hostFilter !== ALL_HOSTS_FILTER || searchFilter.trim().length > 0;
+  const hasActiveFilters = Boolean(drilldown) || responseModelFilter !== undefined || keyNameFilter !== undefined || outcomeFilter !== undefined || resultCategoryFilter !== undefined || endpointFilter !== undefined || statusCodeFilter !== undefined || errorSummaryFilter !== undefined || minDurationMs !== undefined || maxDurationMs !== undefined || minFirstTokenMs !== undefined || maxFirstTokenMs !== undefined || minPostFirstTokenMs !== undefined || maxPostFirstTokenMs !== undefined || minGenerationTps !== undefined || maxGenerationTps !== undefined || searchRecoveryFilter !== undefined || sceneFilter !== undefined || profileIdFilter !== undefined || routeFilter !== "all" || statusFilter !== "all" || hostFilter !== ALL_HOSTS_FILTER || searchFilter.trim().length > 0;
   const advancedFilterSummary = [
     responseModelFilter !== undefined ? `响应模型：${responseModelFilter ?? "未识别模型"}` : null,
     keyNameFilter !== undefined ? `凭据：${keyNameFilter ?? "未标注凭据"}` : null,
     profileIdFilter !== undefined ? `档案：${profileFilterLabel(profileIdFilter)}` : null,
     outcomeFilter !== undefined ? `结果：${streamOutcomeLabel(outcomeFilter)}` : null,
+    resultCategoryFilter !== undefined ? `结果类别：${requestResultCategoryLabel(resultCategoryFilter)}` : null,
     endpointFilter !== undefined ? `端点：${endpointFilter}` : null,
     statusCodeFilter !== undefined ? `状态码：${statusCodeFilter}` : null,
     errorSummaryFilter !== undefined ? `错误：${errorSummaryFilter}` : null,
@@ -522,6 +528,7 @@ export function LogsPage({
               onFilterKeyName={onKeyNameFilterChange}
               onFilterProfileId={onProfileIdFilterChange}
               onFilterOutcome={onOutcomeFilterChange}
+              onFilterResultCategory={onResultCategoryFilterChange}
               onFilterEndpoint={onEndpointFilterChange}
               onFilterStatus={onStatusCodeFilterChange}
               onFilterErrorSummary={onErrorSummaryFilterChange}
@@ -595,6 +602,7 @@ export function LogsPage({
                     onFilterKeyName={onKeyNameFilterChange}
                     onFilterProfileId={onProfileIdFilterChange}
                     onFilterOutcome={onOutcomeFilterChange}
+                    onFilterResultCategory={onResultCategoryFilterChange}
                     onFilterEndpoint={onEndpointFilterChange}
                     onFilterStatus={onStatusCodeFilterChange}
                     onFilterErrorSummary={onErrorSummaryFilterChange}
@@ -613,7 +621,7 @@ export function LogsPage({
 
         return rows;
       })
-  ), [narrowViewport, expandedLogKey, reduceMotion, effectiveRowTransition, effectiveDetailTransition, toggleLog, handleRowKeyDown, keyboardHintId, showAllColumns, onHostFilterChange, onResponseModelFilterChange, onKeyNameFilterChange, onProfileIdFilterChange, onOutcomeFilterChange, onEndpointFilterChange, onStatusCodeFilterChange, onErrorSummaryFilterChange, onSearchRecoveryFilterChange, onSceneFilterChange, onPreviewRoute]);
+  ), [narrowViewport, expandedLogKey, reduceMotion, effectiveRowTransition, effectiveDetailTransition, toggleLog, handleRowKeyDown, keyboardHintId, showAllColumns, onHostFilterChange, onResponseModelFilterChange, onKeyNameFilterChange, onProfileIdFilterChange, onOutcomeFilterChange, onResultCategoryFilterChange, onEndpointFilterChange, onStatusCodeFilterChange, onErrorSummaryFilterChange, onSearchRecoveryFilterChange, onSceneFilterChange, onPreviewRoute]);
 
   const renderedLogs = useMemo(() => {
     // An exact tail trim cannot move surviving groups. All other changes retain
@@ -634,6 +642,7 @@ export function LogsPage({
       ...(keyNameFilter !== undefined ? { keyName: keyNameFilter } : {}),
       ...(profileIdFilter !== undefined ? { profileId: profileIdFilter } : {}),
       ...(outcomeFilter !== undefined ? { outcome: outcomeFilter } : {}),
+      ...(resultCategoryFilter !== undefined ? { resultCategory: resultCategoryFilter } : {}),
       ...(endpointFilter !== undefined ? { endpoint: endpointFilter } : {}),
       ...(statusCodeFilter !== undefined ? { statusCode: statusCodeFilter } : {}),
       ...(errorSummaryFilter !== undefined ? { errorSummary: errorSummaryFilter } : {}),
@@ -661,6 +670,7 @@ export function LogsPage({
       responseModel: responseModelFilter,
       keyName: keyNameFilter,
       outcome: outcomeFilter,
+      resultCategory: resultCategoryFilter,
       endpoint: endpointFilter,
       statusCode: statusCodeFilter,
       errorSummary: errorSummaryFilter,
@@ -717,6 +727,7 @@ export function LogsPage({
       ...(keyNameFilter !== undefined ? { keyName: keyNameFilter } : {}),
       ...(profileIdFilter !== undefined ? { profileId: profileIdFilter } : {}),
       ...(outcomeFilter !== undefined ? { outcome: outcomeFilter } : {}),
+      ...(resultCategoryFilter !== undefined ? { resultCategory: resultCategoryFilter } : {}),
       ...(endpointFilter !== undefined ? { endpoint: endpointFilter } : {}),
       ...(statusCodeFilter !== undefined ? { statusCode: statusCodeFilter } : {}),
       ...(errorSummaryFilter !== undefined ? { errorSummary: errorSummaryFilter } : {}),
@@ -748,6 +759,7 @@ export function LogsPage({
     onKeyNameFilterChange?.(saved.keyName);
     onProfileIdFilterChange?.(saved.profileId);
     onOutcomeFilterChange?.(saved.outcome);
+    onResultCategoryFilterChange?.(saved.resultCategory);
     onEndpointFilterChange?.(saved.endpoint);
     onStatusCodeFilterChange?.(saved.statusCode);
     onErrorSummaryFilterChange?.(saved.errorSummary);
@@ -778,6 +790,7 @@ export function LogsPage({
     onKeyNameFilterChange?.(undefined);
     onProfileIdFilterChange?.(undefined);
     onOutcomeFilterChange?.(undefined);
+    onResultCategoryFilterChange?.(undefined);
     onEndpointFilterChange?.(undefined);
     onStatusCodeFilterChange?.(undefined);
     onErrorSummaryFilterChange?.(undefined);
@@ -1116,6 +1129,16 @@ export function LogsPage({
                     onChange={(value) => onOutcomeFilterChange?.(value === "all" ? undefined : value === "" ? null : value as StreamOutcome)}
                   />
                   <CustomSelect
+                    label="结果类别"
+                    value={resultCategoryFilter === undefined ? "all" : resultCategoryFilter ?? ""}
+                    options={[
+                      { value: "all", label: "全部结果类别" },
+                      ...REQUEST_RESULT_CATEGORIES.map((category) => ({ value: category, label: requestResultCategoryLabel(category) })),
+                      { value: "", label: "未记录类别" }
+                    ]}
+                    onChange={(value) => onResultCategoryFilterChange?.(value === "all" ? undefined : value === "" ? null : value as RequestResultCategory)}
+                  />
+                  <CustomSelect
                     label="搜索回退"
                     value={searchRecoveryFilter ?? "all"}
                     options={[
@@ -1306,6 +1329,7 @@ export function LogsPage({
         {keyNameFilter !== undefined && <button type="button" title={keyNameFilter ?? undefined} onClick={() => removeFilter(() => onKeyNameFilterChange?.(undefined))} aria-label="移除上游凭据筛选">凭据：{keyNameFilter ?? "未标注凭据"} ×</button>}
         {profileIdFilter !== undefined && <button type="button" title={profileIdFilter ?? undefined} onClick={() => removeFilter(() => onProfileIdFilterChange?.(undefined))} aria-label="移除档案筛选">档案：{profileFilterLabel(profileIdFilter)} ×</button>}
         {outcomeFilter !== undefined && <button type="button" onClick={() => removeFilter(() => onOutcomeFilterChange?.(undefined))} aria-label="移除结果筛选">结果：{streamOutcomeLabel(outcomeFilter)} ×</button>}
+        {resultCategoryFilter !== undefined && <button type="button" onClick={() => removeFilter(() => onResultCategoryFilterChange?.(undefined))} aria-label="移除结果类别筛选">结果类别：{requestResultCategoryLabel(resultCategoryFilter)} ×</button>}
         {endpointFilter !== undefined && <button type="button" title={endpointFilter} onClick={() => removeFilter(() => onEndpointFilterChange?.(undefined))} aria-label="移除端点筛选">端点：{endpointFilter} ×</button>}
         {statusCodeFilter !== undefined && <button type="button" onClick={() => removeFilter(() => onStatusCodeFilterChange?.(undefined))} aria-label="移除状态码筛选">状态码：{statusCodeFilter} ×</button>}
         {errorSummaryFilter !== undefined && <button type="button" title={errorSummaryFilter} onClick={() => removeFilter(() => onErrorSummaryFilterChange?.(undefined))} aria-label="移除错误摘要筛选">错误：{errorSummaryFilter} ×</button>}
@@ -1347,6 +1371,7 @@ export function LogsPage({
             onFilterKeyName={onKeyNameFilterChange}
             onFilterProfileId={onProfileIdFilterChange}
             onFilterOutcome={onOutcomeFilterChange}
+            onFilterResultCategory={onResultCategoryFilterChange}
             onFilterEndpoint={onEndpointFilterChange}
             onFilterStatus={onStatusCodeFilterChange}
             onFilterErrorSummary={onErrorSummaryFilterChange}

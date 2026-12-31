@@ -1,4 +1,4 @@
-import type { ClaudeScene, LogDrilldownFilter, LogSearchRecoveryFilter, LogStatusKind, RequestLogEntry, RequestLogPage, RouteKind, StreamOutcome } from "../../shared/types.js";
+import type { ClaudeScene, LogDrilldownFilter, LogSearchRecoveryFilter, LogStatusKind, RequestLogEntry, RequestLogPage, RequestResultCategory, RouteKind, StreamOutcome } from "../../shared/types.js";
 import { buildLogDiagnosticsBundle, type LogDiagnosticsBundle } from "./log-diagnostics.js";
 import { csvDocument, downloadCsv } from "../shared/csv.js";
 
@@ -63,6 +63,7 @@ export interface LogExportFilters {
   keyName?: string | null;
   profileId?: string | null;
   outcome?: StreamOutcome | null;
+  resultCategory?: RequestResultCategory | null;
   endpoint?: string;
   statusCode?: number;
   errorSummary?: string;
@@ -133,6 +134,7 @@ export const LOG_CSV_HEADER = [
   "status",
   "upstream_status",
   "stream_outcome",
+  "result_category",
   "stream_terminal_event",
   "client_disconnect_phase",
   "duration_ms",
@@ -171,6 +173,7 @@ export function serializeLogCsv(entries: RequestLogEntry[], now: Date = new Date
       bundle.request.status,
       bundle.request.upstream_status,
       bundle.request.stream_outcome,
+      bundle.request.result_category,
       bundle.request.stream_terminal_event,
       bundle.request.client_disconnect_phase,
       bundle.request.duration_ms,

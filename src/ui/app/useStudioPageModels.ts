@@ -154,6 +154,7 @@ export function useStudioPageModels({
     logFeed.setKeyNameFilter(undefined);
     logFeed.setProfileIdFilter(undefined);
     logFeed.setOutcomeFilter(undefined);
+    logFeed.setResultCategoryFilter(undefined);
     logFeed.setEndpointFilter(undefined);
     logFeed.setStatusCodeFilter(undefined);
     logFeed.setErrorSummaryFilter(undefined);
@@ -178,7 +179,7 @@ export function useStudioPageModels({
       pageError: displayedPageError,
       profileOptions,
       onRetry: pageError || !configActions.exportError ? retryBootstrap : () => { void configActions.retryExport(); },
-      onLogDrilldown: ({ host, search, keyName, outcome, endpoint, statusCode, errorSummary, minDurationMs, maxDurationMs, minFirstTokenMs, maxFirstTokenMs, minPostFirstTokenMs, maxPostFirstTokenMs, minGenerationTps, maxGenerationTps, searchRecovery, scene, route, profile_id, status, ...filter }) => {
+      onLogDrilldown: ({ host, search, keyName, outcome, resultCategory, endpoint, statusCode, errorSummary, minDurationMs, maxDurationMs, minFirstTokenMs, maxFirstTokenMs, minPostFirstTokenMs, maxPostFirstTokenMs, minGenerationTps, maxGenerationTps, searchRecovery, scene, route, profile_id, status, ...filter }) => {
         logFeed.setRouteFilter(route ?? "all");
         logFeed.setStatusFilter(status ?? "all");
         logFeed.setHostFilter(host ?? ALL_HOSTS_FILTER);
@@ -187,6 +188,7 @@ export function useStudioPageModels({
         logFeed.setKeyNameFilter(keyName);
         logFeed.setProfileIdFilter(profile_id);
         logFeed.setOutcomeFilter(outcome);
+        logFeed.setResultCategoryFilter(resultCategory);
         logFeed.setEndpointFilter(endpoint);
         logFeed.setStatusCodeFilter(statusCode);
         logFeed.setErrorSummaryFilter(errorSummary);
@@ -363,6 +365,7 @@ export function useStudioPageModels({
         responseModelFilter: logFeed.responseModelFilter,
         keyNameFilter: logFeed.keyNameFilter,
         outcomeFilter: logFeed.outcomeFilter,
+        resultCategoryFilter: logFeed.resultCategoryFilter,
         endpointFilter: logFeed.endpointFilter,
         statusCodeFilter: logFeed.statusCodeFilter,
         errorSummaryFilter: logFeed.errorSummaryFilter,
@@ -386,6 +389,7 @@ export function useStudioPageModels({
         onResponseModelFilterChange: logFeed.setResponseModelFilter,
         onKeyNameFilterChange: logFeed.setKeyNameFilter,
         onOutcomeFilterChange: logFeed.setOutcomeFilter,
+        onResultCategoryFilterChange: logFeed.setResultCategoryFilter,
         onEndpointFilterChange: logFeed.setEndpointFilter,
         onStatusCodeFilterChange: logFeed.setStatusCodeFilter,
         onErrorSummaryFilterChange: logFeed.setErrorSummaryFilter,

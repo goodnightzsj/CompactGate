@@ -92,6 +92,27 @@ describe("RequestLogger stats", () => {
     } finally { await logger.close(); }
   });
 
+  it("aggregates semantic result categories and folds legacy rows into the null bucket", async () => {
+    const dir = await mkdtemp(path.join(os.tmpdir(), "compactgate-result-category-stats-"));
+    cleanup.push(() => rm(dir, { recursive: true, force: true }));
+    const logger = new RequestLogger(20, path.join(dir, "logs.sqlite"));
+    try {
+      logger.add(logEntry({ time: "2026-08-07T00:10:00.000Z", request_id: "ok", result_category: "success", total_tokens: 10, duration_ms: 100 }));
+      logger.add(logEntry({ time: "2026-08-07T00:20:00.000Z", request_id: "limit", status: 429, stream_outcome: "upstream_http_error", result_category: "rate_limit", total_tokens: 0, duration_ms: 200 }));
+      logger.add(logEntry({ time: "2026-08-07T00:30:00.000Z", request_id: "auth", status: 401, stream_outcome: "upstream_http_error", result_category: "auth", total_tokens: 0, duration_ms: 300 }));
+      logger.add(logEntry({ time: "2026-08-07T00:40:00.000Z", request_id: "legacy", total_tokens: 0, duration_ms: 400 }));
+      const stats = logger.stats({ from: "2026-08-07T00:00:00.000Z", to: "2026-08-07T02:00:00.000Z" });
+      expect(stats.by_result_category).toEqual([
+        { category: null, requests: 1, error_requests: 0, total_tokens: 0, average_duration_ms: 400 },
+        { category: "auth", requests: 1, error_requests: 1, total_tokens: 0, average_duration_ms: 300 },
+        { category: "rate_limit", requests: 1, error_requests: 1, total_tokens: 0, average_duration_ms: 200 },
+        { category: "success", requests: 1, error_requests: 0, total_tokens: 10, average_duration_ms: 100 }
+      ]);
+      expect(logger.stats({ from: "2026-08-07T00:00:00.000Z", to: "2026-08-07T02:00:00.000Z", view: "usage" }))
+        .not.toHaveProperty("by_result_category");
+    } finally { await logger.close(); }
+  });
+
   it("aggregates retained logs with the existing error, token, and model semantics", async () => {
     const dir = await mkdtemp(path.join(os.tmpdir(), "compactgate-stats-"));
     cleanup.push(() => rm(dir, { recursive: true, force: true }));
@@ -543,7 +564,7 @@ describe("RequestLogger stats", () => {
         expect(row).not.toHaveProperty("first_token_samples");
         expect(row).not.toHaveProperty("post_first_token_samples");
       }
-      for (const field of ["by_host", "by_route", "by_status", "by_credential", "by_outcome", "by_error", "search_recovery", "duration_histogram", "first_token_histogram", "post_first_token_histogram", "generation_tps_histogram", "slowest_requests", "slowest_first_token_requests", "slowest_post_first_token_requests", "slowest_generation_requests", "model_mappings"]) expect(usage).not.toHaveProperty(field);
+      for (const field of ["by_host", "by_route", "by_status", "by_credential", "by_outcome", "by_result_category", "by_error", "search_recovery", "duration_histogram", "first_token_histogram", "post_first_token_histogram", "generation_tps_histogram", "slowest_requests", "slowest_first_token_requests", "slowest_post_first_token_requests", "slowest_generation_requests", "model_mappings"]) expect(usage).not.toHaveProperty(field);
       for (const field of ["duration_p50_ms", "duration_p95_ms", "first_token_p50_ms", "first_token_p95_ms", "post_first_token_p50_ms", "post_first_token_p95_ms", "generation_p50_tps", "generation_p95_tps", "duration_samples", "first_token_samples", "post_first_token_samples", "generation_samples"]) {
         expect(usage.summary).not.toHaveProperty(field);
       }

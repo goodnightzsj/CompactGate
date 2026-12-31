@@ -136,6 +136,7 @@ export interface OpenAiProxyTransactionInput {
   usage: TokenUsageMetrics;
   generationSample?: GenerationSample | null;
   errorSummary: string | null;
+  accountFailure?: "auth" | "quota" | null;
   providerStatePortability?: ProviderStatePortabilityLog | null;
   webSearchRecovery?: WebSearchRecoveryLog | null;
   claudeScene?: ClaudeScene | null;
@@ -329,6 +330,7 @@ type TransactionDerivedField =
   | "generationSample"
   | "usage"
   | "errorSummary"
+  | "accountFailure"
   | "webSearchRecovery"
   | "compactBridgeReplacements"
   | "rawBody"
@@ -379,6 +381,7 @@ export function finalizeFromTransaction(
     generationSample: transaction.generationSample,
     usage: transaction.usage,
     errorSummary: transaction.errorSummary,
+    accountFailure: transaction.accountFailure,
     webSearchRecovery: transaction.webSearchRecovery,
     compactBridgeReplacements: transaction.compactBridgeReplacements,
     rawBody: transaction.rawBody,
@@ -454,6 +457,7 @@ export async function finalizeOpenAiProxyTransaction(input: OpenAiProxyTransacti
       input.streamOutcome === "success" && !input.errorSummary ? input.generationSample ?? null : null,
     usage,
     errorSummary: input.errorSummary,
+    accountFailure: input.accountFailure ?? null,
     providerStatePortability: input.providerStatePortability ?? null,
     webSearchRecovery: input.webSearchRecovery ?? null,
     claudeScene: input.claudeScene ?? null,

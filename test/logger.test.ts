@@ -68,6 +68,31 @@ describe("RequestLogger", () => {
     finally { logger.close(); }
   });
 
+  it("migrates result_category and filters legacy rows separately", async () => {
+    const dir = await mkdtemp(path.join(os.tmpdir(), "compactgate-result-category-"));
+    cleanup.push(() => rm(dir, { recursive: true, force: true }));
+    const database = path.join(dir, "logs.sqlite");
+    let logger = new RequestLogger(20, database);
+    logger.add(logEntry(0));
+    logger.close();
+    // Reopen with the column absent, as when upgrading an older database.
+    const legacy = new DatabaseSync(database);
+    legacy.exec("ALTER TABLE request_logs DROP COLUMN result_category");
+    legacy.close();
+    logger = new RequestLogger(20, database);
+    try {
+      expect(logger.recent()[0].result_category).toBeNull();
+      logger.add({ ...logEntry(1), status: 429, result_category: "rate_limit" });
+      logger.add({ ...logEntry(2), result_category: "success" });
+      expect(logger.recent().map((entry) => entry.result_category)).toEqual(["success", "rate_limit", null]);
+      expect(logger.page({ limit: 20, offset: 0, resultCategory: "rate_limit" }).logs.map((entry) => entry.request_id))
+        .toEqual(["request-1"]);
+      expect(logger.page({ limit: 20, offset: 0, resultCategory: null }).logs.map((entry) => entry.request_id))
+        .toEqual(["request-0"]);
+      expect(logger.page({ limit: 20, offset: 0, resultCategory: "success" }).total).toBe(1);
+    } finally { logger.close(); }
+  });
+
   it("does not checkpoint for deferred maintenance while below the storage cap", async () => {
     const dir = await mkdtemp(path.join(os.tmpdir(), "compactgate-checkpoint-"));
     cleanup.push(() => rm(dir, { recursive: true, force: true }));

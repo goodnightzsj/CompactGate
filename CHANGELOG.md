@@ -1,3 +1,21 @@
+## 2027-01-01 · 统一请求结果分类（`result_category`，Round 119）
+
+Primary、Compact 与 Claude 路由共享统一语义结果分类，请求日志持久化 `result_category`，日志筛选/详情/诊断导出与仪表盘结果类别面板全链路消费。
+
+- 共享分类与密钥池统一（`src/shared/types.ts`、`src/shared/result-category.ts` 新增、`src/server/result-category.ts` 新增、`primary-failover-types.ts`、`primary-failover-result.ts`、`claude-key-pool.ts`）：
+  - 新增 `RequestResultCategory`（`success` / `client_cancel` / `auth` / `quota` / `rate_limit` / `model_incompatible` / `request_shape` / `transient`）及标签、枚举校验；`PrimaryResultCategory` 改为别名。
+  - `classifyRequestResult` 成为统一分类所有者；`classifyPrimaryRouteResult` 委托它（未分类 4xx 默认 `transient`），Claude 池 `recordResult` 改用同一分类并传 `unmatchedClientError: "request_shape"` 保留原池判定，两池冷却策略不变；本地 `model_not_available` 归入 `model_incompatible`。
+- 日志持久化与 API（`logger-schema.ts`、`logger.ts`、`proxy-support.ts`、`openai-proxy-transaction.ts`、`logger-helpers.ts`、`logger-page.ts`、`api-log-routes.ts`）：
+  - `request_logs` 新增可空 `result_category` 列（启动迁移、`RECENT_LOG_FIELDS`、插入语句与行映射；未知旧值读为 `null`）；`addLog` 用共享分类器计算并写入，`accountFailure` 从 transaction 透传。
+  - `GET /api/logs/recent?result_category=` 精确筛选（空值选未记录，未知值 400），纳入 `buildWhereClause`、`readFilteredFacets` 与只读 worker 分流；搜索列包含 `result_category`。
+- 日志与样本 UI（`log-filter-url.ts`、`log-feed-query.ts`、`log-utils.ts`、`useLogFeed.ts`、`useStudioPageModels.ts`、`StudioPageOutlet.tsx`、`LogsPage.tsx`、`LogDetailRow.tsx`、`LogMobileCard.tsx`、`LogSamplesPage.tsx`、`log-views.ts`、`log-diagnostics.ts`、`log-export.ts`）：
+  - 日志“更多筛选”新增“结果类别”下拉、摘要、chip 与清除；支持 hash、保存视图、复制筛选链接、导出 filters、样本范围摘要与实时合并/重放匹配。
+  - 日志详情把原“结果分类”改称“流结果”，新增“结果类别”显示与“筛同结果类别”；诊断 JSON 与 CSV 新增 `result_category` 列。
+- 统计与仪表盘（`logger-analytics.ts`、`src/shared/types.ts`、`AnalyticsDashboardPage.tsx`）：
+  - 完整统计新增 `by_result_category`（`LogResultCategoryBucket`，未知/旧值并入 `category: null`），用量视图 `Omit` 排除。
+  - 仪表盘新增“结果类别”面板（与“错误摘要”并排），错误色条、点击按 `resultCategory` 下钻日志、支持 CSV 导出。
+- 测试：`test/result-category.test.ts`（共享分类与策略选项）、`test/server-result-category.scenarios.ts`（Primary/Claude 分类落库与 API 筛选）、`test/logger.test.ts`（迁移与筛选）、`test/logger-analytics.test.ts`（`by_result_category`）、`test/server-admission.scenarios.ts`（准入日志类别）、`test/ui-result-category.test.tsx`（筛选/详情/导出）、`test/ui-analytics-breakdowns.test.tsx`（结果类别面板与 CSV）；更新统计 fixture 与筛选数量断言。
+
 ## 2027-01-01 · 准入可观测性与策略可见性（Round 118）
 
 并发准入新增决策轨迹事件、`Retry-After` 响应头、健康快照策略字段与配置页密钥行策略徽标，便于解释请求为何等待、获准或被拒绝。

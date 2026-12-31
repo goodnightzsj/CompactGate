@@ -1,6 +1,7 @@
-import type { ClaudeScene, LogDrilldownFilter, LogSearchRecoveryFilter, LogStatusKind, RouteKind, StreamOutcome } from "../../shared/types.js";
+import type { ClaudeScene, LogDrilldownFilter, LogSearchRecoveryFilter, LogStatusKind, RequestResultCategory, RouteKind, StreamOutcome } from "../../shared/types.js";
 import { isClaudeScene } from "../../shared/claude-scheduling.js";
 import { isStreamOutcome } from "../../shared/stream-outcome.js";
+import { isRequestResultCategory } from "../../shared/result-category.js";
 import { isLogSearchRecoveryFilter } from "../../shared/web-search-recovery.js";
 import { ALL_HOSTS_FILTER } from "./log-utils.js";
 
@@ -16,6 +17,8 @@ export interface LogFilterState {
   keyName?: string | null;
   /** Exact stream outcome; null selects rows without a recorded outcome. */
   outcome?: StreamOutcome | null;
+  /** Exact semantic result category; null selects legacy rows without one. */
+  resultCategory?: RequestResultCategory | null;
   /** Exact display endpoint (path without its query string). */
   endpoint?: string;
   /** Exact HTTP status code (100–599). */
@@ -96,6 +99,11 @@ export function readLogFiltersFromHash(hash: string): LogFilterState {
     const outcome = params.get("outcome") ?? "";
     if (outcome === "") state.outcome = null;
     else if (isStreamOutcome(outcome)) state.outcome = outcome;
+  }
+  if (params.has("result_category")) {
+    const resultCategory = params.get("result_category") ?? "";
+    if (resultCategory === "") state.resultCategory = null;
+    else if (isRequestResultCategory(resultCategory)) state.resultCategory = resultCategory;
   }
   const endpoint = params.get("endpoint");
   if (endpoint) state.endpoint = endpoint;
@@ -178,6 +186,7 @@ export function logFiltersToQuery(filters: LogFilterState): string {
   if (filters.keyName !== undefined) params.set("key_name", filters.keyName ?? "");
   if (filters.profileId !== undefined) params.set("profile_id", filters.profileId ?? "");
   if (filters.outcome !== undefined) params.set("outcome", filters.outcome ?? "");
+  if (filters.resultCategory !== undefined) params.set("result_category", filters.resultCategory ?? "");
   if (filters.endpoint !== undefined) params.set("endpoint", filters.endpoint);
   if (filters.statusCode !== undefined) params.set("status_code", String(filters.statusCode));
   if (filters.errorSummary !== undefined) params.set("error_summary", filters.errorSummary);

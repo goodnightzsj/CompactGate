@@ -1,7 +1,7 @@
 import { memo } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import { routeLabel } from "../../shared/route-meta.js";
-import type { ClaudeScene, LogSearchRecoveryFilter, RequestLogEntry, StreamOutcome } from "../../shared/types.js";
+import type { ClaudeScene, LogSearchRecoveryFilter, RequestLogEntry, RequestResultCategory, StreamOutcome } from "../../shared/types.js";
 import { formatDateTime } from "../shared/format.js";
 import { LogModelSummary, LogTokenSummary, LogTimingSummary, LogThroughputSummary } from "./LogSummary.js";
 import { LogDetailPanel } from "./LogDetailRow.js";
@@ -23,6 +23,7 @@ export const LogMobileCard = memo(function LogMobileCard({
   onFilterKeyName,
   onFilterProfileId,
   onFilterOutcome,
+  onFilterResultCategory,
   onFilterEndpoint,
   onFilterStatus,
   onFilterErrorSummary,
@@ -41,6 +42,7 @@ export const LogMobileCard = memo(function LogMobileCard({
   onFilterKeyName?: (keyName: string | null) => void;
   onFilterProfileId?: (profileId: string | null) => void;
   onFilterOutcome?: (outcome: StreamOutcome | null) => void;
+  onFilterResultCategory?: (category: RequestResultCategory | null) => void;
   onFilterEndpoint?: (endpoint: string) => void;
   onFilterStatus?: (status: number) => void;
   onFilterErrorSummary?: (errorSummary: string) => void;
@@ -96,6 +98,7 @@ export const LogMobileCard = memo(function LogMobileCard({
               onFilterKeyName={onFilterKeyName}
               onFilterProfileId={onFilterProfileId}
               onFilterOutcome={onFilterOutcome}
+              onFilterResultCategory={onFilterResultCategory}
               onFilterEndpoint={onFilterEndpoint}
               onFilterStatus={onFilterStatus}
               onFilterErrorSummary={onFilterErrorSummary}

@@ -35,7 +35,7 @@ function readPageSnapshot(db: DatabaseSync, options: LogPageOptions): RequestLog
     options.minFirstTokenMs !== undefined || options.maxFirstTokenMs !== undefined ||
     options.minPostFirstTokenMs !== undefined || options.maxPostFirstTokenMs !== undefined ||
     options.minGenerationTps !== undefined || options.maxGenerationTps !== undefined ||
-    options.outcome !== undefined || options.endpoint !== undefined || options.statusCode !== undefined ||
+    options.outcome !== undefined || options.resultCategory !== undefined || options.endpoint !== undefined || options.statusCode !== undefined ||
     options.errorSummary !== undefined || options.searchRecovery !== undefined ||
     options.claudeScene !== undefined || options.profileId !== undefined
     ? readFilteredFacets(db, options)
@@ -77,6 +77,7 @@ function readFilteredFacets(db: DatabaseSync, options: LogPageOptions): Pick<Req
     minGenerationTps: options.minGenerationTps,
     maxGenerationTps: options.maxGenerationTps,
     outcome: options.outcome,
+    resultCategory: options.resultCategory,
     endpoint: options.endpoint,
     statusCode: options.statusCode,
     errorSummary: options.errorSummary,
@@ -99,6 +100,7 @@ function readFilteredFacets(db: DatabaseSync, options: LogPageOptions): Pick<Req
     minGenerationTps: options.minGenerationTps,
     maxGenerationTps: options.maxGenerationTps,
     outcome: options.outcome,
+    resultCategory: options.resultCategory,
     endpoint: options.endpoint,
     statusCode: options.statusCode,
     errorSummary: options.errorSummary,

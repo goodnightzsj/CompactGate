@@ -17,6 +17,16 @@ export type StreamOutcome =
   | "client_cancel_after_terminal"
   | "timeout"
   | "upstream_request_error";
+/** Semantic request result shared by both key pools, logs and analytics. */
+export type RequestResultCategory =
+  | "success"
+  | "client_cancel"
+  | "auth"
+  | "quota"
+  | "rate_limit"
+  | "model_incompatible"
+  | "request_shape"
+  | "transient";
 export type CredentialScope = "primary" | "compact" | "claude" | "claude_primary" | "claude_compact";
 export type CredentialSource = "config" | "env" | "oauth" | "missing";
 export type ConfigProfileScope = "codex" | "claude";
@@ -663,6 +673,8 @@ export interface RequestLogEntry {
   stream_terminal_event?: string | null;
   client_disconnect_phase?: ClientDisconnectPhase;
   stream_outcome?: StreamOutcome | null;
+  /** Unified semantic result category; null on legacy rows. */
+  result_category?: RequestResultCategory | null;
   stream_oversized_event_count?: number;
   upstream_response_truncated?: boolean;
   duration_ms: number;
@@ -979,6 +991,16 @@ export interface LogOutcomeBucket {
   average_duration_ms: number | null;
 }
 
+/** One semantic result category bucket from the stats snapshot (full view only). */
+export interface LogResultCategoryBucket {
+  /** null = no recorded category (legacy rows). */
+  category: RequestResultCategory | null;
+  requests: number;
+  error_requests: number;
+  total_tokens: number;
+  average_duration_ms: number | null;
+}
+
 /** One Claude scene bucket from the stats snapshot (full view only). */
 export interface LogSceneBucket {
   scene: ClaudeScene;
@@ -1172,6 +1194,8 @@ export interface LogStatsSnapshot {
   by_credential: LogCredentialBucket[];
   /** Stream outcome buckets by request count (full view only). */
   by_outcome: LogOutcomeBucket[];
+  /** Semantic result category buckets by request count (full view only). */
+  by_result_category: LogResultCategoryBucket[];
   /** Claude scene buckets over rows with a recorded scene (full view only). */
   by_scene: LogSceneBucket[];
   /** Routing profile buckets including the unrecorded group (full view only). */
@@ -1239,7 +1263,7 @@ export interface LogSearchRecoveryStats {
 }
 
 export type LogUsageStatsSnapshot = Omit<LogStatsSnapshot,
-  "summary" | "by_route" | "by_host" | "by_status" | "by_credential" | "by_outcome" | "by_scene" | "scene_trend" | "by_error" | "search_recovery" | "duration_histogram" | "first_token_histogram" | "post_first_token_histogram" | "generation_tps_histogram" | "slowest_requests" | "slowest_first_token_requests" | "slowest_post_first_token_requests" | "slowest_generation_requests" | "model_mappings" | "overview" | "previous"
+  "summary" | "by_route" | "by_host" | "by_status" | "by_credential" | "by_outcome" | "by_result_category" | "by_scene" | "scene_trend" | "by_error" | "search_recovery" | "duration_histogram" | "first_token_histogram" | "post_first_token_histogram" | "generation_tps_histogram" | "slowest_requests" | "slowest_first_token_requests" | "slowest_post_first_token_requests" | "slowest_generation_requests" | "model_mappings" | "overview" | "previous"
 > & {
   view: "usage";
   summary: LogUsageSummary;
