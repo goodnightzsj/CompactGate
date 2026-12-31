@@ -1,3 +1,11 @@
+## 2027-01-01 · 日志统计 SQL 词汇独立模块（Round 145）
+
+`src/server/logger-analytics.ts` 中部内联了整套统计 SQL 词汇：token 有效值与派生表达式（`validToken`、`CACHE_READ_TOTAL`、`TOTAL_INPUT`、`EFFECTIVE_TOTAL` 等）、行投影 `analyticsRowsSql`、`METRIC_SQL`，以及四张直方图的桶定义与 `CASE` 桶键（其中三段只是把同一模板换成不同列名）。本轮把这部分拆到 `src/server/logger-analytics-sql.ts`，并用 `bucketKeySql(column, upperBounds)` 统一四段桶键生成。
+
+- 新增 `src/server/logger-analytics-sql.ts`（146 行）：导出 `analyticsRowsSql`、`METRIC_SQL`、`DURATION_BUCKETS`、`DURATION_BUCKET_KEY_SQL`、`FIRST_TOKEN_BUCKET_KEY_SQL`、`POST_FIRST_TOKEN_BUCKET_KEY_SQL`、`GENERATION_TPS_BUCKETS`、`GENERATION_TPS_BUCKET_KEY_SQL`；`bucketKeySql` 由各桶的 `max_ms` / `max_tps` 上界生成与原文本逐字相同的 `CASE`（末桶 `ELSE` 开区间）。只依赖 `logger-helpers.ts` 的 `LOG_*_SQL` 常量与 `shared/types` 的桶类型。
+- `src/server/logger-analytics.ts`（1,051 → 921 行）：删除 SQL 词汇区段与四段重复桶键模板，改为从 `./logger-analytics-sql.js` 导入；`logger-helpers` 的 import 只保留仍在使用的 `LOG_STANDALONE_ERROR_SQL` / `LOG_EFFECTIVE_MODEL_SQL` / `LOG_ERROR_SUMMARY_SQL` / `normalizeRoute` / `readNumber`。
+- 行为不变：所有 SQL 字符串逐字一致（桶键模板与列名映射不变），参数绑定顺序不变。
+
 ## 2027-01-01 · 分析图表组件拆分为独立模块（Round 144）
 
 `src/ui/analytics/AnalyticsShared.tsx`（1,179 行）同时承载面板壳层 / 分段控件 / 排序表头 / 延迟表格单元格、分布与排行组件，以及 7 个图表组件（趋势图、时段分布、两张直方图、Token 构成图与图表读数条）。本轮把图表组件拆到 `src/ui/analytics/AnalyticsCharts.tsx`，`AnalyticsShared.tsx` 1,179 → 518 行。
