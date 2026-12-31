@@ -1,3 +1,12 @@
+## 2027-01-01 · 稳定真实 IO 与时序敏感测试的超时预算（Round 157）
+
+全量并行测试时，若干真实 SQLite / 子进程用例偶发超过 Vitest 默认 5s 测试超时或 1s `vi.waitFor` 超时（Round 146、152–156 的隔离检查中多次复现；单独运行均在约 1–2s 内通过，与改动无关）。本轮只放宽这些测试的超时预算，断言与测试逻辑不变。
+
+- `test/logger-incremental-reclaim.test.ts`：5 处 600 行真实 SQLite 增量回收测试声明（`it.each([512, 4000])` 两例与 4 个 `it`）追加 15s 超时。
+- `test/logger-body-retention.test.ts`：2 个 `it.each` 回收用例的 `vi.waitFor` 由默认 1s 放宽到 5s，测试超时 15s。
+- `test/server-startup-cleanup.test.ts`：等待子进程写入探针 PID 与 `CompactGate listening` 的 `vi.waitFor` 由 3s / 默认 1s 放宽到 10s，测试超时 20s。
+- 无运行时行为变化，无断言修改。
+
 ## 2027-01-01 · 有效响应模型表达式索引（Round 156）
 
 日志页的模型分面聚合（`modelCounts`）此前对 `request_logs` 全表扫描并按 `CASE WHEN response_model_source = 'target_fallback' THEN target_model ELSE response_model END` 分组，精确模型筛选也只能整表扫描。本轮为有效模型表达式建立索引。

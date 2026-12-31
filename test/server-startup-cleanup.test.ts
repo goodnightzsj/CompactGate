@@ -54,9 +54,9 @@ while (!require('node:fs').existsSync(${JSON.stringify(ready)}) && Date.now() < 
     await vi.waitFor(async () => {
       probePid = Number(await readFile(ready, "utf8"));
       expect(probePid).toBeGreaterThan(0);
-    }, { timeout: 3000 });
+    }, { timeout: 10_000 });
     if (!bindFailure) {
-      await vi.waitFor(() => expect(stdout).toContain("CompactGate listening"));
+      await vi.waitFor(() => expect(stdout).toContain("CompactGate listening"), { timeout: 10_000 });
       child.kill("SIGTERM");
     }
     expect(await exited, stderr).toBe(bindFailure ? 1 : 0);
@@ -72,4 +72,4 @@ while (!require('node:fs').existsSync(${JSON.stringify(ready)}) && Date.now() < 
     config.oauth.close();
     await config.oauth.flush();
   }
-});
+}, 20_000);

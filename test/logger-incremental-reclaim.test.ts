@@ -106,7 +106,7 @@ it.each([512, 4000])("reclaims inline body holes without deleting metadata, body
   expect([databasePath, `${databasePath}-wal`, `${databasePath}-shm`]
     .reduce((sum, file) => sum + statSync(file).size, 0)).toBeLessThanOrEqual(cap);
   expect(logger.getPersistenceHealth().persist_error_count).toBe(0);
-});
+}, 15_000);
 
 it("rolls back a failed repack while keeping the committed purge and allowing a retry", async () => {
   const { logger, db } = await fixture();
@@ -123,7 +123,7 @@ it("rolls back a failed repack while keeping the committed purge and allowing a 
   await expect(logger.purgeStoredBodies()).resolves.toMatchObject({ rows_cleared: 0, row_count_after: 600 });
   expect(metadata(db)).toEqual(before);
   expect(invalidated).toHaveBeenCalledOnce();
-});
+}, 15_000);
 
 it("stops a manual purge between page batches on close and keeps observers on an open DB", async () => {
   const { logger, db } = await fixture();
@@ -149,7 +149,7 @@ it("stops a manual purge between page batches on close and keeps observers on an
   expect(metadata(db)).toEqual(before);
   expect(db.prepare("PRAGMA integrity_check").get()?.integrity_check).toBe("ok");
   await expect(logger.purgeStoredBodies()).rejects.toThrow("closed");
-});
+}, 15_000);
 
 it("coordinates repeated purges, automatic pruning, stats and state writes between batches", async () => {
   const { logger, db } = await fixture();
@@ -173,7 +173,7 @@ it("coordinates repeated purges, automatic pruning, stats and state writes betwe
   expect(db.prepare("SELECT SUM(count) AS n FROM request_log_facets").get()?.n).toBe(601);
   expect(logger.getPersistenceHealth().persist_error_count).toBe(0);
   expect((await logger.statsAsync(range)).summary.requests).toBe(601);
-});
+}, 15_000);
 
 it("notifies committed automatic purges before closing a DB whose next batch is waiting for stats", async () => {
   const { logger, db } = await fixture();
@@ -193,4 +193,4 @@ it("notifies committed automatic purges before closing a DB whose next batch is 
   await Promise.all([closed, stats]);
   expect(observed).toHaveBeenCalledOnce();
   expect(db.prepare("SELECT COUNT(*) AS n FROM request_logs").get()?.n).toBe(600);
-});
+}, 15_000);

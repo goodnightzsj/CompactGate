@@ -66,12 +66,12 @@ it.each([false, true])("preserves bodies when reclaimable checkpoint free pages 
   const invalidated = vi.fn();
   logger.addEventListener("storage-pruned", invalidated);
   logger.configure({ keepRecent: 200, maxDatabaseBytes: 512 * 1024 });
-  await vi.waitFor(() => expect(bytes(databasePath)).toBeLessThan(512 * 1024));
+  await vi.waitFor(() => expect(bytes(databasePath)).toBeLessThan(512 * 1024), { timeout: 5000 });
   expect(logger.getPersistenceHealth().persist_error_count).toBe(0);
   expect(logger.page({ limit: 200, offset: 0 }).total).toBe(100);
   expect(remainingBodies(db)).toBe(100);
   expect(invalidated).not.toHaveBeenCalled();
-});
+}, 15_000);
 
 it.each([false, true])("still clears bodies when free-page recovery cannot meet the quota, deferred=%s", async deferred => {
   const { logger, db, databasePath } = await fixture(deferred);
@@ -80,8 +80,8 @@ it.each([false, true])("still clears bodies when free-page recovery cannot meet 
   const invalidated = vi.fn();
   logger.addEventListener("storage-pruned", invalidated);
   logger.configure({ keepRecent: 200, maxDatabaseBytes: 512 * 1024 });
-  await vi.waitFor(() => expect(bytes(databasePath)).toBeLessThan(512 * 1024));
-  await vi.waitFor(() => expect(invalidated).toHaveBeenCalledOnce());
+  await vi.waitFor(() => expect(bytes(databasePath)).toBeLessThan(512 * 1024), { timeout: 5000 });
+  await vi.waitFor(() => expect(invalidated).toHaveBeenCalledOnce(), { timeout: 5000 });
   expect(db.prepare("SELECT count(*) AS n FROM request_logs WHERE incoming_request_body IS NOT NULL").get()?.n).toBe(0);
   expect(logger.page({ limit: 200, offset: 0 }).total).toBe(100);
-});
+}, 15_000);
