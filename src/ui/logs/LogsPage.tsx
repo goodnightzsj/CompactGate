@@ -22,31 +22,23 @@ import type {
 } from "../../shared/types.js";
 import { CustomSelect } from "../shared/CustomSelect.js";
 import { modelFilterSelectOptions } from "../shared/model-filter-options.js";
-import { DateRangePicker } from "../analytics/DateRangePicker.js";
 import { LogDetailPanel } from "./LogDetailRow.js";
 import { LogLivePauseButton, LogLivePausedNotice, useLogLivePauseShortcut } from "./LogLivePauseButton.js";
 import { LogMobileCard } from "./LogMobileCard.js";
 import { LogRowCells } from "./LogRowCells.js";
+import { LogDateRangeFilter, LogErrorFilterToggle, LogRouteStatusSelects, LogTimePresetButtons } from "./LogFilterControls.js";
+import { logAdvancedFilterLabels } from "./log-filter-summary.js";
 import {
   ALL_HOSTS_FILTER,
   fetchLogPage,
   type HostFilterOption,
-  logRouteFilterOptions,
-  logStatusFilterOptions,
   logStatusKind
 } from "./log-utils.js";
 import { readOpenLogIdFromHash, writeOpenLogIdToHash, logFiltersToQuery, type LogFilterState } from "./log-filter-url.js";
 import type { LogSavedView } from "./log-views.js";
 import { LogSavedViews } from "./LogSavedViews.js";
 import { CopyActionButton } from "../shared/CopyActionButton.js";
-import {
-  activeLogTimePreset,
-  applyLogDateRange,
-  applyLogTimePreset,
-  LOG_TIME_PRESETS,
-  logDrilldownDateInputs,
-  logDrilldownRange
-} from "./log-time-presets.js";
+import { logDrilldownRange } from "./log-time-presets.js";
 import { useLogTableScroll } from "./useLogTableScroll.js";
 import { useMediaQuery, useNarrowViewport } from "./useNarrowViewport.js";
 import { groupLogAnimations, isLogTailTrim, sameLogEntries, ROW_SPRING_TRANSITION } from "./useStaggeredLogs.js";
@@ -317,24 +309,13 @@ export function LogsPage({
     : "未记录档案";
   const hasActiveFilters = Boolean(drilldown) || responseModelFilter !== undefined || keyNameFilter !== undefined || outcomeFilter !== undefined || resultCategoryFilter !== undefined || endpointFilter !== undefined || statusCodeFilter !== undefined || errorSummaryFilter !== undefined || minDurationMs !== undefined || maxDurationMs !== undefined || minFirstTokenMs !== undefined || maxFirstTokenMs !== undefined || minPostFirstTokenMs !== undefined || maxPostFirstTokenMs !== undefined || minGenerationTps !== undefined || maxGenerationTps !== undefined || searchRecoveryFilter !== undefined || sceneFilter !== undefined || profileIdFilter !== undefined || routeFilter !== "all" || statusFilter !== "all" || hostFilter !== ALL_HOSTS_FILTER || searchFilter.trim().length > 0;
   const advancedFilterSummary = [
-    responseModelFilter !== undefined ? `响应模型：${responseModelFilter ?? "未识别模型"}` : null,
-    keyNameFilter !== undefined ? `凭据：${keyNameFilter ?? "未标注凭据"}` : null,
-    profileIdFilter !== undefined ? `档案：${profileFilterLabel(profileIdFilter)}` : null,
-    outcomeFilter !== undefined ? `结果：${streamOutcomeLabel(outcomeFilter)}` : null,
-    resultCategoryFilter !== undefined ? `结果类别：${requestResultCategoryLabel(resultCategoryFilter)}` : null,
-    endpointFilter !== undefined ? `端点：${endpointFilter}` : null,
-    statusCodeFilter !== undefined ? `状态码：${statusCodeFilter}` : null,
-    errorSummaryFilter !== undefined ? `错误：${errorSummaryFilter}` : null,
-    minDurationMs !== undefined ? `耗时 ≥ ${formatDurationMs(minDurationMs)}` : null,
-    maxDurationMs !== undefined ? `耗时 < ${formatDurationMs(maxDurationMs)}` : null,
-    minFirstTokenMs !== undefined ? `首响应 ≥ ${formatDurationMs(minFirstTokenMs)}` : null,
-    maxFirstTokenMs !== undefined ? `首响应 < ${formatDurationMs(maxFirstTokenMs)}` : null,
-    minPostFirstTokenMs !== undefined ? `首响应后耗时 ≥ ${formatDurationMs(minPostFirstTokenMs)}` : null,
-    maxPostFirstTokenMs !== undefined ? `首响应后耗时 < ${formatDurationMs(maxPostFirstTokenMs)}` : null,
-    minGenerationTps !== undefined ? `生成速度 ≥ ${minGenerationTps} tok/s` : null,
-    maxGenerationTps !== undefined ? `生成速度 < ${maxGenerationTps} tok/s` : null,
-    searchRecoveryFilter !== undefined ? `搜索回退：${logSearchRecoveryFilterLabel(searchRecoveryFilter)}` : null,
-    sceneFilter !== undefined ? `Claude 场景：${CLAUDE_SCENE_LABELS[sceneFilter]}` : null,
+    ...logAdvancedFilterLabels({
+      responseModelFilter, keyNameFilter, profileIdFilter, profileOptions, outcomeFilter,
+      resultCategoryFilter, endpointFilter, statusCodeFilter, errorSummaryFilter,
+      minDurationMs, maxDurationMs, minFirstTokenMs, maxFirstTokenMs,
+      minPostFirstTokenMs, maxPostFirstTokenMs, minGenerationTps, maxGenerationTps,
+      searchRecoveryFilter, sceneFilter
+    }),
     drilldown?.model !== undefined ? `响应模型：${drilldown.model ?? "未识别模型"}` : null,
     drilldown ? "已限定时间" : null
   ].filter((item): item is string => Boolean(item));
@@ -345,8 +326,6 @@ export function LogsPage({
     statusFilter !== "all" ? (statusFilter === "error" ? "错误" : "正常") : null,
     hostFilter !== ALL_HOSTS_FILTER ? hostFilter : null
   ].filter((item): item is string => Boolean(item)).join(" · ") || "通道 / 状态 / 上游";
-  const activePreset = activeLogTimePreset(drilldown);
-  const pickerDates = useMemo(() => logDrilldownDateInputs(drilldown), [drilldown]);
   // The loaded window supplies endpoint choices; the active filter stays listed
   // even when the current page has no matching rows left.
   const endpointOptions = useMemo(() => {
@@ -997,54 +976,18 @@ export function LogsPage({
           />
         </label>
         <div className="logs-primary-filters" role="group" aria-label="通道与状态筛选">
-          <CustomSelect
-            label="通道"
-            value={routeFilter}
-            options={logRouteFilterOptions(logCounts)}
-            onChange={(value) => onRouteFilterChange(value as "all" | RouteKind)}
-          />
-          <CustomSelect
-            label="状态"
-            value={statusFilter}
-            options={logStatusFilterOptions(statusCounts)}
-            onChange={(value) => onStatusFilterChange(value as "all" | LogStatusKind)}
+          <LogRouteStatusSelects
+            routeFilter={routeFilter}
+            statusFilter={statusFilter}
+            logCounts={logCounts}
+            statusCounts={statusCounts}
+            onRouteFilterChange={onRouteFilterChange}
+            onStatusFilterChange={onStatusFilterChange}
           />
         </div>
-        <div className="logs-time-presets" role="group" aria-label="快捷时间范围">
-          {LOG_TIME_PRESETS.map((preset) => {
-            const active = activePreset === preset.id;
-            return (
-              <button
-                key={preset.id}
-                type="button"
-                className={`logs-time-preset ${active ? "is-active" : ""}`}
-                aria-pressed={active}
-                onClick={() => onDrilldownChange(applyLogTimePreset(drilldown, preset, Date.now()))}
-              >
-                {preset.label}
-              </button>
-            );
-          })}
-        </div>
-        <DateRangePicker
-          from={pickerDates.from}
-          to={pickerDates.to}
-          triggerLabel={drilldown?.calendar_tz ? undefined : "选择日期"}
-          active={Boolean(drilldown?.calendar_tz)}
-          onApply={(from, to) => onDrilldownChange(applyLogDateRange(drilldown, from, to))}
-        />
-        <div className="log-error-filter-field">
-          <span className="log-error-filter-label" aria-hidden="true" />
-          <button
-            className={`log-error-filter ${statusFilter === "error" ? "is-active" : ""}`}
-            type="button"
-            aria-pressed={statusFilter === "error"}
-            onClick={() => onStatusFilterChange(statusFilter === "error" ? "all" : "error")}
-          >
-            <span className="log-error-filter-dot" aria-hidden="true" />
-            {statusFilter === "error" ? "全部状态" : "只看错误"}
-          </button>
-        </div>
+        <LogTimePresetButtons drilldown={drilldown} onDrilldownChange={onDrilldownChange} />
+        <LogDateRangeFilter drilldown={drilldown} onDrilldownChange={onDrilldownChange} />
+        <LogErrorFilterToggle statusFilter={statusFilter} onStatusFilterChange={onStatusFilterChange} />
 
         <details
           ref={filterOptionsRef}

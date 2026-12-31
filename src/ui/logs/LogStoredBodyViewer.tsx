@@ -3,6 +3,7 @@ import type { RequestLogEntry, StoredLogBodies } from "../../shared/types.js";
 import { api, errorSummary } from "../shared/api.js";
 import { CopyActionButton } from "../shared/CopyActionButton.js";
 import { LogBodyContent } from "./LogBodyContent.js";
+import { LogCaptureTabs } from "./LogCaptureTabs.js";
 
 type StoredBodyStage = "incoming_request" | "upstream_request" | "upstream_response" | "client_response";
 type StoredBodyKey =
@@ -123,36 +124,13 @@ function StoredBodyViewer({ entry }: { entry: StoredBodyEntry }) {
       {viewState === "loaded" && bodies && (
         <div className="log-capture-viewer">
           <div className="log-capture-toolbar">
-            <div className="log-capture-tabs" role="tablist" aria-label="SQLite 正文阶段">
-              {VIEWS.map((stage, index) => (
-                <button
-                  key={stage.id}
-                  type="button"
-                  role="tab"
-                  id={`${panelId}-tab-${stage.id}`}
-                  tabIndex={activeStage === stage.id ? 0 : -1}
-                  aria-selected={activeStage === stage.id}
-                  aria-controls={`${panelId}-payload`}
-                  className={activeStage === stage.id ? "is-active" : ""}
-                  onClick={() => setActiveStage(stage.id)}
-                  onKeyDown={(event) => {
-                    let next: number;
-                    switch (event.key) {
-                      case "ArrowLeft": next = (index + VIEWS.length - 1) % VIEWS.length; break;
-                      case "ArrowRight": next = (index + 1) % VIEWS.length; break;
-                      case "Home": next = 0; break;
-                      case "End": next = VIEWS.length - 1; break;
-                      default: return;
-                    }
-                    event.preventDefault();
-                    setActiveStage(VIEWS[next].id);
-                    document.getElementById(`${panelId}-tab-${VIEWS[next].id}`)?.focus();
-                  }}
-                >
-                  {stage.label}
-                </button>
-              ))}
-            </div>
+            <LogCaptureTabs
+              views={VIEWS}
+              activeStage={activeStage}
+              panelId={panelId}
+              ariaLabel="SQLite 正文阶段"
+              onSelect={setActiveStage}
+            />
           </div>
           <div className="log-capture-panel" id={`${panelId}-payload`} role="tabpanel" aria-labelledby={`${panelId}-tab-${activeStage}`} tabIndex={0}>
             <div className="log-capture-payload">

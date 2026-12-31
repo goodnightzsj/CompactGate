@@ -1,7 +1,6 @@
 import { useMemo, useState, type RefObject } from "react";
 import type { StudioPage } from "../app-types.js";
 import type { ClaudeScene, LogDrilldownFilter, LogStatsSnapshot, LogStatusKind, RouteKind } from "../../shared/types.js";
-import { isClaudeScene } from "../../shared/claude-scheduling.js";
 import { formatCompactMetricNumber, formatDurationMs, formatMetricNumber } from "../shared/format.js";
 import {
   AnalyticsDistribution,
@@ -16,14 +15,10 @@ import {
   SortableHeader,
   cacheHitRate,
   cacheRate,
-  profileFilterSelectOptions,
   profileRowLabel,
-  ROUTE_FILTER_OPTIONS,
-  SCENE_FILTER_OPTIONS,
-  STATUS_FILTER_OPTIONS,
   type AnalyticsProfileOption
 } from "./AnalyticsShared.js";
-import { modelFilterSelectOptions } from "../shared/model-filter-options.js";
+import { AnalyticsScopeFilters, analyticsScopeHint, resolveAnalyticsScope } from "./AnalyticsFilters.js";
 import {
   averageDurationMeta,
   cacheHitRateValue,
@@ -51,7 +46,6 @@ import {
 } from "./analytics-data.js";
 import { DateRangePicker } from "./DateRangePicker.js";
 import { CopyActionButton } from "../shared/CopyActionButton.js";
-import { CustomSelect } from "../shared/CustomSelect.js";
 
 const TABLE_PAGE_SIZE = 24;
 
@@ -110,16 +104,10 @@ export function UsageAnalyticsPage({ preferences, onPreferencesChange, onNavigat
     routeFilter: "all"
   };
   const current: UsagePreferences = preferences ? { ...fallback, ...preferences } : fallback;
-  const { from: fromDate, to: toDate, granularity, endpointMeasure, modelSort, routeFilter } = current;
-  const statsRoute = routeFilter === "all" ? undefined : routeFilter;
-  const sceneFilter = current.sceneFilter ?? "all";
-  const statsScene = sceneFilter === "all" ? undefined : sceneFilter;
-  const profileFilter = current.profileFilter;
-  const statsProfile = profileFilter;
-  const statusFilter = current.statusFilter ?? "all";
-  const statsStatus = statusFilter === "all" ? undefined : statusFilter;
-  const modelFilter = current.modelFilter;
-  const statsModel = modelFilter;
+  const { from: fromDate, to: toDate, granularity, endpointMeasure, modelSort } = current;
+  const scope = resolveAnalyticsScope(current);
+  const { statsRoute, statsScene, statsProfile, statsStatus, statsModel } = scope;
+  const scopeHint = analyticsScopeHint(scope, profileOptions);
   const profileSort = current.profileSort ?? DEFAULT_USAGE_PROFILE_SORT;
   const range = useMemo(() => dateInputsToRange(fromDate, toDate), [fromDate, toDate]);
   const [formError, setFormError] = useState<string | null>(null);
@@ -243,40 +231,18 @@ export function UsageAnalyticsPage({ preferences, onPreferencesChange, onNavigat
             </button>
           </div>
         </div>
-        <div className="usage-route-field">
-          <span>通道</span>
-          <AnalyticsSegmented
-            label="通道筛选"
-            value={routeFilter}
-            options={ROUTE_FILTER_OPTIONS}
-            onChange={(routeFilter) => onPreferencesChange({ ...current, routeFilter })}
-          />
-        </div>
-        <CustomSelect
-          label="状态"
-          value={statusFilter}
-          options={[...STATUS_FILTER_OPTIONS]}
-          onChange={(value) => onPreferencesChange({ ...current, statusFilter: value === "normal" || value === "error" ? value : "all" })}
+        <AnalyticsScopeFilters
+          value={current}
+          onChange={(next) => onPreferencesChange({ ...current, ...next })}
+          modelOptions={stats.data?.model_options ?? stats.data?.by_model}
+          profileOptions={profileOptions}
+          routeFieldClassName="usage-route-field"
         />
-        <CustomSelect
-          label="响应模型"
-          className="analytics-model-filter"
-          value={modelFilter === undefined ? "all" : modelFilter ?? ""}
-          options={modelFilterSelectOptions(stats.data?.model_options ?? stats.data?.by_model, modelFilter, (option) => option.requests)}
-          onChange={(value) => onPreferencesChange({ ...current, modelFilter: value === "all" ? undefined : value === "" ? null : value })}
-        />
-        <CustomSelect
-          label="Claude 场景"
-          value={sceneFilter}
-          options={[...SCENE_FILTER_OPTIONS]}
-          onChange={(value) => onPreferencesChange({ ...current, sceneFilter: isClaudeScene(value) ? value : "all" })}
-        />
-        <CustomSelect
-          label="档案"
-          value={profileFilter === undefined ? "all" : profileFilter ?? ""}
-          options={profileFilterSelectOptions(profileOptions, profileFilter)}
-          onChange={(value) => onPreferencesChange({ ...current, profileFilter: value === "all" ? undefined : value === "" ? null : value })}
-        />
+        {scopeHint && (
+          <div className="analytics-filter-actions">
+            <p className="analytics-filter-hint" role="status">{scopeHint}</p>
+          </div>
+        )}
       </div>
 
       {formError && <div className="error-banner" role="alert">{formError}</div>}

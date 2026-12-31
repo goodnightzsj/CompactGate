@@ -1,3 +1,12 @@
+## 2027-01-01 · Studio 筛选控件与摘要共享（Round 127）
+
+Studio 的筛选栏在两个分析页（仪表盘 / 用量）与两个日志页（请求日志 / 样本概览）之间各复制了一份：五组分析筛选控件与范围提示、快捷时间预设 / 日期选择 / 只看错误开关 / 通道与状态下拉、高级筛选标签数组，以及抓包与 SQLite 正文查看器的 roving tabindex 标签条。本轮把这些收进共享组件与 helper，DOM、aria 与文案保持不变。
+
+- 分析筛选（`src/ui/analytics/AnalyticsFilters.tsx` 新增）：`resolveAnalyticsScope`（过滤字段 → `statsRoute/statsScene/statsStatus/statsModel/statsProfile` 与 UI 取值）、`analyticsScopeHint`（仪表盘原有的“仅统计 … · 下钻日志自动带上筛选”文案逻辑）、`AnalyticsScopeFilters`（通道/状态/响应模型/Claude 场景/档案五个控件，`routeFieldClassName` 区分两页的通道字段包装类）。`AnalyticsDashboardPage` 与 `UsageAnalyticsPage` 改用共享组件；用量页筛选栏在有范围时也显示同一提示（此前只有仪表盘显示）。
+- 日志筛选（`src/ui/logs/LogFilterControls.tsx`、`src/ui/logs/log-filter-summary.ts` 新增）：`LogTimePresetButtons`、`LogDateRangeFilter`、`LogErrorFilterToggle`、`LogRouteStatusSelects` 供 `LogsPage` 与 `LogSamplesPage` 共用；`logAdvancedFilterLabels` 统一高级筛选标签（两页各自的 drilldown / 搜索 / 上游前缀仍由页面按原顺序组合，文案不变）。
+- 查看器标签条（`src/ui/logs/LogCaptureTabs.tsx` 新增）：`LogCaptureViewer` 与 `LogStoredBodyViewer` 共用同一 roving tabindex 标签条（Arrow/Home/End 切换并移动焦点）。
+- 测试：新增 `test/ui-analytics-filters.test.ts`（范围解析与提示文案）与 `test/log-filter-summary.test.ts`（高级筛选标签顺序、未知模型/未标注凭据/未记录档案分组与缺失档案回退）；既有 62 个相关 UI 测试文件不改断言通过。
+
 ## 2027-01-01 · 两个密钥池共用选择策略（Round 126）
 
 Codex `PrimaryFailoverState` 与 Claude `ClaudeKeyPoolState` 的选择算法此前各写一份：Codex 按 order / in-flight / 最近历史 / active 加权评分并在 top-K 窗口内加权抽取，Claude 只按顺序取最早（`fill_first`）或并列均分盲抽（`spread`）。本轮把选择算法收到共享调度核心，两个池只保留各自进入候选集的规则、绑定查找与公开原因词汇。

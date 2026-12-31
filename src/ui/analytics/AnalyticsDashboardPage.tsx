@@ -1,7 +1,7 @@
 import { useMemo, useState, type RefObject } from "react";
 import type { StudioPage } from "../app-types.js";
 import type { ClaudeScene, LogDrilldownFilter, LogSearchRecoveryFilter, LogStatsSnapshot, LogStatusKind, RequestResultCategory, RouteKind, StreamOutcome } from "../../shared/types.js";
-import { CLAUDE_SCENE_LABELS, isClaudeScene } from "../../shared/claude-scheduling.js";
+import { CLAUDE_SCENE_LABELS } from "../../shared/claude-scheduling.js";
 import { streamOutcomeLabel } from "../../shared/stream-outcome.js";
 import { requestResultCategoryLabel } from "../../shared/result-category.js";
 import { routeLabel } from "../../shared/route-meta.js";
@@ -13,7 +13,7 @@ import {
 } from "../shared/format.js";
 import { DateRangePicker } from "./DateRangePicker.js";
 import { CopyActionButton } from "../shared/CopyActionButton.js";
-import { CustomSelect } from "../shared/CustomSelect.js";
+import { AnalyticsScopeFilters, analyticsScopeHint, resolveAnalyticsScope } from "./AnalyticsFilters.js";
 import { AnalyticsSceneTrendChart } from "./AnalyticsSceneTrend.js";
 import {
   AnalyticsDistribution,
@@ -35,15 +35,9 @@ import {
   durationPair,
   speedPair,
   RetainedRange,
-  ROUTE_FILTER_OPTIONS,
-  SCENE_FILTER_OPTIONS,
-  STATUS_FILTER_OPTIONS,
-  profileFilterLabel,
-  profileFilterSelectOptions,
   profileRowLabel,
   type AnalyticsProfileOption
 } from "./AnalyticsShared.js";
-import { modelFilterSelectOptions } from "../shared/model-filter-options.js";
 import {
   averageDurationMeta,
   cacheHitRateValue,
@@ -176,37 +170,10 @@ export function AnalyticsDashboardPage({ preferences, onPreferencesChange, onNav
   profileOptions?: readonly AnalyticsProfileOption[];
 }) {
   const current: AnalyticsPreferences = preferences ? { ...DEFAULT_PREFERENCES, ...preferences } : DEFAULT_PREFERENCES;
-  const { preset, sourceDimension, sourceMeasure, modelMeasure, latencyTrend, speedTrend, modelSort, modelPathSort, endpointSort, routeFilter } = current;
-  const statsRoute = routeFilter === "all" ? undefined : routeFilter;
-  const sceneFilter = current.sceneFilter ?? "all";
-  const statsScene = sceneFilter === "all" ? undefined : sceneFilter;
-  const profileFilter = current.profileFilter;
-  const statsProfile = profileFilter;
-  const profileScopeLabel = statsProfile === undefined ? null : profileFilterLabel(profileOptions, statsProfile);
-  const statusFilter = current.statusFilter ?? "all";
-  const statsStatus = statusFilter === "all" ? undefined : statusFilter;
-  const statusScopeLabel = statsStatus ? `状态：${statsStatus === "error" ? "错误" : "正常"}` : null;
-  const modelFilter = current.modelFilter;
-  const statsModel = modelFilter;
-  const modelScopeLabel = statsModel === undefined ? null : `响应模型：${statsModel ?? "未识别模型"}`;
-  const scopeParts = [
-    statsRoute ? `${routeLabel(statsRoute)} 通道` : null,
-    statsScene ? `Claude 场景：${CLAUDE_SCENE_LABELS[statsScene]}` : null,
-    profileScopeLabel !== null ? `档案：${profileScopeLabel}` : null,
-    statusScopeLabel,
-    modelScopeLabel
-  ].filter(Boolean);
-  const scopeHint = scopeParts.length === 0
-    ? null
-    : profileScopeLabel !== null || statusScopeLabel !== null || modelScopeLabel !== null
-      ? `仅统计 ${scopeParts.join(" · ")} · 下钻日志自动带上筛选`
-      : statsRoute && statsScene
-        ? `仅统计 ${routeLabel(statsRoute)} 通道 · Claude 场景：${CLAUDE_SCENE_LABELS[statsScene]} · 下钻日志自动带上筛选`
-        : statsRoute
-          ? `仅统计 ${routeLabel(statsRoute)} 通道 · 下钻日志自动带上通道筛选`
-          : statsScene
-            ? `仅统计 Claude 场景：${CLAUDE_SCENE_LABELS[statsScene]} · 下钻日志自动带上场景筛选`
-            : null;
+  const { preset, sourceDimension, sourceMeasure, modelMeasure, latencyTrend, speedTrend, modelSort, modelPathSort, endpointSort } = current;
+  const scope = resolveAnalyticsScope(current);
+  const { statsRoute, statsScene, statsProfile, statsStatus, statsModel } = scope;
+  const scopeHint = analyticsScopeHint(scope, profileOptions);
   const defaultDates = useMemo(() => defaultUsageDates(), []);
   const [rangeError, setRangeError] = useState<string | null>(null);
   const customFrom = current.customRange?.from ?? null;
@@ -493,39 +460,11 @@ export function AnalyticsDashboardPage({ preferences, onPreferencesChange, onNav
         </div>
       </div>
       <div className="analytics-filter-bar">
-        <div className="analytics-filter-field">
-          <span>通道</span>
-          <AnalyticsSegmented
-            label="通道筛选"
-            value={routeFilter}
-            options={ROUTE_FILTER_OPTIONS}
-            onChange={(routeFilter) => onPreferencesChange({ ...current, routeFilter })}
-          />
-        </div>
-        <CustomSelect
-          label="状态"
-          value={statusFilter}
-          options={[...STATUS_FILTER_OPTIONS]}
-          onChange={(value) => onPreferencesChange({ ...current, statusFilter: value === "normal" || value === "error" ? value : "all" })}
-        />
-        <CustomSelect
-          label="响应模型"
-          className="analytics-model-filter"
-          value={modelFilter === undefined ? "all" : modelFilter ?? ""}
-          options={modelFilterSelectOptions(stats.data?.model_options ?? stats.data?.by_model, modelFilter, (option) => option.requests)}
-          onChange={(value) => onPreferencesChange({ ...current, modelFilter: value === "all" ? undefined : value === "" ? null : value })}
-        />
-        <CustomSelect
-          label="Claude 场景"
-          value={sceneFilter}
-          options={[...SCENE_FILTER_OPTIONS]}
-          onChange={(value) => onPreferencesChange({ ...current, sceneFilter: isClaudeScene(value) ? value : "all" })}
-        />
-        <CustomSelect
-          label="档案"
-          value={profileFilter === undefined ? "all" : profileFilter ?? ""}
-          options={profileFilterSelectOptions(profileOptions, profileFilter)}
-          onChange={(value) => onPreferencesChange({ ...current, profileFilter: value === "all" ? undefined : value === "" ? null : value })}
+        <AnalyticsScopeFilters
+          value={current}
+          onChange={(next) => onPreferencesChange({ ...current, ...next })}
+          modelOptions={stats.data?.model_options ?? stats.data?.by_model}
+          profileOptions={profileOptions}
         />
         {/* Hint and action wrap as one group so a narrow row keeps them together. */}
         <div className="analytics-filter-actions">

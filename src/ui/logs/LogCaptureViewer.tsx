@@ -17,6 +17,7 @@ import {
 } from "./capture-client.js";
 import { CopyActionButton } from "../shared/CopyActionButton.js";
 import { LogBodyContent } from "./LogBodyContent.js";
+import { LogCaptureTabs } from "./LogCaptureTabs.js";
 
 type CaptureStage =
   | "incoming_request"
@@ -148,36 +149,13 @@ function CaptureViewer({ entry }: { entry: CaptureEntry }) {
       {capture && (
         <div className="log-capture-viewer">
           <div className="log-capture-toolbar">
-            <div className="log-capture-tabs" role="tablist" aria-label="抓包阶段">
-              {VIEWS.map((stage, index) => (
-                <button
-                  key={stage.id}
-                  type="button"
-                  role="tab"
-                  id={`${panelId}-tab-${stage.id}`}
-                  tabIndex={activeStage === stage.id ? 0 : -1}
-                  aria-selected={activeStage === stage.id}
-                  aria-controls={`${panelId}-payload`}
-                  className={activeStage === stage.id ? "is-active" : ""}
-                  onClick={() => setActiveStage(stage.id)}
-                  onKeyDown={(event) => {
-                    let next: number;
-                    switch (event.key) {
-                      case "ArrowLeft": next = (index + VIEWS.length - 1) % VIEWS.length; break;
-                      case "ArrowRight": next = (index + 1) % VIEWS.length; break;
-                      case "Home": next = 0; break;
-                      case "End": next = VIEWS.length - 1; break;
-                      default: return;
-                    }
-                    event.preventDefault();
-                    setActiveStage(VIEWS[next].id);
-                    document.getElementById(`${panelId}-tab-${VIEWS[next].id}`)?.focus();
-                  }}
-                >
-                  {stage.label}
-                </button>
-              ))}
-            </div>
+            <LogCaptureTabs
+              views={VIEWS}
+              activeStage={activeStage}
+              panelId={panelId}
+              ariaLabel="抓包阶段"
+              onSelect={setActiveStage}
+            />
             {effectiveStatus === "purged" ? <span role="status">原始文件已清理，当前显示已加载的副本。</span> : <a
               className="ghost-button log-capture-download"
               href={captureDownloadUrl(entry.request_id)}
