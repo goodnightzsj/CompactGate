@@ -1,3 +1,13 @@
+## 2027-01-01 · 日志统计慢查询与分区百分位单次扫描（Round 139）
+
+接 Round 129 的查询合并，`readStatsSnapshot` 还有两处对同一范围重复物化：四条“最慢请求”查询各自 `WITH analytics_rows AS MATERIALIZED (...)` 完整投影一次（加上主聚合查询共 5 次物化），模型与端点分区百分位各扫描一次并各自投影 `base`（2 次）。本轮各合并为一条查询。
+
+- `src/server/logger-analytics.ts`：
+  - `readSlowestLists(db, options)`：一条 `WITH analytics_rows AS MATERIALIZED …` 查询里用四个 CTE 分支（`duration` / `first_token` / `post_first_token` / `generation`）各自以 `ROW_NUMBER() OVER (ORDER BY <列> <方向>, time DESC, request_id)` 取前 `SLOWEST_REQUEST_LIMIT`（5）行，外层 `UNION ALL` 返回带 `kind` 与 `position` 的行，JS 侧按 `position` 归入四个列表；替代按 kind 调用四次的 `readSlowestRequests`。
+  - `readDimensionPercentiles(db, options)`：一条查询里 `base` 一次投影 `model_key`（`LOG_EFFECTIVE_MODEL_SQL`）、`endpoint_key`（`LOG_DISPLAY_ENDPOINT_SQL`）与四列分位源，`ranked` 由 2 个维度 × 4 个指标的 8 个分支组成，返回 `{ byModel, byEndpoint }` 两个 `Map`；替代 `readPartitionedPercentiles` 的两次调用。
+  - 完整统计快照查询数：约 20 → 16（最慢 4 → 1，分区百分位 2 → 1）；`analytics_rows` 物化次数 5 → 2（主聚合 + 最慢列表）。
+- 行为不变：分位口径、样本量、最慢列表排序（并列 `time DESC, request_id`）与返回字段逐项一致；Round 129 的 `test/logger-analytics-percentiles.test.ts` 与既有统计测试不改断言通过。
+
 ## 2027-01-01 · 查看器焦点恢复 hook 共享（Round 138）
 
 日志抓包查看器 `LogCaptureViewer.tsx` 与 SQLite 正文查看器 `LogStoredBodyViewer.tsx` 各写一份完全相同的 8 行 `useLayoutEffect`：状态切换导致触发按钮卸载、焦点落回 `document.body` 时，把焦点移回激活的 `[role="tab"][aria-selected="true"]` 或查看器容器内按钮。本轮抽出共享 hook。

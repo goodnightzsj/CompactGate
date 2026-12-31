@@ -486,8 +486,8 @@ function readStatsSnapshot(db: DatabaseSync, options: LogStatsOptions): LogAnaly
       overview: null
     };
   }
-  const modelPercentiles = readPartitionedPercentiles(db, options, LOG_EFFECTIVE_MODEL_SQL);
-  const endpointPercentiles = readPartitionedPercentiles(db, options, LOG_DISPLAY_ENDPOINT_SQL);
+  const { byModel: modelPercentiles, byEndpoint: endpointPercentiles } = readDimensionPercentiles(db, options);
+  const slowest = readSlowestLists(db, options);
   return {
     ...common,
     by_model: common.by_model.map((row) => {
@@ -594,10 +594,10 @@ function readStatsSnapshot(db: DatabaseSync, options: LogStatsOptions): LogAnaly
     first_token_histogram: readHistogram(firstTokens),
     post_first_token_histogram: readHistogram(postFirstTokens),
     generation_tps_histogram: readSpeedHistogram(generationTpsBuckets),
-    slowest_requests: readSlowestRequests(db, options, "duration"),
-    slowest_first_token_requests: readSlowestRequests(db, options, "first_token"),
-    slowest_post_first_token_requests: readSlowestRequests(db, options, "post_first_token"),
-    slowest_generation_requests: readSlowestRequests(db, options, "generation"),
+    slowest_requests: slowest.duration,
+    slowest_first_token_requests: slowest.first_token,
+    slowest_post_first_token_requests: slowest.post_first_token,
+    slowest_generation_requests: slowest.generation,
     model_mappings: mappings.map((row) => ({
       host: readString(row.key1) ?? "未知 Host",
       source_model: readString(row.key2),
@@ -1014,41 +1014,50 @@ function readRangePercentiles(db: DatabaseSync, options: LogStatsOptions): Perce
 // Per-partition latency percentiles use the same rank formula as the range
 // percentiles, partitioned by the dimension's grouping expression so a
 // partition's P50/P95 matches the range percentiles when it is the only
-// partition. The model and endpoint dimensions share this SQL shape.
-function readPartitionedPercentiles(
+// partition. The model and endpoint dimensions share one scan: both keys are
+// projected once and each metric ranks them in its own branch.
+const DIMENSION_PERCENTILE_KEYS = [
+  { dimension: "model", keyColumn: "model_key" },
+  { dimension: "endpoint", keyColumn: "endpoint_key" }
+] as const;
+
+function readDimensionPercentiles(
   db: DatabaseSync,
-  options: LogStatsOptions,
-  partitionSql: string
-): Map<string | null, PercentileSet> {
+  options: LogStatsOptions
+): { byModel: Map<string | null, PercentileSet>; byEndpoint: Map<string | null, PercentileSet> } {
   const filter = statsScopeFilter(options);
-  const branches = PERCENTILE_COLUMNS.map((column) => `
-    SELECT '${column}' AS metric, partition_key, ${column} AS value,
-      ROW_NUMBER() OVER (PARTITION BY partition_key ORDER BY ${column}) AS row_number,
-      COUNT(*) OVER (PARTITION BY partition_key) AS row_count
-    FROM base WHERE ${PERCENTILE_VALID_SQL[column]}`).join(" UNION ALL ");
+  const branches = DIMENSION_PERCENTILE_KEYS.flatMap(({ dimension, keyColumn }) =>
+    PERCENTILE_COLUMNS.map((column) => `
+      SELECT '${dimension}' AS dimension, '${column}' AS metric, ${keyColumn} AS partition_key, ${column} AS value,
+        ROW_NUMBER() OVER (PARTITION BY ${keyColumn} ORDER BY ${column}) AS row_number,
+        COUNT(*) OVER (PARTITION BY ${keyColumn}) AS row_count
+      FROM base WHERE ${PERCENTILE_VALID_SQL[column]}`)).join(" UNION ALL ");
   const rows = db.prepare(`
     WITH base AS MATERIALIZED (
-      SELECT (${partitionSql}) AS partition_key, ${PERCENTILE_BASE_SQL}
+      SELECT (${LOG_EFFECTIVE_MODEL_SQL}) AS model_key, (${LOG_DISPLAY_ENDPOINT_SQL}) AS endpoint_key, ${PERCENTILE_BASE_SQL}
       FROM request_logs
       WHERE time >= ? AND time < ?${filter.sql}
     ),
     ranked AS (${branches})
-    SELECT metric, partition_key, ${PERCENTILE_RANK_SQL}, MAX(row_count) AS samples
-    FROM ranked GROUP BY metric, partition_key
+    SELECT dimension, metric, partition_key, ${PERCENTILE_RANK_SQL}, MAX(row_count) AS samples
+    FROM ranked GROUP BY dimension, metric, partition_key
   `).all(options.from, options.to, ...filter.params) as Array<Record<string, unknown>>;
-  const sets = new Map<string | null, PercentileSet>();
+  const byModel = new Map<string | null, PercentileSet>();
+  const byEndpoint = new Map<string | null, PercentileSet>();
   for (const row of rows) {
     const metric = percentileMetric(row.metric);
     if (!metric) continue;
+    const target = row.dimension === "model" ? byModel : row.dimension === "endpoint" ? byEndpoint : null;
+    if (!target) continue;
     const key = readString(row.partition_key);
-    let set = sets.get(key);
+    let set = target.get(key);
     if (!set) {
       set = emptyPercentileSet();
-      sets.set(key, set);
+      target.set(key, set);
     }
     set[metric] = readPercentileSummary(row);
   }
-  return sets;
+  return { byModel, byEndpoint };
 }
 
 // Per-bucket latency percentiles use the same closed-set columns and rank
@@ -1169,37 +1178,63 @@ const SLOWEST_QUERIES = {
 
 type SlowestKind = keyof typeof SLOWEST_QUERIES;
 
-// The four "slowest" lists share one query shape; only the ranked column, its
-// validity filter and the sort direction differ.
-function readSlowestRequests(
+// The four "slowest" lists share one scan: analytics_rows is materialized once
+// and each list ranks its own valid subset in a branch, keeping its top rows
+// with an explicit position so branch output order never matters.
+function readSlowestLists(
   db: DatabaseSync,
-  options: LogStatsOptions,
-  kind: Exclude<SlowestKind, "generation">
-): SlowestRequest[];
-function readSlowestRequests(
-  db: DatabaseSync,
-  options: LogStatsOptions,
-  kind: "generation"
-): SlowestGenerationRequest[];
-function readSlowestRequests(
-  db: DatabaseSync,
-  options: LogStatsOptions,
-  kind: SlowestKind
-): Array<SlowestRequest | SlowestGenerationRequest> {
-  const query = SLOWEST_QUERIES[kind];
+  options: LogStatsOptions
+): {
+  duration: SlowestRequest[];
+  first_token: SlowestRequest[];
+  post_first_token: SlowestRequest[];
+  generation: SlowestGenerationRequest[];
+} {
   const filter = statsScopeFilter(options);
-  const generationColumn = kind === "generation" ? ", generation_tps" : "";
+  const kinds = Object.keys(SLOWEST_QUERIES) as SlowestKind[];
+  const branches = kinds.map((kind) => {
+    const query = SLOWEST_QUERIES[kind];
+    return `${kind} AS (
+      SELECT '${kind}' AS kind, ranked.position, ranked.request_id, ranked.time, ranked.status, ranked.route,
+        ranked.endpoint, ranked.response_model, ranked.is_error, ranked.duration_ms, ranked.first_token_ms,
+        ranked.generation_tps
+      FROM (
+        SELECT request_id, time, status, route, endpoint, response_model, is_error, duration_ms, first_token_ms,
+          generation_tps,
+          ROW_NUMBER() OVER (ORDER BY ${query.column} ${query.direction}, time DESC, request_id) AS position
+        FROM analytics_rows
+        WHERE ${query.where}
+      ) AS ranked
+      WHERE ranked.position <= ${SLOWEST_REQUEST_LIMIT}
+    )`;
+  }).join(",\n    ");
   const rows = db.prepare(`
-    WITH analytics_rows AS MATERIALIZED (${analyticsRowsSql(filter.sql)})
-    SELECT request_id, time, status, route, endpoint, response_model, is_error, duration_ms, first_token_ms${generationColumn}
-    FROM analytics_rows
-    WHERE ${query.where}
-    ORDER BY ${query.column} ${query.direction}, time DESC, request_id
-    LIMIT ${SLOWEST_REQUEST_LIMIT}
+    WITH analytics_rows AS MATERIALIZED (${analyticsRowsSql(filter.sql)}),
+    ${branches}
+    SELECT * FROM ${kinds.join(" UNION ALL SELECT * FROM ")}
   `).all(options.from, options.to, ...filter.params) as Array<Record<string, unknown>>;
-  return rows.map((row) => kind === "generation"
-    ? { ...readSlowestRow(row), generation_tps: readFiniteNumber(row.generation_tps) ?? 0 }
-    : readSlowestRow(row));
+  const lists = {
+    duration: [] as SlowestRequest[],
+    first_token: [] as SlowestRequest[],
+    post_first_token: [] as SlowestRequest[],
+    generation: [] as SlowestGenerationRequest[]
+  };
+  const ranked = rows
+    .map((row) => ({ row, kind: slowestKind(row.kind), position: readNumber(row.position) }))
+    .filter((entry): entry is { row: Record<string, unknown>; kind: SlowestKind; position: number } => entry.kind !== null)
+    .sort((left, right) => left.position - right.position);
+  for (const { row, kind } of ranked) {
+    if (kind === "generation") {
+      lists.generation.push({ ...readSlowestRow(row), generation_tps: readFiniteNumber(row.generation_tps) ?? 0 });
+    } else {
+      lists[kind].push(readSlowestRow(row));
+    }
+  }
+  return lists;
+}
+
+function slowestKind(value: unknown): SlowestKind | null {
+  return typeof value === "string" && Object.hasOwn(SLOWEST_QUERIES, value) ? value as SlowestKind : null;
 }
 
 function readSlowestRow(row: Record<string, unknown>): LogStatsSnapshot["slowest_requests"][number] {
