@@ -1,3 +1,21 @@
+## 2027-01-01 · 池内密钥并发准入与有界等待（`admission`）
+
+池内密钥（`api_keys[]`）新增可选本地并发准入 `admission: { max_in_flight, max_pending, max_wait_ms }`（缺省关闭，无硬上限与队列）：启用后按密钥实例限制并发、按 FIFO 有界等待，队列满/等待超时返回本地 HTTP 429（`admission_queue_full` / `admission_timeout`），服务关闭返回 503 `admission_closed`；等待时间计入请求总预算，配置变更与删除密钥唤醒等待者重新检查，健康页显示排队数。
+
+- 共享类型与配置合同（`src/shared/types.ts`、`src/shared/admission.ts` 新增、`config-runtime.ts`、`config-import-validation.ts`、`config-public.ts`、`config-backup-diff.ts`、`config-profile-scope.ts`）：
+  - 新增 `KeyAdmissionPolicy`，`UpstreamApiKey` 与 `PublicApiKeyEntry` 增加可选 `admission`；`validateKeyAdmission` / `readKeyAdmission` 校验 `max_in_flight` 1–1024、`max_pending` 0–1024、`max_wait_ms` 0–3600000 的整数，`mergeApiKeys` 省略保留、`null` 清除、对象整体替换，导入容器校验数值类型；公开配置与备份差异输出准入摘要，跨作用域复制深拷贝。
+- 准入队列（`src/server/admission-queue.ts` 新增）：
+  - `AdmissionGate` 以候选实例对象为键维护 FIFO 队列，容量读取实例自身活动数并在 `tryReserve` 内同步预留，保证并发不超过 `max_in_flight`；等待者受 `max_pending`、`max_wait_ms`、请求剩余预算、`AbortSignal`、配置失效与关闭约束。
+  - `AdmissionError`（`ConfigError` 子类，429/503，`code` 为 `admission_queue_full` / `admission_timeout` / `admission_closed`，`type` 为 `rate_limit_error` / `server_error`）；客户端取消沿用 `UpstreamRequestError` `client_cancel`。
+- 执行层（`primary-failover.ts`、`primary-failover-types.ts`、`primary-failover-candidates.ts`、`claude-key-pool.ts`、`openai-proxy-primary.ts`、`openai-proxy-compact.ts`、`claude-proxy.ts`、`api-config-routes.ts`、`server-lifecycle.ts`）：
+  - Primary 候选与选择携带 `keyAdmission`；新增 `admitSelection`（等待并预留，配置失效返回 `stale`）、`invalidateAdmission`、`closeAdmission`、`pendingAdmission`，运行时候选为空时按首把启用密钥的准入策略建立实例级队列；`recordResult` 释放后唤醒队列。
+  - Claude 池新增 `selectAdmitted`（逐条目准入策略、等待后预留、失效返回 `stale`）、`invalidateAdmission` / `closeAdmission` / `pendingAdmission`；`recordResult` 释放后唤醒队列；`reconcile` 变化时唤醒等待者。
+  - 主路由、compact 与 Claude 代理在选择/预留之间加入等待循环：重新获取最新配置、重新预览/解析路由，预算按请求 `startedAt` 扣减；错误响应新增结构化 `admission_*`；配置广播触发两个池的 `invalidateAdmission`；服务关闭在等待连接前调用 `closeAdmission`，停止准入并拒绝等待者。
+  - 健康快照 `PrimaryFailoverCandidateHealth` / `HealthClaudeKey` 新增 `queued`，健康页显示 `排队 N`。
+- 配置 UI（`src/ui/config/types.ts`、`admission-form.ts` 新增、`AdmissionEditor.tsx` 新增、`ApiKeyPoolEditor.tsx`、`config-form-state.ts`、`styles/app/config.css`）：
+  - `AdmissionFormState` 与 `admissionFromPolicy` / `admissionToPolicy` / `admissionPolicyKey`；密钥展开项新增“并发准入”开关与三个数值输入（默认 1 / 4 / 30000ms），加载/脏检查/标签/patch/`replayPoolEdits` 全链路支持。
+- 测试：`test/admission-queue.test.ts`（9 个队列用例）、`test/admission-pools.test.ts`（7 个 Primary/Claude 池用例含运行时无档案与失效/关闭/预算）、`test/admission-config.test.ts`（2 个配置合同用例）、`test/ui-admission.test.tsx`（3 个表单与编辑器用例）、`test/server-admission.scenarios.ts`（4 个场景：OpenAI 档案/运行时/Claude 队列与满队列 429、超时、取消、健康 `queued`）。
+
 ## 2026-12-31 · 池内密钥模型覆盖（`model_override`）
 
 池内密钥（`api_keys[]`）新增可选 `model_override` 作为该密钥的最终上游模型名：主路由、复用主路由的 compact、独立 compact 与 Claude 请求在选中该密钥时把上游请求体模型改写为覆盖值；模型访问策略按覆盖后的最终模型检查，候选过滤、粘性/固定冲突、路由试算与配置页编辑同步支持。

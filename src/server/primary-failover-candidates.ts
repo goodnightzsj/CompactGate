@@ -103,7 +103,8 @@ export function codexPrimaryCandidates(config: CompactGateConfig): PrimaryCandid
         order: sequentialOrder++,
         active: profileIsActive,
         rotationOptOut,
-        ...(single?.model_access ? { keyModelAccess: single.model_access } : {})
+        ...(single?.model_access ? { keyModelAccess: single.model_access } : {}),
+        ...(single?.admission ? { keyAdmission: single.admission } : {})
       }, snapshot, mergedPrimary, compact, single));
       continue;
     }
@@ -121,7 +122,8 @@ export function codexPrimaryCandidates(config: CompactGateConfig): PrimaryCandid
         order: spread ? sharedOrder : sequentialOrder++,
         active: profileIsActive,
         rotationOptOut,
-        ...(key.model_access ? { keyModelAccess: key.model_access } : {})
+        ...(key.model_access ? { keyModelAccess: key.model_access } : {}),
+        ...(key.admission ? { keyAdmission: key.admission } : {})
       }, snapshot, mergedPrimary, compact, key));
     });
 

@@ -35,6 +35,12 @@ export type ProfileActionState =
   | "applied"
   | "error";
 
+export interface AdmissionFormState {
+  maxInFlight: number | "";
+  maxPending: number | "";
+  maxWaitMs: number | "";
+}
+
 export interface FormKeyPoolEntry {
   /** Stable handle from the saved pool; new draft entries get a fresh uuid. */
   id: string;
@@ -51,6 +57,8 @@ export interface FormKeyPoolEntry {
   modelAccess?: ModelAccessFormState | null;
   /** Optional final upstream model for this key; absent inherits the saved value. */
   modelOverride?: string;
+  /** Optional per-key admission limit; absent/null means unlimited with no queue. */
+  admission?: AdmissionFormState | null;
 }
 
 export interface WebSearchFallbackEndpointFormState {

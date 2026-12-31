@@ -16,6 +16,7 @@ import type {
   UpstreamApiKey
 } from "../shared/types.js";
 import { CLAUDE_SCENES } from "../shared/claude-scheduling.js";
+import { AdmissionGate } from "./admission-queue.js";
 import { credentialCandidateId, DIRECT_API_KEY_ID, enabledApiKeyPool } from "./credentials.js";
 import {
   assertModelAccessAllowed,
@@ -111,6 +112,8 @@ export class ClaudeKeyPoolState {
   /** profile/session -> profile/key composite, the prompt-cache affinity. */
   private readonly sessionStickiness = new Map<string, ClaudeSessionPin>();
 
+  private readonly admission = new AdmissionGate();
+  private admissionEpoch = 0;
   private readonly eventBuffer = new SchedulingEventBuffer();
   private readonly now: () => number;
   private readonly elapsedNow: () => number;
@@ -153,6 +156,78 @@ export class ClaudeKeyPoolState {
     return reserve
       ? this.reserve(chosen.entry, profileId, sessionKey, config, chosen.reason, modelOverride)
       : { keyId: chosen.entry.id, apiKey: chosen.entry.api_key, reason: chosen.reason, modelOverride };
+  }
+
+  /**
+   * Select a key and, when that key has an admission policy, wait for its
+   * bounded FIFO slot before reserving. Returns `"stale"` when config/health
+   * changed while queued so the caller re-resolves routing and retries instead
+   * of sending to a removed or replaced key.
+   */
+  async selectAdmitted(
+    config: CompactGateConfig,
+    profileId: string | null,
+    headers: IncomingHttpHeaders,
+    model: string | null | undefined,
+    options: { signal?: AbortSignal; remainingMs: number }
+  ): Promise<{ status: "selected"; selection: ClaudeKeySelection | null } | { status: "stale" }> {
+    const selection = this.select(config, profileId, headers, false, model);
+    if (!selection) {
+      return { status: "selected", selection: null };
+    }
+    const entry = enabledApiKeyPool(config.claude.primary).find((item) => item.id === selection.keyId);
+    if (!entry) {
+      return { status: "stale" };
+    }
+    const session = extractClaudeSessionKey(headers);
+    const sessionKey = session === null ? null : JSON.stringify([profileId, session]);
+    const reason = selection.reason ?? "priority_fill";
+    const modelOverride = selection.modelOverride ?? null;
+    if (!entry.admission) {
+      return {
+        status: "selected",
+        selection: this.reserve(entry, profileId, sessionKey, config, reason, modelOverride)
+      };
+    }
+    const composite = credentialCandidateId(profileId, entry.id);
+    const health = this.healthFor(composite);
+    const epoch = this.admissionEpoch;
+    const isCurrent = () =>
+      this.admissionEpoch === epoch &&
+      this.health.get(composite) === health &&
+      enabledApiKeyPool(config.claude.primary).some(
+        (item) => item.id === entry.id && item.api_key === entry.api_key
+      );
+    const outcome = await this.admission.acquire(health, entry.admission, {
+      active: () => health.inFlight,
+      isCurrent,
+      tryReserve: () => {
+        if (!isCurrent()) return null;
+        return this.reserve(entry, profileId, sessionKey, config, reason, modelOverride);
+      },
+      signal: options.signal,
+      remainingMs: options.remainingMs,
+      label: entry.label || entry.id
+    });
+    return outcome.status === "acquired"
+      ? { status: "selected", selection: outcome.value }
+      : { status: "stale" };
+  }
+
+  /** Wake queued waiters after a config change so they re-resolve fresh config. */
+  invalidateAdmission(): void {
+    this.admissionEpoch += 1;
+    this.admission.wakeAll();
+  }
+
+  /** Stop admitting new work and reject queued waiters; active requests keep running. */
+  closeAdmission(): void {
+    this.admission.close();
+  }
+
+  pendingAdmission(profileId: string | null, keyId: string): number {
+    const health = this.health.get(credentialCandidateId(profileId, keyId));
+    return health ? this.admission.pending(health) : 0;
   }
 
   /**
@@ -324,6 +399,7 @@ export class ClaudeKeyPoolState {
     this.reservations.delete(selection);
     const { health, composite, profileId, keyId, sessionKey, reserveMs, version } = reservation;
     health.inFlight = Math.max(0, health.inFlight - 1);
+    this.admission.notify(health);
     // Even A -> B -> A creates a different health instance. Settle the original
     // reservation exactly once, never a newly enabled instance with the same ID.
     if (!result || this.health.get(composite) !== health) return;
@@ -438,15 +514,21 @@ export class ClaudeKeyPoolState {
     const next = new Map(enabledApiKeyPool(config.claude.primary)
       .map((key) => [key.id, keySignature(config, key.api_key)]));
     const previous = this.signatures.get(profileId);
+    let changed = false;
     for (const [keyId, signature] of previous ?? []) {
       if (next.get(keyId) === signature) continue;
+      changed = true;
       const composite = credentialCandidateId(profileId, keyId);
       this.health.delete(composite);
       for (const [session, pin] of this.sessionStickiness) {
         if (pin.keyId === composite) this.sessionStickiness.delete(session);
       }
     }
+    for (const keyId of next.keys()) {
+      if (!previous?.has(keyId)) changed = true;
+    }
     this.signatures.set(profileId, next);
+    if (changed) this.admission.wakeAll();
   }
 
   /**
@@ -605,6 +687,7 @@ export class ClaudeKeyPoolState {
           priority: entry.priority ?? 0,
           state: claudeKeyState(health, elapsed),
           in_flight: health?.inFlight ?? 0,
+          ...(health && this.admission.pending(health) > 0 ? { queued: this.admission.pending(health) } : {}),
           sticky_sessions: stickyCounts.get(composite) ?? 0,
           successes: health?.successes ?? 0,
           failures: health?.failures ?? 0,

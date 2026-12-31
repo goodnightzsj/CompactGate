@@ -10,6 +10,7 @@ import type {
   CompactGateRuntimeConfig,
   CompactModelMode,
   CompactUpstreamMode,
+  KeyAdmissionPolicy,
   ModelAccessMode,
   ModelAccessPolicy,
   PrimaryKeyStrategy,
@@ -20,6 +21,7 @@ import type {
   UpstreamProtocol
 } from "../shared/types.js";
 import type { WebSearchFallbackConfig, WebSearchFallbackTrigger } from "../shared/types.js";
+import { MAX_ADMISSION_IN_FLIGHT, MAX_ADMISSION_PENDING, MAX_ADMISSION_WAIT_MS } from "../shared/admission.js";
 import { CLAUDE_MODEL_MAP_ROLES, CLAUDE_SCENES } from "./config-defaults.js";
 import { DIRECT_API_KEY_ID } from "./credentials.js";
 import {
@@ -377,6 +379,9 @@ function validateApiKeys(value: UpstreamApiKey[] | undefined, field: string): vo
     readApiKeyPriority(key.priority, undefined, `${field}[${index}].priority`);
     validateModelAccess(key.model_access, `${field}[${index}].model_access`);
     validateOptionalModelName(key.model_override ?? "", `${field}[${index}].model_override`);
+    if (key.admission !== undefined) {
+      validateKeyAdmission(key.admission, `${field}[${index}].admission`);
+    }
     // The id is what patch merge and failover health key on — a blank or
     // duplicated one would either orphan or conflate two credentials.
     if (key.id.trim().length === 0) {
@@ -504,6 +509,51 @@ function cloneModelAccess(policy: ModelAccessPolicy): ModelAccessPolicy {
   return { mode: policy.mode, models: [...policy.models] };
 }
 
+function validateKeyAdmission(value: unknown, field: string): void {
+  if (!isRecord(value)) {
+    throw new ConfigError(`${field} must be an object with max_in_flight, max_pending, and max_wait_ms.`);
+  }
+  if (!Number.isInteger(value.max_in_flight) || (value.max_in_flight as number) < 1 || (value.max_in_flight as number) > MAX_ADMISSION_IN_FLIGHT) {
+    throw new ConfigError(`${field}.max_in_flight must be an integer between 1 and ${MAX_ADMISSION_IN_FLIGHT}.`);
+  }
+  if (!Number.isInteger(value.max_pending) || (value.max_pending as number) < 0 || (value.max_pending as number) > MAX_ADMISSION_PENDING) {
+    throw new ConfigError(`${field}.max_pending must be an integer between 0 and ${MAX_ADMISSION_PENDING}.`);
+  }
+  if (!Number.isInteger(value.max_wait_ms) || (value.max_wait_ms as number) < 0 || (value.max_wait_ms as number) > MAX_ADMISSION_WAIT_MS) {
+    throw new ConfigError(`${field}.max_wait_ms must be an integer between 0 and ${MAX_ADMISSION_WAIT_MS}.`);
+  }
+}
+
+function cloneKeyAdmission(policy: KeyAdmissionPolicy): KeyAdmissionPolicy {
+  return {
+    max_in_flight: policy.max_in_flight,
+    max_pending: policy.max_pending,
+    max_wait_ms: policy.max_wait_ms
+  };
+}
+
+/**
+ * Merge an optional per-key admission policy. `undefined` keeps the baseline,
+ * `null` clears it, and an object replaces it wholesale.
+ */
+function readKeyAdmission(
+  value: unknown,
+  fallback: KeyAdmissionPolicy | undefined,
+  field: string
+): KeyAdmissionPolicy | undefined {
+  if (value === undefined) {
+    return fallback ? cloneKeyAdmission(fallback) : undefined;
+  }
+  if (value === null) {
+    return undefined;
+  }
+  if (!isRecord(value)) {
+    throw new ConfigError(`${field} must be a JSON object or null.`);
+  }
+  validateKeyAdmission(value, field);
+  return cloneKeyAdmission(value as unknown as KeyAdmissionPolicy);
+}
+
 /**
  * Merge an optional model access policy. `undefined` keeps the baseline,
  * `null` clears it, and an object replaces it wholesale (lists are not merged,
@@ -624,7 +674,10 @@ function mergeApiKeys(
   base: UpstreamApiKey[] | undefined
 ): UpstreamApiKey[] | undefined {
   if (value === undefined) {
-    return base?.map((key) => ({ ...key }));
+    return base?.map((key) => ({
+      ...key,
+      ...(key.admission ? { admission: cloneKeyAdmission(key.admission) } : {})
+    }));
   }
   if (!Array.isArray(value)) {
     throw new ConfigError("api_keys must be an array of key pool entries.");
@@ -639,6 +692,7 @@ function mergeApiKeys(
     const existing = baseline.get(id);
     const priority = readApiKeyPriority(entry.priority, existing?.priority, `api_keys[${index}].priority`);
     const modelAccess = readModelAccess(entry.model_access, existing?.model_access, `api_keys[${index}].model_access`);
+    const admission = readKeyAdmission(entry.admission, existing?.admission, `api_keys[${index}].admission`);
     if (entry.model_override !== undefined && entry.model_override !== null && typeof entry.model_override !== "string") {
       throw new ConfigError(`api_keys[${index}].model_override must be a string.`);
     }
@@ -654,7 +708,8 @@ function mergeApiKeys(
       enabled: typeof entry.enabled === "boolean" ? entry.enabled : existing?.enabled ?? true,
       ...(priority !== undefined ? { priority } : {}),
       ...(modelOverride ? { model_override: modelOverride } : {}),
-      ...(modelAccess ? { model_access: modelAccess } : {})
+      ...(modelAccess ? { model_access: modelAccess } : {}),
+      ...(admission ? { admission } : {})
     };
   });
 

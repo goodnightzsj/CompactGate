@@ -7,6 +7,7 @@ import { sendWithWebSearch, sumRoundUsage, webSearchConfigured, webSearchRequest
 import { webSearchScopeHash } from "./web-search-capabilities.js";
 import type { CompactGateConfig, ProviderStatePortabilityLog, RouteKind } from "../shared/types.js";
 import { UnresolvedCompactionStateError } from "./compaction-bridge.js";
+import { AdmissionError } from "./admission-queue.js";
 import { ConfigError } from "./config.js";
 import { ModelAccessDeniedError } from "./model-access.js";
 import { credentialCandidateId, DIRECT_API_KEY_ID, enabledApiKeyPool, upstreamResourceHeaderIdentity } from "./credentials.js";
@@ -131,14 +132,10 @@ export async function proxyPrimaryRequest(
       "primary",
       req.method
     );
-    const inMemorySourceCandidateId = requestProfile
-      ? null
-      : primaryFailover.boundProfileId(primaryRequestContext);
-    const candidates = requestProfile ? [] : codexPrimaryCandidates(config);
     const conversationIdentityHash = providerStateConversationHash(primaryRequestContext);
     const explicitPool = requestProfile ? enabledApiKeyPool(config.primary) : [];
     const explicitKey = explicitPool.length === 1 && explicitPool[0].id === DIRECT_API_KEY_ID ? undefined : explicitPool[0];
-    const primarySelectionOverride: PrimaryRouteSelection = requestProfile
+    const explicitSelection: PrimaryRouteSelection | null = requestProfile
       ? {
           config,
           profileId: requestProfile.profileId,
@@ -152,27 +149,61 @@ export async function proxyPrimaryRequest(
           context: normalizeRequestContext(primaryRequestContext),
           reason: "explicit_profile"
         }
-      : primaryFailover.preview(config, primaryRequestContext, candidates);
-
-    const plan = buildPrimaryOpenAiProxyPlan({
-      config,
-      url,
-      headers: req.headers,
-      rawBody: transaction.rawBody,
-      endpoint: transaction.requestMetadata.endpoint,
-      method: req.method,
-      compactionBridge,
-      primaryFailover,
-      preserveRemoteV2State: hasRemoteV2CompactionState(url.pathname, transaction.rawBody, req.headers),
-      primarySelectionOverride,
-      reservePrimarySelection: trackPrimarySelection,
-      synthesizeRemoteV2Compaction: classification.route === "compact" &&
-        classification.compactionMode === "remote_v2",
-      clientIdentity,
-      restoreCompaction: conversationIdentityHash ? body => restoreProviderCheckpoint(
-        logger.providerStateRecovery, conversationIdentityHash, body, config.primary_failover.state_recovery_retention_hours ?? 0
-      ) : undefined
-    });
+      : null;
+    let candidates: ReturnType<typeof codexPrimaryCandidates> = [];
+    let plan: ReturnType<typeof buildPrimaryOpenAiProxyPlan>;
+    for (;;) {
+      if (!requestProfile) {
+        config = configStore.get();
+        configRevision = configStore.revision;
+        candidates = codexPrimaryCandidates(config);
+      }
+      const primarySelectionOverride = explicitSelection ??
+        primaryFailover.preview(config, primaryRequestContext, candidates);
+      plan = buildPrimaryOpenAiProxyPlan({
+        config,
+        url,
+        headers: req.headers,
+        rawBody: transaction.rawBody,
+        endpoint: transaction.requestMetadata.endpoint,
+        method: req.method,
+        compactionBridge,
+        primaryFailover,
+        preserveRemoteV2State: hasRemoteV2CompactionState(url.pathname, transaction.rawBody, req.headers),
+        primarySelectionOverride,
+        reservePrimarySelection: false,
+        synthesizeRemoteV2Compaction: classification.route === "compact" &&
+          classification.compactionMode === "remote_v2",
+        clientIdentity,
+        restoreCompaction: conversationIdentityHash ? body => restoreProviderCheckpoint(
+          logger.providerStateRecovery, conversationIdentityHash, body, config.primary_failover.state_recovery_retention_hours ?? 0
+        ) : undefined
+      });
+      const selection = plan.primarySelection;
+      if (!trackPrimarySelection || !selection) break;
+      if (!selection.keyAdmission) {
+        primaryFailover.reserveSelection(selection, config.primary_failover.auto_schedule);
+        break;
+      }
+      const outcome = await waitForRequestPreparation(
+        signal => primaryFailover.admitSelection(selection, config.primary_failover.auto_schedule, {
+          signal,
+          remainingMs: plan.timeoutMs - (performance.now() - startedAt)
+        }),
+        {
+          req,
+          res,
+          startedAt,
+          // The gate enforces the precise remaining budget; the outer timer is a safety net.
+          timeoutMs: plan.timeoutMs + 1_000,
+          timeoutMessage: "Primary request timed out while waiting for admission."
+        }
+      );
+      if (outcome === "acquired") break;
+    }
+    const inMemorySourceCandidateId = requestProfile
+      ? null
+      : primaryFailover.boundProfileId(primaryRequestContext);
     route = classification.route;
     upstream = plan.upstream;
     primarySelection = plan.primarySelection;
@@ -565,6 +596,8 @@ export async function proxyPrimaryRequest(
       sendTransactionJson(transaction, res, {
         error: error instanceof ProviderStateRecoveryUnavailableError
           ? { type: "invalid_request_error", code: error.code, message: transaction.errorSummary }
+          : error instanceof AdmissionError
+          ? { type: error.type, code: error.code, message: transaction.errorSummary }
           : error instanceof ModelAccessDeniedError
           ? { type: "invalid_request_error", code: error.code, message: transaction.errorSummary }
           : error instanceof UnsupportedClientProtocolError

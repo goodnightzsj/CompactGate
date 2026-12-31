@@ -279,7 +279,10 @@ function formatKeyPool(entries: PublicUpstreamConfig["api_keys"]): string {
     const priority = entry.priority ? `，优先级 ${entry.priority}` : "";
     const model = entry.model_override ? `，模型覆盖 ${entry.model_override}` : "";
     const access = entry.model_access ? `，模型访问 ${modelAccessSummary(entry.model_access)}` : "";
-    return `${label}（${entry.enabled ? "启用" : "停用"}${priority}${model}${access}，尾号 ${entry.tail || "—"}）`;
+    const admission = entry.admission
+      ? `，并发准入 并发 ${entry.admission.max_in_flight} / 等待 ${entry.admission.max_pending} / ${entry.admission.max_wait_ms}ms`
+      : "";
+    return `${label}（${entry.enabled ? "启用" : "停用"}${priority}${model}${access}${admission}，尾号 ${entry.tail || "—"}）`;
   }).join("；");
 }
 

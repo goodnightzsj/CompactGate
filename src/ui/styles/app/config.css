@@ -3537,6 +3537,12 @@
   accent-color: var(--accent);
 }
 .model-access-fields { display: grid; gap: 8px; }
+.admission-fields { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+.admission-fields label { display: grid; gap: 4px; font-size: var(--text-caption); color: var(--muted); }
+.admission-fields .field-hint { grid-column: 1 / -1; margin: 0; }
+@container key-pool (max-width: 480px) {
+  .admission-fields { grid-template-columns: 1fr; }
+}
 .model-access-fields label { display: grid; gap: 4px; font-size: var(--text-caption); color: var(--muted); }
 .model-access-fields select,
 .model-access-fields textarea {

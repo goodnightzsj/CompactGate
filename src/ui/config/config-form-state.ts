@@ -10,6 +10,7 @@ import {
   modelAccessPolicyKey,
   modelAccessToPolicy
 } from "./model-access-form.js";
+import { admissionFromPolicy, admissionPolicyKey, admissionToPolicy } from "./admission-form.js";
 import type { ConfigFormState, ConfigTab, FormKeyPoolEntry, WebSearchFallbackEndpointFormState, WebSearchFallbackFormState } from "./types.js";
 import type { OAuthAccountView } from "../../shared/oauth.js";
 import { isApiKeyPriority, MAX_API_KEY_PRIORITY } from "../../shared/api-key-priority.js";
@@ -126,7 +127,9 @@ function replayPoolEdits(draft: FormKeyPoolEntry[], original: FormKeyPoolEntry[]
       priority: row.priority === base.priority ? current.priority : row.priority,
       modelAccess: modelAccessPolicyKey(row.modelAccess) === modelAccessPolicyKey(base.modelAccess)
         ? current.modelAccess : row.modelAccess,
-      modelOverride: row.modelOverride === base.modelOverride ? current.modelOverride : row.modelOverride };
+      modelOverride: row.modelOverride === base.modelOverride ? current.modelOverride : row.modelOverride,
+      admission: admissionPolicyKey(row.admission) === admissionPolicyKey(base.admission)
+        ? current.admission : row.admission };
   });
 }
 
@@ -343,7 +346,8 @@ export function formFromConfig(config: PublicConfig): ConfigFormState {
       priority: key.priority ?? 0,
       tail: key.tail,
       ...(key.model_access ? { modelAccess: modelAccessFromPolicy(key.model_access) } : {}),
-      ...(key.model_override ? { modelOverride: key.model_override } : {})
+      ...(key.model_override ? { modelOverride: key.model_override } : {}),
+      ...(key.admission ? { admission: admissionFromPolicy(key.admission) } : {})
     })),
     codexPrimaryKeyStrategy: config.primary.key_strategy ?? "fill_first",
     codexPrimaryRotationOptOut: config.primary.rotation_opt_out,
@@ -372,7 +376,8 @@ export function formFromConfig(config: PublicConfig): ConfigFormState {
       priority: key.priority ?? 0,
       tail: key.tail,
       ...(key.model_access ? { modelAccess: modelAccessFromPolicy(key.model_access) } : {}),
-      ...(key.model_override ? { modelOverride: key.model_override } : {})
+      ...(key.model_override ? { modelOverride: key.model_override } : {}),
+      ...(key.admission ? { admission: admissionFromPolicy(key.admission) } : {})
     })),
     claudePrimaryKeyStrategy: config.claude.primary.key_strategy ?? "fill_first",
     claudePrimaryRotationOptOut: config.claude.primary.rotation_opt_out,
@@ -464,6 +469,7 @@ function codexProfilePatch(form: ConfigFormState) {
       priority: apiKeyPriority(entry.priority, `Codex 密钥 ${entry.label || entry.id}`),
       ...(entry.modelAccess !== undefined ? { model_access: modelAccessToPolicy(entry.modelAccess) } : {}),
       ...(entry.modelOverride !== undefined ? { model_override: entry.modelOverride.trim() } : {}),
+      ...(entry.admission !== undefined ? { admission: admissionToPolicy(entry.admission) } : {}),
       ...(entry.apiKey.trim().length > 0 ? { api_key: entry.apiKey.trim() } : {})
     }))
   };
@@ -506,6 +512,7 @@ function claudeProfilePatch(form: ConfigFormState) {
         priority: apiKeyPriority(entry.priority, `Claude 密钥 ${entry.label || entry.id}`),
         ...(entry.modelAccess !== undefined ? { model_access: modelAccessToPolicy(entry.modelAccess) } : {}),
         ...(entry.modelOverride !== undefined ? { model_override: entry.modelOverride.trim() } : {}),
+        ...(entry.admission !== undefined ? { admission: admissionToPolicy(entry.admission) } : {}),
         ...(entry.apiKey.trim().length > 0 ? { api_key: entry.apiKey.trim() } : {})
       }))
     },
@@ -697,7 +704,8 @@ function draftComparisonState(form: ConfigFormState) {
       entry.priority === "" ? 0 : entry.priority,
       entry.tail,
       modelAccessPolicyKey(entry.modelAccess),
-      entry.modelOverride ?? ""
+      entry.modelOverride ?? "",
+      admissionPolicyKey(entry.admission)
     ]),
     codexPrimaryModelAccess: modelAccessPolicyKey(form.codexPrimaryModelAccess),
     codexCompactApiKey: normalizedApiKey(form.codexCompactApiKey),
@@ -712,7 +720,8 @@ function draftComparisonState(form: ConfigFormState) {
       entry.priority === "" ? 0 : entry.priority,
       entry.tail,
       modelAccessPolicyKey(entry.modelAccess),
-      entry.modelOverride ?? ""
+      entry.modelOverride ?? "",
+      admissionPolicyKey(entry.admission)
     ]),
     claudePrimaryModelAccess: modelAccessPolicyKey(form.claudePrimaryModelAccess),
     claudeModelMap: normalizeClaudeModelMap(form.claudeModelMap),

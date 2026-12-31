@@ -282,6 +282,8 @@ function broadcastConfigSnapshot(
       logging.capture_dir_max_bytes
     ));
   }
+  synchronize(() => runtime.primaryFailover.invalidateAdmission());
+  synchronize(() => runtime.claudeKeyPool.invalidateAdmission());
   synchronize(() => broadcastRuntimeSnapshot(runtime));
   if (failures.length === 1) throw failures[0];
   if (failures.length > 1) throw new AggregateError(failures,

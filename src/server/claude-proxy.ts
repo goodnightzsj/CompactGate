@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import { profileIdHeader } from "./profile-id-header.js";
 import type { RouteKind } from "../shared/types.js";
 import { ConfigError } from "./config.js";
+import { AdmissionError } from "./admission-queue.js";
 import { ModelAccessDeniedError } from "./model-access.js";
 import { prepareOAuthRequest } from "./oauth-transport.js";
 import { waitForRequestPreparation } from "./request-preparation.js";
@@ -131,19 +132,65 @@ export async function proxyClaudeRequest(
     // Select and reserve from one current generation, never the pre-body
     // snapshot that may now contain replaced credentials.
     const baseConfig = configStore.get();
-    const configRevision = configStore.revision;
+    let configRevision = configStore.revision;
     transaction.requestMetadata = extractRequestMetadata(upstreamPath, transaction.rawBody);
     transaction.requestType = transaction.requestMetadata.requestType;
     assertAnthropicClientEndpoint(transaction.requestMetadata.endpoint);
     transaction.sourceModel = extractSourceModel(transaction.rawBody);
-    routing = resolveClaudeRequestRouting(
-      baseConfig,
-      transaction.rawBody,
-      transaction.sourceModel,
-      req.headers,
-      req.socket.remoteAddress
-    );
-    config = routing.config;
+    let mappedClaudeModel: string | null = null;
+    if (claudeKeyPool) {
+      for (;;) {
+        const currentConfig = configStore.get();
+        configRevision = configStore.revision;
+        const currentRouting = resolveClaudeRequestRouting(
+          currentConfig,
+          transaction.rawBody,
+          transaction.sourceModel,
+          req.headers,
+          req.socket.remoteAddress
+        );
+        routing = currentRouting;
+        config = currentRouting.config;
+        mappedClaudeModel = currentRouting.sceneModel ??
+          resolveClaudeMappedModel(transaction.sourceModel, currentRouting.config, transaction.rawBody) ??
+          transaction.sourceModel;
+        const outcome = await waitForRequestPreparation(
+          signal => claudeKeyPool.selectAdmitted(
+            config,
+            currentRouting.profileId,
+            req.headers,
+            modelList ? null : mappedClaudeModel,
+            {
+              signal,
+              remainingMs: config.timeouts.claude_ms - (performance.now() - startedAt)
+            }
+          ),
+          {
+            req,
+            res,
+            startedAt,
+            // The gate enforces the precise remaining budget; the outer timer is a safety net.
+            timeoutMs: config.timeouts.claude_ms + 1_000,
+            timeoutMessage: "Claude request timed out while waiting for admission."
+          }
+        );
+        if (outcome.status === "stale") continue;
+        claudeKeySelection = outcome.selection;
+        break;
+      }
+    } else {
+      routing = resolveClaudeRequestRouting(
+        baseConfig,
+        transaction.rawBody,
+        transaction.sourceModel,
+        req.headers,
+        req.socket.remoteAddress
+      );
+      config = routing.config;
+      mappedClaudeModel = routing.sceneModel ??
+        resolveClaudeMappedModel(transaction.sourceModel, routing.config, transaction.rawBody) ??
+        transaction.sourceModel;
+    }
     trace.add("route", "route_classified",
       `Claude 场景 ${routing.scene}${routing.profileId ? ` → 档案 ${routing.profileName ?? routing.profileId}` : ""}`, {
         route: "claude",
@@ -155,18 +202,6 @@ export async function proxyClaudeRequest(
         method: req.method ?? "GET"
       });
     liveRequests.annotate(requestId, { route: "claude", profile_id: routing.profileId, phase: "preparing" });
-    const mappedClaudeModel = routing.sceneModel ??
-      resolveClaudeMappedModel(transaction.sourceModel, routing.config, transaction.rawBody) ??
-      transaction.sourceModel;
-    if (claudeKeyPool) {
-      claudeKeySelection = claudeKeyPool.select(
-        config,
-        routing.profileId,
-        req.headers,
-        !modelList,
-        modelList ? null : mappedClaudeModel
-      );
-    }
     if (claudeKeySelection) {
       config = {
         ...config,
@@ -475,7 +510,9 @@ export async function proxyClaudeRequest(
     transaction.errorSummary = summaryForError(error);
     if (!res.headersSent) {
       sendTransactionJson(transaction, res, {
-        error: error instanceof ModelAccessDeniedError
+        error: error instanceof AdmissionError
+          ? { type: error.type, code: error.code, message: transaction.errorSummary }
+          : error instanceof ModelAccessDeniedError
           ? { type: "invalid_request_error", code: error.code, message: transaction.errorSummary }
           : error instanceof UnsupportedClientProtocolError
           ? { type: "invalid_request_error", code: "unsupported_protocol", message: transaction.errorSummary }

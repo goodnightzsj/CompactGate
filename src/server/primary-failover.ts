@@ -6,6 +6,7 @@ import type {
   PrimaryFailoverResetScope,
   SchedulingEvent
 } from "../shared/types.js";
+import { AdmissionGate } from "./admission-queue.js";
 import {
   candidateSignatures,
   codexPrimaryCandidates
@@ -82,6 +83,10 @@ export class PrimaryFailoverState {
     owners: ReturnType<PrimaryStickinessStore["captureOwners"]>;
   } | null>();
   private readonly stickiness: PrimaryStickinessStore;
+  private readonly admission = new AdmissionGate();
+  private admissionEpoch = 0;
+  private readonly runtimeAdmission = new Map<string, { inFlight: number }>();
+  private readonly runtimeReservations = new WeakMap<PrimaryRouteSelection, { instance: { inFlight: number } }>();
   private readonly eventBuffer = new SchedulingEventBuffer();
   private readonly now: () => number;
   private readonly elapsedNow: () => number;
@@ -93,6 +98,89 @@ export class PrimaryFailoverState {
     this.random = options.random ?? Math.random;
     this.health = new PrimaryProfileHealthStore(options.maxModelCooldownEntries);
     this.stickiness = new PrimaryStickinessStore(options.maxStickyEntries);
+  }
+
+  /**
+   * Wait for the selected candidate's per-key admission slot and reserve it.
+   * Returns `"stale"` when config/health changed while queued so the caller
+   * re-previews instead of sending to a removed or replaced credential.
+   */
+  async admitSelection(
+    selection: PrimaryRouteSelection,
+    rememberRequestStickiness: boolean,
+    options: { signal?: AbortSignal; remainingMs: number }
+  ): Promise<"acquired" | "stale"> {
+    const candidateId = selection.candidateId ?? selection.profileId;
+    if (!candidateId) {
+      if (!selection.keyAdmission) {
+        this.reserveSelection(selection, rememberRequestStickiness);
+        return "acquired";
+      }
+      const instanceKey = selection.keyId ?? "";
+      let instance = this.runtimeAdmission.get(instanceKey);
+      if (!instance) {
+        instance = { inFlight: 0 };
+        this.runtimeAdmission.set(instanceKey, instance);
+      }
+      const epoch = this.admissionEpoch;
+      const isCurrent = () => this.admissionEpoch === epoch;
+      const outcome = await this.admission.acquire(instance, selection.keyAdmission, {
+        active: () => instance.inFlight,
+        isCurrent,
+        tryReserve: () => {
+          if (!isCurrent()) return null;
+          instance.inFlight += 1;
+          this.runtimeReservations.set(selection, { instance });
+          return true;
+        },
+        signal: options.signal,
+        remainingMs: options.remainingMs,
+        label: selection.keyLabel || selection.keyId || "runtime"
+      });
+      return outcome.status === "acquired" ? "acquired" : "stale";
+    }
+    if (!selection.keyAdmission) {
+      this.reserveSelection(selection, rememberRequestStickiness);
+      return "acquired";
+    }
+    const health = this.health.get(candidateId);
+    if (!health || selection.generation !== this.generation) {
+      return "stale";
+    }
+    const epoch = this.admissionEpoch;
+    const isCurrent = () =>
+      selection.generation === this.generation &&
+      this.admissionEpoch === epoch &&
+      this.health.get(candidateId) === health;
+    const outcome = await this.admission.acquire(health, selection.keyAdmission, {
+      active: () => health.inFlight,
+      isCurrent,
+      tryReserve: () => {
+        if (!isCurrent()) return null;
+        this.reserveSelection(selection, rememberRequestStickiness);
+        return true;
+      },
+      signal: options.signal,
+      remainingMs: options.remainingMs,
+      label: selection.keyLabel || selection.keyId || selection.profileName || candidateId
+    });
+    return outcome.status === "acquired" ? "acquired" : "stale";
+  }
+
+  /** Wake queued waiters after a config change so they re-preview fresh config. */
+  invalidateAdmission(): void {
+    this.admissionEpoch += 1;
+    this.admission.wakeAll();
+  }
+
+  /** Stop admitting new work and reject queued waiters; active requests keep running. */
+  closeAdmission(): void {
+    this.admission.close();
+  }
+
+  pendingAdmission(candidateId: string): number {
+    const health = this.health.get(candidateId);
+    return health ? this.admission.pending(health) : 0;
   }
 
   reserveSelection(
@@ -138,6 +226,12 @@ export class PrimaryFailoverState {
     resultOrStatus: PrimaryRouteResult | number | null,
     maybeErrorSummary?: string | null
   ): void {
+    const runtimeReserved = this.runtimeReservations.get(selection);
+    if (runtimeReserved) {
+      runtimeReserved.instance.inFlight = Math.max(0, runtimeReserved.instance.inFlight - 1);
+      this.runtimeReservations.delete(selection);
+      this.admission.notify(runtimeReserved.instance);
+    }
     const candidateId = selection.candidateId ?? selection.profileId;
     if (!candidateId) {
       return;
@@ -156,6 +250,7 @@ export class PrimaryFailoverState {
       // A same-id credential replacement may already own a different instance.
       reserved.health.inFlight = Math.max(0, reserved.health.inFlight - 1);
       this.reservations.set(selection, null);
+      this.admission.notify(reserved.health);
     }
     // Local preparation and cache replays release load, not upstream health.
     if (result === null) return;
@@ -458,6 +553,7 @@ export class PrimaryFailoverState {
           order: candidate.order,
           state: candidateHealthState(health, elapsed),
           in_flight: health?.inFlight ?? 0,
+          ...(health && this.admission.pending(health) > 0 ? { queued: this.admission.pending(health) } : {}),
           sticky_sessions: stickyCounts.get(candidate.id) ?? 0,
           successes: health?.successes ?? 0,
           failures: health?.failures ?? 0,
@@ -515,6 +611,7 @@ export class PrimaryFailoverState {
       this.generation += 1;
       this.health.forgetProfiles(changedProfileIds);
       this.stickiness.forgetProfiles(changedProfileIds);
+      this.admission.wakeAll();
     }
     if (removedProfileIds.size > 0) {
       // `reconcile` drops a deleted profile's health, but its pins would
@@ -551,18 +648,20 @@ export class PrimaryFailoverState {
           profileName: null
         }, normalizedContext, runtimeDenial);
       }
+      const topKey = enabledApiKeyPool(config.primary)[0];
       return {
         config,
         profileId: null,
-        keyId: null,
-        keyLabel: null,
+        keyId: topKey?.admission ? topKey.id : null,
+        keyLabel: topKey?.admission ? topKey.label || null : null,
         candidateId: null,
         profileName: null,
         generation: this.generation,
         healthVersion: 0,
         healthFailures: 0,
         context: normalizedContext,
-        reason: "empty"
+        reason: "empty",
+        ...(topKey?.admission ? { keyAdmission: topKey.admission } : {})
       };
     }
     // Applying an opted-out profile pins the route until the operator changes
@@ -624,7 +723,8 @@ export class PrimaryFailoverState {
       healthFailures: health.failures,
       context: normalizedContext,
       reason,
-      ...(selected.keyModelAccess ? { keyModelAccess: selected.keyModelAccess } : {})
+      ...(selected.keyModelAccess ? { keyModelAccess: selected.keyModelAccess } : {}),
+      ...(selected.keyAdmission ? { keyAdmission: selected.keyAdmission } : {})
     };
   }
 
@@ -673,7 +773,7 @@ export class PrimaryFailoverState {
 
   private modelAccessDeniedSelection(
     base: Pick<PrimaryRouteSelection,
-      "config" | "profileId" | "keyId" | "keyLabel" | "candidateId" | "profileName" | "keyModelAccess">,
+      "config" | "profileId" | "keyId" | "keyLabel" | "candidateId" | "profileName" | "keyModelAccess" | "keyAdmission">,
     context: Required<PrimaryRouteRequestContext>,
     error: ModelAccessDeniedError
   ): PrimaryRouteSelection {
@@ -816,7 +916,7 @@ export class PrimaryFailoverState {
 }
 
 function selectionBase(candidate: PrimaryCandidate): Pick<PrimaryRouteSelection,
-  "config" | "profileId" | "keyId" | "keyLabel" | "candidateId" | "profileName" | "keyModelAccess"> {
+  "config" | "profileId" | "keyId" | "keyLabel" | "candidateId" | "profileName" | "keyModelAccess" | "keyAdmission"> {
   return {
     config: candidate.config,
     profileId: candidate.profileId,
@@ -824,7 +924,8 @@ function selectionBase(candidate: PrimaryCandidate): Pick<PrimaryRouteSelection,
     keyLabel: candidate.keyLabel,
     candidateId: candidate.id,
     profileName: candidate.name,
-    ...(candidate.keyModelAccess ? { keyModelAccess: candidate.keyModelAccess } : {})
+    ...(candidate.keyModelAccess ? { keyModelAccess: candidate.keyModelAccess } : {}),
+    ...(candidate.keyAdmission ? { keyAdmission: candidate.keyAdmission } : {})
   };
 }
 

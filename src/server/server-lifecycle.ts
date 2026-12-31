@@ -181,6 +181,8 @@ export async function createCompactGateServer(
     return resourceClose;
   }
   async function drainResources(): Promise<void> {
+    primaryFailover.closeAdmission();
+    claudeKeyPool.closeAdmission();
     stopIdentityUpdates();
     studioEvents.close();
     const versionClosed = codexVersionMonitor.close();
@@ -207,6 +209,9 @@ export async function createCompactGateServer(
   return Object.assign(server, {
     shutdown(graceMs = 3_000): Promise<void> {
       shutdown ??= (async () => {
+        // Stop admission before waiting for connections so queued requests settle now.
+        primaryFailover.closeAdmission();
+        claudeKeyPool.closeAdmission();
         const closed = new Promise<void>((resolve, reject) => {
           server.close((error) => {
             if (error && (error as NodeJS.ErrnoException).code !== "ERR_SERVER_NOT_RUNNING") reject(error);

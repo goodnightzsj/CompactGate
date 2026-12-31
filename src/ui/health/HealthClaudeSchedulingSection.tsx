@@ -279,6 +279,7 @@ function KeyRow({
       <div className="health-claude-scheduling-key-meta">
         <span>成功 {item.successes} · 失败 {item.failures}</span>
         {item.in_flight > 0 && <span>进行中 {item.in_flight}</span>}
+        {(item.queued ?? 0) > 0 && <span>排队 {item.queued}</span>}
         {item.sticky_sessions > 0 && <span>粘性会话 {item.sticky_sessions}</span>}
         {item.last_first_token_ms !== null && <span>首字 {item.last_first_token_ms} ms</span>}
         {item.last_result_at && <span>最近结果 {formatShortDateTime(item.last_result_at)}</span>}

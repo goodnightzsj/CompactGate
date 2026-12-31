@@ -213,7 +213,8 @@ function publicUpstream(
           enabled: key.enabled,
           priority: key.priority ?? 0,
           ...(key.model_override ? { model_override: key.model_override } : {}),
-          ...(key.model_access ? { model_access: cloneModelAccess(key.model_access) } : {})
+          ...(key.model_access ? { model_access: cloneModelAccess(key.model_access) } : {}),
+          ...(key.admission ? { admission: { ...key.admission } } : {})
         }))
       : null,
     ...(upstream.model_access ? { model_access: cloneModelAccess(upstream.model_access) } : {})

@@ -89,6 +89,18 @@ export interface ModelAccessPolicy {
 }
 
 /**
+ * Optional per-key admission limit. Absent means no hard cap and no queue.
+ * `max_in_flight` caps concurrent upstream requests for the key instance,
+ * `max_pending` caps FIFO waiters, and `max_wait_ms` bounds queue time (also
+ * bounded by the request's remaining total timeout budget).
+ */
+export interface KeyAdmissionPolicy {
+  max_in_flight: number;
+  max_pending: number;
+  max_wait_ms: number;
+}
+
+/**
  * One credential inside a profile's key pool. `id` is the stable handle the
  * patch merge and the failover health key on; renaming a label or reordering
  * must never mint a new one. `enabled` is operator intent only — runtime
@@ -105,6 +117,8 @@ export interface UpstreamApiKey {
   model_override?: string;
   /** Optional local model filter for this key; absent means all models. */
   model_access?: ModelAccessPolicy;
+  /** Optional local concurrency cap and bounded FIFO wait queue for this key. */
+  admission?: KeyAdmissionPolicy;
 }
 
 /**
@@ -391,6 +405,7 @@ export interface PublicApiKeyEntry {
   priority?: number;
   model_override?: string;
   model_access?: ModelAccessPolicy;
+  admission?: KeyAdmissionPolicy;
 }
 
 export interface PublicUpstreamConfig extends PublicCredentialState {
@@ -1336,6 +1351,8 @@ export interface PrimaryFailoverCandidateHealth {
   order: number;
   state: PrimaryFailoverCandidateState;
   in_flight: number;
+  /** FIFO admission waiters for this candidate instance. */
+  queued?: number;
   sticky_sessions: number;
   successes: number;
   failures: number;
@@ -1385,6 +1402,8 @@ export interface HealthClaudeKey {
   priority: number;
   state: HealthClaudeKeyState;
   in_flight: number;
+  /** FIFO admission waiters for this key instance. */
+  queued?: number;
   sticky_sessions: number;
   successes: number;
   failures: number;

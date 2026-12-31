@@ -5,6 +5,7 @@
  */
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type { CompactGateConfig, ProviderStatePortabilityLog, RouteKind } from "../shared/types.js";
+import { AdmissionError } from "./admission-queue.js";
 import { ConfigError } from "./config.js";
 import { ModelAccessDeniedError } from "./model-access.js";
 import { enabledApiKeyPool, upstreamResourceHeaderIdentity } from "./credentials.js";
@@ -76,38 +77,66 @@ export async function proxyCompactRequest(
       method: req.method ?? "GET"
     });
     runtime.liveRequests.annotate(requestId, { route: "compact" });
-    const selectedPrimary = !requestProfile && config.compact.upstream_mode === "primary"
-      ? primaryFailover.preview(
-          config,
-          primaryRouteRequestContextFromBody(
-            transaction.rawBody,
-            req.headers,
-            transaction.requestMetadata.endpoint,
-            "compact",
-            req.method
-          )
-        )
-      : null;
     const conversationHash = providerStateConversationHash(primaryRouteRequestContextFromBody(transaction.rawBody, req.headers));
-    if (selectedPrimary?.reason === "model_not_available") {
-      throw new ModelAccessDeniedError(
-        selectedPrimary.modelAccessError ?? "Model is not allowed by the configured model access policy.",
-        null
+    let selectedPrimary: PrimaryRouteSelection | null = null;
+    let plan: ReturnType<typeof buildCompactOpenAiProxyPlan>;
+    for (;;) {
+      if (!requestProfile) {
+        config = configStore.get();
+        configRevision = configStore.revision;
+      }
+      selectedPrimary = !requestProfile && config.compact.upstream_mode === "primary"
+        ? primaryFailover.preview(
+            config,
+            primaryRouteRequestContextFromBody(
+              transaction.rawBody,
+              req.headers,
+              transaction.requestMetadata.endpoint,
+              "compact",
+              req.method
+            )
+          )
+        : null;
+      if (selectedPrimary?.reason === "model_not_available") {
+        throw new ModelAccessDeniedError(
+          selectedPrimary.modelAccessError ?? "Model is not allowed by the configured model access policy.",
+          null
+        );
+      }
+      plan = buildCompactOpenAiProxyPlan({
+        config: selectedPrimary?.config ?? config,
+        url,
+        headers: req.headers,
+        rawBody: transaction.rawBody,
+        nativeCompaction: classification.compactionMode === "remote_v1",
+        clientIdentity,
+        restoreCompaction: conversationHash ? body => restoreProviderCheckpoint(logger.providerStateRecovery,
+          conversationHash, body, config.primary_failover.state_recovery_retention_hours ?? 0) : undefined,
+        skipModelAccessCheck: Boolean(selectedPrimary)
+      });
+      if (!selectedPrimary) break;
+      const candidate = selectedPrimary;
+      if (!candidate.keyAdmission) {
+        primaryFailover.reserveSelection(candidate, config.primary_failover.auto_schedule);
+        break;
+      }
+      const outcome = await waitForRequestPreparation(
+        signal => primaryFailover.admitSelection(candidate, config.primary_failover.auto_schedule, {
+          signal,
+          remainingMs: plan.timeoutMs - (performance.now() - startedAt)
+        }),
+        {
+          req,
+          res,
+          startedAt,
+          // The gate enforces the precise remaining budget; the outer timer is a safety net.
+          timeoutMs: plan.timeoutMs + 1_000,
+          timeoutMessage: "Compact request timed out while waiting for admission."
+        }
       );
+      if (outcome === "acquired") break;
     }
-    const plan = buildCompactOpenAiProxyPlan({
-      config: selectedPrimary?.config ?? config,
-      url,
-      headers: req.headers,
-      rawBody: transaction.rawBody,
-      nativeCompaction: classification.compactionMode === "remote_v1",
-      clientIdentity,
-      restoreCompaction: conversationHash ? body => restoreProviderCheckpoint(logger.providerStateRecovery,
-        conversationHash, body, config.primary_failover.state_recovery_retention_hours ?? 0) : undefined,
-      skipModelAccessCheck: Boolean(selectedPrimary)
-    });
     if (selectedPrimary) {
-      primaryFailover.reserveSelection(selectedPrimary, config.primary_failover.auto_schedule);
       primarySelection = selectedPrimary;
       await waitForRequestPreparation(() => {
         const sync = syncScheduledPrimaryProfile({ configRevision, runtime, primarySelection });
@@ -390,7 +419,9 @@ export async function proxyCompactRequest(
 
     if (!res.headersSent) {
       sendTransactionJson(transaction, res, {
-        error: error instanceof ModelAccessDeniedError
+        error: error instanceof AdmissionError
+          ? { type: error.type, code: error.code, message: transaction.errorSummary }
+          : error instanceof ModelAccessDeniedError
           ? { type: "invalid_request_error", code: error.code, message: transaction.errorSummary }
           : transaction.errorSummary,
         request_id: requestId

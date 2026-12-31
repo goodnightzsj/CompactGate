@@ -1,5 +1,5 @@
 import type { IncomingHttpHeaders } from "node:http";
-import type { CompactGateConfig, ModelAccessPolicy, PrimarySelectionReason, StreamOutcome } from "../shared/types.js";
+import type { CompactGateConfig, KeyAdmissionPolicy, ModelAccessPolicy, PrimarySelectionReason, StreamOutcome } from "../shared/types.js";
 import type { TokenUsageMetrics } from "./usage-types.js";
 
 export type { PrimarySelectionReason };
@@ -45,6 +45,8 @@ export interface PrimaryRouteSelection {
   reason?: PrimarySelectionReason;
   /** Selected key's local model filter, when the candidate is a pool entry. */
   keyModelAccess?: ModelAccessPolicy;
+  /** Selected key's optional admission policy; absent means no hard cap/queue. */
+  keyAdmission?: KeyAdmissionPolicy;
   /** Local model access refusal reason; set only when reason is model_not_available. */
   modelAccessError?: string;
 }
@@ -79,4 +81,6 @@ export interface PrimaryCandidate {
   rotationOptOut: boolean;
   /** Pool key's local model filter; absent for direct keys. */
   keyModelAccess?: ModelAccessPolicy;
+  /** Pool key's optional admission policy; absent for direct keys or unlimited keys. */
+  keyAdmission?: KeyAdmissionPolicy;
 }

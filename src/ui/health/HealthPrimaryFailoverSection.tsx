@@ -282,6 +282,7 @@ function CandidateRow({
       <div className="health-primary-failover-candidate-meta">
         <span>成功 {candidate.successes} · 失败 {candidate.failures}</span>
         {candidate.in_flight > 0 && <span>进行中 {candidate.in_flight}</span>}
+        {(candidate.queued ?? 0) > 0 && <span>排队 {candidate.queued}</span>}
         {candidate.sticky_sessions > 0 && <span>粘性会话 {candidate.sticky_sessions}</span>}
         {candidate.key_priority > 0 && <span>优先级 {candidate.key_priority}</span>}
         {candidate.last_first_token_ms !== null && <span>首字 {candidate.last_first_token_ms} ms</span>}
