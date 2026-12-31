@@ -232,6 +232,12 @@ export async function handleRuntimeApi(
           if (key) {
             preview = {
               ...preview,
+              ...(key.modelOverride
+                ? {
+                    target_model: key.modelOverride,
+                    body_rewritten: Boolean(preview.source_model && preview.source_model !== key.modelOverride)
+                  }
+                : {}),
               key_id: key.keyId,
               key_label: key.keyLabel,
               key_selection_reason: key.reason

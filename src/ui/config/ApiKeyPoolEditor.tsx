@@ -148,6 +148,13 @@ export function ApiKeyPoolEditor({
               <KeyPriorityField label={isDirect ? `${title} 直填密钥优先级` : `${title} ${label} 优先级`} value={entry.priority}
                 onChange={(value) => isDirect ? onDirectPriorityChange(value) : updateEntry(entry.id, { priority: value })} />
               {!isDirect && (
+                <label className="key-pool-model-field"><span>模型覆盖（可选）</span>
+                  <input aria-label={`${label} 模型覆盖`} value={entry.modelOverride ?? ""} placeholder="留空使用路由模型映射"
+                    onChange={(event) => updateEntry(entry.id, { modelOverride: event.target.value })} />
+                  <small>选中这把密钥时，上游请求统一改用该模型名；模型访问策略按此名称检查。</small>
+                </label>
+              )}
+              {!isDirect && (
                 <ModelAccessEditor
                   label={`${label} 模型访问`}
                   value={entry.modelAccess ?? null}
@@ -179,7 +186,7 @@ export function ApiKeyPoolEditor({
       </ol>}
     <div className="key-order-footer">
       <button className="ghost-button" type="button" onClick={() => {
-        const entry = { id: crypto.randomUUID(), label: "", apiKey: "", enabled: true, priority: 0, tail: "", modelAccess: null };
+        const entry = { id: crypto.randomUUID(), label: "", apiKey: "", enabled: true, priority: 0, tail: "", modelAccess: null, modelOverride: "" };
         onEntriesChange([...entries, entry]); setExpandedId(entry.id);
       }}>＋ 添加密钥</button>
       {undoPriorities && <button className="field-inline-button" type="button" onClick={() => {

@@ -49,6 +49,8 @@ export interface FormKeyPoolEntry {
   tail: string;
   /** Optional per-key local model filter; absent/null means all models. */
   modelAccess?: ModelAccessFormState | null;
+  /** Optional final upstream model for this key; absent inherits the saved value. */
+  modelOverride?: string;
 }
 
 export interface WebSearchFallbackEndpointFormState {

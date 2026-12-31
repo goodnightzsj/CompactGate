@@ -214,7 +214,7 @@ export async function proxyClaudeRequest(
         rotation_opt_out: config.claude.primary.rotation_opt_out === true
       });
     }
-    transaction.targetModel = mappedClaudeModel;
+    transaction.targetModel = claudeKeySelection?.modelOverride ?? mappedClaudeModel;
     const upstreamProtocol = config.claude.primary.upstream_protocol;
     const normalizedUpstreamPath = upstreamPathForEndpoint(req.method ?? "POST", upstreamPath, "anthropic", upstreamProtocol);
     const countTokens = upstreamPath === "/v1/messages/count_tokens" || upstreamPath === "/messages/count_tokens";

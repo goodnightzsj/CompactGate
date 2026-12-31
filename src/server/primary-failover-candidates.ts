@@ -152,8 +152,18 @@ function buildCandidate(
   key: UpstreamApiKey | undefined
 ): PrimaryCandidate {
   // Resolving a selected key must never fall through to a sibling in its pool.
-  const primary = structuredClone(key ? { ...mergedPrimary, api_key: key.api_key, api_keys: [] } : mergedPrimary);
-  const compact = structuredClone(profileCompact);
+  const keyModelOverride = key?.model_override?.trim() || "";
+  const primary = structuredClone(key ? {
+    ...mergedPrimary,
+    api_key: key.api_key,
+    api_keys: [],
+    ...(keyModelOverride ? { model_override: keyModelOverride } : {})
+  } : mergedPrimary);
+  // A per-key model override is the final upstream model for this candidate,
+  // including compact plans that would otherwise derive the linked template.
+  const compact = structuredClone(keyModelOverride
+    ? { ...profileCompact, model_mode: "custom" as const, model_override: keyModelOverride }
+    : profileCompact);
   let owned: CompactGateConfig | undefined;
   return {
     ...metadata,

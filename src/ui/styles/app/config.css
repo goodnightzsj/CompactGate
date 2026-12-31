@@ -3514,6 +3514,8 @@
   background: var(--surface-muted);
 }
 .key-order-edit .model-access-editor { grid-column: 1 / -1; }
+.key-order-edit .key-pool-model-field { grid-column: 1 / -1; }
+.key-order-edit .key-pool-model-field small { font-size: var(--text-caption); color: var(--muted); }
 .model-access-editor .model-access-toggle {
   display: inline-flex;
   align-items: center;

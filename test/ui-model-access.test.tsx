@@ -93,6 +93,46 @@ describe("model access form helpers", () => {
     expect(clearedPatch.primary.model_access).toBeNull();
     expect(clearedPatch.primary.api_keys).toEqual([]);
   });
+
+  it("loads, marks dirty and patches per-key model overrides", async () => {
+    const store = await ConfigStore.load(path.join(await makeConfigDir(), "compactgate.json"));
+    await store.patch({
+      primary: {
+        api_keys: [{
+          id: "k1",
+          label: "备用",
+          api_key: "sk-1",
+          enabled: true,
+          model_override: "gpt-key"
+        }]
+      }
+    });
+    const config = store.toPublicConfig();
+    const form = formFromConfig(config);
+    expect(form.codexPrimaryApiKeys[0].modelOverride).toBe("gpt-key");
+    expect(isFormDirty(config, form)).toBe(false);
+
+    const edited = {
+      ...form,
+      codexPrimaryApiKeys: form.codexPrimaryApiKeys.map((entry) => ({
+        ...entry,
+        modelOverride: "  gpt-other  "
+      }))
+    };
+    expect(isFormDirty(config, edited)).toBe(true);
+    expect(changedConfigAreas(config, edited)).toEqual(["Codex"]);
+    expect(changedConfigFieldGroups(config, edited)).toEqual([
+      { tab: "routes", label: "连接与路由", fields: ["Codex 主路由 API Key 池"] }
+    ]);
+    const patch = formToPatch(edited);
+    expect(patch.primary.api_keys?.[0].model_override).toBe("gpt-other");
+
+    const cleared = {
+      ...form,
+      codexPrimaryApiKeys: form.codexPrimaryApiKeys.map((entry) => ({ ...entry, modelOverride: "" }))
+    };
+    expect(formToPatch(cleared).primary.api_keys?.[0].model_override).toBe("");
+  });
 });
 
 describe("ModelAccessEditor", () => {
@@ -149,6 +189,13 @@ describe("ModelAccessEditor", () => {
     await act(async () => root!.render(<Harness />));
     const expand = host.querySelector<HTMLButtonElement>('[data-key-id="k1"] .key-order-identity')!;
     await act(async () => expand.click());
+    const override = host.querySelector<HTMLInputElement>('input[aria-label="备用 模型覆盖"]')!;
+    expect(override).not.toBeNull();
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, "value")!.set!.call(override, "gpt-key");
+      override.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    expect(entries[0].modelOverride).toBe("gpt-key");
     const toggle = host.querySelector<HTMLInputElement>('.key-order-edit .model-access-toggle input')!;
     expect(toggle).not.toBeNull();
     await act(async () => toggle.click());

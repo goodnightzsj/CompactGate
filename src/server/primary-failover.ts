@@ -656,8 +656,10 @@ export class PrimaryFailoverState {
     const splitCompact = context.modelRoute === "compact" && config.compact.upstream_mode === "split";
     const field = splitCompact ? "compact" : "primary";
     const route = splitCompact ? config.compact : config.primary;
-    const model = deriveOpenAiModel(context.model, config, context.modelRoute);
     const topKey = enabledApiKeyPool(route)[0];
+    const model = context.model === null
+      ? null
+      : topKey?.model_override?.trim() || deriveOpenAiModel(context.model, config, context.modelRoute);
     return modelAccessDeniedError([
       routeModelAccessLayer(field, route.model_access),
       ...(topKey?.model_access

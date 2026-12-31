@@ -177,6 +177,147 @@ describe("model access policy enforcement", () => {
     expect(state.requests).toBe(0);
   });
 
+  it("routes OpenAI primary and compact requests through per-key model overrides", async () => {
+    const { upstream, state } = await startCountingOpenAiUpstream();
+    const app = await startApp(`${upstream.url}/v1`, undefined, {
+      primary: {
+        api_key: "",
+        api_key_env: "",
+        api_keys: [
+          { id: "k1", label: "alpha", api_key: "synthetic-1", enabled: true, priority: 0, model_override: "gpt-key-alpha", model_access: { mode: "allowlist", models: ["gpt-key-alpha"] } },
+          { id: "k2", label: "beta", api_key: "synthetic-2", enabled: true, priority: 0, model_override: "gpt-key-beta", model_access: { mode: "allowlist", models: ["gpt-key-beta"] } }
+        ]
+      },
+      compact: { upstream_mode: "primary", model_mode: "linked" }
+    });
+
+    const { body: preview } = await fetchJson<Record<string, unknown>>(`${app.url}/api/test-route`, "POST", {
+      method: "POST",
+      path: "/v1/responses",
+      body: { model: "gpt-request", input: "hi" }
+    });
+    expect(preview.target_model).toBe("gpt-key-alpha");
+    expect(preview.model_access_error).toBeUndefined();
+
+    const response = await postResponses(app.url, "gpt-request");
+    expect(response.status).toBe(200);
+    expect(state.lastModel).toBe("gpt-key-alpha");
+
+    const compact = await fetch(`${app.url}/v1/responses/compact`, {
+      method: "POST",
+      headers: JSON_HEADERS,
+      body: JSON.stringify({ model: "gpt-request", input: "hi" })
+    });
+    expect(compact.status).toBe(200);
+    expect(state.lastModel).toBe("gpt-key-alpha");
+
+    const splitApp = await startApp(`${upstream.url}/v1`, `${upstream.url}/v1`, {
+      primary: { api_key: "synthetic-key", api_key_env: "" },
+      compact: {
+        api_key: "",
+        api_key_env: "",
+        upstream_mode: "split",
+        api_keys: [{ id: "ck", label: "compact-key", api_key: "synthetic-c", enabled: true, model_override: "gpt-compact-key" }]
+      }
+    });
+    const split = await fetch(`${splitApp.url}/v1/responses/compact`, {
+      method: "POST",
+      headers: JSON_HEADERS,
+      body: JSON.stringify({ model: "gpt-request", input: "hi" })
+    });
+    expect(split.status).toBe(200);
+    expect(state.lastModel).toBe("gpt-compact-key");
+
+    const deniedApp = await startApp(`${upstream.url}/v1`, undefined, {
+      primary: {
+        api_key: "",
+        api_key_env: "",
+        api_keys: [{
+          id: "k1", label: "alpha", api_key: "synthetic-1", enabled: true,
+          model_override: "gpt-key-alpha",
+          model_access: { mode: "allowlist", models: ["gpt-other"] }
+        }]
+      }
+    });
+    const before = state.requests;
+    const denied = await postResponses(deniedApp.url, "gpt-request");
+    expect(denied.status).toBe(400);
+    const deniedBody = await denied.json() as { error: { code: string; message: string } };
+    expect(deniedBody.error.code).toBe("model_not_available");
+    expect(deniedBody.error.message).toContain('Model "gpt-key-alpha" is not allowed');
+    expect(deniedBody.error.message).toContain("primary.api_keys[alpha].model_access");
+    expect(state.requests).toBe(before);
+
+    const { body: config } = await fetchJson<PublicConfig>(`${app.url}/api/config`, "GET");
+    expect(config.primary.api_keys?.[0].model_override).toBe("gpt-key-alpha");
+  });
+
+  it("applies per-key model overrides to Claude requests and preview", async () => {
+    const { upstream, state } = await startCountingClaudeUpstream();
+    const app = await startApp(undefined, undefined, {
+      claude: {
+        primary: {
+          base_url: upstream.url,
+          api_key: "",
+          api_key_env: "",
+          api_keys: [
+            { id: "k1", label: "alpha", api_key: "synthetic-1", enabled: true, model_override: "claude-key-alpha", model_access: { mode: "allowlist", models: ["claude-key-alpha"] } },
+            { id: "k2", label: "beta", api_key: "synthetic-2", enabled: true, model_override: "claude-key-beta", model_access: { mode: "allowlist", models: ["claude-key-beta"] } }
+          ]
+        }
+      }
+    });
+
+    const { body: preview } = await fetchJson<Record<string, unknown>>(`${app.url}/api/test-route`, "POST", {
+      method: "POST",
+      path: "/anthropic/v1/messages",
+      body: { model: "claude-request", max_tokens: 16, messages: [{ role: "user", content: "hi" }] }
+    });
+    expect(preview.key_label).toBe("alpha");
+    expect(preview.target_model).toBe("claude-key-alpha");
+    expect(preview.body_rewritten).toBe(true);
+    expect(preview.model_access_error).toBeUndefined();
+
+    const ok = await postClaude(app.url, "claude-request");
+    expect(ok.status).toBe(200);
+    expect(state.lastModel).toBe("claude-key-alpha");
+
+    const deniedApp = await startApp(undefined, undefined, {
+      claude: {
+        primary: {
+          base_url: upstream.url,
+          api_key: "",
+          api_key_env: "",
+          api_keys: [{
+            id: "k1", label: "alpha", api_key: "synthetic-1", enabled: true,
+            model_override: "claude-key-alpha",
+            model_access: { mode: "allowlist", models: ["claude-other"] }
+          }]
+        }
+      }
+    });
+    const before = state.requests;
+    const denied = await postClaude(deniedApp.url, "claude-request");
+    expect(denied.status).toBe(400);
+    const deniedBody = await denied.json() as { error: { type: string; code: string; message: string } };
+    expect(deniedBody.error.type).toBe("invalid_request_error");
+    expect(deniedBody.error.code).toBe("model_not_available");
+    expect(deniedBody.error.message).toContain('Model "claude-key-alpha" is not allowed');
+    expect(deniedBody.error.message).toContain("claude.primary.api_keys[alpha].model_access");
+    expect(state.requests).toBe(before);
+
+    const { body: deniedPreview } = await fetchJson<Record<string, unknown>>(`${deniedApp.url}/api/test-route`, "POST", {
+      method: "POST",
+      path: "/anthropic/v1/messages",
+      body: { model: "claude-request", max_tokens: 16, messages: [{ role: "user", content: "hi" }] }
+    });
+    expect(deniedPreview.key_selection_reason).toBe("model_not_available");
+    expect(deniedPreview.model_access_error).toContain("claude-key-alpha");
+
+    const { body: config } = await fetchJson<PublicConfig>(`${app.url}/api/config`, "GET");
+    expect(config.claude.primary.api_keys?.[0].model_override).toBe("claude-key-alpha");
+  });
+
   it("applies route and per-key policies to Claude requests and pooled keys", async () => {
     const { upstream, state } = await startCountingClaudeUpstream();
     const app = await startApp(undefined, undefined, {

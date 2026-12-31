@@ -277,8 +277,9 @@ function formatKeyPool(entries: PublicUpstreamConfig["api_keys"]): string {
   return entries.map((entry) => {
     const label = entry.label || entry.id;
     const priority = entry.priority ? `，优先级 ${entry.priority}` : "";
+    const model = entry.model_override ? `，模型覆盖 ${entry.model_override}` : "";
     const access = entry.model_access ? `，模型访问 ${modelAccessSummary(entry.model_access)}` : "";
-    return `${label}（${entry.enabled ? "启用" : "停用"}${priority}${access}，尾号 ${entry.tail || "—"}）`;
+    return `${label}（${entry.enabled ? "启用" : "停用"}${priority}${model}${access}，尾号 ${entry.tail || "—"}）`;
   }).join("；");
 }
 

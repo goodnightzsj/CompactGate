@@ -376,6 +376,7 @@ function validateApiKeys(value: UpstreamApiKey[] | undefined, field: string): vo
   for (const [index, key] of value.entries()) {
     readApiKeyPriority(key.priority, undefined, `${field}[${index}].priority`);
     validateModelAccess(key.model_access, `${field}[${index}].model_access`);
+    validateOptionalModelName(key.model_override ?? "", `${field}[${index}].model_override`);
     // The id is what patch merge and failover health key on — a blank or
     // duplicated one would either orphan or conflate two credentials.
     if (key.id.trim().length === 0) {
@@ -638,6 +639,12 @@ function mergeApiKeys(
     const existing = baseline.get(id);
     const priority = readApiKeyPriority(entry.priority, existing?.priority, `api_keys[${index}].priority`);
     const modelAccess = readModelAccess(entry.model_access, existing?.model_access, `api_keys[${index}].model_access`);
+    if (entry.model_override !== undefined && entry.model_override !== null && typeof entry.model_override !== "string") {
+      throw new ConfigError(`api_keys[${index}].model_override must be a string.`);
+    }
+    const modelOverride = entry.model_override === null
+      ? ""
+      : readString(entry.model_override, existing?.model_override ?? "");
     return {
       id,
       label: readString(entry.label, existing?.label ?? ""),
@@ -646,6 +653,7 @@ function mergeApiKeys(
         : existing?.api_key ?? "",
       enabled: typeof entry.enabled === "boolean" ? entry.enabled : existing?.enabled ?? true,
       ...(priority !== undefined ? { priority } : {}),
+      ...(modelOverride ? { model_override: modelOverride } : {}),
       ...(modelAccess ? { model_access: modelAccess } : {})
     };
   });

@@ -98,7 +98,14 @@ export function buildPrimaryOpenAiProxyPlan({
     primaryRouteRequestContextFromBody(rawBody, headers, endpoint, "primary", method)
   );
   const selectedPrimaryConfig = primarySelection.config;
-  const modelRewrite = rewritePrimaryBody(rawBody, selectedPrimaryConfig, endpoint);
+  const topKey = enabledApiKeyPool(selectedPrimaryConfig.primary)[0];
+  const keyModelOverride = topKey?.model_override?.trim() || "";
+  const routeModelOverride = selectedPrimaryConfig.primary.model_override ?? "";
+  const effectiveModelOverride = keyModelOverride || routeModelOverride;
+  const modelConfig = effectiveModelOverride === routeModelOverride
+    ? selectedPrimaryConfig
+    : { ...selectedPrimaryConfig, primary: { ...selectedPrimaryConfig.primary, model_override: effectiveModelOverride } };
+  const modelRewrite = rewritePrimaryBody(rawBody, modelConfig, endpoint);
   if (primarySelection.reason === "model_not_available") {
     throw new ModelAccessDeniedError(
       primarySelection.modelAccessError ?? `Model "${modelRewrite.targetModel ?? ""}" is not available.`,
@@ -117,7 +124,7 @@ export function buildPrimaryOpenAiProxyPlan({
   const compactBridgeScope: CompactionBridgeScope = {
     compactUpstream: compactUpstreamBaseUrl(config),
     sourceModel,
-    targetModel: sourceModel ? deriveCompactModel(sourceModel, config) : null
+    targetModel: sourceModel ? deriveCompactModel(sourceModel, modelConfig) : null
   };
   const upstreamProtocol = selectedPrimaryConfig.primary.upstream_protocol;
   const translateResponses = isProtocolConversionRequest(method, endpoint, "openai");
@@ -221,10 +228,15 @@ export function buildCompactOpenAiProxyPlan({
   /** True when the failover scheduler already enforced route + key policies. */
   skipModelAccessCheck?: boolean;
 }): OpenAiProxyPlan {
-  const rewrite = rewriteCompactBody(rawBody, config);
+  const field = config.compact.upstream_mode === "split" ? "compact" : "primary";
+  const routeConfig = field === "compact" ? config.compact : config.primary;
+  const keyModelOverride = enabledApiKeyPool(routeConfig)[0]?.model_override?.trim() || "";
+  const effectiveConfig = keyModelOverride
+    ? { ...config, compact: { ...config.compact, model_mode: "custom" as const, model_override: keyModelOverride } }
+    : config;
+  const rewrite = rewriteCompactBody(rawBody, effectiveConfig);
   if (!skipModelAccessCheck) {
-    const field = config.compact.upstream_mode === "split" ? "compact" : "primary";
-    assertPlanModelAccess(field, field === "compact" ? config.compact : config.primary, rewrite.targetModel);
+    assertPlanModelAccess(field, routeConfig, rewrite.targetModel);
   }
   const upstreamProtocol = compactUpstreamProtocol(config.compact.upstream_mode === "split"
     ? config.compact.upstream_protocol

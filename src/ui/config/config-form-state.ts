@@ -125,7 +125,8 @@ function replayPoolEdits(draft: FormKeyPoolEntry[], original: FormKeyPoolEntry[]
       enabled: row.enabled === base.enabled ? current.enabled : row.enabled,
       priority: row.priority === base.priority ? current.priority : row.priority,
       modelAccess: modelAccessPolicyKey(row.modelAccess) === modelAccessPolicyKey(base.modelAccess)
-        ? current.modelAccess : row.modelAccess };
+        ? current.modelAccess : row.modelAccess,
+      modelOverride: row.modelOverride === base.modelOverride ? current.modelOverride : row.modelOverride };
   });
 }
 
@@ -341,7 +342,8 @@ export function formFromConfig(config: PublicConfig): ConfigFormState {
       enabled: key.enabled,
       priority: key.priority ?? 0,
       tail: key.tail,
-      ...(key.model_access ? { modelAccess: modelAccessFromPolicy(key.model_access) } : {})
+      ...(key.model_access ? { modelAccess: modelAccessFromPolicy(key.model_access) } : {}),
+      ...(key.model_override ? { modelOverride: key.model_override } : {})
     })),
     codexPrimaryKeyStrategy: config.primary.key_strategy ?? "fill_first",
     codexPrimaryRotationOptOut: config.primary.rotation_opt_out,
@@ -369,7 +371,8 @@ export function formFromConfig(config: PublicConfig): ConfigFormState {
       enabled: key.enabled,
       priority: key.priority ?? 0,
       tail: key.tail,
-      ...(key.model_access ? { modelAccess: modelAccessFromPolicy(key.model_access) } : {})
+      ...(key.model_access ? { modelAccess: modelAccessFromPolicy(key.model_access) } : {}),
+      ...(key.model_override ? { modelOverride: key.model_override } : {})
     })),
     claudePrimaryKeyStrategy: config.claude.primary.key_strategy ?? "fill_first",
     claudePrimaryRotationOptOut: config.claude.primary.rotation_opt_out,
@@ -460,6 +463,7 @@ function codexProfilePatch(form: ConfigFormState) {
       enabled: entry.enabled,
       priority: apiKeyPriority(entry.priority, `Codex 密钥 ${entry.label || entry.id}`),
       ...(entry.modelAccess !== undefined ? { model_access: modelAccessToPolicy(entry.modelAccess) } : {}),
+      ...(entry.modelOverride !== undefined ? { model_override: entry.modelOverride.trim() } : {}),
       ...(entry.apiKey.trim().length > 0 ? { api_key: entry.apiKey.trim() } : {})
     }))
   };
@@ -501,6 +505,7 @@ function claudeProfilePatch(form: ConfigFormState) {
         enabled: entry.enabled,
         priority: apiKeyPriority(entry.priority, `Claude 密钥 ${entry.label || entry.id}`),
         ...(entry.modelAccess !== undefined ? { model_access: modelAccessToPolicy(entry.modelAccess) } : {}),
+        ...(entry.modelOverride !== undefined ? { model_override: entry.modelOverride.trim() } : {}),
         ...(entry.apiKey.trim().length > 0 ? { api_key: entry.apiKey.trim() } : {})
       }))
     },
@@ -691,7 +696,8 @@ function draftComparisonState(form: ConfigFormState) {
       entry.enabled,
       entry.priority === "" ? 0 : entry.priority,
       entry.tail,
-      modelAccessPolicyKey(entry.modelAccess)
+      modelAccessPolicyKey(entry.modelAccess),
+      entry.modelOverride ?? ""
     ]),
     codexPrimaryModelAccess: modelAccessPolicyKey(form.codexPrimaryModelAccess),
     codexCompactApiKey: normalizedApiKey(form.codexCompactApiKey),
@@ -705,7 +711,8 @@ function draftComparisonState(form: ConfigFormState) {
       entry.enabled,
       entry.priority === "" ? 0 : entry.priority,
       entry.tail,
-      modelAccessPolicyKey(entry.modelAccess)
+      modelAccessPolicyKey(entry.modelAccess),
+      entry.modelOverride ?? ""
     ]),
     claudePrimaryModelAccess: modelAccessPolicyKey(form.claudePrimaryModelAccess),
     claudeModelMap: normalizeClaudeModelMap(form.claudeModelMap),

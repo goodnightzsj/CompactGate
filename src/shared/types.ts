@@ -101,6 +101,8 @@ export interface UpstreamApiKey {
   enabled: boolean;
   /** 0–100, higher first within this profile; omitted means 0. */
   priority?: number;
+  /** Final upstream model for this key; overrides route/profile model mapping. */
+  model_override?: string;
   /** Optional local model filter for this key; absent means all models. */
   model_access?: ModelAccessPolicy;
 }
@@ -387,6 +389,7 @@ export interface PublicApiKeyEntry {
   tail: string;
   enabled: boolean;
   priority?: number;
+  model_override?: string;
   model_access?: ModelAccessPolicy;
 }
 

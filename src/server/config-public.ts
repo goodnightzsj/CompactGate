@@ -175,7 +175,8 @@ function publicUpstream(
       credential.apiKey, credential.oauthAccountId ?? null,
       credential.oauthAccountId ? oauth?.status(credential.oauthAccountId) ?? "missing" : null,
       upstream.model_access ?? null,
-      enabledApiKeyPool(upstream)[0]?.model_access ?? null
+      enabledApiKeyPool(upstream)[0]?.model_access ?? null,
+      enabledApiKeyPool(upstream)[0]?.model_override ?? ""
     ])).digest("base64url"),
     connection_revision: createHmac("sha256", modelSourceKey).update(JSON.stringify([
       upstream.base_url, upstream.upstream_protocol, upstream.proxy_url,
@@ -211,6 +212,7 @@ function publicUpstream(
           tail: key.api_key.slice(-4),
           enabled: key.enabled,
           priority: key.priority ?? 0,
+          ...(key.model_override ? { model_override: key.model_override } : {}),
           ...(key.model_access ? { model_access: cloneModelAccess(key.model_access) } : {})
         }))
       : null,

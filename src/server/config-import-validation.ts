@@ -46,7 +46,7 @@ function validateRouteContainers(route: Record<string, unknown>, field: string):
   validateModelAccessContainer(route.model_access, `${field}.model_access`);
   for (const [index, key] of readArray(route.api_keys, `${field}.api_keys`).entries()) {
     if (isRecord(key)) {
-      validateScalars(key, { id: "", label: "", api_key: "", enabled: true }, `${field}.api_keys[${index}].`);
+      validateScalars(key, { id: "", label: "", api_key: "", enabled: true, model_override: "" }, `${field}.api_keys[${index}].`);
       validateModelAccessContainer(key.model_access, `${field}.api_keys[${index}].model_access`);
     }
   }

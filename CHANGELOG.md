@@ -1,3 +1,17 @@
+## 2026-12-31 · 池内密钥模型覆盖（`model_override`）
+
+池内密钥（`api_keys[]`）新增可选 `model_override` 作为该密钥的最终上游模型名：主路由、复用主路由的 compact、独立 compact 与 Claude 请求在选中该密钥时把上游请求体模型改写为覆盖值；模型访问策略按覆盖后的最终模型检查，候选过滤、粘性/固定冲突、路由试算与配置页编辑同步支持。
+
+- 共享类型与配置合同（`src/shared/types.ts`、`config-runtime.ts`、`config-import-validation.ts`、`config-public.ts`、`config-backup-diff.ts`）：
+  - `UpstreamApiKey` 与 `PublicApiKeyEntry` 新增可选 `model_override`；`validateApiKeys` 校验长度；`mergeApiKeys` 按条目 id 合并（省略保留、`null` 或空字符串清除、非字符串报 `api_keys[i].model_override must be a string.`）；导入容器校验标量默认值；公开配置输出覆盖值（不含密钥）并把首把启用密钥 `model_override` 纳入 `model_source_revision`；备份差异密钥池摘要输出“模型覆盖”。
+- 服务端执行（`primary-failover-candidates.ts`、`primary-failover.ts`、`openai-proxy-plan.ts`、`routing.ts`、`claude-key-pool.ts`、`claude-proxy.ts`、`api-runtime-routes.ts`）：
+  - Primary 候选把密钥覆盖写入 `primary.model_override`，并把候选 compact 设为 `model_mode: "custom"` + 覆盖值；候选过滤、粘性/固定冲突与 `runtimeModelAccessDenial` 均按覆盖后的有效模型判断。
+  - `buildPrimaryOpenAiProxyPlan` 用“所选密钥覆盖 ?? 路由覆盖”生成模型改写配置；`buildCompactOpenAiProxyPlan` 按路由作用域首把启用密钥覆盖生成 compact 自定义覆盖；`previewRoute` 对 OpenAI 主路由与 compact 预览应用同一首把密钥覆盖，返回正确的 `target_model` / `body_rewritten`。
+  - Claude 池 `select` / `previewKey` / `allowedEntriesForModel` 对每个池条目计算有效模型（`entry.model_override || 映射模型`），按“路由策略 + 该密钥策略”逐条检查，粘性/固定冲突使用覆盖后的模型；选择结果携带 `modelOverride`，代理据此改写 `targetModel`，试算 API 同步更新 `target_model` 与 `body_rewritten`。
+- 配置 UI（`src/ui/config/types.ts`、`ApiKeyPoolEditor.tsx`、`config-form-state.ts`、`styles/app/config.css`）：
+  - `FormKeyPoolEntry.modelOverride?`；池内密钥展开项新增“模型覆盖（可选）”输入框；`formFromConfig` 仅在有值时输出 `modelOverride`，`formToPatch` 在显式编辑后发送 trim 后的 `model_override`（空字符串清除），`replayPoolEdits` 与 `draftComparisonState` 纳入回放与脏检查。
+- 测试：`test/model-access.test.ts`（新增 7 个用例：配置合并/清除/校验/公开配置、Primary 候选覆盖与策略/改写、粘性冲突、compact primary/split 规划、Claude 池覆盖选择/策略/冲突）、`test/server-model-access.scenarios.ts`（新增 2 个场景：OpenAI 主路由/compact/独立 compact 覆盖与拒绝、Claude 覆盖请求/试算/拒绝/公开配置）、`test/ui-model-access.test.tsx`（新增 1 个表单用例并扩展密钥池编辑器交互）。
+
 ## 2026-12-31 · 路由与密钥模型访问策略（`model_access`）
 
 上游路由（`primary`、`compact`、`claude.primary`、`claude.compact`）与池内密钥（`api_keys[]`）新增可选本地模型访问策略 `model_access: { mode: "all" | "allowlist" | "denylist", models: string[] }`，按映射后的上游模型名精确过滤，路由与密钥策略取交集；被排除的模型请求在本地以 HTTP 400 `model_not_available` 拒绝，不发送上游、不更新密钥健康，粘性/固定候选冲突明确报告；路由试算、模型目录与配置页同步支持。

@@ -8,6 +8,7 @@ import type {
   UpstreamProtocol
 } from "../shared/types.js";
 import { endpointFromPath, isRecord, parseJsonRecord } from "./http-utils.js";
+import { enabledApiKeyPool } from "./credentials.js";
 import { serializeModelRewrite } from "./model-rewrite-json.js";
 import {
   buildClaudeUpstreamUrl,
@@ -325,7 +326,11 @@ export function previewRoute(
   const translationMode = convertsBody && upstreamConfig.upstream_protocol !== ingressProtocol ? "translate" : "passthrough";
 
   if (usesPrimaryPlan) {
-    const rewrite = rewritePrimaryBody(previewBodyToBuffer(body), config, parsedUrl.pathname);
+    const keyModelOverride = enabledApiKeyPool(config.primary)[0]?.model_override?.trim() || "";
+    const modelConfig = keyModelOverride && keyModelOverride !== (config.primary.model_override ?? "")
+      ? { ...config, primary: { ...config.primary, model_override: keyModelOverride } }
+      : config;
+    const rewrite = rewritePrimaryBody(previewBodyToBuffer(body), modelConfig, parsedUrl.pathname);
     return {
       route: classification.route,
       compaction_mode: classification.compactionMode,
@@ -346,7 +351,11 @@ export function previewRoute(
 
   const parsedBody = parseJsonBody(body);
   const sourceModel = typeof parsedBody?.model === "string" ? parsedBody.model : null;
-  const targetModel = sourceModel ? deriveCompactModel(sourceModel, config) : null;
+  const compactKeyModelOverride = enabledApiKeyPool(upstreamConfig)[0]?.model_override?.trim() || "";
+  const compactConfig = compactKeyModelOverride
+    ? { ...config, compact: { ...config.compact, model_mode: "custom" as const, model_override: compactKeyModelOverride } }
+    : config;
+  const targetModel = sourceModel ? deriveCompactModel(sourceModel, compactConfig) : null;
   return {
     route: classification.route,
     compaction_mode: classification.compactionMode,

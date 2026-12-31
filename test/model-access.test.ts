@@ -6,7 +6,7 @@ import { mergeRuntimeConfig, validateRuntimeConfig } from "../src/server/config-
 import { ClaudeKeyPoolState } from "../src/server/claude-key-pool.js";
 import { ConfigError } from "../src/server/config-internals.js";
 import { ModelAccessDeniedError } from "../src/server/model-access.js";
-import { buildPrimaryOpenAiProxyPlan } from "../src/server/openai-proxy-plan.js";
+import { buildCompactOpenAiProxyPlan, buildPrimaryOpenAiProxyPlan } from "../src/server/openai-proxy-plan.js";
 import { PrimaryFailoverState } from "../src/server/primary-failover.js";
 import { codexPrimaryCandidates } from "../src/server/primary-failover-candidates.js";
 import { modelAccessAllows, modelAccessAllowsAll, modelAccessSummary } from "../src/shared/model-access.js";
@@ -21,8 +21,21 @@ function policy(mode: ModelAccessPolicy["mode"], models: string[] = []): ModelAc
   return { mode, models };
 }
 
-function key(id: string, label: string, apiKey: string, modelAccess?: ModelAccessPolicy): UpstreamApiKey {
-  return { id, label, api_key: apiKey, enabled: true, ...(modelAccess ? { model_access: modelAccess } : {}) };
+function key(
+  id: string,
+  label: string,
+  apiKey: string,
+  modelAccess?: ModelAccessPolicy,
+  modelOverride?: string
+): UpstreamApiKey {
+  return {
+    id,
+    label,
+    api_key: apiKey,
+    enabled: true,
+    ...(modelAccess ? { model_access: modelAccess } : {}),
+    ...(modelOverride ? { model_override: modelOverride } : {})
+  };
 }
 
 function codexProfile(
@@ -154,6 +167,46 @@ describe("model access config contract", () => {
     expect(() => validateRuntimeConfig(broken)).toThrowError(/wildcards are not supported/);
   });
 
+  it("merges, clears, validates and exposes per-key model overrides", () => {
+    const withPool = mergeRuntimeConfig(DEFAULT_CONFIG, {
+      primary: {
+        api_keys: [{ id: "k1", label: "key", api_key: "sk-1", enabled: true, model_override: " gpt-key " }]
+      }
+    });
+    expect(withPool.primary.api_keys?.[0].model_override).toBe("gpt-key");
+    const restated = mergeRuntimeConfig(withPool, {
+      primary: { api_keys: [{ id: "k1", label: "renamed", enabled: true }] }
+    });
+    expect(restated.primary.api_keys?.[0].model_override).toBe("gpt-key");
+    const cleared = mergeRuntimeConfig(withPool, {
+      primary: { api_keys: [{ id: "k1", model_override: null }] }
+    });
+    expect(cleared.primary.api_keys?.[0].model_override).toBeUndefined();
+    const clearedText = mergeRuntimeConfig(withPool, {
+      primary: { api_keys: [{ id: "k1", model_override: "" }] }
+    });
+    expect(clearedText.primary.api_keys?.[0].model_override).toBeUndefined();
+    expect(() => mergeRuntimeConfig(DEFAULT_CONFIG, {
+      primary: { api_keys: [{ id: "k1", model_override: 5 }] }
+    })).toThrowError(/api_keys\[0\]\.model_override must be a string/);
+    const config: CompactGateConfig = {
+      ...configWithProfiles([codexProfile("codex-a", "Codex A")]),
+      primary: {
+        ...structuredClone(DEFAULT_CONFIG.primary),
+        api_key: "",
+        api_keys: [{ ...key("k1", "备用", "sk-secret-1"), model_override: "gpt-key" }]
+      }
+    };
+    const publicConfig = buildPublicConfig({
+      config,
+      configPath: "/tmp/compactgate.json",
+      lastSavedAt: null,
+      revision: "rev-1"
+    });
+    expect(publicConfig.primary.api_keys?.[0].model_override).toBe("gpt-key");
+    expect(JSON.stringify(publicConfig)).not.toContain("sk-secret-1");
+  });
+
   it("exposes route and key policies in the public config without leaking keys", () => {
     const config: CompactGateConfig = {
       ...configWithProfiles([codexProfile("codex-a", "Codex A")]),
@@ -266,6 +319,135 @@ describe("primary failover model access", () => {
     expect(denied.modelAccessError).toContain("primary.model_access");
     // A request without a model (e.g. model catalog probe) is not filtered here.
     expect(state.preview(config, { model: null }).reason).toBe("empty");
+
+    const keyOverride: CompactGateConfig = {
+      ...structuredClone(DEFAULT_CONFIG),
+      primary: {
+        ...structuredClone(DEFAULT_CONFIG.primary),
+        api_key: "",
+        api_keys: [key("k1", "alpha", "sk-1", policy("allowlist", ["gpt-key"]), "gpt-key")]
+      }
+    };
+    expect(failoverState().preview(keyOverride, { model: "gpt-other" }).reason).toBe("empty");
+    expect(failoverState().preview(keyOverride, { model: null }).reason).toBe("empty");
+  });
+
+  it("uses each key's model override as the effective model for policy, selection and rewrite", () => {
+    const config = configWithProfiles([
+      codexProfile("codex-a", "Codex A", {
+        keys: [
+          key("k1", "alpha", "sk-1", policy("allowlist", ["gpt-alpha"]), "gpt-alpha"),
+          key("k2", "beta", "sk-2", policy("allowlist", ["gpt-beta"]), "gpt-beta")
+        ]
+      })
+    ]);
+    const candidates = codexPrimaryCandidates(config);
+    expect(candidates[0].primary.model_override).toBe("gpt-alpha");
+    expect(candidates[0].compact).toMatchObject({ model_mode: "custom", model_override: "gpt-alpha" });
+    expect(candidates[1].primary.model_override).toBe("gpt-beta");
+
+    const state = failoverState();
+    // The override is the final upstream model, so policy checks it rather than the request name.
+    expect(state.preview(config, { model: "gpt-request" }).keyId).toBe("k1");
+    const plan = buildPrimaryOpenAiProxyPlan({
+      config,
+      url: new URL("http://compactgate.local/v1/responses"),
+      headers: { "content-type": "application/json" },
+      rawBody: Buffer.from(JSON.stringify({ model: "gpt-request", input: "hi" })),
+      endpoint: "/responses",
+      compactionBridge: new CompactionBridgeStore(),
+      primaryFailover: state
+    });
+    expect(plan.primarySelection?.keyId).toBe("k1");
+    expect(plan.targetModel).toBe("gpt-alpha");
+    expect(JSON.parse(plan.upstreamBody.toString()).model).toBe("gpt-alpha");
+
+    const narrowed = configWithProfiles([
+      codexProfile("codex-a", "Codex A", {
+        keys: [
+          key("k1", "alpha", "sk-1", policy("allowlist", ["gpt-beta"]), "gpt-alpha"),
+          key("k2", "beta", "sk-2", policy("allowlist", ["gpt-beta"]), "gpt-beta")
+        ]
+      })
+    ]);
+    expect(failoverState().preview(narrowed, { model: "gpt-request" }).keyId).toBe("k2");
+    const denied = configWithProfiles([
+      codexProfile("codex-a", "Codex A", {
+        keys: [key("k1", "alpha", "sk-1", policy("allowlist", ["gpt-other"]), "gpt-alpha")]
+      })
+    ]);
+    const refusal = failoverState().preview(denied, { model: "gpt-request" });
+    expect(refusal.reason).toBe("model_not_available");
+    expect(refusal.modelAccessError).toContain('Model "gpt-alpha" is not allowed');
+    expect(refusal.modelAccessError).toContain("primary.api_keys[alpha].model_access");
+  });
+
+  it("reports a pinned conflict when a key override stops satisfying its policy", () => {
+    const pinnedConfig = configWithProfiles([
+      codexProfile("codex-a", "Codex A", {
+        keys: [
+          key("k1", "alpha", "sk-1", policy("allowlist", ["gpt-alpha"]), "gpt-alpha"),
+          key("k2", "beta", "sk-2", policy("allowlist", ["gpt-alpha"]), "gpt-alpha")
+        ]
+      })
+    ]);
+    const state = failoverState();
+    const first = state.preview(pinnedConfig, { model: "gpt-request", sessionKey: "session-1" });
+    expect(first.keyId).toBe("k1");
+    state.reserveSelection(first, pinnedConfig.primary_failover.auto_schedule);
+
+    const changed = configWithProfiles([
+      codexProfile("codex-a", "Codex A", {
+        keys: [
+          key("k1", "alpha", "sk-1", policy("allowlist", ["gpt-other"]), "gpt-alpha"),
+          key("k2", "beta", "sk-2", policy("allowlist", ["gpt-alpha"]), "gpt-alpha")
+        ]
+      })
+    ]);
+    const denied = state.preview(changed, { model: "gpt-request", sessionKey: "session-1" });
+    expect(denied.reason).toBe("model_not_available");
+    expect(denied.modelAccessError).toContain('Model "gpt-alpha" is not allowed');
+    expect(denied.modelAccessError).toContain('pinned candidate "Codex A · alpha"');
+  });
+
+  it("applies the top key override to compact plans in primary and split modes", () => {
+    const rawBody = Buffer.from(JSON.stringify({ model: "gpt-request", input: "hi" }));
+    const primaryMode: CompactGateConfig = {
+      ...structuredClone(DEFAULT_CONFIG),
+      primary: {
+        ...structuredClone(DEFAULT_CONFIG.primary),
+        api_key: "",
+        api_keys: [key("k1", "alpha", "sk-1", undefined, "gpt-key")]
+      },
+      compact: { ...structuredClone(DEFAULT_CONFIG.compact), upstream_mode: "primary", model_mode: "linked" }
+    };
+    const primaryPlan = buildCompactOpenAiProxyPlan({
+      config: primaryMode,
+      url: new URL("http://compactgate.local/v1/responses/compact"),
+      headers: { "content-type": "application/json" },
+      rawBody,
+      nativeCompaction: false
+    });
+    expect(primaryPlan.targetModel).toBe("gpt-key");
+    expect(JSON.parse(primaryPlan.upstreamBody.toString()).model).toBe("gpt-key");
+
+    const splitMode: CompactGateConfig = {
+      ...structuredClone(DEFAULT_CONFIG),
+      compact: {
+        ...structuredClone(DEFAULT_CONFIG.compact),
+        api_key: "",
+        api_keys: [key("ck1", "compact-key", "sk-c", undefined, "gpt-compact-key")]
+      }
+    };
+    const splitPlan = buildCompactOpenAiProxyPlan({
+      config: splitMode,
+      url: new URL("http://compactgate.local/v1/responses/compact"),
+      headers: { "content-type": "application/json" },
+      rawBody,
+      nativeCompaction: false
+    });
+    expect(splitPlan.targetModel).toBe("gpt-compact-key");
+    expect(JSON.parse(splitPlan.upstreamBody.toString()).model).toBe("gpt-compact-key");
   });
 
   it("throws ModelAccessDeniedError while planning before any reservation or upstream attempt", () => {
@@ -344,6 +526,69 @@ describe("Claude key pool model access", () => {
     ]);
     config.claude.primary.rotation_opt_out = true;
     expect(() => state.select(config, "claude-profile", headers, true, "claude-b"))
+      .toThrowError(/fixed key "alpha"/);
+  });
+
+  it("uses each key's model override as the effective model for policy and selection", () => {
+    const { state, config } = claudeSetup([
+      key("k1", "alpha", "sk-1", policy("allowlist", ["claude-alpha"]), "claude-alpha"),
+      key("k2", "beta", "sk-2", policy("allowlist", ["claude-beta"]), "claude-beta")
+    ]);
+    const selected = state.select(config, "claude-profile", headers, true, "claude-requested");
+    expect(selected?.keyId).toBe("k1");
+    expect(selected?.modelOverride).toBe("claude-alpha");
+    const preview = state.previewKey(config, "claude-profile", headers, "claude-requested");
+    expect(preview).toMatchObject({ keyId: "k1", keyLabel: "alpha", modelOverride: "claude-alpha" });
+    // Model-list probes pass no model, so the override neither filters nor rewrites them.
+    const catalog = state.select(config, "claude-profile", headers, true, null);
+    expect(catalog?.keyId).toBe("k1");
+    expect(catalog?.modelOverride).toBeUndefined();
+    expect(state.previewKey(config, "claude-profile", headers, null)?.modelOverride).toBeUndefined();
+  });
+
+  it("checks route and key policies against the override and refuses with the override name", () => {
+    const { state, config } = claudeSetup([
+      key("k1", "alpha", "sk-1", policy("allowlist", ["claude-beta"]), "claude-alpha"),
+      key("k2", "beta", "sk-2", policy("allowlist", ["claude-beta"]), "claude-beta")
+    ]);
+    expect(state.select(config, "claude-profile", headers, true, "claude-requested")?.keyId).toBe("k2");
+    const denied = claudeSetup([
+      key("k1", "alpha", "sk-1", policy("allowlist", ["claude-other"]), "claude-alpha")
+    ]);
+    expect(() => denied.state.select(denied.config, "claude-profile", headers, true, "claude-requested"))
+      .toThrowError(/Model "claude-alpha" is not allowed/);
+    expect(() => denied.state.previewKey(denied.config, "claude-profile", headers, "claude-requested"))
+      .toThrowError(/claude\.primary\.api_keys\[alpha\]\.model_access/);
+
+    const routeDenied = claudeSetup(
+      [key("k1", "alpha", "sk-1", undefined, "claude-beta")],
+      policy("allowlist", ["claude-alpha"])
+    );
+    expect(() => routeDenied.state.select(routeDenied.config, "claude-profile", headers, true, "claude-requested"))
+      .toThrowError(/Model "claude-beta" is not allowed by claude\.primary\.model_access/);
+  });
+
+  it("reports pinned and fixed conflicts against the overridden model", () => {
+    const { state, config } = claudeSetup([
+      key("k1", "alpha", "sk-1", policy("allowlist", ["claude-alpha"]), "claude-alpha"),
+      key("k2", "beta", "sk-2", policy("allowlist", ["claude-alpha"]), "claude-alpha")
+    ]);
+    const first = state.select(config, "claude-profile", headers, true, "claude-requested")!;
+    expect(first.modelOverride).toBe("claude-alpha");
+    state.recordResult(first, { status: 200, responseHeaders: {} });
+    const changed = structuredClone(config);
+    changed.claude.primary.api_keys![0].model_access = policy("allowlist", ["claude-other"]);
+    expect(() => state.select(changed, "claude-profile", headers, true, "claude-requested"))
+      .toThrowError(/Model "claude-alpha" is not allowed/);
+    expect(() => state.select(changed, "claude-profile", headers, true, "claude-requested"))
+      .toThrowError(/pinned key "alpha"/);
+
+    const fixed = claudeSetup([
+      key("k1", "alpha", "sk-1", policy("allowlist", ["claude-other"]), "claude-alpha"),
+      key("k2", "beta", "sk-2", undefined, "claude-alpha")
+    ]);
+    fixed.config.claude.primary.rotation_opt_out = true;
+    expect(() => fixed.state.select(fixed.config, "claude-profile", headers, true, "claude-requested"))
       .toThrowError(/fixed key "alpha"/);
   });
 });

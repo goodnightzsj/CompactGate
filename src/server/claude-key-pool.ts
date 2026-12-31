@@ -16,7 +16,6 @@ import type {
   UpstreamApiKey
 } from "../shared/types.js";
 import { CLAUDE_SCENES } from "../shared/claude-scheduling.js";
-import { modelAccessAllows } from "../shared/model-access.js";
 import { credentialCandidateId, DIRECT_API_KEY_ID, enabledApiKeyPool } from "./credentials.js";
 import {
   assertModelAccessAllowed,
@@ -77,6 +76,8 @@ export interface ClaudeKeySelection {
   keyId: string;
   apiKey: string;
   reason?: ClaudeKeySelectionReason;
+  /** Selected key's final upstream model override, when configured. */
+  modelOverride?: string | null;
 }
 
 interface ClaudeSessionPin {
@@ -134,9 +135,9 @@ export class ClaudeKeyPoolState {
     model?: string | null
   ): ClaudeKeySelection | null {
     const entries = enabledApiKeyPool(config.claude.primary);
-    assertModelAccessAllowed([routeModelAccessLayer("claude.primary", config.claude.primary.model_access)], model);
     this.reconcile(config, profileId);
     if (!entries.length || (entries.length === 1 && entries[0].id === DIRECT_API_KEY_ID)) {
+      assertModelAccessAllowed([routeModelAccessLayer("claude.primary", config.claude.primary.model_access)], model);
       return null;
     }
 
@@ -147,9 +148,11 @@ export class ClaudeKeyPoolState {
     const sessionKey = session === null ? null : JSON.stringify([profileId, session]);
     const allowed = this.allowedEntriesForModel(config, profileId, entries, sessionKey, stickyNow, model);
     const chosen = this.chooseEntry(config, profileId, allowed, sessionKey, now, stickyNow);
+    const hasModel = typeof model === "string" && model.trim().length > 0;
+    const modelOverride = hasModel ? chosen.entry.model_override?.trim() || null : null;
     return reserve
-      ? this.reserve(chosen.entry, profileId, sessionKey, config, chosen.reason)
-      : { keyId: chosen.entry.id, apiKey: chosen.entry.api_key, reason: chosen.reason };
+      ? this.reserve(chosen.entry, profileId, sessionKey, config, chosen.reason, modelOverride)
+      : { keyId: chosen.entry.id, apiKey: chosen.entry.api_key, reason: chosen.reason, modelOverride };
   }
 
   /**
@@ -162,10 +165,10 @@ export class ClaudeKeyPoolState {
     profileId: string | null,
     headers: IncomingHttpHeaders,
     model?: string | null
-  ): { keyId: string; keyLabel: string | null; reason: ClaudeKeySelectionReason } | null {
+  ): { keyId: string; keyLabel: string | null; reason: ClaudeKeySelectionReason; modelOverride?: string | null } | null {
     const entries = enabledApiKeyPool(config.claude.primary);
-    assertModelAccessAllowed([routeModelAccessLayer("claude.primary", config.claude.primary.model_access)], model);
     if (!entries.length || (entries.length === 1 && entries[0].id === DIRECT_API_KEY_ID)) {
+      assertModelAccessAllowed([routeModelAccessLayer("claude.primary", config.claude.primary.model_access)], model);
       return null;
     }
     const stickyNow = this.now();
@@ -173,17 +176,21 @@ export class ClaudeKeyPoolState {
     const sessionKey = session === null ? null : JSON.stringify([profileId, session]);
     const allowed = this.allowedEntriesForModel(config, profileId, entries, sessionKey, stickyNow, model);
     const chosen = this.chooseEntry(config, profileId, allowed, sessionKey, this.elapsedNow(), stickyNow);
+    const hasModel = typeof model === "string" && model.trim().length > 0;
+    const modelOverride = hasModel ? chosen.entry.model_override?.trim() : undefined;
     return {
       keyId: chosen.entry.id,
       keyLabel: chosen.entry.label.trim() || null,
-      reason: chosen.reason
+      reason: chosen.reason,
+      ...(modelOverride ? { modelOverride } : {})
     };
   }
 
   /**
-   * Keys that may serve this model under their local policy. A session pin or
-   * fixed first key that the policy excludes is a conflict, not a hint to move
-   * the request to another credential.
+   * Keys that may serve this model under their local policy. Each key is
+   * checked with its own effective target model (`model_override` wins). A
+   * session pin or fixed first key that the policy excludes is a conflict, not
+   * a hint to move the request to another credential.
    */
   private allowedEntriesForModel(
     config: CompactGateConfig,
@@ -193,14 +200,18 @@ export class ClaudeKeyPoolState {
     stickyNow: number,
     model?: string | null
   ): UpstreamApiKey[] {
-    const keyDenial = (entry: UpstreamApiKey, conflictWith?: string) =>
-      modelAccessDeniedError([{
+    const hasModel = typeof model === "string" && model.trim().length > 0;
+    const effectiveModel = (entry: UpstreamApiKey) => hasModel ? entry.model_override?.trim() || model : model;
+    const denialFor = (entry: UpstreamApiKey, conflictWith?: string) => modelAccessDeniedError([
+      routeModelAccessLayer("claude.primary", config.claude.primary.model_access),
+      ...(entry.model_access ? [{
         label: keyModelAccessLabel("claude.primary", entry),
         policy: entry.model_access
-      }], model, conflictWith);
+      }] : [])
+    ], effectiveModel(entry), conflictWith);
     if (config.claude.primary.rotation_opt_out === true) {
       const first = entries[0];
-      const denial = keyDenial(first, `fixed key "${first.label || first.id}"`);
+      const denial = denialFor(first, `fixed key "${first.label || first.id}"`);
       if (denial) throw denial;
       return [first];
     }
@@ -208,16 +219,16 @@ export class ClaudeKeyPoolState {
       const pin = this.sessionStickiness.get(sessionKey);
       if (pin && pin.expiresAt > stickyNow) {
         const pinned = entries.find((entry) => credentialCandidateId(profileId, entry.id) === pin.keyId);
-        const denial = pinned ? keyDenial(pinned, `pinned key "${pinned.label || pinned.id}"`) : null;
+        const denial = pinned ? denialFor(pinned, `pinned key "${pinned.label || pinned.id}"`) : null;
         if (denial) throw denial;
       }
     }
-    const allowed = entries.filter((entry) => modelAccessAllows(entry.model_access, model));
+    const allowed = entries.filter((entry) => !denialFor(entry));
     if (allowed.length === 0) {
-      const denied = entries.find((entry) => !modelAccessAllows(entry.model_access, model)) ?? entries[0];
-      throw keyDenial(denied) ?? new ModelAccessDeniedError(
-        `Model "${model?.trim() || "(unknown)"}" is not allowed by any key in claude.primary.`,
-        model?.trim() || null
+      const denied = entries.find((entry) => denialFor(entry)) ?? entries[0];
+      throw denialFor(denied) ?? new ModelAccessDeniedError(
+        `Model "${effectiveModel(denied)?.trim() || "(unknown)"}" is not allowed by any key in claude.primary.`,
+        effectiveModel(denied)?.trim() || null
       );
     }
     return allowed;
@@ -281,13 +292,19 @@ export class ClaudeKeyPoolState {
     profileId: string | null,
     sessionKey: string | null,
     config: CompactGateConfig,
-    reason: ClaudeKeySelectionReason
+    reason: ClaudeKeySelectionReason,
+    modelOverride: string | null
   ): ClaudeKeySelection {
     const composite = credentialCandidateId(profileId, key.id);
     const health = this.healthFor(composite);
     health.inFlight += 1;
     // The reservation WeakMap is keyed by this exact object; never copy it.
-    const selection: ClaudeKeySelection = { keyId: key.id, apiKey: key.api_key, reason };
+    const selection: ClaudeKeySelection = {
+      keyId: key.id,
+      apiKey: key.api_key,
+      reason,
+      ...(modelOverride ? { modelOverride } : {})
+    };
     this.reservations.set(selection, {
       health, version: health.version, composite, profileId, keyId: key.id, sessionKey,
       sessionPin: sessionKey ? this.sessionStickiness.get(sessionKey) : undefined,
