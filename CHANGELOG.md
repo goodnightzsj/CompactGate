@@ -1,3 +1,10 @@
+## 2026-12-31 · 日志页导出全部诊断 JSON
+
+日志页在“导出全部 CSV”旁新增“导出全部 JSON”：按当前筛选游标分页读取全部匹配记录（上限 2000），以与“导出 JSON”相同的脱敏白名单生成诊断 JSON（`filters` 记录当前筛选）。
+
+- 日志页（`src/ui/logs/LogsPage.tsx`）：`exportAllState` 记录 `format: "csv" | "json"`；`exportAllLogs(format)` 共用 `collectLogPages` 分页与进度/上限/错误处理，完成时 JSON 调用 `downloadLogExport(collection.entries, exportFilters())`、CSV 调用 `downloadLogCsv`；页头新增 `.logs-export-all-json`“导出全部 JSON”按钮，导出进行中两个按钮均禁用且当前按钮显示 `导出中 N...`。
+- 测试（`test/ui-log-export.test.tsx`）：新增两页游标导出的 JSON 用例（断言 `downloadLogExport` 收到两页记录与 `search`/`host` 筛选、下载文件名 `.json`、完成通知）；全量已加载时两个按钮均禁用的断言。
+
 ## 2026-12-31 · 仪表盘分布面板导出 CSV
 
 仪表盘剩余分布面板补齐“导出 CSV”：来源分布、响应模型、端点分布、状态码分布、凭据分布、档案分布、Claude 场景、结果分布、错误摘要与搜索回退。

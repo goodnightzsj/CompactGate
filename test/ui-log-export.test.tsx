@@ -14,6 +14,7 @@ import {
   serializeLogExport,
   type LogExportFilters
 } from "../src/ui/logs/log-export.js";
+import * as logExport from "../src/ui/logs/log-export.js";
 import type { RequestLogEntry, RequestLogPage } from "../src/shared/types.js";
 
 vi.mock("../src/ui/logs/useNarrowViewport.js", () => ({ useNarrowViewport: () => false, useMediaQuery: () => true }));
@@ -244,6 +245,61 @@ describe("log diagnostics export", () => {
     }
   });
 
+  it("exports every matching page as diagnostics JSON with the active filters", async () => {
+    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+    vi.stubGlobal("IntersectionObserver", Observer);
+    vi.stubGlobal("scrollTo", noop);
+    const createObjectURL = vi.fn((_blob: Blob) => "blob:mock");
+    const revokeObjectURL = vi.fn((_url: string) => undefined);
+    vi.stubGlobal("URL", Object.assign(URL, { createObjectURL, revokeObjectURL }));
+    let downloadedName = "";
+    vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(function (this: HTMLAnchorElement) {
+      downloadedName = this.download;
+    });
+    const downloadSpy = vi.spyOn(logExport, "downloadLogExport");
+    const pagePayload = (logs: RequestLogEntry[], hasMore: boolean, next: number | null) => ({
+      logs, limit: 200, offset: 0, total: 2, all_total: 2, has_more: hasMore, next_before_sequence: next,
+      counts: { all: 2, primary: 2, compact: 0, claude: 0 },
+      provider_counts: { all: 2, openai: 2, claude: 0 },
+      status_counts: { all: 2, normal: 2, error: 0 },
+      host_counts: []
+    });
+    const fetchMock = vi.fn(async (url: string) => {
+      if (url.includes("before_sequence=10")) return Response.json(pagePayload([log("row-2")], false, null));
+      return Response.json(pagePayload([log("row-1")], true, 10));
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    const container = document.createElement("div");
+    document.body.append(container);
+    const root = createRoot(container);
+    try {
+      await act(async () => {
+        root.render(<LogsPage {...logsProps([log("row-1")], {
+          hasMoreLogs: true,
+          totalLogCount: 2,
+          searchFilter: "gpt",
+          hostFilter: "upstream.example"
+        })} />);
+      });
+      const button = container.querySelector<HTMLButtonElement>(".logs-export-all-json")!;
+      expect(button.textContent).toBe("导出全部 JSON");
+      expect(button.disabled).toBe(false);
+      await act(async () => { button.click(); });
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+      expect(String(fetchMock.mock.calls[1][0])).toContain("before_sequence=10");
+      expect(downloadSpy).toHaveBeenCalledTimes(1);
+      expect(downloadSpy.mock.calls[0][0].map((entry) => entry.request_id)).toEqual(["row-1", "row-2"]);
+      expect(downloadSpy.mock.calls[0][1]).toMatchObject({ search: "gpt", host: "upstream.example" });
+      expect(createObjectURL).toHaveBeenCalledOnce();
+      expect(downloadedName).toMatch(/^compactgate-logs-.*\.json$/);
+      const notice = container.querySelector(".logs-export-notice span");
+      expect(notice?.getAttribute("role")).toBe("status");
+      expect(notice?.textContent).toBe("已导出全部 2 条。");
+    } finally {
+      await act(async () => root.unmount());
+    }
+  });
+
   it("disables export-all when every row is loaded and reports failures", async () => {
     vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
     vi.stubGlobal("IntersectionObserver", Observer);
@@ -256,6 +312,9 @@ describe("log diagnostics export", () => {
       const disabled = container.querySelector<HTMLButtonElement>(".logs-export-all-csv")!;
       expect(disabled.disabled).toBe(true);
       expect(disabled.title).toBe("当前筛选结果已全部加载，可直接导出");
+      const disabledJson = container.querySelector<HTMLButtonElement>(".logs-export-all-json")!;
+      expect(disabledJson.disabled).toBe(true);
+      expect(disabledJson.title).toBe("当前筛选结果已全部加载，可直接导出");
     } finally {
       await act(async () => root.unmount());
     }

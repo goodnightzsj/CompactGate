@@ -215,9 +215,9 @@ export function LogsPage({
   const [showAllColumns, setShowAllColumns] = useState(true);
   const [exportAllState, setExportAllState] = useState<
     | { status: "idle" }
-    | { status: "running"; loaded: number }
-    | { status: "done"; count: number; truncated: boolean; total: number }
-    | { status: "error"; message: string }
+    | { status: "running"; loaded: number; format: "csv" | "json" }
+    | { status: "done"; count: number; truncated: boolean; total: number; format: "csv" | "json" }
+    | { status: "error"; message: string; format: "csv" | "json" }
   >({ status: "idle" });
   const keyboardHintId = useId();
   const searchInputRef = useRef<HTMLInputElement>(null);
@@ -675,24 +675,28 @@ export function LogsPage({
     };
   }
 
-  async function exportAllLogsCsv() {
+  async function exportAllLogs(format: "csv" | "json") {
     if (exportAllState.status === "running") return;
-    setExportAllState({ status: "running", loaded: 0 });
+    setExportAllState({ status: "running", loaded: 0, format });
     try {
       const query = exportAllQuery();
       const collection = await collectLogPages(
         (beforeSequence) => fetchLogPage({ ...query, beforeSequence }),
-        { onProgress: (loaded) => setExportAllState({ status: "running", loaded }) }
+        { onProgress: (loaded) => setExportAllState({ status: "running", loaded, format }) }
       );
-      if (collection.entries.length > 0) downloadLogCsv(collection.entries);
+      if (collection.entries.length > 0) {
+        if (format === "json") downloadLogExport(collection.entries, exportFilters());
+        else downloadLogCsv(collection.entries);
+      }
       setExportAllState({
         status: "done",
         count: collection.entries.length,
         truncated: collection.truncated,
-        total: collection.total
+        total: collection.total,
+        format
       });
     } catch (cause) {
-      setExportAllState({ status: "error", message: errorSummary(cause) });
+      setExportAllState({ status: "error", message: errorSummary(cause), format });
     }
   }
 
@@ -831,14 +835,29 @@ export function LogsPage({
           </button>
           <button
             type="button"
+            className="btn btn-sm logs-export-all-json"
+            disabled={exportAllState.status === "running" || !hasMoreLogs}
+            title={hasMoreLogs
+              ? `按当前筛选分页读取全部匹配记录并导出脱敏诊断 JSON（最多 ${LOG_EXPORT_ALL_MAX_ROWS} 条，不含正文、请求头、凭据与自由文本错误）`
+              : "当前筛选结果已全部加载，可直接导出"}
+            onClick={() => void exportAllLogs("json")}
+          >
+            {exportAllState.status === "running" && exportAllState.format === "json"
+              ? `导出中 ${exportAllState.loaded}...`
+              : "导出全部 JSON"}
+          </button>
+          <button
+            type="button"
             className="btn btn-sm logs-export-all-csv"
             disabled={exportAllState.status === "running" || !hasMoreLogs}
             title={hasMoreLogs
               ? `按当前筛选分页读取全部匹配记录并导出脱敏 CSV（最多 ${LOG_EXPORT_ALL_MAX_ROWS} 条，不含正文、请求头、凭据与自由文本错误）`
               : "当前筛选结果已全部加载，可直接导出"}
-            onClick={() => void exportAllLogsCsv()}
+            onClick={() => void exportAllLogs("csv")}
           >
-            {exportAllState.status === "running" ? `导出中 ${exportAllState.loaded}...` : "导出全部 CSV"}
+            {exportAllState.status === "running" && exportAllState.format === "csv"
+              ? `导出中 ${exportAllState.loaded}...`
+              : "导出全部 CSV"}
           </button>
           <CopyActionButton
             className="logs-copy-filter-link"
