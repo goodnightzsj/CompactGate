@@ -1,3 +1,14 @@
+## 2027-01-01 · 百分位引擎改为单次扫描 + JS 排序（Round 164）
+
+统计快照此前执行三条独立的 SQL 百分位查询：趋势（`readTrendPercentiles`，按小时/日分区 8 个窗口分支）、模型与端点（`readDimensionPercentiles`，8 个窗口分支）、范围（`readRangePercentiles`，4 个窗口分支）。每条都重新扫描 `request_logs` 并重算 `post_first_token_ms` / `generation_tps` 表达式，20 个 `ROW_NUMBER()` 窗口排序占满统计耗时的大头；上一周期的 `readRangeSummary` 同样把指标与 4 个窗口分支合并为一条重查询。
+
+- `src/server/logger-analytics-percentiles.ts`（−103，295 → 192 行）：删除上述四个 SQL 窗口查询及 `PERCENTILE_BASE_SQL` / `PERCENTILE_VALID_SQL` / `PERCENTILE_RANK_SQL` 常量；新增 `readSnapshotPercentiles(db, from, to, filter, calendar, includeDimensions)`：一条 SELECT 读取 `hour` / `day` /（可选）`model_key` / `endpoint_key` 与四项有效样本列，在 JS 中按 `PERCENTILE_COLUMNS` 一次分组（范围、小时、日、模型、端点），每个数组排序后按与旧 SQL 完全相同的 `floor(n * p + 0.999999)` 公式取 P50/P95，返回 `SnapshotPercentiles`（`range` / `hourly` / `daily` / `byModel` / `byEndpoint`）。
+- `src/server/logger-analytics.ts`（+3，789 → 792 行）：`readStatsSnapshot` 调用一次 `readSnapshotPercentiles`（usage 视图传 `includeDimensions=false`，跳过模型/端点列与分区），趋势、`by_model`、`by_endpoint` 与 `summary` 百分位全部取自该结果；`readSummary` 新增可选 `percentiles` 参数，快照路径直接传入；上一周期与概览近 5 分钟路径改为 `readSnapshotPercentiles(..., null, false).range`，上一周期指标改回 `readSummaryMetric`。
+- `src/server/logger-analytics-sql.ts`（−18，393 → 375 行）：移除仅供 `readRangeSummary` 使用的 `METRIC_COLUMN_NAMES` 导出。
+- 行为变化：生成速率百分位（`generation_*_tps`）为小数时不再返回 `null`——旧引擎经 `readNullableNumber` 读取，会把非整数实数丢弃为 `null`；现在返回真实数值（如 246.8）。此外空字符串模型名在百分位分区中并入 `null` 桶（旧实现按两个 SQL 分组后互相覆盖）。其余范围、模型、端点、小时/日趋势与上一周期百分位与旧实现逐项一致（随机 5000 行 × 6 种筛选 × 11 种形状的差分比对）。
+- 新增测试：`test/logger-analytics-percentiles.test.ts` 增加小数生成速率百分位用例（`summary` / `by_model` / `trend` / `daily_trend`）。
+- 基准（合成 10 万行 / 30 天）：完整统计快照（`calendar_tz` + `compare=previous`）中位耗时 3006ms → 1537ms；百分位部分 675 + 786 + 193 = 1654ms → 单次扫描 103ms；上一周期摘要 687ms → 237ms。
+
 ## 2027-01-01 · 共享分面结果解析器（Round 163）
 
 `logger-page.ts` 的筛选分面查询（`readFilteredFacets`）与无筛选分面查询（`readUnfilteredFacets`）各自内联了一份相同的 `UNION ALL` 维度行解析循环（`total` / `all_total` / `route` / `status` / `host` / `model` 与排序）。

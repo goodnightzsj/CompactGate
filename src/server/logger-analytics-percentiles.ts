@@ -3,17 +3,19 @@ import {
   LOG_DISPLAY_ENDPOINT_SQL,
   LOG_EFFECTIVE_MODEL_SQL,
   LOG_GENERATION_TPS_SQL,
-  LOG_POST_FIRST_TOKEN_MS_SQL,
-  readNullableNumber,
-  readNumber
+  LOG_POST_FIRST_TOKEN_MS_SQL
 } from "./logger-helpers.js";
-import { METRIC_COLUMN_NAMES, METRIC_SQL, analyticsRowsSql } from "./logger-analytics-sql.js";
 
 /**
- * Latency percentile engine shared by every stats snapshot shape. All queries
- * read the same closed set of four columns and rank with the same formula, so
- * a partition's P50/P95 matches the range percentiles when it is the only
- * partition and trend buckets stay exact instead of averaging bucket averages.
+ * Latency percentile engine shared by every stats snapshot shape. One scan
+ * reads the same closed set of four columns (the two stored samples plus the
+ * derived post-first-token tail and generation rate) and every partition ranks
+ * with the same formula, so a partition's P50/P95 matches the range percentiles
+ * when it is the only partition and trend buckets stay exact instead of
+ * averaging bucket averages. Ranking runs in JS over the scanned values because
+ * SQLite has no percentile aggregate: a window ROW_NUMBER per metric and
+ * partition sorts the range once per shape, while JS sorting the scanned arrays
+ * reuses the single scan for range, trend and dimension partitions at once.
  */
 
 /** Scope filter suffix and bound params shared by every stats statement. */
@@ -40,6 +42,15 @@ export type PercentileSet = Record<PercentileColumn, PercentileSummary>;
 type PercentilePair = Pick<PercentileSummary, "p50" | "p95">;
 export type TrendPercentileBucket = Partial<Record<PercentileColumn, PercentilePair>>;
 
+/** Every percentile shape a stats snapshot reads from one range scan. */
+export interface SnapshotPercentiles {
+  range: PercentileSet;
+  hourly: Map<string, TrendPercentileBucket>;
+  daily: Map<string, TrendPercentileBucket>;
+  byModel: Map<string | null, PercentileSet>;
+  byEndpoint: Map<string | null, PercentileSet>;
+}
+
 const PERCENTILE_COLUMNS: readonly PercentileColumn[] = [
   "duration_ms",
   "first_token_ms",
@@ -47,29 +58,16 @@ const PERCENTILE_COLUMNS: readonly PercentileColumn[] = [
   "generation_tps"
 ];
 
-// Each latency percentile reads one closed set of columns: the two stored
-// samples plus the derived post-first-token tail, which reuses the shared
-// filter expression so its valid rows match the log filter exactly. The
-// generation rate derives from the stored generation sample under the same
-// validity rules as the per-log label.
-const PERCENTILE_BASE_SQL = `
-  duration_ms,
-  first_token_ms,
-  ${LOG_POST_FIRST_TOKEN_MS_SQL} AS post_first_token_ms,
-  ${LOG_GENERATION_TPS_SQL} AS generation_tps
-`;
+// Stored samples are valid only when they are non-negative numbers; the two
+// derived columns already read as NULL unless their shared expressions are valid.
+const VALID_DURATION_SQL = "typeof(duration_ms) IN ('integer', 'real') AND duration_ms >= 0";
+const VALID_FIRST_TOKEN_SQL = "typeof(first_token_ms) IN ('integer', 'real') AND first_token_ms >= 0";
 
-const PERCENTILE_VALID_SQL: Record<PercentileColumn, string> = {
-  duration_ms: "typeof(duration_ms) IN ('integer', 'real') AND duration_ms >= 0",
-  first_token_ms: "typeof(first_token_ms) IN ('integer', 'real') AND first_token_ms >= 0",
-  post_first_token_ms: "post_first_token_ms IS NOT NULL",
-  generation_tps: "generation_tps IS NOT NULL"
-};
+type MetricSamples = Record<PercentileColumn, number[]>;
 
-const PERCENTILE_RANK_SQL = `
-  MAX(CASE WHEN row_number = CAST(row_count * 0.50 + 0.999999 AS INTEGER) THEN value END) AS p50,
-  MAX(CASE WHEN row_number = CAST(row_count * 0.95 + 0.999999 AS INTEGER) THEN value END) AS p95
-`;
+function emptyMetricSamples(): MetricSamples {
+  return { duration_ms: [], first_token_ms: [], post_first_token_ms: [], generation_tps: [] };
+}
 
 function emptyPercentileSet(): PercentileSet {
   return {
@@ -80,216 +78,115 @@ function emptyPercentileSet(): PercentileSet {
   };
 }
 
-function readPercentileSummary(row: Record<string, unknown> | undefined): PercentileSummary {
-  return {
-    p50: readNullableNumber(row?.p50),
-    p95: readNullableNumber(row?.p95),
-    samples: readNumber(row?.samples)
-  };
+// Same rank formula the SQL window engine used: the one-based position
+// CAST(samples * p + 0.999999 AS INTEGER) in ascending order, which is
+// ceil(samples * p) for the two fixed fractions.
+function percentilePair(values: number[]): PercentilePair | null {
+  if (values.length === 0) return null;
+  values.sort((left, right) => left - right);
+  const at = (fraction: number) => values[Math.floor(values.length * fraction + 0.999999) - 1];
+  return { p50: at(0.5), p95: at(0.95) };
 }
 
-function percentileMetric(value: unknown): PercentileColumn | null {
-  return typeof value === "string" && (PERCENTILE_COLUMNS as readonly string[]).includes(value)
-    ? value as PercentileColumn
-    : null;
-}
-
-function readPartitionKey(value: unknown): string | null {
-  return typeof value === "string" && value.length > 0 ? value : null;
-}
-
-// One scan serves all four metrics: the filtered rows are materialized once and
-// each metric ranks its own valid subset inside the same query. Before this,
-// every snapshot walked the range four times per shape (summary, model,
-// endpoint, trend) for the same window.
-export function readRangePercentiles(
-  db: DatabaseSync,
-  from: string,
-  to: string,
-  filter: StatsScopeFilter
-): PercentileSet {
-  const branches = PERCENTILE_COLUMNS.map((column) => `
-    SELECT '${column}' AS metric, ${column} AS value,
-      ROW_NUMBER() OVER (ORDER BY ${column}) AS row_number,
-      COUNT(*) OVER () AS row_count
-    FROM base WHERE ${PERCENTILE_VALID_SQL[column]}`).join(" UNION ALL ");
-  const rows = db.prepare(`
-    WITH base AS MATERIALIZED (
-      SELECT ${PERCENTILE_BASE_SQL}
-      FROM request_logs
-      WHERE time >= ? AND time < ?${filter.sql}
-    ),
-    ranked AS (${branches})
-    SELECT metric, ${PERCENTILE_RANK_SQL}, MAX(row_count) AS samples
-    FROM ranked GROUP BY metric
-  `).all(from, to, ...filter.params) as Array<Record<string, unknown>>;
+function percentileSet(samples: MetricSamples): PercentileSet {
   const set = emptyPercentileSet();
-  for (const row of rows) {
-    const metric = percentileMetric(row.metric);
-    if (metric) set[metric] = readPercentileSummary(row);
+  for (const column of PERCENTILE_COLUMNS) {
+    const pair = percentilePair(samples[column]);
+    if (pair) set[column] = { ...pair, samples: samples[column].length };
   }
   return set;
 }
 
-const METRIC_NULL_PADDING = METRIC_COLUMN_NAMES.map(() => "NULL").join(", ");
-
-/**
- * Range metric aggregates and latency percentiles from one materialized
- * analytics_rows scan. Used where both are needed for the same range (the
- * previous-period comparison) so the range is not read twice. The analytics_rows
- * projection already nulls invalid duration / first-token samples and computes
- * the derived post-first-token and generation-rate columns, so the same
- * PERCENTILE_VALID_SQL rules apply to its columns.
- */
-export function readRangeSummary(
-  db: DatabaseSync,
-  from: string,
-  to: string,
-  filter: StatsScopeFilter
-): { metricRow: Record<string, unknown>; percentiles: PercentileSet } {
-  const branches = PERCENTILE_COLUMNS.map((column) => `
-    SELECT '${column}' AS metric, ${column} AS value,
-      ROW_NUMBER() OVER (ORDER BY ${column}) AS row_number,
-      COUNT(*) OVER () AS row_count
-    FROM analytics_rows WHERE ${PERCENTILE_VALID_SQL[column]}`).join(" UNION ALL ");
-  const statement = db.prepare(`
-    WITH analytics_rows AS MATERIALIZED (${analyticsRowsSql(filter.sql)}),
-    summary AS (SELECT ${METRIC_SQL} FROM analytics_rows),
-    ranked AS (${branches}),
-    percentiles AS (SELECT metric, ${PERCENTILE_RANK_SQL}, MAX(row_count) AS samples FROM ranked GROUP BY metric)
-    SELECT 'summary' AS kind, NULL AS metric, NULL AS p50, NULL AS p95, NULL AS samples, summary.* FROM summary
-    UNION ALL SELECT 'percentile', metric, p50, p95, samples, ${METRIC_NULL_PADDING} FROM percentiles
-  `);
-  statement.setReadBigInts(true);
-  const rows = statement.all(from, to, ...filter.params) as Array<Record<string, unknown>>;
-  const set = emptyPercentileSet();
-  let metricRow: Record<string, unknown> = {};
-  for (const row of rows) {
-    if (row.kind === "summary") {
-      metricRow = row;
-      continue;
+function trendBuckets(samples: Map<string, MetricSamples>): Map<string, TrendPercentileBucket> {
+  const buckets = new Map<string, TrendPercentileBucket>();
+  for (const [key, metricSamples] of samples) {
+    const bucket: TrendPercentileBucket = {};
+    for (const column of PERCENTILE_COLUMNS) {
+      const pair = percentilePair(metricSamples[column]);
+      if (pair) bucket[column] = pair;
     }
-    const metric = percentileMetric(row.metric);
-    // The statement reads bigints so the summary metrics keep the safe-integer
-    // guard; percentile values are small integers, so convert them back for
-    // the nullable number reader.
-    if (metric) set[metric] = readPercentileSummary({
-      p50: typeof row.p50 === "bigint" ? Number(row.p50) : row.p50,
-      p95: typeof row.p95 === "bigint" ? Number(row.p95) : row.p95,
-      samples: row.samples
-    });
+    buckets.set(key, bucket);
   }
-  return { metricRow, percentiles: set };
+  return buckets;
 }
 
-// Per-partition latency percentiles use the same rank formula as the range
-// percentiles, partitioned by the dimension's grouping expression so a
-// partition's P50/P95 matches the range percentiles when it is the only
-// partition. The model and endpoint dimensions share one scan: both keys are
-// projected once and each metric ranks them in its own branch.
-const DIMENSION_PERCENTILE_KEYS = [
-  { dimension: "model", keyColumn: "model_key" },
-  { dimension: "endpoint", keyColumn: "endpoint_key" }
-] as const;
-
-export function readDimensionPercentiles(
-  db: DatabaseSync,
-  from: string,
-  to: string,
-  filter: StatsScopeFilter
-): { byModel: Map<string | null, PercentileSet>; byEndpoint: Map<string | null, PercentileSet> } {
-  const branches = DIMENSION_PERCENTILE_KEYS.flatMap(({ dimension, keyColumn }) =>
-    PERCENTILE_COLUMNS.map((column) => `
-      SELECT '${dimension}' AS dimension, '${column}' AS metric, ${keyColumn} AS partition_key, ${column} AS value,
-        ROW_NUMBER() OVER (PARTITION BY ${keyColumn} ORDER BY ${column}) AS row_number,
-        COUNT(*) OVER (PARTITION BY ${keyColumn}) AS row_count
-      FROM base WHERE ${PERCENTILE_VALID_SQL[column]}`)).join(" UNION ALL ");
-  const rows = db.prepare(`
-    WITH base AS MATERIALIZED (
-      SELECT (${LOG_EFFECTIVE_MODEL_SQL}) AS model_key, (${LOG_DISPLAY_ENDPOINT_SQL}) AS endpoint_key, ${PERCENTILE_BASE_SQL}
-      FROM request_logs
-      WHERE time >= ? AND time < ?${filter.sql}
-    ),
-    ranked AS (${branches})
-    SELECT dimension, metric, partition_key, ${PERCENTILE_RANK_SQL}, MAX(row_count) AS samples
-    FROM ranked GROUP BY dimension, metric, partition_key
-  `).all(from, to, ...filter.params) as Array<Record<string, unknown>>;
-  const byModel = new Map<string | null, PercentileSet>();
-  const byEndpoint = new Map<string | null, PercentileSet>();
-  for (const row of rows) {
-    const metric = percentileMetric(row.metric);
-    if (!metric) continue;
-    const target = row.dimension === "model" ? byModel : row.dimension === "endpoint" ? byEndpoint : null;
-    if (!target) continue;
-    const key = readPartitionKey(row.partition_key);
-    let set = target.get(key);
-    if (!set) {
-      set = emptyPercentileSet();
-      target.set(key, set);
-    }
-    set[metric] = readPercentileSummary(row);
-  }
-  return { byModel, byEndpoint };
+function partitionSets(samples: Map<string | null, MetricSamples>): Map<string | null, PercentileSet> {
+  const sets = new Map<string | null, PercentileSet>();
+  for (const [key, metricSamples] of samples) sets.set(key, percentileSet(metricSamples));
+  return sets;
 }
 
-// Per-bucket latency percentiles use the same closed-set columns and rank
-// formula as the range percentiles, partitioned by UTC hour and (when
-// calendar_tz is set) by the viewer's calendar day. One pass over the range
-// produces every metric and both partitions so hourly and daily trend rows
-// carry exact percentiles rather than an average of bucket averages. Rows
-// without a valid sample for a closed-set column are excluded from that
-// bucket's count.
-export function readTrendPercentiles(
+function partitionKey(value: unknown): string | null {
+  return typeof value === "string" && value.length > 0 ? value : null;
+}
+
+function metricBucket<K>(buckets: Map<K, MetricSamples>, key: K): MetricSamples {
+  let samples = buckets.get(key);
+  if (!samples) {
+    samples = emptyMetricSamples();
+    buckets.set(key, samples);
+  }
+  return samples;
+}
+
+function percentileScanSql(filterSql: string, calendarOffsetSql: string | null, includeDimensions: boolean): string {
+  const dimensionColumns = includeDimensions
+    ? `(${LOG_EFFECTIVE_MODEL_SQL}) AS model_key, (${LOG_DISPLAY_ENDPOINT_SQL}) AS endpoint_key,`
+    : "";
+  return `
+    SELECT
+      substr(time, 1, 13) AS hour,
+      ${calendarOffsetSql ? `date(time, ${calendarOffsetSql})` : "NULL"} AS day,
+      ${dimensionColumns}
+      CASE WHEN ${VALID_DURATION_SQL} THEN duration_ms END AS duration_ms,
+      CASE WHEN ${VALID_FIRST_TOKEN_SQL} THEN first_token_ms END AS first_token_ms,
+      ${LOG_POST_FIRST_TOKEN_MS_SQL} AS post_first_token_ms,
+      ${LOG_GENERATION_TPS_SQL} AS generation_tps
+    FROM request_logs
+    WHERE time >= ? AND time < ?${filterSql}
+  `;
+}
+
+export function readSnapshotPercentiles(
   db: DatabaseSync,
   from: string,
   to: string,
   filter: StatsScopeFilter,
-  calendar: TrendCalendar | null
-): { hourly: Map<string, TrendPercentileBucket>; daily: Map<string, TrendPercentileBucket> } {
-  const branches: string[] = [];
-  for (const column of PERCENTILE_COLUMNS) {
-    const valid = PERCENTILE_VALID_SQL[column];
-    branches.push(`
-      SELECT '${column}' AS metric, 'hour' AS kind, hour AS key, ${column} AS value,
-        ROW_NUMBER() OVER (PARTITION BY hour ORDER BY ${column}) AS row_number,
-        COUNT(*) OVER (PARTITION BY hour) AS row_count
-      FROM base WHERE ${valid}`);
-    if (calendar) {
-      branches.push(`
-        SELECT '${column}' AS metric, 'day' AS kind, day AS key, ${column} AS value,
-          ROW_NUMBER() OVER (PARTITION BY day ORDER BY ${column}) AS row_number,
-          COUNT(*) OVER (PARTITION BY day) AS row_count
-        FROM base WHERE ${valid}`);
+  calendar: TrendCalendar | null,
+  includeDimensions = true
+): SnapshotPercentiles {
+  // calendar.offsetSql placeholders appear in the SELECT list before the WHERE
+  // placeholders, so its params are bound first; the scope filter binds after
+  // the range placeholders.
+  const rows = db.prepare(percentileScanSql(filter.sql, calendar?.offsetSql ?? null, includeDimensions))
+    .all(...(calendar ? calendar.params : []), from, to, ...filter.params) as Array<Record<string, unknown>>;
+  const range = emptyMetricSamples();
+  const hourly = new Map<string, MetricSamples>();
+  const daily = new Map<string, MetricSamples>();
+  const byModel = new Map<string | null, MetricSamples>();
+  const byEndpoint = new Map<string | null, MetricSamples>();
+  for (const row of rows) {
+    const hourKey = `${String(row.hour)}:00:00.000Z`;
+    const dayKey = calendar ? String(row.day) : null;
+    const modelKey = includeDimensions ? partitionKey(row.model_key) : null;
+    const endpointKey = includeDimensions ? partitionKey(row.endpoint_key) : null;
+    for (const column of PERCENTILE_COLUMNS) {
+      const value = row[column];
+      if (typeof value !== "number") continue;
+      range[column].push(value);
+      metricBucket(hourly, hourKey)[column].push(value);
+      if (dayKey !== null) metricBucket(daily, dayKey)[column].push(value);
+      if (includeDimensions) {
+        metricBucket(byModel, modelKey)[column].push(value);
+        metricBucket(byEndpoint, endpointKey)[column].push(value);
+      }
     }
   }
-  // calendar.offsetSql placeholders appear in the SELECT list before the
-  // WHERE placeholders, so its params are bound first; the route scope binds
-  // after the range placeholders.
-  const rows = db.prepare(`
-    WITH base AS MATERIALIZED (
-      SELECT
-        substr(time, 1, 13) AS hour,
-        ${calendar ? `date(time, ${calendar.offsetSql})` : "NULL"} AS day,
-        ${PERCENTILE_BASE_SQL}
-      FROM request_logs
-      WHERE time >= ? AND time < ?${filter.sql}
-    ),
-    ranked AS (${branches.join(" UNION ALL ")})
-    SELECT metric, kind, key, ${PERCENTILE_RANK_SQL}
-    FROM ranked GROUP BY metric, kind, key
-  `).all(...(calendar ? calendar.params : []), from, to, ...filter.params) as Array<Record<string, unknown>>;
-  const hourly = new Map<string, TrendPercentileBucket>();
-  const daily = new Map<string, TrendPercentileBucket>();
-  for (const row of rows) {
-    const metric = percentileMetric(row.metric);
-    if (!metric) continue;
-    const entry = { p50: readNullableNumber(row.p50), p95: readNullableNumber(row.p95) };
-    const target = row.kind === "hour" ? hourly : row.kind === "day" ? daily : null;
-    if (!target) continue;
-    const key = row.kind === "hour" ? `${String(row.key)}:00:00.000Z` : String(row.key);
-    const bucket = target.get(key) ?? {};
-    bucket[metric] = entry;
-    target.set(key, bucket);
-  }
-  return { hourly, daily };
+  return {
+    range: percentileSet(range),
+    hourly: trendBuckets(hourly),
+    daily: trendBuckets(daily),
+    byModel: partitionSets(byModel),
+    byEndpoint: partitionSets(byEndpoint)
+  };
 }

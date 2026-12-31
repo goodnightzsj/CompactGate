@@ -43,10 +43,7 @@ import {
   type SlowestKind
 } from "./logger-analytics-sql.js";
 import {
-  readDimensionPercentiles,
-  readRangePercentiles,
-  readRangeSummary,
-  readTrendPercentiles,
+  readSnapshotPercentiles,
   type PercentileSet,
   type PercentileSummary
 } from "./logger-analytics-percentiles.js";
@@ -168,9 +165,9 @@ function readStatsSnapshot(db: DatabaseSync, options: LogStatsOptions): LogAnaly
   const mappings = rows.filter(row => row.dimension === "mapping");
   const summaryMetric = readMetric(rows.find(row => row.dimension === "summary")!);
   const dailyRows = new Map(rows.filter(row => row.dimension === "day").map(row => [row.key1, row]));
-  const trendPercentileRows = readTrendPercentiles(db, options.from, options.to, filter, calendar);
+  const snapshotPercentiles = readSnapshotPercentiles(db, options.from, options.to, filter, calendar, options.view !== "usage");
   const trendPercentiles = (key: string, bucket: "hourly" | "daily"): LogTrendPercentiles =>
-    readPercentileFields(trendPercentileRows[bucket].get(key));
+    readPercentileFields(snapshotPercentiles[bucket].get(key));
 
   // The model picker keeps every model in the current scope so switching
   // models never requires clearing the filter first; only the model filter
@@ -247,7 +244,7 @@ function readStatsSnapshot(db: DatabaseSync, options: LogStatsOptions): LogAnaly
       overview: null
     };
   }
-  const { byModel: modelPercentiles, byEndpoint: endpointPercentiles } = readDimensionPercentiles(db, options.from, options.to, filter);
+  const { byModel: modelPercentiles, byEndpoint: endpointPercentiles } = snapshotPercentiles;
   const slowest = readSlowestLists(db, options);
   return {
     ...common,
@@ -273,7 +270,7 @@ function readStatsSnapshot(db: DatabaseSync, options: LogStatsOptions): LogAnaly
       };
     }),
     range: options,
-    summary: readSummary(db, options, summaryMetric),
+    summary: readSummary(db, options, summaryMetric, snapshotPercentiles.range),
     ...(options.compare === "previous" ? { previous: readPreviousPeriod(db, options) } : {}),
     by_route: routes.map((row) => ({
       route: normalizeRoute(row.key1),
@@ -513,26 +510,32 @@ function readPreviousUsagePeriod(
   };
 }
 
-function readSummary(db: DatabaseSync, options: LogStatsOptions, metric?: LogStatsMetric): LogStatsSummary {
+function readSummary(
+  db: DatabaseSync,
+  options: LogStatsOptions,
+  metric?: LogStatsMetric,
+  percentiles?: PercentileSet
+): LogStatsSummary {
   const filter = statsScopeFilter(options);
-  // Without a precomputed metric (the previous-period comparison) the metric
-  // aggregates and percentiles share one materialized analytics_rows scan.
-  const combined = metric === undefined ? readRangeSummary(db, options.from, options.to, filter) : null;
-  const percentiles = combined ? combined.percentiles : readRangePercentiles(db, options.from, options.to, filter);
+  // The snapshot passes the percentiles its range scan already computed; the
+  // previous-period comparison and the five-minute overview read their own
+  // range percentiles, and a missing metric aggregate from its own scan.
+  const resolved = percentiles
+    ?? readSnapshotPercentiles(db, options.from, options.to, filter, null, false).range;
   return {
-    ...readUsageSummary(db, options, metric ?? readMetric(combined!.metricRow)),
-    duration_p50_ms: percentiles.duration_ms.p50,
-    duration_p95_ms: percentiles.duration_ms.p95,
-    first_token_p50_ms: percentiles.first_token_ms.p50,
-    first_token_p95_ms: percentiles.first_token_ms.p95,
-    post_first_token_p50_ms: percentiles.post_first_token_ms.p50,
-    post_first_token_p95_ms: percentiles.post_first_token_ms.p95,
-    generation_p50_tps: percentiles.generation_tps.p50,
-    generation_p95_tps: percentiles.generation_tps.p95,
-    duration_samples: percentiles.duration_ms.samples,
-    first_token_samples: percentiles.first_token_ms.samples,
-    post_first_token_samples: percentiles.post_first_token_ms.samples,
-    generation_samples: percentiles.generation_tps.samples
+    ...readUsageSummary(db, options, metric ?? readSummaryMetric(db, options.from, options.to, filter)),
+    duration_p50_ms: resolved.duration_ms.p50,
+    duration_p95_ms: resolved.duration_ms.p95,
+    first_token_p50_ms: resolved.first_token_ms.p50,
+    first_token_p95_ms: resolved.first_token_ms.p95,
+    post_first_token_p50_ms: resolved.post_first_token_ms.p50,
+    post_first_token_p95_ms: resolved.post_first_token_ms.p95,
+    generation_p50_tps: resolved.generation_tps.p50,
+    generation_p95_tps: resolved.generation_tps.p95,
+    duration_samples: resolved.duration_ms.samples,
+    first_token_samples: resolved.first_token_ms.samples,
+    post_first_token_samples: resolved.post_first_token_ms.samples,
+    generation_samples: resolved.generation_tps.samples
   };
 }
 

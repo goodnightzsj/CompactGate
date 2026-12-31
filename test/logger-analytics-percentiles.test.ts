@@ -172,6 +172,27 @@ describe("log analytics percentile queries", () => {
     });
   });
 
+  it("keeps fractional generation-rate percentiles instead of nulling reals", async () => {
+    const dir = await mkdtemp(path.join(os.tmpdir(), "compactgate-percentiles-"));
+    const logger = new RequestLogger(50, path.join(dir, "logs.sqlite"));
+    cleanup.push(async () => {
+      await logger.close();
+      await rm(dir, { recursive: true, force: true });
+    });
+    logger.add(entry({
+      request_id: "frac",
+      time: "2026-08-07T00:30:00.000Z",
+      response_model: "alpha",
+      generation_sample: sample(1234, 5000)
+    }));
+    const stats = logger.stats({ ...RANGE, calendar_tz: "UTC" });
+    expect(stats.summary.generation_p50_tps).toBeCloseTo(246.8);
+    expect(stats.summary.generation_p95_tps).toBeCloseTo(246.8);
+    expect(stats.by_model[0].generation_p50_tps).toBeCloseTo(246.8);
+    expect(stats.trend[0].generation_p50_tps).toBeCloseTo(246.8);
+    expect(stats.daily_trend?.[0].generation_p50_tps).toBeCloseTo(246.8);
+  });
+
   it("ranks the slowest requests per metric with its own validity and direction", async () => {
     const logger = await openLogger();
     const stats = logger.stats(RANGE);
