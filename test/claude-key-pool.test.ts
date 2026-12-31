@@ -198,6 +198,22 @@ describe("Claude key pool selection", () => {
     expect(picks.size).toBe(3);
   });
 
+  it("draws spread keys by in-flight load instead of a blind roll", () => {
+    const config = structuredClone(DEFAULT_CONFIG);
+    config.claude.primary.api_keys = [key("k1", "sk-1"), key("k2", "sk-2")];
+    config.claude.primary.key_strategy = "spread";
+    const state = new ClaudeKeyPoolState({ now: () => 1_000, random: () => 0.5 });
+    // Equal keys split the draw by roll; 0.5 lands on the second key.
+    const first = state.select(config, "claude-a", {})!;
+    expect(first.keyId).toBe("k2");
+    // While k2 is in flight, the same roll now prefers the idle k1 — the
+    // weighted draw the Codex pool already used for spread siblings.
+    const second = state.select(config, "claude-a", {})!;
+    expect(second.keyId).toBe("k1");
+    state.recordResult(first, null);
+    state.recordResult(second, null);
+  });
+
   it("keeps a session pinned to the key that served it", () => {
     const { state, config } = setup([key("k1", "sk-1"), key("k2", "sk-2")]);
 

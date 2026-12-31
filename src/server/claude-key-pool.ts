@@ -21,7 +21,10 @@ import { AdmissionError } from "./admission-queue.js";
 import {
   CredentialGate,
   credentialHealthState,
+  credentialSkipReason,
   createCredentialHealth,
+  selectCredentialCandidate,
+  type CredentialCandidate,
   type CredentialHealth
 } from "./credential-scheduling.js";
 import { KeyRateLimitError } from "./rate-limit.js";
@@ -36,7 +39,6 @@ import {
 import { profileConfigToRuntime } from "./config-profile-scope.js";
 import { readTrimmedString } from "./http-utils.js";
 import { enforceMaxEntries, rememberMapEntry } from "./primary-failover-limits.js";
-import { firstRecoveringCandidate } from "./primary-failover-health.js";
 import { rateLimitCooldownMs } from "./primary-failover-result.js";
 import { classifyRequestResult } from "./result-category.js";
 import { SchedulingEventBuffer } from "./scheduling-events.js";
@@ -46,7 +48,8 @@ import { SchedulingEventBuffer } from "./scheduling-events.js";
  * `PrimaryFailoverState`; the Claude route has no failover machinery of its
  * own, so this is a deliberately smaller cousin: per-key health, first-failure
  * auth quarantine, Retry-After rate-limit cooldowns, session affinity and the
- * same fill_first / spread order semantics. The routed profile (scene map,
+ * same fill_first / spread order semantics, ranked by the shared selection
+ * policy in `credential-scheduling.ts`. The routed profile (scene map,
  * explicit header, or active) is chosen exactly as before — this only decides
  * *which key of that profile* carries the request.
  */
@@ -403,55 +406,33 @@ export class ClaudeKeyPoolState {
     if (config.claude.primary.rotation_opt_out === true) {
       return { entry: entries[0], reason: "rotation_opt_out", skipped: [] };
     }
+    // fill_first: the earliest eligible key wins; concurrent requests see the
+    // same pin until its quarantine lands. spread: siblings share one slot, so
+    // the shared draw spreads across them by load and recent history instead of
+    // any key's quota being the single hot spot. A key inside its post-429
+    // reserve window is skipped here — it only serves the session already
+    // pinned to it above.
+    const spread = config.claude.primary.key_strategy === "spread";
+    const views = entries.map((entry, index) => ({
+      entry,
+      view: this.candidateView(entry, profileId, spread ? 0 : index, now)
+    }));
+    let stickyId: string | null = null;
     if (sessionKey) {
       const pin = this.sessionStickiness.get(sessionKey);
       if (pin && pin.expiresAt > stickyNow) {
-        const pinned = entries.find((entry) => credentialCandidateId(profileId, entry.id) === pin.keyId);
-        if (pinned) {
-          const composite = credentialCandidateId(profileId, pinned.id);
-          if (!this.isBlocked(composite, now) && this.rateLimitUntil(composite, pinned, now) <= now) {
-            return { entry: pinned, reason: "session_pin", skipped: [] };
-          }
-        }
+        stickyId = pin.keyId;
       }
     }
-
-    const spread = config.claude.primary.key_strategy === "spread";
-    const candidates = entries.map((entry, index) => ({
-      id: credentialCandidateId(profileId, entry.id),
-      entry,
-      order: spread ? 0 : index
-    }));
-
-    // fill_first: the earliest eligible key wins; concurrent requests see the
-    // same pin until its quarantine lands. spread: siblings share one slot and
-    // the pick rolls across them so new sessions spread without any key's
-    // quota being the single hot spot. A key inside its post-429 reserve window
-    // is skipped here — it only serves the session already pinned to it above.
-    const eligible = candidates
-      .map((candidate) => ({
-        ...candidate,
-        blockedUntil: Math.max(
-          this.blockedUntil(candidate.id, now),
-          this.rateLimitUntil(candidate.id, candidate.entry, now)
-        )
-      }))
-      .filter((candidate) => candidate.blockedUntil <= now && !this.isStickyOnly(candidate.id, now))
-      .sort((left, right) =>
-        left.blockedUntil !== right.blockedUntil
-          ? left.blockedUntil - right.blockedUntil
-          : left.order - right.order
-      );
-    const priority = Math.max(...eligible.map((candidate) => candidate.entry.priority ?? 0));
-    const pick = eligible.length > 0
-      ? rollAmong(eligible.filter((candidate) => (candidate.entry.priority ?? 0) === priority), this.random)
-      : firstRecoveringCandidate(candidates, candidate => Math.max(
-          this.blockedUntil(candidate.id, now),
-          this.rateLimitUntil(candidate.id, candidate.entry, now)
-        ), now, this.random);
+    const picked = selectCredentialCandidate(views.map((item) => item.view), {
+      stickyId,
+      now,
+      random: this.random
+    })!;
+    const chosen = views.find((item) => item.view.id === picked.candidate.id)!.entry;
 
     const skipped = entries
-      .filter((entry) => entry.id !== pick.entry.id)
+      .filter((entry) => entry.id !== chosen.id)
       .map((entry) => ({ entry, reason: this.skipReason(profileId, entry, now) }))
       .filter((item): item is { entry: UpstreamApiKey; reason: ClaudeSelectionSkipReason } => item.reason !== null)
       .map(({ entry, reason }) => ({
@@ -460,9 +441,35 @@ export class ClaudeKeyPoolState {
         reason
       }));
     return {
-      entry: pick.entry,
-      reason: eligible.length === 0 ? "recovering" : spread ? "priority_spread" : "priority_fill",
+      entry: chosen,
+      reason: picked.outcome === "sticky"
+        ? "session_pin"
+        : picked.outcome === "recovering"
+          ? "recovering"
+          : spread ? "priority_spread" : "priority_fill",
       skipped
+    };
+  }
+
+  private candidateView(
+    entry: UpstreamApiKey,
+    profileId: string | null,
+    order: number,
+    now: number
+  ): CredentialCandidate {
+    const composite = credentialCandidateId(profileId, entry.id);
+    const health = this.health.get(composite);
+    return {
+      id: composite,
+      // One profile per pool: every key is a sibling in the same priority tier.
+      group: "claude",
+      order,
+      priority: entry.priority ?? 0,
+      active: true,
+      blockedUntil: this.blockedUntil(composite, now),
+      rateLimitUntil: this.rateLimitUntil(composite, entry, now),
+      stickyOnly: (health?.stickyOnlyUntil ?? 0) > now,
+      health: health ?? null
     };
   }
 
@@ -501,11 +508,7 @@ export class ClaudeKeyPoolState {
     now: number
   ): ClaudeSelectionSkipReason | null {
     const composite = credentialCandidateId(profileId, entry.id);
-    if (this.rateLimitUntil(composite, entry, now) > now) return "local_rate_limited";
-    const state = credentialHealthState(this.health.get(composite), now);
-    if (state !== "healthy") return state;
-    if (this.isStickyOnly(composite, now)) return "sticky_only";
-    return null;
+    return credentialSkipReason(this.health.get(composite), this.rateLimitUntil(composite, entry, now), now);
   }
 
   private reserve(
@@ -953,14 +956,6 @@ export class ClaudeKeyPoolState {
     }
   }
 
-  private isBlocked(composite: string, now: number): boolean {
-    return this.blockedUntil(composite, now) > now;
-  }
-
-  private isStickyOnly(composite: string, now: number): boolean {
-    return (this.health.get(composite)?.stickyOnlyUntil ?? 0) > now;
-  }
-
   private blockedUntil(composite: string, _now: number): number {
     const health = this.health.get(composite);
     if (!health) {
@@ -986,21 +981,6 @@ function keySignature(config: CompactGateConfig, apiKey: string): string {
     upstream.base_url, upstream.upstream_protocol, upstream.proxy_url, apiKey.trim(),
     Object.entries(upstream.extra_headers).sort(([left], [right]) => left.localeCompare(right))
   ])).digest("hex");
-}
-
-function rollAmong<T extends { order: number }>(
-  candidates: T[],
-  random: () => number
-): T {
-  // fill_first: exactly one key is earliest, so the pick is deterministic —
-  // concurrent traffic concentrates on it until a verdict lands (the same
-  // behaviour as the codex side). spread: siblings share order 0, so roll.
-  const minOrder = Math.min(...candidates.map((candidate) => candidate.order));
-  const ties = candidates.filter((candidate) => candidate.order === minOrder);
-  if (ties.length <= 1) {
-    return ties[0];
-  }
-  return ties[Math.min(ties.length - 1, Math.floor(random() * ties.length))];
 }
 
 export function extractClaudeSessionKey(headers: IncomingHttpHeaders): string | null {

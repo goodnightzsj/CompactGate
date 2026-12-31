@@ -50,7 +50,9 @@ it.each(["primary", "claude"].flatMap(ingress => ["priority", "spread"].flatMap(
           ? { primary: { api_keys } } : { claude: { primary: { api_keys } } });
         expect(changed.response.status).toBe(200);
       } else {
-        random.mockReturnValue(ingress === "primary" ? 0 : 0.999);
+        // Both pools draw spread keys by weighted score: while the older request
+        // holds one key, a roll inside the idle key's weight lands on it.
+        random.mockReturnValue(ingress === "primary" ? 0 : 0.5);
       }
       await settled(await send("newer"));
       const expectedKey = late ? "Bearer synthetic-second" : "Bearer synthetic-first";

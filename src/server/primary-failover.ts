@@ -5,7 +5,14 @@ import type {
   PrimaryFailoverResetScope,
   SchedulingEvent
 } from "../shared/types.js";
-import { CredentialGate, credentialHealthState } from "./credential-scheduling.js";
+import {
+  CredentialGate,
+  credentialCandidateUsable,
+  credentialHealthState,
+  credentialSkipReason,
+  selectCredentialCandidate,
+  type CredentialCandidate
+} from "./credential-scheduling.js";
 import { KeyRateLimitError } from "./rate-limit.js";
 import {
   candidateSignatures,
@@ -26,7 +33,6 @@ import {
   rateLimitCooldownMs
 } from "./primary-failover-result.js";
 import {
-  firstRecoveringCandidate,
   PrimaryProfileHealthStore,
   type ProfileHealth
 } from "./primary-failover-health.js";
@@ -56,16 +62,6 @@ const TRANSIENT_COOLDOWN_MS = 60 * 1000;
 const TRANSIENT_COOLDOWN_MAX_MS = 5 * 60 * 1000;
 const ACCOUNT_QUARANTINE_MS = 30 * 60 * 1000;
 const MODEL_DISABLE_MS = 12 * 60 * 60 * 1000;
-const TOP_K_SCORE_WINDOW = 100;
-/** History only ranks recently observed candidates; hard cooldowns are independent. */
-const ERROR_RATE_PENALTY = 60;
-/** Keep the top seven scores and all ties at the cutoff, so pool order cannot starve equal keys. */
-const TOP_K_CANDIDATES = 7;
-
-interface ScoredCandidate {
-  candidate: PrimaryCandidate;
-  score: number;
-}
 
 interface PrimaryFailoverOptions {
   /** Test clock; production keeps cooldown and affinity time sources separate. */
@@ -867,103 +863,37 @@ export class PrimaryFailoverState {
       ? candidates.filter((candidate) => !candidate.rotationOptOut)
       : candidates;
     const selectionPool = rotationPool.length > 0 ? rotationPool : candidates;
-
-    const stickyProfileId = this.stickiness.selectProfileId(
-      context,
-      (profileId) => this.usableCandidate(selectionPool, context, now, profileId) !== null
-    );
-    const sticky = stickyProfileId
-      ? this.usableCandidate(selectionPool, context, now, stickyProfileId)
-      : null;
-    if (sticky) {
-      return { candidate: sticky, reason: "sticky" };
-    }
-
-    // Three-zone admission (sub2api's window-cost reserve, mapped onto the
-    // traffic we already observe): a key that was rate-limited at least once
-    // since its last success and is no longer cooling is "sticky-only" — keep
-    // serving the sessions already bound to it, stop taking new ones. A success
-    // moves it back into the free zone automatically.
-    const eligible = selectionPool.filter(
-      (candidate) => this.isEligible(candidate, context, now) &&
-        !this.isStickyOnly(candidate, now)
-    );
-    if (eligible.length === 0) {
-      return {
-        candidate: firstRecoveringCandidate(selectionPool, candidate => Math.max(
-          this.health.blockedUntil(
-            candidate.id, deriveOpenAiModel(context.model, candidate, context.modelRoute), now
-          ),
-          this.rateLimitUntil(candidate, now)
-        ), now, this.random),
-        reason: "recovering"
-      };
-    }
-
-    // Priority is an admission tier, not a score bonus that load penalties can
-    // outweigh. Compare only siblings; profile order and existing pins keep
-    // their original semantics, and blocked tiers cannot suppress a fallback.
-    const priorities = new Map<string, number>();
-    for (const candidate of eligible) {
-      priorities.set(candidate.profileId, Math.max(priorities.get(candidate.profileId) ?? 0, candidate.keyPriority));
-    }
-    const scored = eligible
-      .filter((candidate) => candidate.keyPriority === priorities.get(candidate.profileId))
-      .map((candidate) => ({
-        candidate,
-        score: this.scoreCandidate(candidate, now)
-      }))
-      .sort((left, right) => right.score !== left.score
-        ? right.score - left.score
-        : left.candidate.order - right.candidate.order);
-    const best = scored[0];
-    if (!best) {
+    const views = selectionPool.map((candidate) => this.candidateView(candidate, context, now));
+    const stickyId = this.stickiness.selectProfileId(context, (profileId) => {
+      const view = views.find((item) => item.id === profileId);
+      return view !== undefined && credentialCandidateUsable(view, now);
+    });
+    const picked = selectCredentialCandidate(views, { stickyId, now, random: this.random });
+    if (!picked) {
       return { candidate: candidates[0], reason: "recovering" };
     }
-
-    const cutoff = scored[Math.min(TOP_K_CANDIDATES, scored.length) - 1].score;
-    const topK = scored.filter((candidate) =>
-      best.score - candidate.score <= TOP_K_SCORE_WINDOW && candidate.score >= cutoff);
-    return { candidate: topK.length <= 1 ? best.candidate : weightedChoice(topK, this.random), reason: "priority" };
+    const candidate = selectionPool.find((item) => item.id === picked.candidate.id) ?? candidates[0];
+    return { candidate, reason: picked.outcome };
   }
 
-  private scoreCandidate(candidate: PrimaryCandidate, now: number): number {
-    const health = this.health.forProfile(candidate.id);
-    const total = health.successes + health.failures;
-    const errorRate = total > 0 ? health.failures / total : 0;
-    const latencyPenalty = health.lastFirstTokenMs === null
-      ? 0
-      : Math.min(200, Math.round(health.lastFirstTokenMs / 100));
-    // Stale observations must reach zero, including when the top-seven cutoff applies.
-    const historyPenalty = health.lastResultAt !== null && now - health.lastResultAt < TRANSIENT_COOLDOWN_MS
-      ? health.transientFailures * 40 + Math.round(errorRate * ERROR_RATE_PENALTY) + latencyPenalty : 0;
-
-    return (
-      10_000 -
-      candidate.order * 500 -
-      health.inFlight * 80 -
-      historyPenalty +
-      (candidate.active ? 1_000 : 0)
-    );
-  }
-
-  private usableCandidate(
-    candidates: PrimaryCandidate[],
-    context: Required<PrimaryRouteRequestContext>,
-    now: number,
-    profileId: string
-  ): PrimaryCandidate | null {
-    const candidate = candidates.find((item) => item.id === profileId);
-    return candidate && this.isEligible(candidate, context, now) ? candidate : null;
-  }
-
-  private isEligible(
+  private candidateView(
     candidate: PrimaryCandidate,
     context: Required<PrimaryRouteRequestContext>,
     now: number
-  ): boolean {
-    return this.health.blockedUntil(candidate.id, deriveOpenAiModel(context.model, candidate, context.modelRoute), now) <= now &&
-      this.rateLimitUntil(candidate, now) <= now;
+  ): CredentialCandidate {
+    const health = this.health.forProfile(candidate.id);
+    const model = deriveOpenAiModel(context.model, candidate, context.modelRoute);
+    return {
+      id: candidate.id,
+      group: candidate.profileId,
+      order: candidate.order,
+      priority: candidate.keyPriority,
+      active: candidate.active,
+      blockedUntil: this.health.blockedUntil(candidate.id, model, now),
+      rateLimitUntil: this.rateLimitUntil(candidate, now),
+      stickyOnly: health.stickyOnlyUntil > now,
+      health
+    };
   }
 
   /** Elapsed-clock deadline when this candidate's local sliding window has room again. */
@@ -975,11 +905,9 @@ export class PrimaryFailoverState {
   ): PrimarySelectionSkipReason | null {
     if (this.candidateModelAccessDenial(candidate, context)) return "model_access";
     if (rotationExcluded && candidate.rotationOptOut) return "rotation_opt_out";
-    if (this.rateLimitUntil(candidate, now) > now) return "local_rate_limited";
     const health = this.health.get(candidate.id);
-    const state = credentialHealthState(health, now);
-    if (state !== "healthy") return state;
-    if (this.isStickyOnly(candidate, now)) return "sticky_only";
+    const shared = credentialSkipReason(health, this.rateLimitUntil(candidate, now), now);
+    if (shared) return shared;
     const model = deriveOpenAiModel(context.model, candidate, context.modelRoute);
     if (model && (health?.modelCooldowns.get(model)?.until ?? 0) > now) return "model_cooldown";
     return null;
@@ -991,18 +919,6 @@ export class PrimaryFailoverState {
     if (!health) return 0;
     const waitMs = this.gate.retryAfterMs(health, candidate.keyRateLimit, now);
     return waitMs > 0 ? now + waitMs : 0;
-  }
-
-  /**
-   * The middle of the three admission zones: rate-limited at least once since
-   * the last success, no longer actively cooling, no success since. The key
-   * still works — it serves the sessions already bound to it (that path checks
-   * `isEligible`, not this) — but it stops taking new ones until a success
-   * moves it back to the free zone.
-   */
-  private isStickyOnly(candidate: PrimaryCandidate, now: number): boolean {
-    const health = this.health.forProfile(candidate.id);
-    return health.stickyOnlyUntil > now;
   }
 
   private runtimeAdmissionInstance(keyId: string): { inFlight: number } {
@@ -1033,23 +949,4 @@ function selectionBase(candidate: PrimaryCandidate): Pick<PrimaryRouteSelection,
     ...(candidate.keyAdmission ? { keyAdmission: candidate.keyAdmission } : {}),
     ...(candidate.keyRateLimit ? { keyRateLimit: candidate.keyRateLimit } : {})
   };
-}
-
-
-function weightedChoice(
-  candidates: ScoredCandidate[],
-  random: () => number
-): PrimaryCandidate {
-  const minScore = Math.min(...candidates.map((candidate) => candidate.score));
-  const weights = candidates.map((candidate) => Math.max(1, candidate.score - minScore + 1));
-  const total = weights.reduce((sum, weight) => sum + weight, 0);
-  let roll = random() * total;
-  for (let index = 0; index < candidates.length; index += 1) {
-    roll -= weights[index];
-    if (roll <= 0) {
-      return candidates[index].candidate;
-    }
-  }
-
-  return candidates[0].candidate;
 }

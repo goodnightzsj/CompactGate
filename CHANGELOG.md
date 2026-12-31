@@ -1,3 +1,15 @@
+## 2027-01-01 · 两个密钥池共用选择策略（Round 126）
+
+Codex `PrimaryFailoverState` 与 Claude `ClaudeKeyPoolState` 的选择算法此前各写一份：Codex 按 order / in-flight / 最近历史 / active 加权评分并在 top-K 窗口内加权抽取，Claude 只按顺序取最早（`fill_first`）或并列均分盲抽（`spread`）。本轮把选择算法收到共享调度核心，两个池只保留各自进入候选集的规则、绑定查找与公开原因词汇。
+
+- 共享选择核心（`src/server/credential-scheduling.ts` 扩充）：
+  - `CredentialCandidate` 视图（id / group / order / priority / active / blockedUntil / rateLimitUntil / stickyOnly / health）与 `selectCredentialCandidate(candidates, { stickyId, now, random })`：可用绑定凭据优先（sticky-only 仍放行）→ 可用且非 sticky-only 的候选按 `group` 取最高优先级层 → `credentialCandidateScore` 排序 → top-K（前 7 名且与最高分相差 ≤100）加权随机 → 全阻塞时 `firstRecoveringCandidate` 最早解封（+2 秒抖动）。返回 `outcome`：`sticky` / `priority` / `recovering`。
+  - `credentialCandidateScore`：`10_000 - order*500 - inFlight*80 - historyPenalty + active*1_000`（历史惩罚：transient*40、错误率权重 60、首响应延迟 ≤200，仅在最后一次有效结果后 60 秒内生效）；权重 `score - minScore + 1`，判桶改为严格 `< 0`，等权时与 `floor(random * n)` 一致。
+  - `credentialCandidateUsable`、`credentialSkipReason`（本地限流窗口先于健康状态）与 `firstRecoveringCandidate` 一并收在此模块（`primary-failover-health.ts` 不再导出后者）。
+- 两个池改用共享选择（`src/server/primary-failover.ts`、`src/server/claude-key-pool.ts`）：删除 `scoreCandidate` / `usableCandidate` / `isEligible` / `weightedChoice`（Codex）与 `rollAmong` / 独立排序（Claude）及冗余的 `isStickyOnly` / `isBlocked`；`candidateView` 负责把各自候选转成共享视图（Codex：`group = profileId`、`priority = keyPriority`、`active`、含模型冷却的 `blockedUntil`；Claude：单组、`priority`、`fill_first` 用索引顺序 / `spread` 共享 order 0）。对外原因词汇与跳过诊断逐项不变（Codex：`sticky` / `priority` / `recovering`；Claude：`session_pin` / `priority_fill` / `priority_spread` / `recovering` / `rotation_opt_out`）。
+- 行为变化：Claude `spread` 从并列均分盲抽改为与 Codex 相同的加权抽取（in-flight 少的、最近历史干净的 key 权重更高；等权时仍均匀随机）；`fill_first` 的顺序差 500 分仍压过 100 分窗口，除非第一把多出 ≥7 个在途请求或历史惩罚差超过 400 分。`test/affinity-overlap.test.ts` 的 Claude spread 用例把 roll 从 0.999 改为 0.5（原值在加权抽取下落在在途 key 的尾权重上，0.5 在旧、新实现下都命中空闲 key）。
+- 测试：`test/credential-scheduling.test.ts` 新增选择策略单测（sticky 放行与阻塞回落、分组优先级层、top-K 窗口与加权抽取、历史惩罚过期与最早解封、跳过原因推导、评分权重）；`test/claude-key-pool.test.ts` 新增 spread 按 in-flight 负载抽取的用例。
+
 ## 2027-01-01 · 本地拒绝响应统一（Round 125）
 
 三个代理（OpenAI primary / compact、Claude）的本地拒绝响应此前各有一份 instanceof 链：准入/限流错误的 `Retry-After` 与 `ProviderStateRecoveryUnavailableError` / `AdmissionError` / `KeyRateLimitError` / `ModelAccessDeniedError` / `UnsupportedClientProtocolError` 的结构化 `error` 对象。本轮收到一个模块，三个代理共用同一契约。
