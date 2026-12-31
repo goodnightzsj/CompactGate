@@ -562,6 +562,20 @@ export function readCount(row: unknown): number {
   return isRecord(row) ? readNullableNumber(row.count) ?? 0 : 0;
 }
 
+/** Safe integer count; bigints outside the safe range and non-integers throw. */
+export function readNumber(value: unknown): number {
+  if (typeof value === "bigint") {
+    if (value > BigInt(Number.MAX_SAFE_INTEGER) || value < BigInt(Number.MIN_SAFE_INTEGER)) {
+      throw new RangeError("Log statistics exceed the safe integer range.");
+    }
+    value = Number(value);
+  }
+  if (typeof value === "number" && !Number.isSafeInteger(value)) {
+    throw new RangeError("Log statistics exceed the safe integer range.");
+  }
+  return readNullableNumber(value) ?? 0;
+}
+
 export function readCaptureStatus(value: unknown): RequestLogEntry["capture_status"] {
   return value === "pending" || value === "present" || value === "purged" || value === "none"
     ? value

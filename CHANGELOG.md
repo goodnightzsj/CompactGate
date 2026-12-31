@@ -1,3 +1,12 @@
+## 2027-01-01 · 分位查询引擎拆分为独立模块（Round 140）
+
+`src/server/logger-analytics.ts` 同时承载范围过滤、主聚合快照、摘要/概览、搜索回退、分位查询引擎与最慢列表；其中分位引擎（闭集列、有效性条件、排名公式与三个单次扫描查询）自包含且是 Round 129/139 反复演进的部分。本轮把它拆到 `src/server/logger-analytics-percentiles.ts`，并让调用方传入已计算的 `statsScopeFilter` 结果。
+
+- 新增 `src/server/logger-analytics-percentiles.ts`：导出 `StatsScopeFilter` / `TrendCalendar` / `PercentileSummary` / `PercentileSet` / `TrendPercentileBucket` 与 `readRangePercentiles(db, from, to, filter)`、`readDimensionPercentiles(db, from, to, filter)`、`readTrendPercentiles(db, from, to, filter, calendar)`；私有常量 `PERCENTILE_COLUMNS` / `PERCENTILE_BASE_SQL` / `PERCENTILE_VALID_SQL` / `PERCENTILE_RANK_SQL` / `DIMENSION_PERCENTILE_KEYS` 随迁，SQL 与参数绑定顺序不变。
+- `src/server/logger-helpers.ts`：`readNumber`（bigint 安全整数校验 + `readNullableNumber ?? 0`）从 `logger-analytics.ts` 移入并导出。
+- `src/server/logger-analytics.ts`：删除分位类型、常量、三个读取函数与本地 `readNumber`；`readStatsSnapshot` 复用顶部 `filter` 与 `calendar` 调用趋势与分区百分位，`readSummary` 传入 `statsScopeFilter(options)`。文件 1,269 → 1,051 行。
+- 行为不变：SQL 文本、绑定顺序、返回结构与排名公式逐项一致。
+
 ## 2027-01-01 · 日志统计慢查询与分区百分位单次扫描（Round 139）
 
 接 Round 129 的查询合并，`readStatsSnapshot` 还有两处对同一范围重复物化：四条“最慢请求”查询各自 `WITH analytics_rows AS MATERIALIZED (...)` 完整投影一次（加上主聚合查询共 5 次物化），模型与端点分区百分位各扫描一次并各自投影 `base`（2 次）。本轮各合并为一条查询。
