@@ -611,11 +611,12 @@ export function LogsPage({
     </AnimatePresence>;
   }, [logGroups, renderLogGroup, tailTrim]);
 
-  function exportFilters(): LogExportFilters {
+  /** Filters shared by the shareable URL and the export payload; only `host` differs. */
+  function selectedFilters(host: string): LogFilterState {
     return {
       route: routeFilter,
       status: statusFilter,
-      host: hostFilter === ALL_HOSTS_FILTER ? null : hostFilter,
+      host,
       search: searchFilter,
       ...(responseModelFilter !== undefined ? { responseModel: responseModelFilter } : {}),
       ...(keyNameFilter !== undefined ? { keyName: keyNameFilter } : {}),
@@ -637,6 +638,10 @@ export function LogsPage({
       ...(sceneFilter !== undefined ? { scene: sceneFilter } : {}),
       ...(drilldown ? { drilldown } : {})
     };
+  }
+
+  function exportFilters(): LogExportFilters {
+    return { ...selectedFilters(hostFilter), host: hostFilter === ALL_HOSTS_FILTER ? null : hostFilter };
   }
 
   /** Current filters in the /api/logs/recent query vocabulary, for cursor paging. */
@@ -697,31 +702,7 @@ export function LogsPage({
 
   /** The live filter state in the same vocabulary as the shareable log URL. */
   function currentFilters(): LogFilterState {
-    return {
-      route: routeFilter,
-      status: statusFilter,
-      host: hostFilter,
-      search: searchFilter,
-      ...(responseModelFilter !== undefined ? { responseModel: responseModelFilter } : {}),
-      ...(keyNameFilter !== undefined ? { keyName: keyNameFilter } : {}),
-      ...(profileIdFilter !== undefined ? { profileId: profileIdFilter } : {}),
-      ...(outcomeFilter !== undefined ? { outcome: outcomeFilter } : {}),
-      ...(resultCategoryFilter !== undefined ? { resultCategory: resultCategoryFilter } : {}),
-      ...(endpointFilter !== undefined ? { endpoint: endpointFilter } : {}),
-      ...(statusCodeFilter !== undefined ? { statusCode: statusCodeFilter } : {}),
-      ...(errorSummaryFilter !== undefined ? { errorSummary: errorSummaryFilter } : {}),
-      ...(minDurationMs !== undefined ? { minDurationMs } : {}),
-      ...(maxDurationMs !== undefined ? { maxDurationMs } : {}),
-      ...(minFirstTokenMs !== undefined ? { minFirstTokenMs } : {}),
-      ...(maxFirstTokenMs !== undefined ? { maxFirstTokenMs } : {}),
-      ...(minPostFirstTokenMs !== undefined ? { minPostFirstTokenMs } : {}),
-      ...(maxPostFirstTokenMs !== undefined ? { maxPostFirstTokenMs } : {}),
-      ...(minGenerationTps !== undefined ? { minGenerationTps } : {}),
-      ...(maxGenerationTps !== undefined ? { maxGenerationTps } : {}),
-      ...(searchRecoveryFilter !== undefined ? { searchRecovery: searchRecoveryFilter } : {}),
-      ...(sceneFilter !== undefined ? { scene: sceneFilter } : {}),
-      ...(drilldown ? { drilldown } : {})
-    };
+    return selectedFilters(hostFilter);
   }
 
   function applySavedView(view: LogSavedView) {

@@ -1,3 +1,11 @@
+## 2027-01-01 · 日志页筛选状态构造共享（Round 137）
+
+`src/ui/logs/LogsPage.tsx` 里 `exportFilters()`（导出载荷 `LogExportFilters`）与 `currentFilters()`（可分享 URL `LogFilterState`）各写一份 22 个字段的筛选状态构造，逐项相同，只有 `host` 不同（导出把“全部 Host”哨兵值映射为 `null`）。本轮把共享部分收进组件内 `selectedFilters(host)`。
+
+- `src/ui/logs/LogsPage.tsx`：新增组件内 `selectedFilters(host: string): LogFilterState`；`currentFilters()` 改为 `selectedFilters(hostFilter)`；`exportFilters()` 改为 `{ ...selectedFilters(hostFilter), host: hostFilter === ALL_HOSTS_FILTER ? null : hostFilter }`。
+- `exportAllQuery()`（游标分页查询，显式传 `undefined` 字段与 `limit` / `offset`）语义不同，保持原样。
+- 行为不变；净减 19 行（+8 / −27）。
+
 ## 2027-01-01 · 公开凭据摘要共享（Round 136）
 
 `PublicCredentialState` 是 `/api/health` 与公开配置视图共用的凭据展示合同，但把 `(upstream, resolvedCredential, oauth)` 映射到该合同的 9 字段逻辑在 `config-public.ts` 的 `publicUpstream` 与 `health.ts` 的 `routeState` 各写一份（含 OAuth 状态到 `api_key_configured` 的判定、`oauth_status` 缺省 `missing`、key 尾四位）。本轮把它收到 `credentials.ts` 的 `publicCredentialState`。
