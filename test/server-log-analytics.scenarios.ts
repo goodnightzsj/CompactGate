@@ -180,6 +180,46 @@ describe("log stats API", () => {
     }
   });
 
+  it("scopes statistics to one effective response model and rejects oversized model values", async () => {
+    const app = await startApp();
+    const from = "2026-08-07T00:00:00.000Z";
+    const to = "2026-08-08T00:00:00.000Z";
+    const db = new DatabaseSync(path.join(app.dir, "compactgate-logs.sqlite"));
+    try {
+      const insert = db.prepare(`INSERT INTO request_logs (time, route, method, path, status, duration_ms, upstream_host, request_id, total_tokens, response_model, response_model_source, target_model)
+        VALUES (?, ?, 'POST', ?, ?, ?, 'synthetic.invalid', ?, ?, ?, ?, ?)`);
+      insert.run(from, "primary", "/v1/responses", 200, 10, "md-api-alpha-1", 5, "alpha", "upstream", null);
+      insert.run(from, "primary", "/v1/responses", 200, 20, "md-api-alpha-2", 7, "alpha", "upstream", null);
+      insert.run(from, "claude", "/v1/messages", 502, 30, "md-api-beta-1", 0, "beta", "upstream", null);
+      insert.run(from, "claude", "/v1/messages", 200, 10, "md-api-beta-2", 0, "beta", "upstream", null);
+      insert.run(from, "primary", "/v1/responses", 200, 50, "md-api-unknown-1", 3, null, "upstream", null);
+    } finally { db.close(); }
+    const base = `${app.url}/api/logs/stats?${new URLSearchParams({ from, to })}`;
+    const alpha = await (await fetch(`${base}&model=alpha`)).json();
+    expect(alpha.range).toMatchObject({ from, to, model: "alpha" });
+    expect(alpha.summary).toMatchObject({ requests: 2, normal_requests: 2, error_requests: 0, total_tokens: 12, average_duration_ms: 15 });
+    expect(alpha.by_model.map((row: { model: string | null; requests: number }) => [row.model, row.requests])).toEqual([["alpha", 2]]);
+    expect(alpha.model_options).toEqual([
+      { model: "alpha", requests: 2 },
+      { model: "beta", requests: 2 },
+      { model: null, requests: 1 }
+    ]);
+    expect((await (await fetch(`${base}&model=alpha&route=claude`)).json()).summary.requests).toBe(0);
+    const unknown = await (await fetch(`${base}&model=`)).json();
+    expect(unknown.range).toMatchObject({ from, to, model: null });
+    expect(unknown.summary.requests).toBe(1);
+    expect(unknown.model_options).toHaveLength(3);
+    const usage = await fetch(`${base}&view=usage&model=beta&compare=previous`);
+    expect(usage.status).toBe(200);
+    expect(await usage.json()).toMatchObject({
+      view: "usage", range: expect.objectContaining({ from, to, model: "beta" }),
+      summary: { requests: 2, error_requests: 1 }
+    });
+    const tooLong = await fetch(`${base}&model=${"x".repeat(8193)}`);
+    expect(tooLong.status).toBe(400);
+    await expect(tooLong.json()).resolves.toMatchObject({ error: "logs stats model filter is too long." });
+  });
+
   it("scopes statistics to one routing profile and rejects oversized profile values", async () => {
     const app = await startApp();
     const from = "2026-08-07T00:00:00.000Z";

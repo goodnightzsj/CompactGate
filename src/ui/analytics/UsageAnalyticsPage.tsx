@@ -16,6 +16,7 @@ import {
   SortableHeader,
   cacheHitRate,
   cacheRate,
+  modelFilterSelectOptions,
   profileFilterSelectOptions,
   profileRowLabel,
   ROUTE_FILTER_OPTIONS,
@@ -86,6 +87,8 @@ export interface UsagePreferences {
   profileFilter?: string | null;
   /** Request status scope applied to every statistics query; mirrored into `#usage?status=`. */
   statusFilter?: AnalyticsStatusFilter;
+  /** Effective response model scope applied to every statistics query; `undefined` = all, `null` = unknown model, mirrored into `#usage?model=`. */
+  modelFilter?: string | null;
   /** Sort state of the profile usage table; mirrored into `#usage?profile_sort=&profile_dir=`. */
   profileSort?: SortPreference<UsageProfileSortKey>;
 }
@@ -115,14 +118,16 @@ export function UsageAnalyticsPage({ preferences, onPreferencesChange, onNavigat
   const statsProfile = profileFilter;
   const statusFilter = current.statusFilter ?? "all";
   const statsStatus = statusFilter === "all" ? undefined : statusFilter;
+  const modelFilter = current.modelFilter;
+  const statsModel = modelFilter;
   const profileSort = current.profileSort ?? DEFAULT_USAGE_PROFILE_SORT;
   const range = useMemo(() => dateInputsToRange(fromDate, toDate), [fromDate, toDate]);
   const [formError, setFormError] = useState<string | null>(null);
-  const stats = useLogStats(range, { view: "usage", snapshot, compare: "previous", route: statsRoute, scene: statsScene, profileId: statsProfile, status: statsStatus });
+  const stats = useLogStats(range, { view: "usage", snapshot, compare: "previous", route: statsRoute, scene: statsScene, profileId: statsProfile, status: statsStatus, model: statsModel });
   const matchesSelectedRange = stats.data?.range.from === range.from && stats.data.range.to === range.to &&
     stats.data.range.calendar_tz === range.calendar_tz && stats.data.range.route === statsRoute &&
     stats.data.range.scene === statsScene && stats.data.range.profile_id === statsProfile &&
-    stats.data.range.status === statsStatus;
+    stats.data.range.status === statsStatus && stats.data.range.model === statsModel;
   const trend = useMemo(
     () => stats.data ? groupTrend(stats.data, granularity) : [],
     [granularity, stats.data]
@@ -153,7 +158,7 @@ export function UsageAnalyticsPage({ preferences, onPreferencesChange, onNavigat
       ))
       .map(({ row }) => row);
   }, [profileSort, stats.data]);
-  const tableKey = `${stats.data?.range.from}/${stats.data?.range.to}/${stats.data?.range.calendar_tz}/${granularity}/${statsRoute ?? "all"}/${statsScene ?? "all"}/${statsProfile === undefined ? "all" : statsProfile ?? "none"}/${statsStatus ?? "all"}`;
+  const tableKey = `${stats.data?.range.from}/${stats.data?.range.to}/${stats.data?.range.calendar_tz}/${granularity}/${statsRoute ?? "all"}/${statsScene ?? "all"}/${statsProfile === undefined ? "all" : statsProfile ?? "none"}/${statsStatus ?? "all"}/${statsModel === undefined ? "all" : statsModel === null ? "none" : statsModel}`;
   const previous = stats.data?.previous?.summary ?? null;
   const tokenDelta = periodDeltaLabel(stats.data?.summary.total_tokens ?? 0, previous?.total_tokens);
   const requestDelta = periodDeltaLabel(stats.data?.summary.requests ?? 0, previous?.requests);
@@ -252,6 +257,13 @@ export function UsageAnalyticsPage({ preferences, onPreferencesChange, onNavigat
           value={statusFilter}
           options={[...STATUS_FILTER_OPTIONS]}
           onChange={(value) => onPreferencesChange({ ...current, statusFilter: value === "normal" || value === "error" ? value : "all" })}
+        />
+        <CustomSelect
+          label="响应模型"
+          className="analytics-model-filter"
+          value={modelFilter === undefined ? "all" : modelFilter ?? ""}
+          options={modelFilterSelectOptions(stats.data?.model_options ?? stats.data?.by_model, modelFilter)}
+          onChange={(value) => onPreferencesChange({ ...current, modelFilter: value === "all" ? undefined : value === "" ? null : value })}
         />
         <CustomSelect
           label="Claude 场景"

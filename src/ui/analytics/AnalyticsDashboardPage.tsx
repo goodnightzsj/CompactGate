@@ -37,6 +37,7 @@ import {
   ROUTE_FILTER_OPTIONS,
   SCENE_FILTER_OPTIONS,
   STATUS_FILTER_OPTIONS,
+  modelFilterSelectOptions,
   profileFilterLabel,
   profileFilterSelectOptions,
   profileRowLabel,
@@ -146,6 +147,8 @@ export interface AnalyticsPreferences {
   profileFilter?: string | null;
   /** Request status scope applied to every statistics query; mirrored into `#analytics?status=`. */
   statusFilter?: AnalyticsStatusFilter;
+  /** Effective response model scope applied to every statistics query; `undefined` = all, `null` = unknown model, mirrored into `#analytics?model=`. */
+  modelFilter?: string | null;
 }
 
 const DEFAULT_PREFERENCES: AnalyticsPreferences = {
@@ -182,19 +185,20 @@ export function AnalyticsDashboardPage({ preferences, onPreferencesChange, onNav
   const statusFilter = current.statusFilter ?? "all";
   const statsStatus = statusFilter === "all" ? undefined : statusFilter;
   const statusScopeLabel = statsStatus ? `状态：${statsStatus === "error" ? "错误" : "正常"}` : null;
-  const scopeHint = statusScopeLabel !== null
-    ? `仅统计 ${[
-        statsRoute ? `${routeLabel(statsRoute)} 通道` : null,
-        statsScene ? `Claude 场景：${CLAUDE_SCENE_LABELS[statsScene]}` : null,
-        profileScopeLabel !== null ? `档案：${profileScopeLabel}` : null,
-        statusScopeLabel
-      ].filter(Boolean).join(" · ")} · 下钻日志自动带上筛选`
-    : profileScopeLabel !== null
-      ? `仅统计 ${[
-          statsRoute ? `${routeLabel(statsRoute)} 通道` : null,
-          statsScene ? `Claude 场景：${CLAUDE_SCENE_LABELS[statsScene]}` : null,
-          `档案：${profileScopeLabel}`
-        ].filter(Boolean).join(" · ")} · 下钻日志自动带上筛选`
+  const modelFilter = current.modelFilter;
+  const statsModel = modelFilter;
+  const modelScopeLabel = statsModel === undefined ? null : `响应模型：${statsModel ?? "未识别模型"}`;
+  const scopeParts = [
+    statsRoute ? `${routeLabel(statsRoute)} 通道` : null,
+    statsScene ? `Claude 场景：${CLAUDE_SCENE_LABELS[statsScene]}` : null,
+    profileScopeLabel !== null ? `档案：${profileScopeLabel}` : null,
+    statusScopeLabel,
+    modelScopeLabel
+  ].filter(Boolean);
+  const scopeHint = scopeParts.length === 0
+    ? null
+    : profileScopeLabel !== null || statusScopeLabel !== null || modelScopeLabel !== null
+      ? `仅统计 ${scopeParts.join(" · ")} · 下钻日志自动带上筛选`
       : statsRoute && statsScene
         ? `仅统计 ${routeLabel(statsRoute)} 通道 · Claude 场景：${CLAUDE_SCENE_LABELS[statsScene]} · 下钻日志自动带上筛选`
         : statsRoute
@@ -214,7 +218,7 @@ export function AnalyticsDashboardPage({ preferences, onPreferencesChange, onNav
       return null;
     }
   }, [customFrom, customTo]);
-  const stats = useLogStats(customRange?.range ?? preset, { includeOverview: true, transitionUpdates: true, snapshot, compare: "previous", route: statsRoute, scene: statsScene, profileId: statsProfile, status: statsStatus });
+  const stats = useLogStats(customRange?.range ?? preset, { includeOverview: true, transitionUpdates: true, snapshot, compare: "previous", route: statsRoute, scene: statsScene, profileId: statsProfile, status: statsStatus, model: statsModel });
   const displayedPreset = stats.preset ?? (customRange ? null : preset);
   const granularity: AnalyticsGranularity = displayedPreset === "24h"
     ? "hour"
@@ -237,6 +241,14 @@ export function AnalyticsDashboardPage({ preferences, onPreferencesChange, onNav
     () => stats.data ? groupSceneTrend(stats.data, granularity) : [],
     [granularity, stats.data]
   );
+  // Scene-trend buckets build their own range instead of spreading `range`;
+  // carry the non-scene scope along so bucket counts and log rows agree.
+  const rangeScope = stats.data ? {
+    ...(stats.data.range.route ? { route: stats.data.range.route } : {}),
+    ...(stats.data.range.profile_id !== undefined ? { profile_id: stats.data.range.profile_id } : {}),
+    ...(stats.data.range.status ? { status: stats.data.range.status } : {}),
+    ...(stats.data.range.model !== undefined ? { model: stats.data.range.model } : {})
+  } : {};
   const openTrendPeriod = (point: AnalyticsTrendPoint) => {
     if (!stats.data) return;
     onOpenLogs(trendPeriodLogFilter(point, granularity, stats.data.range));
@@ -496,6 +508,13 @@ export function AnalyticsDashboardPage({ preferences, onPreferencesChange, onNav
           onChange={(value) => onPreferencesChange({ ...current, statusFilter: value === "normal" || value === "error" ? value : "all" })}
         />
         <CustomSelect
+          label="响应模型"
+          className="analytics-model-filter"
+          value={modelFilter === undefined ? "all" : modelFilter ?? ""}
+          options={modelFilterSelectOptions(stats.data?.model_options ?? stats.data?.by_model, modelFilter)}
+          onChange={(value) => onPreferencesChange({ ...current, modelFilter: value === "all" ? undefined : value === "" ? null : value })}
+        />
+        <CustomSelect
           label="Claude 场景"
           value={sceneFilter}
           options={[...SCENE_FILTER_OPTIONS]}
@@ -507,13 +526,16 @@ export function AnalyticsDashboardPage({ preferences, onPreferencesChange, onNav
           options={profileFilterSelectOptions(profileOptions, profileFilter)}
           onChange={(value) => onPreferencesChange({ ...current, profileFilter: value === "all" ? undefined : value === "" ? null : value })}
         />
-        {scopeHint && (
-          <p className="analytics-filter-hint" role="status">
-            {scopeHint}
-          </p>
-        )}
-        <button type="button" className="btn btn-sm analytics-filter-scope" disabled={!stats.data}
-          onClick={() => stats.data && onOpenLogs(stats.data.range)}>查看该统计范围日志</button>
+        {/* Hint and action wrap as one group so a narrow row keeps them together. */}
+        <div className="analytics-filter-actions">
+          {scopeHint && (
+            <p className="analytics-filter-hint" role="status">
+              {scopeHint}
+            </p>
+          )}
+          <button type="button" className="btn btn-sm analytics-filter-scope" disabled={!stats.data}
+            onClick={() => stats.data && onOpenLogs(stats.data.range)}>查看该统计范围日志</button>
+        </div>
       </div>
       {rangeError && <div className="error-banner" role="alert">{rangeError}</div>}
 
@@ -528,7 +550,7 @@ export function AnalyticsDashboardPage({ preferences, onPreferencesChange, onNav
           >
             <div className="analytics-overview-metrics">
               <section className="analytics-history-metrics" aria-label="历史范围统计">
-                <h3 className="analytics-metric-group-label">历史范围 · {rangeLabel}{statsRoute ? ` · ${routeLabel(statsRoute)} 通道` : ""}{statsStatus ? ` · 状态：${statsStatus === "error" ? "错误" : "正常"}` : ""}</h3>
+                <h3 className="analytics-metric-group-label">历史范围 · {rangeLabel}{statsRoute ? ` · ${routeLabel(statsRoute)} 通道` : ""}{statsStatus ? ` · 状态：${statsStatus === "error" ? "错误" : "正常"}` : ""}{statsModel !== undefined ? ` · 响应模型：${statsModel ?? "未识别模型"}` : ""}</h3>
                 <AnalyticsMetricGrid items={[
                   {
                     label: `${rangeLabel}请求`,
@@ -1066,11 +1088,12 @@ export function AnalyticsDashboardPage({ preferences, onPreferencesChange, onNav
                     onOpenSceneLogs={(scene) => onOpenLogs({ ...stats.data!.range, scene })}
                     onOpenBucketLogs={(scene, bucket) => onOpenLogs({
                       ...trendBucketRange(bucket, granularity),
-                      ...(stats.data!.range.route ? { route: stats.data!.range.route } : {}),
+                      ...rangeScope,
                       scene
                     })}
                     onOpenPeriodLogs={(bucket) => onOpenLogs({
                       ...trendBucketRange(bucket, granularity),
+                      ...rangeScope,
                       // Scene trend only counts Claude rows, so an unfiltered
                       // period drilldown still narrows logs to the Claude route.
                       route: stats.data!.range.route ?? "claude",

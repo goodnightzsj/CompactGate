@@ -1016,6 +1016,8 @@ export interface LogStatsSnapshot {
     profile_id?: string | null;
     /** Request status scope echoed back when the stats request filtered by status. */
     status?: LogStatusKind;
+    /** Effective response model scope echoed back when the stats request filtered by model (null = unknown model). */
+    model?: string | null;
   };
   retained_range: {
     oldest_at: string | null;
@@ -1072,6 +1074,12 @@ export interface LogStatsSnapshot {
     /** Per-model valid post-first-token samples (full view only). */
     post_first_token_samples?: number;
   }>;
+  /**
+   * Distinct effective response models in the current scope ignoring the model
+   * filter, with request counts; powers the model filter picker. Older snapshots
+   * may omit it, in which case clients fall back to `by_model`.
+   */
+  model_options?: Array<{ model: string | null; requests: number }>;
   by_endpoint: Array<{
     endpoint: string;
     requests: number;

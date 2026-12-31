@@ -1,3 +1,19 @@
+## 2026-12-31 · 仪表盘与用量页按响应模型筛选统计
+
+`/api/logs/stats` 新增 `model` 筛选（空值选择未识别模型）；仪表盘与用量页筛选栏新增“响应模型”下拉（全部响应模型、当前范围各有效响应模型及请求数、未识别模型），统计查询、深链、提示与日志下钻都携带该筛选；统计响应新增 `model_options`。
+
+- 共享类型（`src/shared/types.ts`）：`LogStatsSnapshot["range"]` 新增可选 `model?: string | null`；`LogStatsSnapshot` 新增可选 `model_options?: Array<{ model: string | null; requests: number }>`。
+- 服务端（`src/server/logger-analytics.ts`、`src/server/api-log-routes.ts`）：
+  - `StatsScopeInput` 增加 `model`；`statsScopeFilter` 以 `LOG_EFFECTIVE_MODEL_SQL` 追加 `IS NULL` / `= ?` 条件，覆盖汇总、趋势、分桶、直方图、最慢列表、`search_recovery`、`previous` 与 `overview`；`scopeOptions` 与 `common.range` 同步回显 `model`。
+  - `readStatsSnapshot` 新增轻量聚合 `model_options`：忽略模型筛选本身、仍遵守时间范围与其他作用域，按请求数降序、同数按模型名升序，返回 `{ model, requests }`。
+  - `GET /api/logs/stats` 解析 `model`（空值为 `null`，超长 >8192 返回 400 `logs stats model filter is too long.`）。
+- 前端数据层与深链（`analytics-data.ts`、`analytics-url.ts`）：`fetchLogStats` 第 10 参数 `model`、`useLogStats` 选项/缓存键/依赖、`trendPeriodLogFilter` 携带 `model`；`#analytics` / `#usage` 读写 `model` 参数（`undefined` 省略、`null` 写空值）。
+- 仪表盘与用量页（`AnalyticsShared.tsx`、`AnalyticsDashboardPage.tsx`、`UsageAnalyticsPage.tsx`、`CustomSelect.tsx`）：
+  - 新增 `modelFilterSelectOptions`（全部响应模型 + 各模型及请求数 + 未识别模型；已选但当前范围未出现的模型保留并标注“当前范围未出现”）；`CustomSelect` 支持可选 `className`，模型下拉限宽 `analytics-model-filter`。
+  - 两页筛选栏新增“响应模型”下拉；仪表盘提示与“历史范围”标题追加响应模型，提示与“查看该统计范围日志”按钮收进 `.analytics-filter-actions` 分组（窄行时一起换行），场景趋势下钻补齐 profile / status / model 作用域；用量页 `matchesSelectedRange`、分页 key 纳入模型，未加载时提示并禁用导出。
+  - 样式：`.usage-filter-bar` 改为 flex-wrap 布局（日期范围占弹性槽位，其余控件按内容宽度换行），移除各断点的固定列网格；`.analytics-model-filter` 限宽 190px，窄屏恢复整行宽度。
+- 测试：`test/ui-analytics-model-filter.test.tsx`（新增：仪表盘选择/提示/历史标题/未出现模型保留/下钻、用量页范围与导出、未识别模型）、`test/ui-analytics-url.test.tsx`、`test/ui-analytics.test.ts`、`test/ui-drilldown-route.test.tsx`、`test/log-stats-reader.test.ts`（模型作用域汇总/分桶/最慢/overview/previous/usage、`model_options` 与其他作用域）、`test/server-log-analytics.scenarios.ts`（API `model` / 空值 / 非法超长 / usage）。
+
 ## 2026-12-31 · 仪表盘与用量页按请求状态筛选统计
 
 `/api/logs/stats` 新增 `status=normal|error` 筛选；仪表盘与用量页筛选栏新增“状态”下拉（全部状态 / 正常 / 错误），统计查询、深链与日志下钻都携带该筛选。

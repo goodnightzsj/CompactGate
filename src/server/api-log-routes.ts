@@ -519,6 +519,14 @@ function readLogStatsQuery(url: URL): LogStatsOptions {
     }
     status = statusParam;
   }
+  const modelParam = url.searchParams.get("model");
+  let model: string | null | undefined;
+  if (modelParam !== null) {
+    if (modelParam.length > 8192) {
+      throw new ConfigError("logs stats model filter is too long.");
+    }
+    model = modelParam === "" ? null : modelParam;
+  }
   return {
     ...range,
     includeOverview: url.searchParams.get("overview") === "1",
@@ -527,7 +535,8 @@ function readLogStatsQuery(url: URL): LogStatsOptions {
     ...(route !== undefined ? { route } : {}),
     ...(scene !== undefined ? { scene } : {}),
     ...(profileId !== undefined ? { profile_id: profileId } : {}),
-    ...(status !== undefined ? { status } : {})
+    ...(status !== undefined ? { status } : {}),
+    ...(model !== undefined ? { model } : {})
   };
 }
 

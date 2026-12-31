@@ -134,7 +134,8 @@ export function fetchLogStats<View extends AnalyticsView = "full">(
   route?: RouteKind,
   scene?: ClaudeScene,
   profileId?: string | null,
-  status?: LogStatusKind
+  status?: LogStatusKind,
+  model?: string | null
 ): Promise<AnalyticsSnapshot<View>> {
   // Resolve relative ranges at request time, including timer/visibility refreshes.
   const { from, to, calendar_tz } = typeof range === "string" ? rangeForPreset(range) : range;
@@ -148,6 +149,7 @@ export function fetchLogStats<View extends AnalyticsView = "full">(
   if (scene) query.set("scene", scene);
   if (profileId !== undefined) query.set("profile_id", profileId ?? "");
   if (status) query.set("status", status);
+  if (model !== undefined) query.set("model", model ?? "");
   return api<AnalyticsSnapshot<View>>(`/api/logs/stats?${query.toString()}`, { signal });
 }
 
@@ -189,10 +191,12 @@ export function useLogStats<View extends AnalyticsView = "full">(
     /** Routing profile scope: undefined = all, null = unrecorded, string = exact profile id. */
     profileId?: string | null;
     status?: LogStatusKind;
+    /** Effective response model scope: undefined = all, null = unknown model, string = exact model. */
+    model?: string | null;
   } = {}
 ) {
-  const { includeOverview = false, transitionUpdates = false, view, snapshot, compare, route, scene, profileId, status } = options;
-  const key = JSON.stringify([view ?? "full", includeOverview, typeof range === "string" ? range : [range.from, range.to, range.calendar_tz], compare ?? null, route ?? null, scene ?? null, profileId === undefined ? [] : [profileId], status ?? null]);
+  const { includeOverview = false, transitionUpdates = false, view, snapshot, compare, route, scene, profileId, status, model } = options;
+  const key = JSON.stringify([view ?? "full", includeOverview, typeof range === "string" ? range : [range.from, range.to, range.calendar_tz], compare ?? null, route ?? null, scene ?? null, profileId === undefined ? [] : [profileId], status ?? null, model === undefined ? [] : [model]]);
   const [initial] = useState(() => snapshot?.current?.key === key ? snapshot.current : null);
   const [result, setResult] = useState<AnalyticsSnapshotCache<View> | null>(initial);
   const data = result?.data ?? null;
@@ -235,7 +239,7 @@ export function useLogStats<View extends AnalyticsView = "full">(
     };
     setError(null);
     setLoading(true);
-    void fetchLogStats(range, includeOverview, controller.signal, view, compare, route, scene, profileId, status).then(async (nextData) => {
+    void fetchLogStats(range, includeOverview, controller.signal, view, compare, route, scene, profileId, status, model).then(async (nextData) => {
       if (controller.signal.aborted) return;
       const commit = () => {
         if (controller.signal.aborted) return;
@@ -275,7 +279,7 @@ export function useLogStats<View extends AnalyticsView = "full">(
       controller.abort();
       transition?.skipTransition();
     };
-  }, [compare, documentVisible, includeOverview, key, range, revision, route, scene, snapshot, status, transitionUpdates, view]);
+  }, [compare, documentVisible, includeOverview, key, model, range, revision, route, scene, snapshot, status, transitionUpdates, view]);
   // Poll only while the tab is visible: a hidden tab re-reading a large log
   // query every minute is pure cost, and its numbers would be stale the moment
   // it came back anyway. Coming back into view refreshes at once rather than
@@ -500,25 +504,27 @@ export interface TrendPeriodLogFilter {
   scene?: ClaudeScene;
   profile_id?: string | null;
   status?: LogStatusKind;
+  model?: string | null;
 }
 
 /**
  * Builds the log drilldown filter for one trend bucket, keeping the stats
- * scope (route, scene, profile including unrecorded null, status) without
- * leaking a calendar-day timezone into an hourly window.
+ * scope (route, scene, profile including unrecorded null, status, model)
+ * without leaking a calendar-day timezone into an hourly window.
  */
 export function trendPeriodLogFilter(
   point: { key: string },
   granularity: AnalyticsGranularity,
-  scope: Pick<LogStatsSnapshot["range"], "route" | "scene" | "profile_id" | "status"> & { calendar_tz?: string }
+  scope: Pick<LogStatsSnapshot["range"], "route" | "scene" | "profile_id" | "status" | "model"> & { calendar_tz?: string }
 ): TrendPeriodLogFilter {
-  const { route, scene, profile_id, status } = scope;
+  const { route, scene, profile_id, status, model } = scope;
   return {
     ...trendBucketRange(point, granularity),
     ...(route ? { route } : {}),
     ...(scene ? { scene } : {}),
     ...(profile_id !== undefined ? { profile_id } : {}),
-    ...(status ? { status } : {})
+    ...(status ? { status } : {}),
+    ...(model !== undefined ? { model } : {})
   };
 }
 

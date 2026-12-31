@@ -325,6 +325,40 @@ it("round-trips a request status filter through the analytics and usage hashes",
   expect(readUsagePreferencesFromHash(usagePreferencesHash(usageScoped, "#usage")!)).toEqual(usageScoped);
 });
 
+it("round-trips a response model filter through the analytics and usage hashes", () => {
+  expect(readAnalyticsPreferencesFromHash("#analytics?model=alpha")).toEqual({
+    ...DEFAULT_ANALYTICS, modelFilter: "alpha"
+  });
+  expect(readAnalyticsPreferencesFromHash("#analytics?model=")).toEqual({
+    ...DEFAULT_ANALYTICS, modelFilter: null
+  });
+  expect(readAnalyticsPreferencesFromHash("#analytics?preset=7d")).toEqual({
+    ...DEFAULT_ANALYTICS, preset: "7d"
+  });
+  expect(analyticsPreferencesQuery({ ...DEFAULT_ANALYTICS, modelFilter: "alpha" })).toBe("model=alpha");
+  expect(analyticsPreferencesQuery({ ...DEFAULT_ANALYTICS, modelFilter: null })).toBe("model=");
+  expect(analyticsPreferencesQuery({ ...DEFAULT_ANALYTICS, modelFilter: undefined })).toBe("");
+  const scoped = { ...DEFAULT_ANALYTICS, preset: "7d" as const, routeFilter: "claude" as const, modelFilter: "alpha" };
+  expect(analyticsPreferencesHash(scoped, "#analytics")).toBe("#analytics?preset=7d&route=claude&model=alpha");
+  expect(readAnalyticsPreferencesFromHash(analyticsPreferencesHash(scoped, "#analytics")!)).toEqual(scoped);
+
+  const defaults = { ...defaultUsageDates(), routeFilter: "all" as const };
+  const defaultSort = { key: "requests" as const, direction: "descending" as const };
+  expect(readUsagePreferencesFromHash("#usage?model=alpha")).toEqual({
+    ...defaults, granularity: "day", endpointMeasure: "requests", modelSort: defaultSort, modelFilter: "alpha"
+  });
+  expect(readUsagePreferencesFromHash("#usage?model=")).toEqual({
+    ...defaults, granularity: "day", endpointMeasure: "requests", modelSort: defaultSort, modelFilter: null
+  });
+  const usageScoped = {
+    ...defaults, granularity: "day" as const, endpointMeasure: "requests" as const,
+    modelSort: defaultSort, modelFilter: "alpha" as const
+  };
+  expect(usagePreferencesQuery(usageScoped)).toBe("model=alpha");
+  expect(usagePreferencesHash(usageScoped, "#usage")).toBe("#usage?model=alpha");
+  expect(readUsagePreferencesFromHash(usagePreferencesHash(usageScoped, "#usage")!)).toEqual(usageScoped);
+});
+
 it("writes preferences with replaceState and leaves other pages alone", () => {
   window.history.replaceState({ marker: 1 }, "", "/#analytics");
   writeAnalyticsPreferencesToHash({ ...DEFAULT_ANALYTICS, preset: "7d" });

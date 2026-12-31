@@ -154,6 +154,19 @@ describe("analytics data helpers", () => {
     expect(queries[1].has("status")).toBe(false);
   });
 
+  it("adds the response model scope only when the filter is set", async () => {
+    const fetcher = vi.spyOn(globalThis, "fetch").mockImplementation(async () => Response.json(snapshot([])));
+    await fetchLogStats("24h", false, undefined, undefined, "previous", "claude", "background", "codex-a", "error", "alpha");
+    await fetchLogStats("24h", false, undefined, undefined, undefined, undefined, undefined, undefined, undefined, null);
+    await fetchLogStats("24h", false);
+    const queries = fetcher.mock.calls.map(([url]) => new URL(String(url), "https://synthetic.example").searchParams);
+    expect(queries[0].get("model")).toBe("alpha");
+    expect(queries[0].get("status")).toBe("error");
+    expect(queries[1].has("model")).toBe(true);
+    expect(queries[1].get("model")).toBe("");
+    expect(queries[2].has("model")).toBe(false);
+  });
+
   it("labels the previous-period delta and requests it only when asked", async () => {
     expect(periodDeltaLabel(10, undefined)).toBeNull();
     expect(periodDeltaLabel(0, 0)).toBe("较上一周期持平");

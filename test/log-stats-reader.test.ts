@@ -254,6 +254,56 @@ describe("log statistics reader", () => {
     expect(readLogStats(writer, range).summary).toMatchObject({ requests: 4, normal_requests: 1, error_requests: 3 });
   });
 
+  it("scopes the full and usage stats snapshots by effective response model", async () => {
+    const { writer } = await fixture();
+    writer.exec("DELETE FROM request_logs;");
+    writer.exec(`
+      INSERT INTO request_logs(time, route, method, path, status, duration_ms, upstream_host, request_id, total_tokens, response_model, response_model_source, target_model)
+      VALUES ('2026-08-07T00:00:00.000Z', 'primary', 'POST', '/v1/responses', 200, 10, 'fixture.invalid', 'md-alpha-1', 5, 'alpha', 'upstream', NULL),
+             ('2026-08-07T00:01:00.000Z', 'primary', 'POST', '/v1/responses', 200, 20, 'fixture.invalid', 'md-alpha-2', 7, 'alpha', 'upstream', NULL),
+             ('2026-08-07T00:02:00.000Z', 'claude', 'POST', '/v1/messages', 502, 30, 'fixture.invalid', 'md-beta-1', 0, 'beta', 'upstream', NULL),
+             ('2026-08-07T00:03:00.000Z', 'claude', 'POST', '/v1/messages', 200, 10, 'fixture.invalid', 'md-beta-2', 0, 'beta', 'upstream', NULL),
+             ('2026-08-07T00:04:00.000Z', 'primary', 'POST', '/v1/responses', 200, 30, 'fixture.invalid', 'md-fallback-1', 3, NULL, 'target_fallback', 'alpha'),
+             ('2026-08-07T00:05:00.000Z', 'primary', 'POST', '/v1/responses', 200, 50, 'fixture.invalid', 'md-unknown-1', 11, NULL, 'upstream', NULL)
+    `);
+    const alpha = { ...range, model: "alpha" as const };
+    const full = readLogStats(writer, { ...alpha, includeOverview: true });
+    expect(full.range).toMatchObject(alpha);
+    expect(full.summary).toMatchObject({ requests: 3, normal_requests: 3, error_requests: 0, total_tokens: 15, average_duration_ms: 20 });
+    expect(full.by_model.map((row) => [row.model, row.requests])).toEqual([["alpha", 3]]);
+    expect(full.model_options).toEqual([
+      { model: "alpha", requests: 3 },
+      { model: "beta", requests: 2 },
+      { model: null, requests: 1 }
+    ]);
+    expect(full.slowest_requests.map((row) => row.request_id)).toEqual(["md-fallback-1", "md-alpha-2", "md-alpha-1"]);
+    expect(full.overview?.retained.summary.requests).toBe(3);
+    expect(readLogStats(writer, { ...alpha, route: "claude" }).summary.requests).toBe(0);
+    expect(readLogStats(writer, { ...alpha, compare: "previous" }).previous).toMatchObject({
+      summary: { requests: 0 }
+    });
+    const usage = readLogStats(writer, { ...alpha, view: "usage" });
+    expect(usage.range).toMatchObject(alpha);
+    expect(usage.summary).toMatchObject({ requests: 3, total_tokens: 15 });
+    expect(usage.model_options).toEqual(full.model_options);
+    expect(usage.by_model.map((row) => [row.model, row.requests])).toEqual([["alpha", 3]]);
+
+    const unknown = readLogStats(writer, { ...range, model: null });
+    expect(unknown.range).toMatchObject({ model: null });
+    expect(unknown.summary).toMatchObject({ requests: 1, total_tokens: 11, average_duration_ms: 50 });
+    expect(unknown.slowest_requests.map((row) => row.request_id)).toEqual(["md-unknown-1"]);
+    expect(unknown.model_options).toEqual(full.model_options);
+
+    const betaErrors = readLogStats(writer, { ...range, model: "beta", status: "error" });
+    expect(betaErrors.summary).toMatchObject({ requests: 1, error_requests: 1 });
+    expect(betaErrors.slowest_requests.map((row) => row.request_id)).toEqual(["md-beta-1"]);
+    expect(betaErrors.model_options).toEqual([{ model: "beta", requests: 1 }]);
+
+    const all = readLogStats(writer, range);
+    expect(all.summary.requests).toBe(6);
+    expect(all.model_options).toEqual(full.model_options);
+  });
+
   it("groups the full stats snapshot by routing profile and scopes every aggregate by profile", async () => {
     const { writer } = await fixture();
     writer.exec("DELETE FROM request_logs;");

@@ -87,7 +87,8 @@ export function CustomSelect({
   onChange,
   wide = false,
   disabled = false,
-  compact = false
+  compact = false,
+  className = ""
 }: {
   label: string;
   value: string;
@@ -96,6 +97,7 @@ export function CustomSelect({
   wide?: boolean;
   disabled?: boolean;
   compact?: boolean;
+  className?: string;
 }) {
   const [open, setOpen] = useState(false);
   const listId = useId();
@@ -224,7 +226,7 @@ export function CustomSelect({
   }
 
   return (
-    <div className={`custom-select ${wide ? "is-wide" : ""} ${compact ? "is-compact" : ""}`}>
+    <div className={`custom-select ${wide ? "is-wide" : ""} ${compact ? "is-compact" : ""} ${className}`.trim()}>
       <span className="custom-select-label">{label}</span>
       <button
         ref={triggerRef}

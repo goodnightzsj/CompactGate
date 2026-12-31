@@ -41,18 +41,18 @@ export type LogStatsOptions = LogStatsSnapshot["range"] & {
 };
 
 /**
- * Route, Claude scene, routing profile and request status scoping shared by
- * every stats query: an empty suffix when no scope filter is set, otherwise
- * bound parameters appended after the range placeholders. Keeping it in one
- * helper keeps the filter identical across the aggregate, percentile, trend
- * and slowest statements.
+ * Route, Claude scene, routing profile, request status and effective response
+ * model scoping shared by every stats query: an empty suffix when no scope
+ * filter is set, otherwise bound parameters appended after the range
+ * placeholders. Keeping it in one helper keeps the filter identical across the
+ * aggregate, percentile, trend and slowest statements.
  */
 interface StatsScopeFilter {
   sql: string;
   params: Array<RouteKind | ClaudeScene | string>;
 }
 
-type StatsScopeInput = Pick<LogStatsOptions, "route" | "scene" | "profile_id" | "status">;
+type StatsScopeInput = Pick<LogStatsOptions, "route" | "scene" | "profile_id" | "status" | "model">;
 
 const NO_SCOPE_FILTER: StatsScopeFilter = { sql: "", params: [] };
 
@@ -78,6 +78,14 @@ function statsScopeFilter(scope: StatsScopeInput): StatsScopeFilter {
   if (scope.status) {
     conditions.push(scope.status === "error" ? LOG_STANDALONE_ERROR_SQL : `NOT ${LOG_STANDALONE_ERROR_SQL}`);
   }
+  if (scope.model !== undefined) {
+    if (scope.model === null) {
+      conditions.push(`(${LOG_EFFECTIVE_MODEL_SQL}) IS NULL`);
+    } else {
+      conditions.push(`(${LOG_EFFECTIVE_MODEL_SQL}) = ?`);
+      params.push(scope.model);
+    }
+  }
   return conditions.length ? { sql: ` AND ${conditions.join(" AND ")}`, params } : NO_SCOPE_FILTER;
 }
 
@@ -87,7 +95,8 @@ function scopeOptions(scope: StatsScopeInput): StatsScopeInput {
     ...(scope.route ? { route: scope.route } : {}),
     ...(scope.scene ? { scene: scope.scene } : {}),
     ...(scope.profile_id !== undefined ? { profile_id: scope.profile_id } : {}),
-    ...(scope.status ? { status: scope.status } : {})
+    ...(scope.status ? { status: scope.status } : {}),
+    ...(scope.model !== undefined ? { model: scope.model } : {})
   };
 }
 
@@ -376,6 +385,23 @@ function readStatsSnapshot(db: DatabaseSync, options: LogStatsOptions): LogAnaly
     generation_p95_tps: trendGeneration[bucket].get(key)?.p95 ?? null
   });
 
+  // The model picker keeps every model in the current scope so switching
+  // models never requires clearing the filter first; only the model filter
+  // itself is dropped from this lightweight aggregate.
+  const modelOptionFilter = statsScopeFilter({
+    route: options.route,
+    scene: options.scene,
+    profile_id: options.profile_id,
+    status: options.status
+  });
+  const modelOptionRows = db.prepare(`
+    SELECT (${LOG_EFFECTIVE_MODEL_SQL}) AS model, COUNT(*) AS requests
+    FROM request_logs
+    WHERE time >= ? AND time < ?${modelOptionFilter.sql}
+    GROUP BY 1
+    ORDER BY requests DESC, model ASC
+  `).all(options.from, options.to, ...modelOptionFilter.params) as Array<Record<string, unknown>>;
+
   const common = {
     generated_at: generatedAt,
     range: {
@@ -385,7 +411,8 @@ function readStatsSnapshot(db: DatabaseSync, options: LogStatsOptions): LogAnaly
       ...(options.route ? { route: options.route } : {}),
       ...(options.scene ? { scene: options.scene } : {}),
       ...(options.profile_id !== undefined ? { profile_id: options.profile_id } : {}),
-      ...(options.status ? { status: options.status } : {})
+      ...(options.status ? { status: options.status } : {}),
+      ...(options.model !== undefined ? { model: options.model } : {})
     },
     retained_range: {
       oldest_at: readString(retained.oldest_at),
@@ -418,6 +445,10 @@ function readStatsSnapshot(db: DatabaseSync, options: LogStatsOptions): LogAnaly
       average_first_token_ms: readFiniteNumber(row.average_first_token_ms),
       average_post_first_token_ms: readFiniteNumber(row.average_post_first_token_ms),
       average_generation_tps: readFiniteNumber(row.average_generation_tps)
+    })),
+    model_options: modelOptionRows.map((row) => ({
+      model: readString(row.model),
+      requests: readNumber(row.requests)
     })),
     by_endpoint: endpoints.map(endpointBase),
     by_profile: profiles.map((row) => ({
