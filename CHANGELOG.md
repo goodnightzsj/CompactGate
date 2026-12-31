@@ -1,3 +1,12 @@
+## 2026-12-31 · 健康页服务进程 CPU 与系统负载
+
+`/api/health`（及 SSE 快照、健康 JSON 导出）的 `runtime` 新增 `cpu`：系统 1/5/15 分钟负载、可用 CPU 核数与进程累计 CPU 时间；健康页“服务进程”卡片展示“系统负载”与“进程 CPU 时间”。
+
+- 共享类型（`src/shared/types.ts`）：新增 `HealthProcessCpu { load_average: [number, number, number], cpu_count, user_ms, system_ms }`，`HealthProcessRuntime` 新增 `cpu`。
+- 服务端（`src/server/health.ts`）：`processRuntime()` 每次采样读取 `os.loadavg()`、`os.availableParallelism()`（至少 1）与 `process.cpuUsage()`（微秒转毫秒并夹到非负）。
+- 健康页（`src/ui/health/HealthRuntimeSection.tsx`）：“服务进程”卡片在系统内存之后新增“系统负载”（`1.50 / 2.25 / 2.50 · 10 核`）与“进程 CPU 时间”（`用户 1.23s · 系统 450ms`，复用 `formatDurationMs`）。
+- 测试：扩展 `test/health-storage.test.ts`（`runtime.cpu` 字段范围）与 `test/ui-health-runtime.test.tsx`（系统负载与进程 CPU 时间文案）。
+
 ## 2026-12-31 · 总览保留日志累计按通道下钻
 
 总览“保留日志累计”卡片的三个通道计数（Codex 主路由 / Compact 压缩 / Claude 路由）变为可点击按钮，点击清空其他日志筛选并按该通道打开日志页。

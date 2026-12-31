@@ -1473,12 +1473,23 @@ export interface HealthProcessMemory {
   system_free_bytes: number;
 }
 
+export interface HealthProcessCpu {
+  /** Host load averages for 1, 5 and 15 minutes; zeroes where the platform does not report them. */
+  load_average: [number, number, number];
+  /** Logical CPUs available to the process. */
+  cpu_count: number;
+  /** Cumulative process CPU time since start. */
+  user_ms: number;
+  system_ms: number;
+}
+
 export interface HealthProcessRuntime {
   pid: number;
   node_version: string;
   started_at: string;
   uptime_ms: number;
   memory: HealthProcessMemory;
+  cpu: HealthProcessCpu;
 }
 
 export interface HealthResponse {

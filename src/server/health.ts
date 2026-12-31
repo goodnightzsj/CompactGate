@@ -34,6 +34,8 @@ const PROCESS_STARTED_AT_MS = Date.now() - Math.round(process.uptime() * 1000);
 
 function processRuntime(): HealthProcessRuntime {
   const memory = process.memoryUsage();
+  const cpu = process.cpuUsage();
+  const load = os.loadavg();
   return {
     pid: process.pid,
     node_version: process.version,
@@ -45,6 +47,12 @@ function processRuntime(): HealthProcessRuntime {
       heap_total_bytes: Math.max(0, Math.round(memory.heapTotal)),
       system_total_bytes: os.totalmem(),
       system_free_bytes: os.freemem()
+    },
+    cpu: {
+      load_average: [load[0] ?? 0, load[1] ?? 0, load[2] ?? 0],
+      cpu_count: Math.max(1, os.availableParallelism()),
+      user_ms: Math.max(0, Math.round(cpu.user / 1000)),
+      system_ms: Math.max(0, Math.round(cpu.system / 1000))
     }
   };
 }

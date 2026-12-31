@@ -25,6 +25,12 @@ function health(overrides: {
         system_total_bytes: 16 * 1024 * 1024 * 1024,
         system_free_bytes: 6 * 1024 * 1024 * 1024
       },
+      cpu: {
+        load_average: [1.5, 2.25, 2.5],
+        cpu_count: 10,
+        user_ms: 1230,
+        system_ms: 450
+      },
       ...overrides.runtime
     },
     logger: {
@@ -114,6 +120,10 @@ it("shows process and system memory usage in the service process card", () => {
   expect(markup).toContain("10.0 GiB / 16.0 GiB · 63%");
   expect(markup).toContain('aria-label="系统内存"');
   expect(markup).toContain('aria-valuenow="63"');
+  expect(markup).toContain("系统负载");
+  expect(markup).toContain("1.50 / 2.25 / 2.50 · 10 核");
+  expect(markup).toContain("进程 CPU 时间");
+  expect(markup).toContain("用户 1.23s · 系统 450ms");
 });
 
 it("shows SQLite and capture storage usage against configured limits", () => {

@@ -1,6 +1,6 @@
 import type { HealthResponse } from "../../shared/types.js";
 import { compactionModeLabel } from "../logs/log-utils.js";
-import { formatByteSize, formatShortDateTime } from "../shared/format.js";
+import { formatByteSize, formatDurationMs, formatShortDateTime } from "../shared/format.js";
 import { StorageUsageMeter } from "../shared/StorageUsageMeter.js";
 import { formatUptime } from "./health-status.js";
 
@@ -153,6 +153,14 @@ export function HealthRuntimeSection({ health }: { health: HealthResponse | null
                 bytes={Math.max(0, runtime.memory.system_total_bytes - runtime.memory.system_free_bytes)}
                 maxBytes={runtime.memory.system_total_bytes}
               />
+              <div>
+                <dt>系统负载</dt>
+                <dd>{`${runtime.cpu.load_average.map((value) => value.toFixed(2)).join(" / ")} · ${runtime.cpu.cpu_count} 核`}</dd>
+              </div>
+              <div>
+                <dt>进程 CPU 时间</dt>
+                <dd>{`用户 ${formatDurationMs(runtime.cpu.user_ms)} · 系统 ${formatDurationMs(runtime.cpu.system_ms)}`}</dd>
+              </div>
             </dl>
           </article>
         )}
