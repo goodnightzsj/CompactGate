@@ -91,6 +91,44 @@ export function traceErrorSummary(errorSummary: string | null | undefined): stri
   return redactTraceText(errorSummary, 140);
 }
 
+/** One provider-state recovery attempt as recorded on the timeline. */
+export interface RecoveryTraceAttempt {
+  strategy: string;
+  status: number;
+  errorCode: string | null;
+  compiled: { fidelity: string };
+}
+
+/** Record each provider-state recovery attempt shared by the OpenAI proxy flows. */
+export function traceRecoveryAttempts(
+  trace: DecisionTraceCollector,
+  attempts: ReadonlyArray<RecoveryTraceAttempt>
+): void {
+  for (const attempt of attempts) {
+    trace.add("recovery", "recovery_attempt", `状态恢复：${attempt.strategy}`, {
+      strategy: attempt.strategy,
+      status: attempt.status,
+      error_code: attempt.errorCode,
+      fidelity: attempt.compiled.fidelity
+    });
+  }
+}
+
+/** Record the upstream attempt result shared by every proxy route. */
+export function traceUpstreamResult(
+  trace: DecisionTraceCollector,
+  result: { status: number; errorSummary: string | null; firstTokenMs: number | null },
+  streamOutcome: string | null
+): void {
+  trace.add("upstream", "upstream_result",
+    `上游 ${result.status}${result.errorSummary ? `：${traceErrorSummary(result.errorSummary)}` : ""}`, {
+      status: result.status,
+      stream_outcome: streamOutcome,
+      first_token_ms: result.firstTokenMs,
+      error: traceErrorSummary(result.errorSummary)
+    });
+}
+
 /** Final outcome event shared by every proxy route. */
 export function recordTraceResult(
   trace: DecisionTraceCollector,

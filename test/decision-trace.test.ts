@@ -7,7 +7,9 @@ import {
   DecisionTraceCollector,
   MAX_DECISION_TRACE_EVENTS,
   readDecisionTrace,
-  recordTraceResult
+  recordTraceResult,
+  traceRecoveryAttempts,
+  traceUpstreamResult
 } from "../src/server/decision-trace.js";
 import { RequestLogger } from "../src/server/logger.js";
 import {
@@ -51,6 +53,31 @@ it("redacts secret-like text in result summaries", () => {
   expect(event.summary).toContain("[redacted]");
   expect(event.summary).not.toContain("sk-abcdef");
   expect(event.summary).not.toContain("abcdefghijklmnop");
+});
+
+it("records upstream results and recovery attempts with the shared helpers", () => {
+  const trace = new DecisionTraceCollector(performance.now());
+  traceRecoveryAttempts(trace, [
+    { strategy: "cross_domain", status: 400, errorCode: "invalid_encrypted_content", compiled: { fidelity: "lossy" } },
+    { strategy: "original", status: 200, errorCode: null, compiled: { fidelity: "exact" } }
+  ]);
+  traceUpstreamResult(trace, { status: 502, errorSummary: "upstream failed", firstTokenMs: null }, "upstream_http_error");
+  traceUpstreamResult(trace, { status: 200, errorSummary: null, firstTokenMs: 42 }, "success");
+  const events = trace.finish()!.events;
+  expect(events.map((event) => [event.stage, event.outcome, event.summary])).toEqual([
+    ["recovery", "recovery_attempt", "状态恢复：cross_domain"],
+    ["recovery", "recovery_attempt", "状态恢复：original"],
+    ["upstream", "upstream_result", "上游 502：upstream failed"],
+    ["upstream", "upstream_result", "上游 200"]
+  ]);
+  expect(events[0].detail).toEqual({
+    strategy: "cross_domain", status: 400, error_code: "invalid_encrypted_content", fidelity: "lossy"
+  });
+  expect(events[1].detail).toEqual({ strategy: "original", status: 200, error_code: null, fidelity: "exact" });
+  expect(events[2].detail).toEqual({
+    status: 502, stream_outcome: "upstream_http_error", first_token_ms: null, error: "upstream failed"
+  });
+  expect(events[3].detail).toEqual({ status: 200, stream_outcome: "success", first_token_ms: 42, error: null });
 });
 
 it("keeps the opening selection and the latest outcome when the timeline exceeds its bound", () => {

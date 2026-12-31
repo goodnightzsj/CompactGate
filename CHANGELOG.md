@@ -1,3 +1,13 @@
+## 2027-01-01 · 代理失败收尾与轨迹记录共享（Round 128）
+
+三条代理路径（OpenAI primary / compact、Claude）的 catch 块各自重复同一段本地拒绝响应（`Retry-After` + 结构化 `error` / 已发送响应头时断开流）与状态映射，两条 OpenAI 路径的 `recovery_attempt` 与三条路径的 `upstream_result` 轨迹也在各自拼装。本轮把这些收进共享 helper，行为逐项不变。
+
+- `src/server/local-rejection.ts`：新增 `localRejectionStatus(error)`（`ConfigError` → `status ?? 400`、`ProtocolConversionError` → `status`、`RequestBodyTooLargeError` → `413`，其余返回 `null`）。
+- `src/server/openai-proxy-transaction.ts`：新增 `sendLocalRejection(state, res, error, requestId)`（未发送响应头时设置 `Retry-After` 并写结构化 JSON 且更新 `clientResponse*`，已发送时 `res.destroy`）。
+- `src/server/decision-trace.ts`：新增 `traceUpstreamResult(trace, result, streamOutcome)` 与 `traceRecoveryAttempts(trace, attempts)`。
+- 三个代理改用上述 helper 并清理不再使用的 import；状态码、响应头、错误体与轨迹事件（含 detail 键）逐项不变。
+- 测试：`test/decision-trace.test.ts` 新增共享轨迹 helper 用例；新增 `test/local-rejection.test.ts`（状态映射、`Retry-After` 与结构化错误、已发送响应头时断开流）。
+
 ## 2027-01-01 · Studio 筛选控件与摘要共享（Round 127）
 
 Studio 的筛选栏在两个分析页（仪表盘 / 用量）与两个日志页（请求日志 / 样本概览）之间各复制了一份：五组分析筛选控件与范围提示、快捷时间预设 / 日期选择 / 只看错误开关 / 通道与状态下拉、高级筛选标签数组，以及抓包与 SQLite 正文查看器的 roving tabindex 标签条。本轮把这些收进共享组件与 helper，DOM、aria 与文案保持不变。

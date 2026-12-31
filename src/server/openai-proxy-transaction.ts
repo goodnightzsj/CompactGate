@@ -18,6 +18,7 @@ import type { OpenAiStreamSummary } from "./upstream-openai-stream.js";
 import type { DebugCaptureWriter } from "./debug-capture.js";
 import { serializeHeaders } from "./debug-capture.js";
 import { endpointFromPath, sendJson } from "./http-utils.js";
+import { localRejectionError, localRejectionRetryAfter } from "./local-rejection.js";
 import type { RequestLogger } from "./logger.js";
 import {
   addLog,
@@ -203,6 +204,30 @@ export function sendTransactionJson(state: OpenAiProxyTransactionState, res: Ser
   state.clientResponseBodyTruncated = false;
   state.clientResponseHeaders = Object.fromEntries(Object.entries(res.getHeaders())
     .map(([name, value]) => [name, typeof value === "number" ? String(value) : value]));
+}
+
+/**
+ * Answer a locally failed request with the shared rejection shape: structured
+ * error plus `Retry-After` while headers are unsent, otherwise tear down the
+ * half-written response stream.
+ */
+export function sendLocalRejection(
+  state: OpenAiProxyTransactionState,
+  res: ServerResponse,
+  error: unknown,
+  requestId: string
+): void {
+  const errorSummary = state.errorSummary ?? "";
+  if (!res.headersSent) {
+    const retryAfter = localRejectionRetryAfter(error);
+    if (retryAfter !== null) res.setHeader("retry-after", retryAfter);
+    sendTransactionJson(state, res, {
+      error: localRejectionError(error, errorSummary),
+      request_id: requestId
+    });
+    return;
+  }
+  res.destroy(error instanceof Error ? error : new Error(errorSummary));
 }
 
 export function applyOpenAiProxyUpstreamResult(

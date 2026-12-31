@@ -3,7 +3,7 @@
  * and settlement. Extracted from `openai-proxy.ts`; behavior is unchanged.
  */
 import type { IncomingMessage, ServerResponse } from "node:http";
-import { localRejectionError, localRejectionRetryAfter } from "./local-rejection.js";
+import { localRejectionStatus } from "./local-rejection.js";
 import { sendWithWebSearch, sumRoundUsage, webSearchConfigured, webSearchRequest } from "./web-search-fallback.js";
 import { webSearchScopeHash } from "./web-search-capabilities.js";
 import type { CompactGateConfig, ProviderStatePortabilityLog, RouteKind } from "../shared/types.js";
@@ -22,21 +22,20 @@ import { credentialCandidateId, DIRECT_API_KEY_ID, enabledApiKeyPool, upstreamRe
 import { codexPrimaryCandidates } from "./primary-failover-candidates.js";
 import { prepareOAuthRequest } from "./oauth-transport.js";
 import { waitForRequestPreparation } from "./request-preparation.js";
-import { endpointFromPath, isRecord, RequestBodyTooLargeError, readRawBody, summaryForError } from "./http-utils.js";
+import { endpointFromPath, isRecord, readRawBody, summaryForError } from "./http-utils.js";
 import { responseFailureSummary } from "./usage-error.js";
 import { parseJsonRecord as parseResponseJson } from "./usage-utils.js";
 import { primaryRouteRequestContextFromBody, type PrimaryRouteSelection } from "./primary-failover.js";
 import { normalizeRequestContext, responseResourceId } from "./primary-failover-context.js";
 import { readResponseId } from "./primary-failover-result.js";
 import { buildPrimaryOpenAiProxyPlan } from "./openai-proxy-plan.js";
-import { applyOpenAiProxyUpstreamResult, applyUpstreamFailureToTransaction, createOpenAiProxyTransactionState, finalizeFromTransaction, sendTransactionJson } from "./openai-proxy-transaction.js";
+import { applyOpenAiProxyUpstreamResult, applyUpstreamFailureToTransaction, createOpenAiProxyTransactionState, finalizeFromTransaction, sendLocalRejection, sendTransactionJson } from "./openai-proxy-transaction.js";
 import { classifyOpenAiRequest, hasRemoteV2CompactionState, type OpenAiRequestClassification } from "./routing.js";
 import { type ServerRuntime } from "./server-runtime.js";
-import { recordTraceResult, traceErrorSummary } from "./decision-trace.js";
+import { recordTraceResult, traceRecoveryAttempts, traceUpstreamResult } from "./decision-trace.js";
 import { extractRequestMetadata, responseTransport } from "./usage.js";
 import type { TokenUsageMetrics } from "./usage.js";
 import { classifyAnthropicUpstreamResult, classifyOpenAiUpstreamResult, sendOpenAiUpstreamRequest, UpstreamRequestError, writeBufferedUpstreamResult, type BufferedUpstreamResult } from "./upstream-client.js";
-import { ProtocolConversionError } from "./protocol-conversion.js";
 import { DEFAULT_MAX_BUFFERED_UPSTREAM_RESPONSE_BYTES } from "./upstream-response-buffer.js";
 import { analyzeProviderState, hashProviderStateBody, lowerFidelity, ProviderStateRecoveryUnavailableError, type CompileProviderStateOptions, type ProviderStateFidelity } from "./provider-state-portability.js";
 import { sendRecoveringResponsesRequest } from "./provider-state-request.js";
@@ -501,21 +500,8 @@ export async function proxyPrimaryRequest(
 
     applyOpenAiProxyUpstreamResult(transaction, result);
     applyClientResult(transaction, result, plan, transaction.requestMetadata.requestType === "stream");
-    for (const attempt of recovery?.attempts ?? []) {
-      trace.add("recovery", "recovery_attempt", `状态恢复：${attempt.strategy}`, {
-        strategy: attempt.strategy,
-        status: attempt.status,
-        error_code: attempt.errorCode,
-        fidelity: attempt.compiled.fidelity
-      });
-    }
-    trace.add("upstream", "upstream_result",
-      `上游 ${result.status}${result.errorSummary ? `：${traceErrorSummary(result.errorSummary)}` : ""}`, {
-        status: result.status,
-        stream_outcome: transaction.streamOutcome,
-        first_token_ms: result.firstTokenMs,
-        error: traceErrorSummary(result.errorSummary)
-      });
+    traceRecoveryAttempts(trace, recovery?.attempts ?? []);
+    traceUpstreamResult(trace, result, transaction.streamOutcome);
     runtime.liveRequests.annotate(requestId, { phase: "settling" });
     if (searchRequestBody) transaction.upstreamBody = searchRequestBody;
     const clientResponseHeaders = result.clientResponseHeaders ?? transaction.responseHeaders;
@@ -622,24 +608,13 @@ export async function proxyPrimaryRequest(
     if (error instanceof UpstreamRequestError) {
       applyUpstreamFailureToTransaction(transaction, error.details);
     }
-    transaction.status = error instanceof ProviderStateRecoveryUnavailableError ? error.status : error instanceof ConfigError ? error.status ?? 400 : error instanceof ProtocolConversionError
+    transaction.status = error instanceof ProviderStateRecoveryUnavailableError
       ? error.status
-      : error instanceof RequestBodyTooLargeError
-      ? 413
       : error instanceof UnresolvedCompactionStateError
         ? 422
-        : 502;
+        : localRejectionStatus(error) ?? 502;
     transaction.errorSummary = summaryForError(error);
-    if (!res.headersSent) {
-      const retryAfter = localRejectionRetryAfter(error);
-      if (retryAfter !== null) res.setHeader("retry-after", retryAfter);
-      sendTransactionJson(transaction, res, {
-        error: localRejectionError(error, transaction.errorSummary),
-        request_id: requestId
-      });
-    } else {
-      res.destroy(error instanceof Error ? error : new Error(transaction.errorSummary));
-    }
+    sendLocalRejection(transaction, res, error, requestId);
   } finally {
     // Guarded rather than returned from: a `return` inside `finally` discards any
     // exception still propagating out of the try or the catch, so the delegation

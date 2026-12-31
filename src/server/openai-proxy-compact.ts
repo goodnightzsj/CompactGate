@@ -16,22 +16,21 @@ import { ConfigError } from "./config.js";
 import { KeyRateLimitError } from "./rate-limit.js";
 import { traceRateLimitRejected } from "./rate-limit-trace.js";
 import { ModelAccessDeniedError } from "./model-access.js";
-import { localRejectionError, localRejectionRetryAfter } from "./local-rejection.js";
+import { localRejectionStatus } from "./local-rejection.js";
 import { enabledApiKeyPool, upstreamResourceHeaderIdentity } from "./credentials.js";
 import { prepareOAuthRequest } from "./oauth-transport.js";
 import { waitForRequestPreparation } from "./request-preparation.js";
-import { parseJsonRecord, RequestBodyTooLargeError, readRawBody, summaryForError } from "./http-utils.js";
+import { parseJsonRecord, readRawBody, summaryForError } from "./http-utils.js";
 import { parseJsonRecord as parseResponseJson } from "./usage-utils.js";
 import { primaryRouteRequestContextFromBody, type PrimaryRouteSelection } from "./primary-failover.js";
 import { buildCompactOpenAiProxyPlan } from "./openai-proxy-plan.js";
-import { applyOpenAiProxyUpstreamResult, applyUpstreamFailureToTransaction, createOpenAiProxyTransactionState, finalizeFromTransaction, sendTransactionJson } from "./openai-proxy-transaction.js";
+import { applyOpenAiProxyUpstreamResult, applyUpstreamFailureToTransaction, createOpenAiProxyTransactionState, finalizeFromTransaction, sendLocalRejection } from "./openai-proxy-transaction.js";
 import { type OpenAiRequestClassification } from "./routing.js";
 import { type ServerRuntime } from "./server-runtime.js";
-import { recordTraceResult, traceErrorSummary } from "./decision-trace.js";
+import { recordTraceResult, traceRecoveryAttempts, traceUpstreamResult } from "./decision-trace.js";
 import { normalizeCompactResponse } from "./compact-response-normalizer.js";
 import { extractRequestMetadata, responseTransport, type RequestMetadata } from "./usage.js";
 import { sendOpenAiUpstreamRequest, UpstreamRequestError, writeBufferedUpstreamResult } from "./upstream-client.js";
-import { ProtocolConversionError } from "./protocol-conversion.js";
 import { DEFAULT_MAX_BUFFERED_UPSTREAM_RESPONSE_BYTES, MAX_COMPLETE_UPSTREAM_RESPONSE_BYTES } from "./upstream-response-buffer.js";
 import { analyzeProviderState } from "./provider-state-portability.js";
 import { requestHeadersForCompiledBody, sendRecoveringResponsesRequest } from "./provider-state-request.js";
@@ -356,21 +355,8 @@ export async function proxyCompactRequest(
 
     applyOpenAiProxyUpstreamResult(transaction, result);
     applyClientResult(transaction, result, plan);
-    for (const attempt of recovery?.attempts ?? []) {
-      trace.add("recovery", "recovery_attempt", `状态恢复：${attempt.strategy}`, {
-        strategy: attempt.strategy,
-        status: attempt.status,
-        error_code: attempt.errorCode,
-        fidelity: attempt.compiled.fidelity
-      });
-    }
-    trace.add("upstream", "upstream_result",
-      `上游 ${result.status}${result.errorSummary ? `：${traceErrorSummary(result.errorSummary)}` : ""}`, {
-        status: result.status,
-        stream_outcome: transaction.streamOutcome,
-        first_token_ms: result.firstTokenMs,
-        error: traceErrorSummary(result.errorSummary)
-      });
+    traceRecoveryAttempts(trace, recovery?.attempts ?? []);
+    traceUpstreamResult(trace, result, transaction.streamOutcome);
     runtime.liveRequests.annotate(requestId, { phase: "settling" });
     if (canDedupeCompactResponse && transaction.streamOutcome === "success" && !result.streamSummary &&
       parseResponseJson(result.responseBody, result.responseHeaders)?.status === "cancelled") {
@@ -442,13 +428,8 @@ export async function proxyCompactRequest(
     if (error instanceof UpstreamRequestError) {
       applyUpstreamFailureToTransaction(transaction, error.details);
     }
-    transaction.status = error instanceof ConfigError ? error.status ?? 400 : error instanceof ProtocolConversionError
-      ? error.status
-      : error instanceof RequestBodyTooLargeError
-        ? 413
-        : invokedTransport || error instanceof UpstreamRequestError
-          ? 502
-          : 400;
+    transaction.status = localRejectionStatus(error) ??
+      (invokedTransport || error instanceof UpstreamRequestError ? 502 : 400);
     transaction.errorSummary = summaryForError(error);
 
     if (!transaction.sourceModel && transaction.rawBody.byteLength > 0) {
@@ -456,16 +437,7 @@ export async function proxyCompactRequest(
       transaction.sourceModel = typeof parsedBody?.model === "string" ? parsedBody.model : null;
     }
 
-    if (!res.headersSent) {
-      const retryAfter = localRejectionRetryAfter(error);
-      if (retryAfter !== null) res.setHeader("retry-after", retryAfter);
-      sendTransactionJson(transaction, res, {
-        error: localRejectionError(error, transaction.errorSummary),
-        request_id: requestId
-      });
-    } else {
-      res.destroy(error instanceof Error ? error : new Error(transaction.errorSummary));
-    }
+    sendLocalRejection(transaction, res, error, requestId);
   } finally {
     if (primarySelection && !requestProfile) {
       primaryFailover.recordResult(primarySelection, attemptedUpstream ? {

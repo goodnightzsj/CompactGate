@@ -7,9 +7,11 @@
  * Before this module each proxy carried its own copy of the instanceof chain.
  */
 import { AdmissionError } from "./admission-queue.js";
+import { ConfigError } from "./config.js";
+import { RequestBodyTooLargeError } from "./http-utils.js";
 import { KeyRateLimitError } from "./rate-limit.js";
 import { ModelAccessDeniedError } from "./model-access.js";
-import { UnsupportedClientProtocolError } from "./protocol-conversion.js";
+import { ProtocolConversionError, UnsupportedClientProtocolError } from "./protocol-conversion.js";
 import { ProviderStateRecoveryUnavailableError } from "./provider-state-portability.js";
 
 /** `Retry-After` header value for a local rejection, or null when none applies. */
@@ -38,4 +40,15 @@ export function localRejectionError(error: unknown, errorSummary: string): unkno
     return { type: "invalid_request_error", code: "unsupported_protocol", message: errorSummary };
   }
   return errorSummary;
+}
+
+/**
+ * HTTP status for the error classes every proxy flow maps the same way; null
+ * when the flow keeps its own fallback (502, 400, flow-specific classes).
+ */
+export function localRejectionStatus(error: unknown): number | null {
+  if (error instanceof ConfigError) return error.status ?? 400;
+  if (error instanceof ProtocolConversionError) return error.status;
+  if (error instanceof RequestBodyTooLargeError) return 413;
+  return null;
 }

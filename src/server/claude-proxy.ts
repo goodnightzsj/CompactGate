@@ -1,7 +1,7 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { randomUUID } from "node:crypto";
 import { profileIdHeader } from "./profile-id-header.js";
-import { localRejectionError, localRejectionRetryAfter } from "./local-rejection.js";
+import { localRejectionStatus } from "./local-rejection.js";
 import type { RouteKind } from "../shared/types.js";
 import { ConfigError } from "./config.js";
 import { traceRateLimitRejected } from "./rate-limit-trace.js";
@@ -26,7 +26,7 @@ import {
   stripClaudeToolReferenceBlocks
 } from "./claude-models.js";
 import type { ServerRuntime } from "./server-runtime.js";
-import { DecisionTraceCollector, recordTraceResult, traceErrorSummary } from "./decision-trace.js";
+import { DecisionTraceCollector, recordTraceResult, traceUpstreamResult } from "./decision-trace.js";
 import type { ClaudeKeySelection, ClaudeKeySelectionReason } from "./claude-key-pool.js";
 import {
   applyClientIdentityUserAgent,
@@ -38,7 +38,6 @@ import { applyHostQuirks, resolveHostShortCircuit } from "./host-quirks.js";
 import {
   buildUpstreamHeaders,
   copyResponseHeaders,
-  RequestBodyTooLargeError,
   readHeaderString,
   readRawBody,
   summaryForError
@@ -50,7 +49,7 @@ import {
   extractProxyUsage,
   extractUpstreamAccountFailure,
   finalizeFromTransaction,
-  sendTransactionJson
+  sendLocalRejection
 } from "./openai-proxy-transaction.js";
 import {
   extractRequestMetadata,
@@ -69,8 +68,7 @@ import {
 import type { BufferedUpstreamResult } from "./upstream-client.js";
 import {
   anthropicRequestToChat,
-  anthropicRequestToResponses,
-  ProtocolConversionError
+  anthropicRequestToResponses
 } from "./protocol-conversion.js";
 import {
   createAnthropicPassthroughResponseTransform,
@@ -511,34 +509,15 @@ export async function proxyClaudeRequest(
     transaction.streamOutcome = !responseWasTransformed && openAiUpstream
       ? classifyOpenAiUpstreamResult(classifiedResult)
       : classifyAnthropicUpstreamResult(classifiedResult);
-    trace.add("upstream", "upstream_result",
-      `上游 ${completedResult.status}${completedResult.errorSummary ? `：${traceErrorSummary(completedResult.errorSummary)}` : ""}`, {
-        status: completedResult.status,
-        stream_outcome: transaction.streamOutcome,
-        first_token_ms: completedResult.firstTokenMs,
-        error: traceErrorSummary(completedResult.errorSummary)
-      });
+    traceUpstreamResult(trace, completedResult, transaction.streamOutcome);
     liveRequests.annotate(requestId, { phase: "settling" });
   } catch (error) {
     if (error instanceof UpstreamRequestError) {
       applyUpstreamFailureToTransaction(transaction, error.details);
     }
-    transaction.status = error instanceof ConfigError ? error.status ?? 400 : error instanceof ProtocolConversionError
-      ? error.status
-      : error instanceof RequestBodyTooLargeError
-        ? 413
-        : 502;
+    transaction.status = localRejectionStatus(error) ?? 502;
     transaction.errorSummary = summaryForError(error);
-    if (!res.headersSent) {
-      const retryAfter = localRejectionRetryAfter(error);
-      if (retryAfter !== null) res.setHeader("retry-after", retryAfter);
-      sendTransactionJson(transaction, res, {
-        error: localRejectionError(error, transaction.errorSummary),
-        request_id: requestId
-      });
-    } else {
-      res.destroy(error instanceof Error ? error : new Error(transaction.errorSummary));
-    }
+    sendLocalRejection(transaction, res, error, requestId);
   } finally {
     liveRequests.end(requestId);
     if (searchUsage) transaction.usage = searchUsage;
