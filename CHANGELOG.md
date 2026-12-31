@@ -1,3 +1,17 @@
+## 2027-01-01 · 选钥跳过诊断在试算与时间线可读化（Round 123）
+
+`skipped` 跳过诊断从原始字符串升级为可读输出：路由试算 API 与可分享摘要包含 `skipped` 候选列表，配置页试算面板显示 `跳过候选` 标签；日志决策时间线把 `skipped` 渲染为中文可读行，并将 `PrimarySelectionSkip` 补充实际 `keyId`。
+
+- 共享类型与标签（`src/shared/types.ts`、`src/shared/selection-skip.ts` 新增）：
+  - 新增 `RoutePreviewSkippedCandidate { key_id, key_label, reason }` 与 `RoutePreviewResponse.skipped`；新增 `SELECTION_SKIP_REASON_LABELS`、`selectionSkipReasonLabel` 与 `formatSkippedTraceDetail`（把 `label:reason, ...` 转为 `label（中文原因）`）。
+  - `PrimarySelectionSkip` 新增 `keyId`（`keyId` 为池内实际密钥 ID，`candidateId` 仍为复合候选 ID）；Primary/Compact 轨迹在无标签时回退到 `keyId`。
+- 路由试算（`src/server/claude-key-pool.ts`、`src/server/api-runtime-routes.ts`、`src/ui/config/route-preview-summary.ts`、`src/ui/config/ConfigPreviewPanel.tsx`）：
+  - `ClaudeKeyPoolState.previewKey` 返回 `skipped`（与 `select` 相同的模型访问/轮转退出/限流/健康/粘性跳过诊断）。
+  - `/api/test-route` 对 Codex 自动选钥与 Claude 池预览输出 `skipped`；配置页试算面板新增“跳过候选”行，显示 `label · 中文原因` 标签；可分享摘要仅在存在跳过候选时包含 `skipped` 数组（保持原有无跳过摘要结构不变）。
+- 日志时间线（`src/ui/logs/LogDecisionTimeline.tsx`、`src/ui/styles/app/logs.css`）：
+  - 当轨迹 detail 含 `skipped` 字符串时，在事件摘要下方渲染 `跳过候选：label（中文原因）...` 行，并保留“查看字段”原始值；新增 `.decision-event-skipped` 样式。
+- 测试：`test/rate-limit.test.ts`（`keyId` 字段）、`test/server-rate-limit.scenarios.ts`（Codex/Claude `/api/test-route` 预览 `skipped`）、`test/ui-route-preview.test.ts`（试算面板与摘要 `skipped`）、`test/ui-rate-limit.test.tsx`（时间线可读跳过行）。
+
 ## 2027-01-01 · 选钥跳过原因与健康摘要限流感知（Round 122）
 
 自动选钥现在把被硬排除的候选及原因写入决策轨迹 `profile_selected` / `key_selected` 的 `skipped` 字段；健康页摘要同步识别本地速率窗口已满，主路由“可接新流量”不再计入满窗口候选，并显示 `速率窗口已满 N 个/把`。

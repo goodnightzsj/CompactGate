@@ -983,7 +983,7 @@ Primary 的本地准备失败以及复用 Primary 的 compact 缓存命中也只
 - 适用范围：Codex 档案候选（含复用主路由的 compact）、无档案运行时主路由的首把启用密钥，以及 Claude 路由与档案密钥池。与 `admission` 同时配置时，窗口已满会立即返回 429，不会进入准入等待队列；窗口未满才进入并发准入等待与预留，准入等待超时或队列满不会额外消耗窗口额度。
 - 自动选钥会跳过窗口已满的密钥：Codex 自动调度（非固定/强制档案）与 Claude 非 `rotation_opt_out` 路径优先选择同池仍有余量的密钥；粘性/会话固定密钥限流时临时改选，窗口恢复后仍按粘性/固定规则选择。固定档案、强制档案与单密钥运行时保持固定目标，超限直接返回 429；所有候选都限流时选择最早恢复的候选返回 429。
 - 决策时间线记录 `rate_limit_rejected`（`credential` 阶段，detail 含 `key_id`、`key_label`、`max_requests`、`window_ms`、`retry_after_ms`），日志详情按失败步骤标出；请求日志 `result_category` 为 `rate_limit`。
-- 自动选钥的 `profile_selected` / `key_selected` 轨迹 detail 在存在硬跳过候选时记录 `skipped`（如 `alpha:local_rate_limited`、`beta:cooling`、`gamma:model_access`），覆盖本地限流、模型访问、轮转退出、冷却/隔离、上游限流、粘性保留与模型冷却；未跳过候选不写入。
+- 自动选钥的 `profile_selected` / `key_selected` 轨迹 detail 在存在硬跳过候选时记录 `skipped`（如 `alpha:local_rate_limited`、`beta:cooling`、`gamma:model_access`），覆盖本地限流、模型访问、轮转退出、冷却/隔离、上游限流、粘性保留与模型冷却；未跳过候选不写入。日志决策时间线把 `skipped` 直接显示为可读行（如 `跳过候选：alpha（本地限流已满）、beta（冷却中）`）；路由试算响应与可分享摘要包含 `skipped` 候选列表，配置页试算面板显示 `跳过候选` 标签。
 - 健康快照候选/密钥在配置速率限制时携带 `rate_limit` 策略与 `rate_limit_usage: { used, remaining, reset_at }` 窗口占用，健康页显示 `速率 X 次 / Yms · 窗口 U/X`（窗口满时追加 `已满`）；摘要中的“可接新流量”不计入窗口已满候选，并显示 `速率窗口已满 N 个/把`。Studio 配置页在每个池内密钥展开项提供“速率限制”开关与两个数值输入（默认 60 / 60000ms）；保存草稿写入 `rate_limit`，关闭发送 `null` 清除。折叠的密钥行以摘要标签显示 `速率 x/yms`。公开配置与备份差异显示速率摘要但不含密钥明文；旧配置无需迁移。
 
 ## 档案 OAuth

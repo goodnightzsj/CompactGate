@@ -34,6 +34,7 @@ export interface RoutePreviewSummary {
     key_id: string | null;
     key_label: string | null;
     key_selection_reason: RoutePreviewResponse["key_selection_reason"] | null;
+    skipped?: NonNullable<RoutePreviewResponse["skipped"]>;
     claude_scene: RoutePreviewResponse["claude_scene"] | null;
     scene_text_bytes: number | null;
   };
@@ -82,6 +83,13 @@ export function buildRoutePreviewSummary(
       key_id: preview.key_id ?? null,
       key_label: preview.key_label ?? null,
       key_selection_reason: preview.key_selection_reason ?? null,
+      ...(preview.skipped?.length ? {
+        skipped: preview.skipped.map((item) => ({
+          key_id: item.key_id,
+          key_label: item.key_label,
+          reason: item.reason
+        }))
+      } : {}),
       claude_scene: preview.claude_scene ?? null,
       scene_text_bytes: preview.scene_text_bytes ?? null
     }

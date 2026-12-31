@@ -335,7 +335,13 @@ export class ClaudeKeyPoolState {
     profileId: string | null,
     headers: IncomingHttpHeaders,
     model?: string | null
-  ): { keyId: string; keyLabel: string | null; reason: ClaudeKeySelectionReason; modelOverride?: string | null } | null {
+  ): {
+    keyId: string;
+    keyLabel: string | null;
+    reason: ClaudeKeySelectionReason;
+    modelOverride?: string | null;
+    skipped?: ClaudeSelectionSkip[];
+  } | null {
     const entries = enabledApiKeyPool(config.claude.primary);
     if (!entries.length || (entries.length === 1 && entries[0].id === DIRECT_API_KEY_ID)) {
       assertModelAccessAllowed([routeModelAccessLayer("claude.primary", config.claude.primary.model_access)], model);
@@ -346,13 +352,15 @@ export class ClaudeKeyPoolState {
     const sessionKey = session === null ? null : JSON.stringify([profileId, session]);
     const allowed = this.allowedEntriesForModel(config, profileId, entries, sessionKey, stickyNow, model);
     const chosen = this.chooseEntry(config, profileId, allowed, sessionKey, this.elapsedNow(), stickyNow);
+    const skipped = this.preChoiceSkips(config, entries, allowed, chosen.skipped);
     const hasModel = typeof model === "string" && model.trim().length > 0;
     const modelOverride = hasModel ? chosen.entry.model_override?.trim() : undefined;
     return {
       keyId: chosen.entry.id,
       keyLabel: chosen.entry.label.trim() || null,
       reason: chosen.reason,
-      ...(modelOverride ? { modelOverride } : {})
+      ...(modelOverride ? { modelOverride } : {}),
+      ...(skipped.length > 0 ? { skipped } : {})
     };
   }
 

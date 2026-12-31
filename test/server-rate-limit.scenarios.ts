@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { HealthResponse, PublicConfig } from "../src/shared/types.js";
+import type { HealthResponse, PublicConfig, RoutePreviewResponse } from "../src/shared/types.js";
 import { fetchJson, startApp, startClaudeUpstream, waitForLogEntry } from "./helpers/server-test-utils.js";
 
 const JSON_HEADERS = { "content-type": "application/json" };
@@ -226,6 +226,14 @@ describe("local per-key rate limits", () => {
     expect(applied.response.status).toBe(200);
 
     expect((await postResponses(app.url, "gpt-first")).status).toBe(200);
+    const previewAfterFirst = await fetchJson<RoutePreviewResponse>(
+      `${app.url}/api/test-route`, "POST", { path: "/v1/responses", body: { model: "gpt-preview", input: "hi" } }
+    );
+    expect(previewAfterFirst.body).toMatchObject({
+      key_id: "k2",
+      key_label: "beta",
+      skipped: [{ key_id: "k1", key_label: "alpha", reason: "local_rate_limited" }]
+    });
     expect((await postResponses(app.url, "gpt-second")).status).toBe(200);
     const third = await postResponses(app.url, "gpt-third");
     expect(third.status).toBe(429);
@@ -278,6 +286,17 @@ describe("local per-key rate limits", () => {
       }
     });
     expect((await postClaude(app.url, "claude-first")).status).toBe(200);
+    const previewAfterFirst = await fetchJson<RoutePreviewResponse>(
+      `${app.url}/api/test-route`, "POST", {
+        path: "/anthropic/v1/messages",
+        body: { model: "claude-preview", max_tokens: 16, messages: [{ role: "user", content: "hi" }] }
+      }
+    );
+    expect(previewAfterFirst.body).toMatchObject({
+      key_id: "c2",
+      key_label: "claude-beta",
+      skipped: [{ key_id: "c1", key_label: "claude-alpha", reason: "local_rate_limited" }]
+    });
     expect((await postClaude(app.url, "claude-second")).status).toBe(200);
     const third = await postClaude(app.url, "claude-third");
     expect(third.status).toBe(429);

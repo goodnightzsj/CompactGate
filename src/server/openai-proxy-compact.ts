@@ -213,7 +213,7 @@ export async function proxyCompactRequest(
           reason: selectedPrimary.reason ?? null,
           ...(selectedPrimary.skipped?.length ? {
             skipped: selectedPrimary.skipped
-              .map((item) => `${item.keyLabel || item.candidateId}:${item.reason}`)
+              .map((item) => `${item.keyLabel || item.keyId || item.candidateId}:${item.reason}`)
               .join(", ")
           } : {})
         });

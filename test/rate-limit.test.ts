@@ -215,7 +215,7 @@ describe("rate limit aware pool selection", () => {
     expect(second.keyId).toBe("k2");
     expect(second.reason).not.toBe("sticky");
     expect(second.skipped).toEqual([
-      { candidateId: "codex-a#k1", keyLabel: "alpha", reason: "local_rate_limited" }
+      { candidateId: "codex-a#k1", keyId: "k1", keyLabel: "alpha", reason: "local_rate_limited" }
     ]);
     state.reserveSelection(second, true);
     state.recordResult(second, null);

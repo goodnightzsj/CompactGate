@@ -578,6 +578,12 @@ export type PrimarySelectionReason =
   | "model_not_available"
   | "empty";
 
+export interface RoutePreviewSkippedCandidate {
+  key_id: string;
+  key_label: string | null;
+  reason: string;
+}
+
 export interface RoutePreviewResponse {
   route: RouteKind;
   compaction_mode: OpenAiCompactionMode | null;
@@ -604,6 +610,8 @@ export interface RoutePreviewResponse {
   key_selection_reason?: ClaudeKeySelectionReason | null;
   /** Why local model access refused the request; absent when allowed. */
   model_access_error?: string;
+  /** Hard-excluded candidates in automatic selection; absent when none. */
+  skipped?: RoutePreviewSkippedCandidate[];
   claude_scene?: ClaudeScene;
   scene_text_bytes?: number;
   /** True when the preview was computed from an unsaved config draft, not the saved config. */

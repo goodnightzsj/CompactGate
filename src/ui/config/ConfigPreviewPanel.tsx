@@ -1,6 +1,7 @@
 import type * as React from "react";
 import { CLAUDE_SCENE_LABELS } from "../../shared/claude-scheduling.js";
 import { routeLabel } from "../../shared/route-meta.js";
+import { selectionSkipReasonLabel } from "../../shared/selection-skip.js";
 import type { RoutePreviewResponse } from "../../shared/types.js";
 import type { RoutePreviewMethod } from "../hooks/useRoutePreviewAction.js";
 import { CopyActionButton } from "../shared/CopyActionButton.js";
@@ -174,6 +175,18 @@ export function ConfigPreviewPanel({
                 {preview.key_selection_reason && (
                   <span className="config-preview-tag">{keySelectionReasonLabel(preview.key_selection_reason)}</span>
                 )}
+              </div>
+            </div>
+          )}
+          {preview.skipped && preview.skipped.length > 0 && (
+            <div>
+              <span className="field-hint">跳过候选</span>
+              <div className="config-preview-profile">
+                {preview.skipped.map((item) => (
+                  <span key={`${item.key_id}:${item.reason}`} className="config-preview-tag">
+                    {item.key_label || item.key_id} · {selectionSkipReasonLabel(item.reason)}
+                  </span>
+                ))}
               </div>
             </div>
           )}

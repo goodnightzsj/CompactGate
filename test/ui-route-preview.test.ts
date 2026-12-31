@@ -1,6 +1,7 @@
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
+import type { RoutePreviewResponse } from "../src/shared/types.js";
 import { ConfigPreviewPanel } from "../src/ui/config/ConfigPreviewPanel.js";
 import {
   buildRoutePreviewSummary,
@@ -67,6 +68,50 @@ describe("route preview request ordering", () => {
     expect(markup).not.toContain("synthetic-query");
     expect(markup).toContain('aria-label="复制试算结果"');
     expect(markup).toContain("复制试算结果");
+  });
+
+  it("shows skipped candidates and includes them in the shareable summary", () => {
+    const preview: RoutePreviewResponse = {
+      route: "primary",
+      compaction_mode: null,
+      detection_source: null,
+      method: "POST",
+      path: "/v1/responses",
+      upstream_url: "https://openai.example/v1/responses",
+      upstream_host: "openai.example",
+      ingress_protocol: "openai_responses",
+      upstream_protocol: "openai_responses",
+      translation_mode: "passthrough",
+      source_model: "gpt-source",
+      target_model: "gpt-source",
+      body_rewritten: false,
+      stream_removed: false,
+      key_id: "k2",
+      key_label: "beta",
+      key_selection_reason: "priority_fill",
+      skipped: [{ key_id: "k1", key_label: "alpha", reason: "local_rate_limited" }]
+    };
+    const markup = renderToStaticMarkup(createElement(ConfigPreviewPanel, {
+      isPreviewing: false,
+      previewMethod: "POST",
+      onMethodChange: () => undefined,
+      previewPath: "/v1/responses",
+      previewBody: "{}",
+      previewHeaders: "{}",
+      preview,
+      previewError: null,
+      onPathChange: () => undefined,
+      onBodyChange: () => undefined,
+      onHeadersChange: () => undefined,
+      onPreviewSubmit: () => undefined,
+      onPreviewClear: () => undefined
+    }));
+    expect(markup).toContain("跳过候选");
+    expect(markup).toContain("alpha · 本地限流已满");
+    const summary = buildRoutePreviewSummary(preview, new Date("2026-12-30T00:00:00.000Z"));
+    expect(summary.result.skipped).toEqual([
+      { key_id: "k1", key_label: "alpha", reason: "local_rate_limited" }
+    ]);
   });
 
   it("builds a shareable route preview summary without upstream URL credentials or query tokens", () => {

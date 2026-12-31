@@ -2288,6 +2288,12 @@
   overflow-wrap: anywhere;
 }
 
+.decision-event-skipped {
+  color: var(--amber);
+  font-size: 0.68rem;
+  overflow-wrap: anywhere;
+}
+
 .decision-event-time {
   margin-left: auto;
   color: var(--muted);

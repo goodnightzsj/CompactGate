@@ -772,6 +772,7 @@ export class PrimaryFailoverState {
         .filter((entry): entry is { candidate: PrimaryCandidate; reason: PrimarySelectionSkipReason } => entry.reason !== null)
         .map(({ candidate, reason: skipReason }) => ({
           candidateId: candidate.id,
+          keyId: candidate.keyId,
           keyLabel: candidate.keyLabel,
           reason: skipReason
         }));

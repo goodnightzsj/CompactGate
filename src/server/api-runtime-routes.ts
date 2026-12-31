@@ -204,7 +204,14 @@ export async function handleRuntimeApi(
             profile_selection_reason: selection.reason,
             key_id: selection.keyId,
             key_label: selection.keyLabel,
-            ...(selection.modelAccessError ? { model_access_error: selection.modelAccessError } : {})
+            ...(selection.modelAccessError ? { model_access_error: selection.modelAccessError } : {}),
+            ...(selection.skipped?.length ? {
+              skipped: selection.skipped.map((item) => ({
+                key_id: item.keyId ?? item.candidateId,
+                key_label: item.keyLabel,
+                reason: item.reason
+              }))
+            } : {})
           };
         }
       }
@@ -240,7 +247,14 @@ export async function handleRuntimeApi(
                 : {}),
               key_id: key.keyId,
               key_label: key.keyLabel,
-              key_selection_reason: key.reason
+              key_selection_reason: key.reason,
+              ...(key.skipped?.length ? {
+                skipped: key.skipped.map((item) => ({
+                  key_id: item.keyId,
+                  key_label: item.keyLabel,
+                  reason: item.reason
+                }))
+              } : {})
             };
           }
         } catch (error) {

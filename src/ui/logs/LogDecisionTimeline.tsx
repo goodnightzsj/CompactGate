@@ -1,4 +1,5 @@
 import type { DecisionStage, RequestDecisionTrace } from "../../shared/types.js";
+import { formatSkippedTraceDetail } from "../../shared/selection-skip.js";
 
 const STAGE_LABELS: Record<DecisionStage, string> = {
   route: "路由",
@@ -39,6 +40,9 @@ export function LogDecisionTimeline({ trace }: { trace: RequestDecisionTrace | n
       <ol className="decision-timeline">
         {trace.events.map((event) => {
           const detailEntries = event.detail ? Object.entries(event.detail).filter(([, value]) => value !== null) : [];
+          const skipped = typeof event.detail?.skipped === "string"
+            ? formatSkippedTraceDetail(event.detail.skipped)
+            : null;
           return (
             <li
               key={event.seq}
@@ -53,6 +57,7 @@ export function LogDecisionTimeline({ trace }: { trace: RequestDecisionTrace | n
                   <span className="decision-event-summary">{event.summary}</span>
                   <span className="decision-event-time">{event.at_ms}ms</span>
                 </div>
+                {skipped && <div className="decision-event-skipped">跳过候选：{skipped}</div>}
                 {detailEntries.length > 0 && (
                   <details className="decision-event-detail">
                     <summary>查看字段</summary>

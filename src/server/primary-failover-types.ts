@@ -29,6 +29,7 @@ export type PrimarySelectionSkipReason =
 
 export interface PrimarySelectionSkip {
   candidateId: string;
+  keyId: string | null;
   keyLabel: string | null;
   reason: PrimarySelectionSkipReason;
 }

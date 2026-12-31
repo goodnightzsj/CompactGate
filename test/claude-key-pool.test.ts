@@ -519,7 +519,8 @@ describe("ClaudeKeyPoolState.previewKey", () => {
     expect(state.previewKey(config, null, HEADERS)).toEqual({
       keyId: "k2",
       keyLabel: "备用",
-      reason: "priority_fill"
+      reason: "priority_fill",
+      skipped: [{ keyId: "k1", keyLabel: "主密钥", reason: "quarantined" }]
     });
   });
 

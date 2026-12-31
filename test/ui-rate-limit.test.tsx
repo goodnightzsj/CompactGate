@@ -157,6 +157,24 @@ describe("RateLimitEditor", () => {
 });
 
 describe("rate limit decision timeline", () => {
+  it("renders skipped candidate reasons in readable form", () => {
+    const markup = renderToStaticMarkup(<LogDecisionTimeline trace={{
+      version: 1,
+      dropped_events: 0,
+      events: [
+        {
+          seq: 1,
+          at_ms: 2,
+          stage: "profile",
+          outcome: "profile_selected",
+          summary: "选择档案 Pool：优先级与健康评分",
+          detail: { key_id: "k2", skipped: "alpha:local_rate_limited, beta:cooling" }
+        }
+      ]
+    }} />);
+    expect(markup).toContain("跳过候选：alpha（本地限流已满）、beta（冷却中）");
+  });
+
   it("marks rate limit rejection as a failure event", () => {
     const markup = renderToStaticMarkup(<LogDecisionTimeline trace={{
       version: 1,

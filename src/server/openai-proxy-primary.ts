@@ -265,7 +265,7 @@ export async function proxyPrimaryRequest(
           candidates: candidates.length,
           ...(primarySelection.skipped?.length ? {
             skipped: primarySelection.skipped
-              .map((item) => `${item.keyLabel || item.candidateId}:${item.reason}`)
+              .map((item) => `${item.keyLabel || item.keyId || item.candidateId}:${item.reason}`)
               .join(", ")
           } : {})
         });
