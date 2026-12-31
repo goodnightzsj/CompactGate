@@ -29,6 +29,8 @@ import {
   ALL_HOSTS_FILTER,
   fetchLogPage,
   type HostFilterOption,
+  logRouteFilterOptions,
+  logStatusFilterOptions,
   logStatusKind
 } from "./log-utils.js";
 import { readOpenLogIdFromHash, writeOpenLogIdToHash, logFiltersToQuery, type LogFilterState } from "./log-filter-url.js";
@@ -985,22 +987,13 @@ export function LogsPage({
           <CustomSelect
             label="通道"
             value={routeFilter}
-            options={[
-              { value: "all", label: "全部通道", count: logCounts.all },
-              { value: "primary", label: "Codex 主路由", count: logCounts.primary, meta: "primary", tone: "codex" },
-              { value: "compact", label: "Compact 压缩", count: logCounts.compact, meta: "compact", tone: "compact" },
-              { value: "claude", label: "Claude 路由", count: logCounts.claude, meta: "claude", tone: "claude" }
-            ]}
+            options={logRouteFilterOptions(logCounts)}
             onChange={(value) => onRouteFilterChange(value as "all" | RouteKind)}
           />
           <CustomSelect
             label="状态"
             value={statusFilter}
-            options={[
-              { value: "all", label: "全部", count: statusCounts.all },
-              { value: "normal", label: "正常", count: statusCounts.normal, tone: "ok" },
-              { value: "error", label: "错误", count: statusCounts.error, tone: "err" }
-            ]}
+            options={logStatusFilterOptions(statusCounts)}
             onChange={(value) => onStatusFilterChange(value as "all" | LogStatusKind)}
           />
         </div>

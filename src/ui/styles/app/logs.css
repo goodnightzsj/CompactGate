@@ -22,6 +22,7 @@
 
 .logs-primary-filters .custom-select { min-width: 132px; }
 .logs-primary-filters .custom-select:last-child { min-width: 104px; }
+.log-samples-filters .logs-primary-filters .custom-select:last-child { min-width: 150px; }
 
 .logs-filter-options {
   min-width: 0;

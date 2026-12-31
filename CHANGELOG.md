@@ -1,3 +1,15 @@
+## 2026-12-31 · 样本概览快速筛选栏
+
+样本概览页顶部新增与请求日志同款的快速筛选栏（搜索、通道 / 状态 / 响应模型下拉带分面计数、最近 15 分钟 / 1 小时 / 24 小时快捷时间、日期范围与“只看错误”），直接复用日志页的筛选状态、分面计数与 `#samples?…` 地址，无需返回请求日志即可缩小样本范围；通道 / 状态下拉选项构造抽为日志页与样本页共享的 `logRouteFilterOptions` / `logStatusFilterOptions`。
+
+- 共享选项构造（`src/ui/logs/log-utils.ts`）：新增 `logRouteFilterOptions(counts)`（全部通道 + Codex 主路由 / Compact 压缩 / Claude 路由及计数）与 `logStatusFilterOptions(counts)`（全部 / 正常 / 错误及计数）；`LogsPage.tsx` 的通道 / 状态下拉改用同一实现。
+- 样本概览（`src/ui/logs/LogSamplesPage.tsx`）：
+  - `LogSamplesPageProps` 新增可选 `logCounts` / `statusCounts` / `modelCounts` 与 `onRouteFilterChange` / `onStatusFilterChange` / `onSearchFilterChange` / `onResponseModelFilterChange` / `onDrilldownChange`（`StudioPageOutlet` 已通过 `{...logsPage}` 传入）；仅在提供 `onDrilldownChange` 时渲染快速筛选栏，旧测试夹具不传这些回调时不渲染。
+  - 快速筛选栏复用 `.logs-toolbar` 样式与响应式规则：搜索输入框、通道 / 状态 / 响应模型 `CustomSelect`（选项与计数来自日志分面，响应模型支持“全部响应模型 / 未识别模型 / 已选未出现模型”）、`LOG_TIME_PRESETS` 快捷时间按钮（当前窗口高亮）、`DateRangePicker` 日期范围与“只看错误 / 全部状态”切换；变更直接走 `useLogFeed` 的共享筛选状态并同步 `#samples?…` 地址。
+  - 范围文案末尾改为“与请求日志共用筛选；更多高级筛选可返回请求日志调整。”
+- 样式（`src/ui/styles/app/logs.css`、`src/ui/styles/app/responsive.css`）：`.log-samples-filters .logs-primary-filters .custom-select:last-child` 桌面最小宽度 150px；≤760px 时三个主筛选下拉按双列网格排布、响应模型整行并恢复 `min-width: 0`。
+- 测试：`test/ui-log-samples-filters.test.tsx`（新增：未提供回调时不渲染筛选栏、搜索 / 通道 / 状态 / 响应模型下拉选项计数与回调、快捷时间高亮与点击、日期范围应用、只看错误切换、已激活筛选在栏内回显与范围文案）。
+
 ## 2026-12-31 · 日志页响应模型下拉与 `model_counts` 分面
 
 `/api/logs/recent` 响应新增 `model_counts` 分面（按有效响应模型统计当前查询，忽略模型筛选本身、遵守其余条件）；日志页“更多筛选”新增“响应模型”下拉（全部响应模型含合计、各模型及请求数、未识别模型），已选但当前范围未出现的模型保留并标注，实时事件同步维护模型分面计数；`model_options` / `model_counts` 同数排序统一把未识别模型排在最后。

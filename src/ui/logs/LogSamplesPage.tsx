@@ -1,31 +1,64 @@
-import type { ComponentProps } from "react";
+import { useMemo, type ComponentProps } from "react";
 import { CLAUDE_SCENE_LABELS } from "../../shared/claude-scheduling.js";
 import { routeLabel } from "../../shared/route-meta.js";
 import { streamOutcomeLabel } from "../../shared/stream-outcome.js";
+import type { LogStatusKind, RouteKind } from "../../shared/types.js";
 import { logSearchRecoveryFilterLabel } from "../../shared/web-search-recovery.js";
 import { formatDurationMs } from "../shared/format.js";
 import { CopyActionButton } from "../shared/CopyActionButton.js";
+import { CustomSelect } from "../shared/CustomSelect.js";
+import { DateRangePicker } from "../analytics/DateRangePicker.js";
+import { modelFilterSelectOptions } from "../shared/model-filter-options.js";
 import type { LogsPage } from "./LogsPage.js";
 import { LogLivePauseButton, LogLivePausedNotice, useLogLivePauseShortcut } from "./LogLivePauseButton.js";
 import { LogSampleGroups, type LogSampleGroupTarget } from "./LogSampleGroups.js";
-import { logDrilldownRange } from "./log-time-presets.js";
-import { ALL_HOSTS_FILTER } from "./log-utils.js";
+import {
+  activeLogTimePreset,
+  applyLogDateRange,
+  applyLogTimePreset,
+  LOG_TIME_PRESETS,
+  logDrilldownDateInputs,
+  logDrilldownRange
+} from "./log-time-presets.js";
+import { ALL_HOSTS_FILTER, logRouteFilterOptions, logStatusFilterOptions } from "./log-utils.js";
 
-type LogSamplesPageProps = Pick<ComponentProps<typeof LogsPage>,
+type LogsPageProps = ComponentProps<typeof LogsPage>;
+
+type LogSamplesPageProps = Pick<LogsPageProps,
   "logs" | "totalLogCount" | "hasMoreLogs" | "isLoadingLogs" | "isLoadingMoreLogs" |
   "hasStaleLogs" | "error" | "onRetryLogs" | "onLoadMore" | "drilldown" |
   "livePaused" | "pausedLiveCount" | "onToggleLivePaused" |
   "routeFilter" | "statusFilter" | "hostFilter" | "searchFilter" | "responseModelFilter" | "keyNameFilter" | "outcomeFilter" | "endpointFilter" | "statusCodeFilter" | "errorSummaryFilter" | "minDurationMs" | "maxDurationMs" | "minFirstTokenMs" | "maxFirstTokenMs" | "minPostFirstTokenMs" | "maxPostFirstTokenMs" | "minGenerationTps" | "maxGenerationTps" | "searchRecoveryFilter" | "sceneFilter" | "profileIdFilter" | "profileOptions"
-> & { onBack: () => void; onOpenGroupInLogs?: (target: LogSampleGroupTarget) => void; onOpenRequestInLogs?: (requestId: string) => void };
+> & {
+  onBack: () => void;
+  onOpenGroupInLogs?: (target: LogSampleGroupTarget) => void;
+  onOpenRequestInLogs?: (requestId: string) => void;
+  /** Quick filters mirror the logs toolbar; older harnesses omit them and render no bar. */
+  logCounts?: LogsPageProps["logCounts"];
+  statusCounts?: LogsPageProps["statusCounts"];
+  modelCounts?: LogsPageProps["modelCounts"];
+  onRouteFilterChange?: LogsPageProps["onRouteFilterChange"];
+  onStatusFilterChange?: LogsPageProps["onStatusFilterChange"];
+  onSearchFilterChange?: LogsPageProps["onSearchFilterChange"];
+  onResponseModelFilterChange?: LogsPageProps["onResponseModelFilterChange"];
+  onDrilldownChange?: LogsPageProps["onDrilldownChange"];
+};
+
+const EMPTY_ROUTE_COUNTS = { all: 0, primary: 0, compact: 0, claude: 0 };
+const EMPTY_STATUS_COUNTS = { all: 0, normal: 0, error: 0 };
 
 export function LogSamplesPage({
   logs, totalLogCount, hasMoreLogs, isLoadingLogs, isLoadingMoreLogs, hasStaleLogs,
   livePaused = false, pausedLiveCount = 0, onToggleLivePaused,
   error, onRetryLogs, onLoadMore, drilldown, routeFilter, statusFilter, hostFilter, searchFilter, responseModelFilter, keyNameFilter, outcomeFilter, endpointFilter, statusCodeFilter, errorSummaryFilter, minDurationMs, maxDurationMs, minFirstTokenMs, maxFirstTokenMs, minPostFirstTokenMs, maxPostFirstTokenMs, minGenerationTps, maxGenerationTps, searchRecoveryFilter, sceneFilter, profileIdFilter, profileOptions, onBack,
-  onOpenGroupInLogs, onOpenRequestInLogs
+  onOpenGroupInLogs, onOpenRequestInLogs,
+  logCounts = EMPTY_ROUTE_COUNTS, statusCounts = EMPTY_STATUS_COUNTS, modelCounts = [],
+  onRouteFilterChange, onStatusFilterChange, onSearchFilterChange, onResponseModelFilterChange, onDrilldownChange
 }: LogSamplesPageProps) {
   useLogLivePauseShortcut(onToggleLivePaused);
   const drilldownRange = drilldown ? logDrilldownRange(drilldown) : null;
+  const activePreset = activeLogTimePreset(drilldown);
+  const pickerDates = useMemo(() => logDrilldownDateInputs(drilldown), [drilldown]);
   const profileLabel = profileIdFilter === undefined ? null
     : !profileIdFilter ? "未记录档案"
       : profileOptions?.find((option) => option.value === profileIdFilter)?.label ?? profileIdFilter;
@@ -92,7 +125,83 @@ export function LogSamplesPage({
         onToggle={onToggleLivePaused}
       />
     )}
-    <p className="log-sample-scope">{scope || "未限定筛选条件"}。与请求日志共用筛选，可返回调整。</p>
+    {onDrilldownChange && (
+      <div className="logs-toolbar log-samples-filters" role="group" aria-label="样本快速筛选">
+        <label className="logs-search">
+          <span className="logs-search-label">搜索</span>
+          <input
+            className="logs-search-input"
+            type="search"
+            value={searchFilter}
+            placeholder="模型 / 请求 ID / 档案 / 凭据 / 错误"
+            title="可搜索请求 ID、模型、通道、方法、端点、上游 Host、档案、凭据、错误摘要、状态码与结果"
+            aria-label="搜索样本日志"
+            onChange={(event) => onSearchFilterChange?.(event.target.value)}
+          />
+        </label>
+        <div className="logs-primary-filters" role="group" aria-label="通道与状态筛选">
+          <CustomSelect
+            label="通道"
+            value={routeFilter}
+            options={logRouteFilterOptions(logCounts)}
+            onChange={(value) => onRouteFilterChange?.(value as "all" | RouteKind)}
+          />
+          <CustomSelect
+            label="状态"
+            value={statusFilter}
+            options={logStatusFilterOptions(statusCounts)}
+            onChange={(value) => onStatusFilterChange?.(value as "all" | LogStatusKind)}
+          />
+          <CustomSelect
+            label="响应模型"
+            value={responseModelFilter === undefined ? "all" : responseModelFilter ?? ""}
+            options={modelFilterSelectOptions(
+              modelCounts,
+              responseModelFilter,
+              (option) => option.total,
+              modelCounts.reduce((total, option) => total + option.total, 0)
+            )}
+            onChange={(value) => onResponseModelFilterChange?.(value === "all" ? undefined : value === "" ? null : value)}
+          />
+        </div>
+        <div className="logs-time-presets" role="group" aria-label="快捷时间范围">
+          {LOG_TIME_PRESETS.map((preset) => {
+            const active = activePreset === preset.id;
+            return (
+              <button
+                key={preset.id}
+                type="button"
+                className={`logs-time-preset ${active ? "is-active" : ""}`}
+                aria-pressed={active}
+                onClick={() => onDrilldownChange(applyLogTimePreset(drilldown, preset, Date.now()))}
+              >
+                {preset.label}
+              </button>
+            );
+          })}
+        </div>
+        <DateRangePicker
+          from={pickerDates.from}
+          to={pickerDates.to}
+          triggerLabel={drilldown?.calendar_tz ? undefined : "选择日期"}
+          active={Boolean(drilldown?.calendar_tz)}
+          onApply={(from, to) => onDrilldownChange(applyLogDateRange(drilldown, from, to))}
+        />
+        <div className="log-error-filter-field">
+          <span className="log-error-filter-label" aria-hidden="true" />
+          <button
+            className={`log-error-filter ${statusFilter === "error" ? "is-active" : ""}`}
+            type="button"
+            aria-pressed={statusFilter === "error"}
+            onClick={() => onStatusFilterChange?.(statusFilter === "error" ? "all" : "error")}
+          >
+            <span className="log-error-filter-dot" aria-hidden="true" />
+            {statusFilter === "error" ? "全部状态" : "只看错误"}
+          </button>
+        </div>
+      </div>
+    )}
+    <p className="log-sample-scope">{scope || "未限定筛选条件"}。与请求日志共用筛选；更多高级筛选可返回请求日志调整。</p>
 
     {error && <div className="error-banner page-error-banner" role="alert">
       <span>{error}{hasStaleLogs && " 当前结果尚未更新，下面保留上次成功加载的结果。"}</span>

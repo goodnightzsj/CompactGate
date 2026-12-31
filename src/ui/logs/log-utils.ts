@@ -12,10 +12,12 @@ import type {
   RequestLogPage,
   OpenAiCompactionMode,
   RouteKind,
+  StatusLogCounts,
   StreamOutcome,
   StudioLogEvent
 } from "../../shared/types.js";
 import { api } from "../shared/api.js";
+import type { SelectOption } from "../shared/CustomSelect.js";
 export {
   cacheCreationInputTokens,
   cacheReadInputTokens,
@@ -157,6 +159,25 @@ export function buildHostFilterOptions(
   }
 
   return options.sort(compareHostCounts);
+}
+
+/** Route filter choices shared by the logs toolbar and the samples quick filters. */
+export function logRouteFilterOptions(counts: Record<"all" | RouteKind, number>): SelectOption[] {
+  return [
+    { value: "all", label: "全部通道", count: counts.all },
+    { value: "primary", label: "Codex 主路由", count: counts.primary, meta: "primary", tone: "codex" },
+    { value: "compact", label: "Compact 压缩", count: counts.compact, meta: "compact", tone: "compact" },
+    { value: "claude", label: "Claude 路由", count: counts.claude, meta: "claude", tone: "claude" }
+  ];
+}
+
+/** Status filter choices shared by the logs toolbar and the samples quick filters. */
+export function logStatusFilterOptions(counts: StatusLogCounts): SelectOption[] {
+  return [
+    { value: "all", label: "全部", count: counts.all },
+    { value: "normal", label: "正常", count: counts.normal, tone: "ok" },
+    { value: "error", label: "错误", count: counts.error, tone: "err" }
+  ];
 }
 
 export function emptyLogPage(limit: number): RequestLogPage {
