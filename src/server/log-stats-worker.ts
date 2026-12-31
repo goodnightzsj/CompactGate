@@ -1,7 +1,7 @@
 import { DatabaseSync } from "node:sqlite";
 import { parentPort, workerData } from "node:worker_threads";
-import type { LogAnalyticsSnapshot, LogStatsSnapshot, RequestLogPage } from "../shared/types.js";
-import { readLogStats, readLogStatsOverview } from "./logger-analytics.js";
+import type { LogAnalyticsSnapshot, LogStatsMetric, LogStatsSnapshot, RequestLogPage } from "../shared/types.js";
+import { readLogStats, readLogStatsOverview, readOverviewRetained } from "./logger-analytics.js";
 import { readLogPage } from "./logger-page.js";
 import { LogReadCache, logReadCacheKey } from "./log-read-cache.js";
 import type { LogReadRequest } from "./log-stats-reader.js";
@@ -44,14 +44,33 @@ parentPort!.on("message", ({ id, ...request }: { id: number } & LogReadRequest) 
       cache.set(key, dataVersion, core);
     }
     const generatedAt = new Date().toISOString();
+    let overview: LogStatsSnapshot["overview"] = null;
+    if (includeOverview) {
+      // The retained window depends only on the scope, so it is cached under
+      // the same data-version key as the core snapshot: range or clock changes
+      // reuse it until the database changes.
+      const retainedKey = logReadCacheKey("overview-retained", {
+        route: request.options.route,
+        scene: request.options.scene,
+        profile_id: request.options.profile_id,
+        status: request.options.status,
+        model: request.options.model
+      });
+      let retained = cache.get<LogStatsMetric>(retainedKey, dataVersion);
+      if (retained === undefined) {
+        retained = readOverviewRetained(db, request.options);
+        cache.set(retainedKey, dataVersion, retained);
+      }
+      overview = readLogStatsOverview(db, request.options, generatedAt, retained);
+    }
     // Usage snapshots echo only the cleaned range (from/to/calendar_tz and
     // scope); full snapshots preserve the caller options as before.
-    const snapshot: LogAnalyticsSnapshot = includeOverview
+    const snapshot: LogAnalyticsSnapshot = overview
       ? {
           ...(core as LogStatsSnapshot),
           generated_at: generatedAt,
           range: request.options,
-          overview: readLogStatsOverview(db, request.options, generatedAt)
+          overview
         }
       : request.options.view === "usage"
         ? { ...core, generated_at: generatedAt }

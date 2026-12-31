@@ -1,3 +1,13 @@
+## 2027-01-01 · 概览保留窗口按数据版本缓存（Round 170）
+
+Round 169 把概览的保留全量聚合拆成独立的流式扫描后，该聚合只依赖范围筛选（`route` / `scene` / `profile_id` / `status` / `model`），与所选时间范围和当前时钟无关；但 worker 每次带 `overview=1` 的统计请求仍会重新扫描整张表计算它（10 万行约 95～150ms），切换时间范围或 60 秒空闲轮询都会重复执行。
+
+- `src/server/logger-analytics.ts`（+22 / −9）：导出 `readOverviewRetained(db, scope)`（`summaryMetricSql` 单行聚合 + `setReadBigInts(true)`）；`readOverview` / `readLogStatsOverview` 增加可选 `retained` 参数，传入时直接复用，不再扫描。
+- `src/server/log-stats-worker.ts`（+22 / −5）：带 `overview=1` 时以 `logReadCacheKey("overview-retained", scope)` 从既有 `LogReadCache` 读取/写入保留聚合（与核心快照共用 `PRAGMA data_version` 失效机制）；范围、日历时区或时钟变化不会使其失效，数据库任何提交会立即清空重算。
+- `src/server/log-read-cache.ts`（+1 / −1）：`logReadCacheKey` 的 kind 增加 `"overview-retained"`。
+- 新增测试：`test/log-stats-reader.test.ts` 覆盖同一范围筛选下切换时间范围仍返回正确保留聚合，以及写入后缓存失效重算。
+- 行为不变：概览四个窗口的数值与旧实现一致；仅减少数据库未变化时的重复全表聚合。基准：10 万行合成数据下保留聚合单次约 95～150ms，命中缓存时该部分为 0（窗口仍按当前时钟每次重算）。
+
 ## 2027-01-01 · 概览拆分保留窗口聚合并收窄聚合投影（Round 169）
 
 `overviewMetricsSql` 为四个窗口（近 1 分钟 / 近 5 分钟 / 今日 / 保留全量）把**整张表**的 `analyticsRowsSql`（27 列）物化成临时表，再在临时表上扫描四个分支。保留窗口覆盖全库，因此每次打开/轮询分析仪表盘都会物化全部保留行，且宽度远大于 `METRIC_SQL` 实际读取的列；在 `temp_store = MEMORY` 下这也是最大的内存占用来源。

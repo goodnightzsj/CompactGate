@@ -1070,6 +1070,18 @@ describe("log statistics reader", () => {
       .toContain("idx_request_logs_scene_id");
   });
 
+  it("reuses the retained overview aggregate across ranges and refreshes it after a write", async () => {
+    const { logger, writer } = await fixture(10);
+    const wide = await logger.statsAsync({ from: "2026-08-06T00:00:00.000Z", to: "2026-08-09T00:00:00.000Z", includeOverview: true });
+    const narrow = await logger.statsAsync({ ...range, includeOverview: true });
+    expect(wide.overview?.retained.summary.requests).toBe(10);
+    expect(narrow.overview?.retained.summary.requests).toBe(10);
+
+    writer.exec("UPDATE request_logs SET input_tokens = 99, total_tokens = 99 WHERE id = 1");
+    const updated = await logger.statsAsync({ ...range, includeOverview: true });
+    expect(updated.overview?.retained.summary).toMatchObject({ input_tokens: 189, total_tokens: 189 });
+  });
+
   it("serves repeated reads while the database is unchanged and refreshes overview on every response", async () => {
     const { logger, writer } = await fixture(10);
     const first = await logger.statsAsync({ ...range, includeOverview: true });

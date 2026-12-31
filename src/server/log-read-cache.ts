@@ -38,7 +38,7 @@ export class LogReadCache {
  * Canonical cache key: object key order must not create separate entries for
  * the same request, and undefined optional fields must be omitted like JSON.
  */
-export function logReadCacheKey(kind: "stats" | "page", options: object): string {
+export function logReadCacheKey(kind: "stats" | "page" | "overview-retained", options: object): string {
   return JSON.stringify([kind, canonicalValue(options)]);
 }
 

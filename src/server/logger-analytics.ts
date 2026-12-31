@@ -397,25 +397,40 @@ function calendarGroups(from: string, to: string, timeZone: string) {
 /**
  * Time-relative overview block (recent 1m/5m, today, retained). Kept separate
  * from the core snapshot so the worker cache can reuse unchanged aggregates
- * while recomputing these windows against the current clock.
+ * while recomputing these windows against the current clock. The retained
+ * window only depends on the scope, so callers that cache across clock ticks
+ * pass their own aggregate instead of rescanning the whole table.
  */
 export function readLogStatsOverview(
   db: DatabaseSync,
   options: LogStatsOptions,
-  generatedAt: string = new Date().toISOString()
+  generatedAt: string = new Date().toISOString(),
+  retained?: LogStatsMetric
 ): NonNullable<LogStatsSnapshot["overview"]> {
-  return readOverview(db, options.to, generatedAt, options.calendar_tz, options);
+  return readOverview(db, options.to, generatedAt, options.calendar_tz, options, retained);
 }
 
 const RETAINED_RANGE_FROM = "0000-01-01T00:00:00.000Z";
 const RETAINED_RANGE_TO = "9999-12-31T23:59:59.999Z";
+
+/** Whole retained-range metric aggregate for the overview's retained window;
+ * it depends only on the scope fields, not on the selected range or clock. */
+export function readOverviewRetained(db: DatabaseSync, scope: StatsScopeInput): LogStatsMetric {
+  const filter = statsScopeFilter(scope);
+  const statement = db.prepare(summaryMetricSql(filter.sql));
+  statement.setReadBigInts(true);
+  return readMetric(
+    statement.get(RETAINED_RANGE_FROM, RETAINED_RANGE_TO, ...filter.params) as Record<string, unknown>
+  );
+}
 
 function readOverview(
   db: DatabaseSync,
   to: string,
   generatedAt: string,
   timeZone: string | undefined,
-  scope: StatsScopeInput
+  scope: StatsScopeInput,
+  retained?: LogStatsMetric
 ): NonNullable<LogStatsSnapshot["overview"]> {
   const end = new Date(to);
   const today = new Date(end);
@@ -442,11 +457,7 @@ function readOverview(
   // three recent windows. The windows materialize only the rows they can read:
   // the rolling windows ignore `to` and look back from `generatedAt`, while
   // `today` ends at `to`, so the bounded range spans both.
-  const retainedStatement = db.prepare(summaryMetricSql(filter.sql));
-  retainedStatement.setReadBigInts(true);
-  const retained = readMetric(
-    retainedStatement.get(RETAINED_RANGE_FROM, RETAINED_RANGE_TO, ...filter.params) as Record<string, unknown>
-  );
+  const retainedSummary = retained ?? readOverviewRetained(db, scope);
   const windowFrom = fiveMinutesFrom < todayFrom ? fiveMinutesFrom : todayFrom;
   const windowTo = generatedAt > to ? generatedAt : to;
   const windowsStatement = db.prepare(overviewWindowsSql(filter.sql));
@@ -478,7 +489,7 @@ function readOverview(
       summary: metric("today")
     },
     retained: {
-      summary: retained
+      summary: retainedSummary
     }
   };
 }
