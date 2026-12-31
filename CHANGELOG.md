@@ -1,3 +1,10 @@
+## 2027-01-01 · 统计 worker 连接启用内存临时表与更大页缓存（Round 167）
+
+统计 worker 的只读 SQLite 连接此前只设置 `query_only` 与 `busy_timeout`，`temp_store` 保持默认（临时表/排序落盘），`cache_size` 为默认 2 MiB。一次统计快照会多次扫描 `request_logs`，并用物化 CTE / GROUP BY 排序，临时表文件 I/O 与重复读页成为主要开销。
+
+- `src/server/log-stats-worker.ts`（+5，连接初始化 1 行扩为 `PRAGMA query_only = ON; PRAGMA busy_timeout = 5000; PRAGMA temp_store = MEMORY; PRAGMA cache_size = -32768`）：worker 连接的临时表与排序保留在内存（`temp_store=2`），页缓存提高到 32 MiB；只读连接上已核实两项设置生效且不写入数据库。
+- 基准（合成 10 万行 / 30 天，完整统计快照 `calendar_tz` + `compare=previous`，同一时段交替测量两轮）：仅基线中位 1394 / 1188ms；仅 `temp_store=MEMORY` 983 / 958ms；仅 32 MiB 页缓存 1040 / 1012ms；两者同时启用 940 / 931ms（约 −22% ～ −25%；测试机为共享主机，绝对耗时随负载波动）。
+
 ## 2027-01-01 · 统计快照按维度裁剪聚合列（Round 166）
 
 `statsSnapshotSql` 的 19 个 `UNION ALL` 分支此前全部计算 `METRIC_SQL` 的 14 个聚合列，但多数维度的读取方只消费其中一部分（状态/凭据/结果分类/场景/错误只读 4 列、四个直方图与 `scene_trend` 只读 2 列、端点 6 列、模型 13 列、配置 11 列）。
