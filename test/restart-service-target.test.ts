@@ -31,7 +31,7 @@ it.each(["match", "disk-entry", "disk-cwd", "disk-label", "disk-program", "loade
         cwd: root, encoding: "utf8", timeout: 3000,
         env: { PATH: "/usr/bin:/bin", MODE: mode, NODE_BIN: process.execPath, RUNTIME_DIR: root,
           PROJECT_DIR: project, COMPACTGATE_LAUNCH_LABEL: "fixture", COMPACTGATE_LAUNCH_PLIST: plist,
-          COMPACTGATE_HEALTHCHECK_RETRIES: "1", DISK_LABEL: mode === "disk-label" ? "other" : "fixture",
+          COMPACTGATE_HEALTHCHECK_RETRIES: "2", DISK_LABEL: mode === "disk-label" ? "other" : "fixture",
           DISK_ENTRY: entry(mode === "disk-entry" ? prior : project), DISK_CWD: mode === "disk-cwd" ? prior : project,
           ACTIVE_PROGRAM: mode === "loaded-program" ? "/bin/ls" : "/bin/sh",
           ACTIVE_ENTRY: entry(mode === "loaded-entry" ? prior : project), ACTIVE_CWD: mode === "loaded-cwd" ? prior : project }

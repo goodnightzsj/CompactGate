@@ -85,10 +85,6 @@ export function logViewFiltersFromState(filters: LogFilterState): LogFilterState
   return readLogFiltersFromHash(query ? `#logs?${query}` : "#logs");
 }
 
-export function logViewHasFilters(filters: LogFilterState): boolean {
-  return logFiltersToQuery(filters).length > 0;
-}
-
 /** Canonical query string used to compare a stored view with live filters. */
 export function logViewQuery(filters: LogFilterState): string {
   return logFiltersToQuery(logViewFiltersFromState(filters));

@@ -1,7 +1,5 @@
 import type { ModelAccessMode, ModelAccessPolicy } from "./types.js";
 
-export const MODEL_ACCESS_MODES: readonly ModelAccessMode[] = ["all", "allowlist", "denylist"];
-
 export function isModelAccessMode(value: unknown): value is ModelAccessMode {
   return value === "all" || value === "allowlist" || value === "denylist";
 }

@@ -1,3 +1,9 @@
+## 2027-01-01 · 清理未使用导出并稳定重启健康检查测试（Round 148）
+
+- 删除两处零引用导出：`src/ui/logs/log-views.ts` 的 `logViewHasFilters`（已由 `logViewQuery` / `logViewMatchesFilters` 覆盖）与 `src/shared/model-access.ts` 的 `MODEL_ACCESS_MODES`（合法值判断由 `isModelAccessMode` 承担）。
+- `test/restart-service-target.test.ts` 的 `COMPACTGATE_HEALTHCHECK_RETRIES` 由 `"1"` 改为 `"2"`：`scripts/service-common.sh` 的 `wait_for_server` 用整数 `SECONDS` 计算截止时间，1 秒窗口在跨整秒边界时即使 mock 全部成功也会判定失败（Round 146 隔离检查中实际触发过一次）；2 秒窗口消除该抖动，断言不变。
+- 无运行时行为变化。
+
 ## 2027-01-01 · 统计 SQL 语句迁入 SQL 词汇模块（Round 147）
 
 Round 145 把 token 派生表达式、`analyticsRowsSql`、`METRIC_SQL`、桶定义与桶键拆到了 `src/server/logger-analytics-sql.ts`，但 `logger-analytics.ts` 仍内联四条统计语句的 SQL 文本与三段枚举列表 SQL。本轮把它们也迁入 SQL 模块，使 SQL 文本只有一个归属，`logger-analytics.ts` 只保留参数绑定、行映射与结果组装。
