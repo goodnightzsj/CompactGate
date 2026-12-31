@@ -1,5 +1,20 @@
+/**
+ * Why a candidate was hard-excluded from automatic selection. One vocabulary
+ * for the Codex primary pool, the Claude key pool, route previews and the
+ * decision timeline — the labels below cover every code.
+ */
+export type SelectionSkipReason =
+  | "local_rate_limited"
+  | "model_access"
+  | "rotation_opt_out"
+  | "cooling"
+  | "quarantined"
+  | "rate_limited"
+  | "sticky_only"
+  | "model_cooldown";
+
 /** Human-readable labels for selection skip reason codes shared by logs and previews. */
-export const SELECTION_SKIP_REASON_LABELS: Readonly<Record<string, string>> = {
+export const SELECTION_SKIP_REASON_LABELS: Readonly<Record<SelectionSkipReason, string>> = {
   local_rate_limited: "本地限流已满",
   model_access: "模型访问拒绝",
   rotation_opt_out: "退出轮转固定",
@@ -11,7 +26,7 @@ export const SELECTION_SKIP_REASON_LABELS: Readonly<Record<string, string>> = {
 };
 
 export function selectionSkipReasonLabel(reason: string): string {
-  return SELECTION_SKIP_REASON_LABELS[reason] ?? reason;
+  return (SELECTION_SKIP_REASON_LABELS as Readonly<Record<string, string>>)[reason] ?? reason;
 }
 
 /** Format the trace detail string `label:reason, ...` for display. */

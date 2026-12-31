@@ -1,6 +1,6 @@
 import type { IncomingHttpHeaders } from "node:http";
 import { constants } from "node:fs";
-import { mkdir, open, readdir, stat, unlink, writeFile } from "node:fs/promises";
+import { mkdir, open, readdir, rename, stat, unlink, writeFile } from "node:fs/promises";
 import path from "node:path";
 import type {
   CaptureRecord,
@@ -197,7 +197,19 @@ export class DebugCaptureWriter {
     const serialized = `${JSON.stringify(record, null, 2)}\n`;
     try {
       await mkdir(captureDir, { recursive: true });
-      await writeFile(absolutePath, serialized, "utf8");
+      // Publish atomically: a reader that lists the directory (the capture API
+      // and the scenario-test poller both read every managed `.json`) must never
+      // observe a half-written capture, and a crash mid-write must not leave a
+      // truncated file that looks like a real one. The `.tmp` sibling does not
+      // match the managed filename pattern, so pruning and reads ignore it.
+      const tempPath = `${absolutePath}.tmp`;
+      try {
+        await writeFile(tempPath, serialized, "utf8");
+        await rename(tempPath, absolutePath);
+      } catch (error) {
+        await unlink(tempPath).catch(() => undefined);
+        throw error;
+      }
       onWritten?.(absolutePath);
       return absolutePath;
     } finally {

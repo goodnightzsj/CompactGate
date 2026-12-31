@@ -1,3 +1,15 @@
+## 2027-01-01 · 共享凭据调度核心与抓包原子发布（Round 124）
+
+Codex Primary 与 Claude 密钥池此前各自维护一份相同的凭据调度语义（14 字段健康记录、五态推导、8 个跳过原因码、`AdmissionGate + KeyRateLimiter + epoch` 闸门接线），117–123 轮的准入、限流与跳过诊断都写了两遍。本轮把共享部分收进一个模块，两个池只保留各自的选择策略；抓包文件改为临时文件 + `rename` 原子发布，消除场景测试轮询读到半写文件的偶发失败。
+
+- 共享凭据调度核心（`src/server/credential-scheduling.ts` 新增）：
+  - `CredentialHealth` 健康记录、`createCredentialHealth()`、`credentialHealthState(health, now)` 五态推导（`quarantined > cooling > rate_limited > sticky_only > healthy`）。
+  - `CredentialGate` 封装 `AdmissionGate` + `KeyRateLimiter` + epoch：`epoch` / `invalidate()`（+epoch 并唤醒）/ `wake()`（仅唤醒）/ `close()` / `pending()` / `notify()` / `acquire()` / `retryAfterMs()` / `consume()` / `status()`。
+- 共享跳过原因词汇（`src/shared/selection-skip.ts`）：新增 `SelectionSkipReason` 联合类型，`SELECTION_SKIP_REASON_LABELS` 以其为键；`PrimarySelectionSkipReason`（`src/server/primary-failover-types.ts`）与 `ClaudeSelectionSkipReason`（`src/server/claude-key-pool.ts`）改为别名。
+- 两个池改用共享核心（`src/server/primary-failover.ts`、`src/server/primary-failover-health.ts`、`src/server/claude-key-pool.ts`）：`ProfileHealth extends CredentialHealth`（只追加 `emptyStreamFailures`、`modelIncompatibleFailuresByModel`、`modelCooldowns`），Claude 直接使用该记录；删除 `candidateHealthState` / `claudeKeyState` 与各自的 `admission` / `rateLimiter` / `admissionEpoch` 字段，统一走 `gate: CredentialGate`；`preview`/`reconcile` 的候选集变化仍用 `gate.wake()`（不递增 epoch）。行为、阈值与跳过原因不变。
+- 抓包原子发布（`src/server/debug-capture.ts`、`test/helpers/server-test-capture.ts`）：`DebugCaptureWriter.write` 先写 `${absolutePath}.tmp` 再 `rename`（失败清理临时文件），`.tmp` 不匹配受管文件名正则，清理扫描与读取忽略；测试轮询助手 `readCaptureRecords` 只读 `.json` 文件名。
+- 测试：新增 `test/credential-scheduling.test.ts`（状态推导优先级与过期回落、gate epoch、限流窗口 `consume/retryAfterMs/status`）；既有 49 个池相关测试与 7 个抓包测试不改断言通过。
+
 ## 2027-01-01 · 选钥跳过诊断在试算与时间线可读化（Round 123）
 
 `skipped` 跳过诊断从原始字符串升级为可读输出：路由试算 API 与可分享摘要包含 `skipped` 候选列表，配置页试算面板显示 `跳过候选` 标签；日志决策时间线把 `skipped` 渲染为中文可读行，并将 `PrimarySelectionSkip` 补充实际 `keyId`。

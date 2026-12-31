@@ -92,7 +92,10 @@ export async function captureRequest(req: IncomingMessage): Promise<CapturedRequ
 }
 
 export async function readCaptureRecords(dir: string) {
-  const names = (await readdir(dir)).sort();
+  // The writer publishes each capture through a `.json.tmp` sibling and an
+  // atomic rename, so only `.json` names are complete records; reading the
+  // temp file mid-write is what surfaced as "Unexpected end of JSON input".
+  const names = (await readdir(dir)).filter((name) => name.endsWith(".json")).sort();
   return Promise.all(
     names.map(
       async (name) =>

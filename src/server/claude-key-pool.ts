@@ -6,7 +6,6 @@ import type {
   ClaudeSchedulingResetScope,
   CompactGateConfig,
   HealthClaudeKey,
-  HealthClaudeKeyState,
   HealthClaudeProfile,
   HealthClaudeScheduling,
   HealthClaudeScene,
@@ -17,8 +16,15 @@ import type {
   UpstreamApiKey
 } from "../shared/types.js";
 import { CLAUDE_SCENES } from "../shared/claude-scheduling.js";
-import { AdmissionError, AdmissionGate } from "./admission-queue.js";
-import { KeyRateLimiter, KeyRateLimitError } from "./rate-limit.js";
+import type { SelectionSkipReason } from "../shared/selection-skip.js";
+import { AdmissionError } from "./admission-queue.js";
+import {
+  CredentialGate,
+  credentialHealthState,
+  createCredentialHealth,
+  type CredentialHealth
+} from "./credential-scheduling.js";
+import { KeyRateLimitError } from "./rate-limit.js";
 import { credentialCandidateId, DIRECT_API_KEY_ID, enabledApiKeyPool } from "./credentials.js";
 import {
   assertModelAccessAllowed,
@@ -53,37 +59,13 @@ const SESSION_STICKY_TTL_MS = 30 * 60 * 1000;
 /** Same bound the codex stickiness store uses; sessions arrive from clients. */
 const MAX_STICKY_ENTRIES = 2_048;
 
-interface ClaudeKeyHealth {
-  version: number;
-  inFlight: number;
-  successes: number;
-  failures: number;
-  authFailures: number;
-  quotaFailures: number;
-  rateLimitFailures: number;
-  transientFailures: number;
-  quarantineUntil: number;
-  rateLimitUntil: number;
-  cooldownUntil: number;
-  /**
-   * Past the cooldown but not yet trusted: `sticky_reserve_seconds` after a 429
-   * clears, the key still serves its own pinned sessions and takes no new ones.
-   */
-  stickyOnlyUntil: number;
-  lastResultAt: number | null;
-  lastFirstTokenMs: number | null;
-}
+/** The Claude pool keeps no extra fields beyond the shared credential record. */
+type ClaudeKeyHealth = CredentialHealth;
 
 export type { ClaudeKeySelectionReason } from "../shared/types.js";
 
-export type ClaudeSelectionSkipReason =
-  | "local_rate_limited"
-  | "model_access"
-  | "rotation_opt_out"
-  | "quarantined"
-  | "cooling"
-  | "rate_limited"
-  | "sticky_only";
+/** Shared skip vocabulary; the Claude pool never emits `model_cooldown`. */
+export type ClaudeSelectionSkipReason = SelectionSkipReason;
 
 export interface ClaudeSelectionSkip {
   keyId: string;
@@ -139,9 +121,7 @@ export class ClaudeKeyPoolState {
   /** profile/session -> profile/key composite, the prompt-cache affinity. */
   private readonly sessionStickiness = new Map<string, ClaudeSessionPin>();
 
-  private readonly admission = new AdmissionGate();
-  private readonly rateLimiter: KeyRateLimiter;
-  private admissionEpoch = 0;
+  private readonly gate: CredentialGate;
   private readonly eventBuffer = new SchedulingEventBuffer();
   private readonly now: () => number;
   private readonly elapsedNow: () => number;
@@ -150,7 +130,7 @@ export class ClaudeKeyPoolState {
   constructor(options: { now?: () => number; random?: () => number } = {}) {
     this.now = options.now ?? Date.now;
     this.elapsedNow = options.now ?? (() => performance.now());
-    this.rateLimiter = new KeyRateLimiter(() => this.elapsedNow());
+    this.gate = new CredentialGate(() => this.elapsedNow());
     this.random = options.random ?? Math.random;
   }
 
@@ -230,7 +210,7 @@ export class ClaudeKeyPoolState {
     const composite = credentialCandidateId(profileId, entry.id);
     const health = this.healthFor(composite);
     if (entry.admission && entry.rate_limit) {
-      const waitMs = this.rateLimiter.retryAfterMs(health, entry.rate_limit, this.elapsedNow());
+      const waitMs = this.gate.retryAfterMs(health, entry.rate_limit, this.elapsedNow());
       if (waitMs > 0) {
         const error = new KeyRateLimitError(keyLabel, entry.rate_limit, waitMs);
         options.onAdmissionEvent?.({ type: "rate_limited", keyId: entry.id, keyLabel, error });
@@ -249,9 +229,9 @@ export class ClaudeKeyPoolState {
         throw error;
       }
     }
-    const epoch = this.admissionEpoch;
+    const epoch = this.gate.epoch;
     const isCurrent = () =>
-      this.admissionEpoch === epoch &&
+      this.gate.epoch === epoch &&
       this.health.get(composite) === health &&
       enabledApiKeyPool(config.claude.primary).some(
         (item) => item.id === entry.id && item.api_key === entry.api_key
@@ -260,7 +240,7 @@ export class ClaudeKeyPoolState {
     const admissionStarted = performance.now();
     let outcome;
     try {
-      outcome = await this.admission.acquire(health, entry.admission, {
+      outcome = await this.gate.acquire(health, entry.admission, {
         active: () => health.inFlight,
         isCurrent,
         tryReserve: () => {
@@ -311,18 +291,17 @@ export class ClaudeKeyPoolState {
 
   /** Wake queued waiters after a config change so they re-resolve fresh config. */
   invalidateAdmission(): void {
-    this.admissionEpoch += 1;
-    this.admission.wakeAll();
+    this.gate.invalidate();
   }
 
   /** Stop admitting new work and reject queued waiters; active requests keep running. */
   closeAdmission(): void {
-    this.admission.close();
+    this.gate.close();
   }
 
   pendingAdmission(profileId: string | null, keyId: string): number {
     const health = this.health.get(credentialCandidateId(profileId, keyId));
-    return health ? this.admission.pending(health) : 0;
+    return health ? this.gate.pending(health) : 0;
   }
 
   /**
@@ -523,7 +502,7 @@ export class ClaudeKeyPoolState {
   ): ClaudeSelectionSkipReason | null {
     const composite = credentialCandidateId(profileId, entry.id);
     if (this.rateLimitUntil(composite, entry, now) > now) return "local_rate_limited";
-    const state = claudeKeyState(this.health.get(composite), now);
+    const state = credentialHealthState(this.health.get(composite), now);
     if (state !== "healthy") return state;
     if (this.isStickyOnly(composite, now)) return "sticky_only";
     return null;
@@ -540,7 +519,7 @@ export class ClaudeKeyPoolState {
     const composite = credentialCandidateId(profileId, key.id);
     const health = this.healthFor(composite);
     if (key.rate_limit) {
-      this.rateLimiter.consume(health, key.rate_limit, key.label?.trim() || key.id);
+      this.gate.consume(health, key.rate_limit, key.label?.trim() || key.id);
     }
     health.inFlight += 1;
     // The reservation WeakMap is keyed by this exact object; never copy it.
@@ -569,14 +548,14 @@ export class ClaudeKeyPoolState {
     this.reservations.delete(selection);
     const { health, composite, profileId, keyId, sessionKey, reserveMs, version } = reservation;
     health.inFlight = Math.max(0, health.inFlight - 1);
-    this.admission.notify(health);
+    this.gate.notify(health);
     // Even A -> B -> A creates a different health instance. Settle the original
     // reservation exactly once, never a newly enabled instance with the same ID.
     if (!result || this.health.get(composite) !== health) return;
     const now = this.elapsedNow();
-    const previousState = claudeKeyState(health, now);
+    const previousState = credentialHealthState(health, now);
     const recordTransition = (reason: string | null) => {
-      const nextState = claudeKeyState(health, now);
+      const nextState = credentialHealthState(health, now);
       if (reason && nextState !== previousState) {
         this.eventBuffer.record({
           at: this.now(),
@@ -701,7 +680,7 @@ export class ClaudeKeyPoolState {
       if (!previous?.has(keyId)) changed = true;
     }
     this.signatures.set(profileId, next);
-    if (changed) this.admission.wakeAll();
+    if (changed) this.gate.wake();
   }
 
   /**
@@ -854,16 +833,16 @@ export class ClaudeKeyPoolState {
         const composite = credentialCandidateId(group.profileId, entry.id);
         const health = this.health.get(composite);
         const rateLimitUsage = entry.rate_limit
-          ? this.rateLimiter.status(health, entry.rate_limit, elapsed)
+          ? this.gate.status(health, entry.rate_limit, elapsed)
           : null;
         return {
           key_id: entry.id,
           key_label: entry.label,
           is_direct: entry.id === DIRECT_API_KEY_ID,
           priority: entry.priority ?? 0,
-          state: claudeKeyState(health, elapsed),
+          state: credentialHealthState(health, elapsed),
           in_flight: health?.inFlight ?? 0,
-          ...(health && this.admission.pending(health) > 0 ? { queued: this.admission.pending(health) } : {}),
+          ...(health && this.gate.pending(health) > 0 ? { queued: this.gate.pending(health) } : {}),
           ...(entry.admission ? { admission: { ...entry.admission } } : {}),
           ...(entry.rate_limit ? { rate_limit: { ...entry.rate_limit } } : {}),
           ...(entry.rate_limit && rateLimitUsage ? {
@@ -951,22 +930,7 @@ export class ClaudeKeyPoolState {
     if (existing) {
       return existing;
     }
-    const created: ClaudeKeyHealth = {
-      version: 0,
-      inFlight: 0,
-      successes: 0,
-      failures: 0,
-      authFailures: 0,
-      quotaFailures: 0,
-      rateLimitFailures: 0,
-      transientFailures: 0,
-      quarantineUntil: 0,
-      rateLimitUntil: 0,
-      cooldownUntil: 0,
-      stickyOnlyUntil: 0,
-      lastResultAt: null,
-      lastFirstTokenMs: null
-    };
+    const created: ClaudeKeyHealth = createCredentialHealth();
     this.health.set(composite, created);
     return created;
   }
@@ -1010,19 +974,11 @@ export class ClaudeKeyPoolState {
     if (!entry.rate_limit) return 0;
     const health = this.health.get(composite);
     if (!health) return 0;
-    const waitMs = this.rateLimiter.retryAfterMs(health, entry.rate_limit, now);
+    const waitMs = this.gate.retryAfterMs(health, entry.rate_limit, now);
     return waitMs > 0 ? now + waitMs : 0;
   }
 }
 
-function claudeKeyState(health: ClaudeKeyHealth | null | undefined, now: number): HealthClaudeKeyState {
-  if (!health) return "healthy";
-  if (health.quarantineUntil > now) return "quarantined";
-  if (health.cooldownUntil > now) return "cooling";
-  if (health.rateLimitUntil > now) return "rate_limited";
-  if (health.stickyOnlyUntil > now) return "sticky_only";
-  return "healthy";
-}
 
 function keySignature(config: CompactGateConfig, apiKey: string): string {
   const upstream = config.claude.primary;

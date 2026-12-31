@@ -1,5 +1,9 @@
 import type { PrimaryCandidate } from "./primary-failover-types.js";
 import {
+  createCredentialHealth,
+  type CredentialHealth
+} from "./credential-scheduling.js";
+import {
   enforceMaxEntries,
   normalizeMaxEntries,
   rememberMapEntry
@@ -25,24 +29,9 @@ export function firstRecoveringCandidate<T extends { order: number }>(
   return best;
 }
 
-export interface ProfileHealth {
-  version: number;
-  inFlight: number;
-  successes: number;
-  failures: number;
-  authFailures: number;
-  quotaFailures: number;
-  transientFailures: number;
+export interface ProfileHealth extends CredentialHealth {
   emptyStreamFailures: number;
-  rateLimitFailures: number;
   modelIncompatibleFailuresByModel: Map<string, number>;
-  cooldownUntil: number;
-  quarantineUntil: number;
-  rateLimitUntil: number;
-  /** End of the sticky-only zone: rate-limited recently, still serving bound sessions. */
-  stickyOnlyUntil: number;
-  lastFirstTokenMs: number | null;
-  lastResultAt: number | null;
   modelCooldowns: Map<string, ModelCooldown>;
 }
 
@@ -105,22 +94,9 @@ export class PrimaryProfileHealthStore {
     }
 
     const created: ProfileHealth = {
-      version: 0,
-      inFlight: 0,
-      successes: 0,
-      failures: 0,
-      authFailures: 0,
-      quotaFailures: 0,
-      transientFailures: 0,
+      ...createCredentialHealth(),
       emptyStreamFailures: 0,
-      rateLimitFailures: 0,
       modelIncompatibleFailuresByModel: new Map(),
-      cooldownUntil: 0,
-      quarantineUntil: 0,
-      rateLimitUntil: 0,
-      stickyOnlyUntil: 0,
-      lastFirstTokenMs: null,
-      lastResultAt: null,
       modelCooldowns: new Map()
     };
     this.health.set(profileId, created);

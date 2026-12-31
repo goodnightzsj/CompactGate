@@ -1,5 +1,6 @@
 import type { IncomingHttpHeaders } from "node:http";
 import type { CompactGateConfig, KeyAdmissionPolicy, KeyRateLimitPolicy, ModelAccessPolicy, PrimarySelectionReason, RequestResultCategory, StreamOutcome } from "../shared/types.js";
+import type { SelectionSkipReason } from "../shared/selection-skip.js";
 import type { TokenUsageMetrics } from "./usage-types.js";
 
 export type { PrimarySelectionReason };
@@ -17,15 +18,8 @@ export interface PrimaryRouteRequestContext {
   compactionStateKey?: string | null;
 }
 
-export type PrimarySelectionSkipReason =
-  | "local_rate_limited"
-  | "model_access"
-  | "rotation_opt_out"
-  | "cooling"
-  | "quarantined"
-  | "rate_limited"
-  | "sticky_only"
-  | "model_cooldown";
+/** The Codex pool uses the shared skip vocabulary verbatim. */
+export type PrimarySelectionSkipReason = SelectionSkipReason;
 
 export interface PrimarySelectionSkip {
   candidateId: string;

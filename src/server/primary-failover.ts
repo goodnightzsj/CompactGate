@@ -1,13 +1,12 @@
 import type {
   CompactGateConfig,
-  PrimaryFailoverCandidateState,
   PrimaryFailoverHealth,
   PrimaryFailoverMode,
   PrimaryFailoverResetScope,
   SchedulingEvent
 } from "../shared/types.js";
-import { AdmissionGate } from "./admission-queue.js";
-import { KeyRateLimiter, KeyRateLimitError } from "./rate-limit.js";
+import { CredentialGate, credentialHealthState } from "./credential-scheduling.js";
+import { KeyRateLimitError } from "./rate-limit.js";
 import {
   candidateSignatures,
   codexPrimaryCandidates
@@ -86,9 +85,7 @@ export class PrimaryFailoverState {
     owners: ReturnType<PrimaryStickinessStore["captureOwners"]>;
   } | null>();
   private readonly stickiness: PrimaryStickinessStore;
-  private readonly admission = new AdmissionGate();
-  private readonly rateLimiter: KeyRateLimiter;
-  private admissionEpoch = 0;
+  private readonly gate: CredentialGate;
   private readonly runtimeAdmission = new Map<string, { inFlight: number }>();
   private readonly runtimeReservations = new WeakMap<PrimaryRouteSelection, { instance: { inFlight: number } }>();
   private readonly eventBuffer = new SchedulingEventBuffer();
@@ -99,7 +96,7 @@ export class PrimaryFailoverState {
   constructor(options: PrimaryFailoverOptions = {}) {
     this.now = options.now ?? Date.now;
     this.elapsedNow = options.now ?? (() => performance.now());
-    this.rateLimiter = new KeyRateLimiter(() => this.elapsedNow());
+    this.gate = new CredentialGate(() => this.elapsedNow());
     this.random = options.random ?? Math.random;
     this.health = new PrimaryProfileHealthStore(options.maxModelCooldownEntries);
     this.stickiness = new PrimaryStickinessStore(options.maxStickyEntries);
@@ -123,7 +120,7 @@ export class PrimaryFailoverState {
       }
       const instance = this.runtimeAdmissionInstance(selection.keyId ?? "");
       if (selection.keyRateLimit) {
-        const waitMs = this.rateLimiter.retryAfterMs(instance, selection.keyRateLimit, this.elapsedNow());
+        const waitMs = this.gate.retryAfterMs(instance, selection.keyRateLimit, this.elapsedNow());
         if (waitMs > 0) {
           throw new KeyRateLimitError(
             selection.keyLabel || selection.keyId || "runtime",
@@ -132,15 +129,15 @@ export class PrimaryFailoverState {
           );
         }
       }
-      const epoch = this.admissionEpoch;
-      const isCurrent = () => this.admissionEpoch === epoch;
-      const outcome = await this.admission.acquire(instance, selection.keyAdmission, {
+      const epoch = this.gate.epoch;
+      const isCurrent = () => this.gate.epoch === epoch;
+      const outcome = await this.gate.acquire(instance, selection.keyAdmission, {
         active: () => instance.inFlight,
         isCurrent,
         tryReserve: () => {
           if (!isCurrent()) return null;
           if (selection.keyRateLimit) {
-            this.rateLimiter.consume(instance, selection.keyRateLimit, selection.keyLabel || selection.keyId || "runtime");
+            this.gate.consume(instance, selection.keyRateLimit, selection.keyLabel || selection.keyId || "runtime");
           }
           instance.inFlight += 1;
           this.runtimeReservations.set(selection, { instance });
@@ -161,7 +158,7 @@ export class PrimaryFailoverState {
       return "stale";
     }
     if (selection.keyRateLimit) {
-      const waitMs = this.rateLimiter.retryAfterMs(health, selection.keyRateLimit, this.elapsedNow());
+      const waitMs = this.gate.retryAfterMs(health, selection.keyRateLimit, this.elapsedNow());
       if (waitMs > 0) {
         throw new KeyRateLimitError(
           selection.keyLabel || selection.keyId || selection.profileName || candidateId,
@@ -170,12 +167,12 @@ export class PrimaryFailoverState {
         );
       }
     }
-    const epoch = this.admissionEpoch;
+    const epoch = this.gate.epoch;
     const isCurrent = () =>
       selection.generation === this.generation &&
-      this.admissionEpoch === epoch &&
+      this.gate.epoch === epoch &&
       this.health.get(candidateId) === health;
-    const outcome = await this.admission.acquire(health, selection.keyAdmission, {
+    const outcome = await this.gate.acquire(health, selection.keyAdmission, {
       active: () => health.inFlight,
       isCurrent,
       tryReserve: () => {
@@ -192,18 +189,17 @@ export class PrimaryFailoverState {
 
   /** Wake queued waiters after a config change so they re-preview fresh config. */
   invalidateAdmission(): void {
-    this.admissionEpoch += 1;
-    this.admission.wakeAll();
+    this.gate.invalidate();
   }
 
   /** Stop admitting new work and reject queued waiters; active requests keep running. */
   closeAdmission(): void {
-    this.admission.close();
+    this.gate.close();
   }
 
   pendingAdmission(candidateId: string): number {
     const health = this.health.get(candidateId);
-    return health ? this.admission.pending(health) : 0;
+    return health ? this.gate.pending(health) : 0;
   }
 
   reserveSelection(
@@ -216,7 +212,7 @@ export class PrimaryFailoverState {
     const candidateId = selection.candidateId ?? selection.profileId;
     if (!candidateId) {
       if (selection.keyRateLimit) {
-        this.rateLimiter.consume(
+        this.gate.consume(
           this.runtimeAdmissionInstance(selection.keyId ?? ""),
           selection.keyRateLimit,
           selection.keyLabel || selection.keyId || "runtime"
@@ -231,7 +227,7 @@ export class PrimaryFailoverState {
     }
     if (this.reservations.has(selection)) throw new Error("Primary route selection was already reserved.");
     if (selection.keyRateLimit) {
-      this.rateLimiter.consume(
+      this.gate.consume(
         health,
         selection.keyRateLimit,
         selection.keyLabel || selection.keyId || selection.profileName || candidateId
@@ -267,7 +263,7 @@ export class PrimaryFailoverState {
     if (runtimeReserved) {
       runtimeReserved.instance.inFlight = Math.max(0, runtimeReserved.instance.inFlight - 1);
       this.runtimeReservations.delete(selection);
-      this.admission.notify(runtimeReserved.instance);
+      this.gate.notify(runtimeReserved.instance);
     }
     const candidateId = selection.candidateId ?? selection.profileId;
     if (!candidateId) {
@@ -287,7 +283,7 @@ export class PrimaryFailoverState {
       // A same-id credential replacement may already own a different instance.
       reserved.health.inFlight = Math.max(0, reserved.health.inFlight - 1);
       this.reservations.set(selection, null);
-      this.admission.notify(reserved.health);
+      this.gate.notify(reserved.health);
     }
     // Local preparation and cache replays release load, not upstream health.
     if (result === null) return;
@@ -297,7 +293,7 @@ export class PrimaryFailoverState {
     }
 
     const now = this.elapsedNow();
-    const previousState = candidateHealthState(health, now);
+    const previousState = credentialHealthState(health, now);
     const model = deriveOpenAiModel(selection.context.model, selection.config, selection.context.modelRoute);
     const category = classifyPrimaryRouteResult(result, selection.context, model);
     if (category !== "client_cancel" && category !== "request_shape") health.lastResultAt = now;
@@ -428,7 +424,7 @@ export class PrimaryFailoverState {
       case "client_cancel":
         break;
     }
-    const nextState = candidateHealthState(health, now);
+    const nextState = credentialHealthState(health, now);
     if (nextState !== previousState) {
       this.eventBuffer.record({
         at: this.now(),
@@ -568,7 +564,7 @@ export class PrimaryFailoverState {
       candidates: candidates.map((candidate) => {
         const health = this.health.get(candidate.id);
         const rateLimitUsage = candidate.keyRateLimit
-          ? this.rateLimiter.status(health, candidate.keyRateLimit, elapsed)
+          ? this.gate.status(health, candidate.keyRateLimit, elapsed)
           : null;
         const modelCooldowns = health
           ? [...health.modelCooldowns.entries()]
@@ -591,9 +587,9 @@ export class PrimaryFailoverState {
           rotation_opt_out: candidate.rotationOptOut,
           key_priority: candidate.keyPriority,
           order: candidate.order,
-          state: candidateHealthState(health, elapsed),
+          state: credentialHealthState(health, elapsed),
           in_flight: health?.inFlight ?? 0,
-          ...(health && this.admission.pending(health) > 0 ? { queued: this.admission.pending(health) } : {}),
+          ...(health && this.gate.pending(health) > 0 ? { queued: this.gate.pending(health) } : {}),
           ...(candidate.keyAdmission ? { admission: { ...candidate.keyAdmission } } : {}),
           ...(candidate.keyRateLimit ? { rate_limit: { ...candidate.keyRateLimit } } : {}),
           ...(candidate.keyRateLimit && rateLimitUsage ? {
@@ -660,7 +656,7 @@ export class PrimaryFailoverState {
       this.generation += 1;
       this.health.forgetProfiles(changedProfileIds);
       this.stickiness.forgetProfiles(changedProfileIds);
-      this.admission.wakeAll();
+      this.gate.wake();
     }
     if (removedProfileIds.size > 0) {
       // `reconcile` drops a deleted profile's health, but its pins would
@@ -981,7 +977,7 @@ export class PrimaryFailoverState {
     if (rotationExcluded && candidate.rotationOptOut) return "rotation_opt_out";
     if (this.rateLimitUntil(candidate, now) > now) return "local_rate_limited";
     const health = this.health.get(candidate.id);
-    const state = candidateHealthState(health, now);
+    const state = credentialHealthState(health, now);
     if (state !== "healthy") return state;
     if (this.isStickyOnly(candidate, now)) return "sticky_only";
     const model = deriveOpenAiModel(context.model, candidate, context.modelRoute);
@@ -993,7 +989,7 @@ export class PrimaryFailoverState {
     if (!candidate.keyRateLimit) return 0;
     const health = this.health.get(candidate.id);
     if (!health) return 0;
-    const waitMs = this.rateLimiter.retryAfterMs(health, candidate.keyRateLimit, now);
+    const waitMs = this.gate.retryAfterMs(health, candidate.keyRateLimit, now);
     return waitMs > 0 ? now + waitMs : 0;
   }
 
@@ -1039,17 +1035,6 @@ function selectionBase(candidate: PrimaryCandidate): Pick<PrimaryRouteSelection,
   };
 }
 
-function candidateHealthState(
-  health: ProfileHealth | null,
-  now: number
-): PrimaryFailoverCandidateState {
-  if (!health) return "healthy";
-  if (health.quarantineUntil > now) return "quarantined";
-  if (health.cooldownUntil > now) return "cooling";
-  if (health.rateLimitUntil > now) return "rate_limited";
-  if (health.stickyOnlyUntil > now) return "sticky_only";
-  return "healthy";
-}
 
 function weightedChoice(
   candidates: ScoredCandidate[],
