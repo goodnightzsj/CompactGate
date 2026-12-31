@@ -1,5 +1,5 @@
 import type { DatabaseSync } from "node:sqlite";
-import type { HostLogCount, ModelLogCount, RequestLogEntry, RequestLogPage, RouteKind, StatusLogCounts } from "../shared/types.js";
+import type { HostLogCount, ModelLogCount, RequestLogEntry, RequestLogPage } from "../shared/types.js";
 import {
   buildFacetWhereClause, buildWhereClause, type LogPageOptions, LOG_EFFECTIVE_MODEL_SQL, LOG_STANDALONE_ERROR_SQL,
   normalizeLogStatus, normalizeRoute, providerCountsFromRouteCounts, readCount,
@@ -40,10 +40,7 @@ function readPageSnapshot(db: DatabaseSync, options: LogPageOptions): RequestLog
     options.claudeScene !== undefined || options.profileId !== undefined
     ? readFilteredFacets(db, options)
     : null;
-  const total = filtered ? filtered.total : readFacetTotal(db, options);
-  const allTotal = readFacetTotal(db, {});
-  const counts = filtered ? filtered.counts : routeCounts(db, options);
-  const statusCounts = filtered ? filtered.status_counts : readStatusCounts(db, options);
+  const facets = filtered ?? readUnfilteredFacets(db, options);
 
   return {
     logs,
@@ -51,18 +48,18 @@ function readPageSnapshot(db: DatabaseSync, options: LogPageOptions): RequestLog
     latest_sequence: Number(db.prepare("SELECT COALESCE(MAX(id), 0) AS sequence FROM request_logs").get()!.sequence),
     limit,
     offset,
-    total,
-    all_total: allTotal,
-    has_more: anchored ? rows.length > limit : offset + logs.length < total,
-    counts,
-    provider_counts: providerCountsFromRouteCounts(counts),
-    status_counts: statusCounts,
-    host_counts: filtered ? filtered.host_counts : hostCounts(db, options),
-    model_counts: filtered ? filtered.model_counts : modelCounts(db, options)
+    total: facets.total,
+    all_total: facets.all_total,
+    has_more: anchored ? rows.length > limit : offset + logs.length < facets.total,
+    counts: facets.counts,
+    provider_counts: providerCountsFromRouteCounts(facets.counts),
+    status_counts: facets.status_counts,
+    host_counts: facets.host_counts,
+    model_counts: facets.model_counts
   };
 }
 
-function readFilteredFacets(db: DatabaseSync, options: LogPageOptions): Pick<RequestLogPage, "total" | "counts" | "status_counts" | "host_counts" | "model_counts"> {
+function readFilteredFacets(db: DatabaseSync, options: LogPageOptions): Pick<RequestLogPage, "total" | "counts" | "status_counts" | "host_counts" | "model_counts"> & { all_total: number } {
   const baseFilters = {
     search: options.search,
     keyName: options.keyName,
@@ -111,6 +108,7 @@ function readFilteredFacets(db: DatabaseSync, options: LogPageOptions): Pick<Req
     )
     SELECT 'total' AS dimension, '' AS value, COUNT(*) AS count, 0 AS primary_count, 0 AS compact_count, 0 AS claude_count
       FROM matching ${total.sql}
+    UNION ALL SELECT 'all_total', '', COALESCE(SUM(count), 0), 0, 0, 0 FROM request_log_facets
     UNION ALL SELECT 'route', route, COUNT(*), 0, 0, 0 FROM matching ${routes.sql} GROUP BY route
     UNION ALL SELECT 'status', log_status, COUNT(*), 0, 0, 0 FROM matching ${statuses.sql} GROUP BY log_status
     UNION ALL SELECT 'host', upstream_host, COUNT(*),
@@ -122,12 +120,13 @@ function readFilteredFacets(db: DatabaseSync, options: LogPageOptions): Pick<Req
       FROM model_matching ${models.sql} GROUP BY effective_model
     ORDER BY dimension, count DESC, value ASC
   `).all(...matching.params, ...modelBase.params, ...total.params, ...routes.params, ...statuses.params, ...hosts.params, ...models.params) as Array<Record<string, unknown>>;
-  const result = { total: 0, counts: { all: 0, primary: 0, compact: 0, claude: 0 },
+  const result = { total: 0, all_total: 0, counts: { all: 0, primary: 0, compact: 0, claude: 0 },
     status_counts: { all: 0, normal: 0, error: 0 }, host_counts: [] as HostLogCount[],
     model_counts: [] as ModelLogCount[] };
   for (const row of rows) {
     const count = readCount(row);
     if (row.dimension === "total") result.total = count;
+    else if (row.dimension === "all_total") result.all_total = count;
     else if (row.dimension === "route") {
       result.counts[normalizeRoute(row.value)] += count;
       result.counts.all += count;
@@ -159,20 +158,6 @@ function compareModelCounts(left: ModelLogCount, right: ModelLogCount): number {
   return left.model < right.model ? -1 : left.model > right.model ? 1 : 0;
 }
 
-function modelCounts(db: DatabaseSync, options: Omit<LogPageOptions, "limit" | "offset">): ModelLogCount[] {
-  const where = buildWhereClause({ route: options.route, status: options.status, host: options.host });
-  const rows = db.prepare(`
-    SELECT (${LOG_EFFECTIVE_MODEL_SQL}) AS model, COUNT(*) AS total
-    FROM request_logs ${where.sql}
-    GROUP BY 1
-    ORDER BY total DESC, model IS NULL, model ASC
-  `).all(...where.params) as Array<Record<string, unknown>>;
-  return rows.map((row) => ({
-    model: row.model === null || row.model === undefined ? null : String(row.model),
-    total: readNullableNumber(row.total) ?? 0
-  }));
-}
-
 export function readLogRows(db: DatabaseSync,
   options: Omit<LogPageOptions, "limit" | "offset">,
   limit: number,
@@ -196,99 +181,75 @@ export function readLogRows(db: DatabaseSync,
   ).map(rowToLogEntry);
 }
 
-function routeCounts(db: DatabaseSync, options: Omit<LogPageOptions, "limit" | "offset" | "route">): Record<"all" | RouteKind, number> {
-  // Callers pass the whole LogPageOptions, so the counted dimension has to be
-  // dropped explicitly rather than relied on being absent from the Pick type.
-  const facet = { status: options.status, host: options.host };
-  const where = buildFacetWhereClause(facet);
-  const rows = db
-    .prepare(
-      `
-        SELECT route, SUM(count) AS count
-        FROM request_log_facets
-        ${where.sql}
-        GROUP BY route
-      `
-    )
-    .all(...where.params) as Array<Record<string, unknown>>;
-  const counts = {
-    all: 0,
-    primary: 0,
-    compact: 0,
-    claude: 0
+/**
+ * Facet-table fast path for the unfiltered log page: one UNION ALL statement
+ * returns the filtered total, the unfiltered all_total and the route / status /
+ * host counts instead of five separate prepares and round trips.
+ */
+function readUnfilteredFacets(
+  db: DatabaseSync,
+  options: Omit<LogPageOptions, "limit" | "offset">
+): Pick<RequestLogPage, "total" | "counts" | "status_counts" | "host_counts" | "model_counts"> & { all_total: number } {
+  const total = buildFacetWhereClause(options);
+  const routes = buildFacetWhereClause({ status: options.status, host: options.host });
+  const statuses = buildFacetWhereClause({ route: options.route, host: options.host });
+  const hosts = buildFacetWhereClause({ route: options.route, status: options.status });
+  const models = buildWhereClause({ route: options.route, status: options.status, host: options.host });
+  const rows = db.prepare(`
+    SELECT 'total' AS dimension, '' AS value, COALESCE(SUM(count), 0) AS count, 0 AS primary_count, 0 AS compact_count, 0 AS claude_count
+      FROM request_log_facets ${total.sql}
+    UNION ALL SELECT 'all_total', '', COALESCE(SUM(count), 0), 0, 0, 0 FROM request_log_facets
+    UNION ALL SELECT 'route', route, SUM(count), 0, 0, 0 FROM request_log_facets ${routes.sql} GROUP BY route
+    UNION ALL SELECT 'status', log_status, SUM(count), 0, 0, 0 FROM request_log_facets ${statuses.sql} GROUP BY log_status
+    UNION ALL SELECT 'host', upstream_host, SUM(count),
+      SUM(CASE WHEN route = 'primary' THEN count ELSE 0 END),
+      SUM(CASE WHEN route = 'compact' THEN count ELSE 0 END),
+      SUM(CASE WHEN route = 'claude' THEN count ELSE 0 END)
+      FROM request_log_facets ${hosts.sql} GROUP BY upstream_host
+    UNION ALL SELECT 'model', (${LOG_EFFECTIVE_MODEL_SQL}), COUNT(*), 0, 0, 0
+      FROM request_logs ${models.sql} GROUP BY 2
+  `).all(...total.params, ...routes.params, ...statuses.params, ...hosts.params, ...models.params) as Array<Record<string, unknown>>;
+  const result = {
+    all_total: 0,
+    total: 0,
+    counts: { all: 0, primary: 0, compact: 0, claude: 0 },
+    status_counts: { all: 0, normal: 0, error: 0 },
+    host_counts: [] as HostLogCount[],
+    model_counts: [] as ModelLogCount[]
   };
-
   for (const row of rows) {
-    // Accumulated, not assigned: `normalizeRoute` folds an unrecognised route
-    // into `primary`, so two facet rows can land in the same bucket and the
-    // second used to overwrite the first, leaving `all` disagreeing with the
-    // sum of its parts.
-    const route = normalizeRoute(row.route);
     const count = readCount(row);
-    counts[route] += count;
-    counts.all += count;
+    if (row.dimension === "total") result.total = count;
+    else if (row.dimension === "all_total") result.all_total = count;
+    else if (row.dimension === "route") {
+      // Accumulated, not assigned: `normalizeRoute` folds an unrecognised route
+      // into `primary`, so two facet rows can land in the same bucket.
+      result.counts[normalizeRoute(row.value)] += count;
+      result.counts.all += count;
+    } else if (row.dimension === "status") {
+      result.status_counts[normalizeLogStatus(row.value)] += count;
+      result.status_counts.all += count;
+    } else if (row.dimension === "host") {
+      result.host_counts.push({
+        host: String(row.value),
+        total: count,
+        primary: readNullableNumber(row.primary_count) ?? 0,
+        compact: readNullableNumber(row.compact_count) ?? 0,
+        claude: readNullableNumber(row.claude_count) ?? 0
+      });
+    } else if (row.dimension === "model") {
+      result.model_counts.push({
+        model: row.value === null || row.value === undefined ? null : String(row.value),
+        total: count
+      });
+    }
   }
-
-  return counts;
-}
-
-function readStatusCounts(db: DatabaseSync, options: Omit<LogPageOptions, "limit" | "offset" | "status">): StatusLogCounts {
-  const facet = { route: options.route, host: options.host };
-  const where = buildFacetWhereClause(facet);
-  const rows = db
-    .prepare(
-      `
-        SELECT log_status AS status_kind, SUM(count) AS count
-        FROM request_log_facets
-        ${where.sql}
-        GROUP BY status_kind
-      `
-    )
-    .all(...where.params) as Array<Record<string, unknown>>;
-  const counts: StatusLogCounts = {
-    all: 0,
-    normal: 0,
-    error: 0
-  };
-
-  for (const row of rows) {
-    // Accumulated for the same reason as the route buckets above.
-    const status = normalizeLogStatus(row.status_kind);
-    const count = readCount(row);
-    counts[status] += count;
-    counts.all += count;
-  }
-
-  return counts;
-}
-
-function hostCounts(db: DatabaseSync, options: Omit<LogPageOptions, "limit" | "offset" | "host">): HostLogCount[] {
-  const facet = { route: options.route, status: options.status };
-  const where = buildFacetWhereClause(facet);
-  const rows = db
-    .prepare(
-      `
-        SELECT
-          upstream_host AS host,
-          SUM(count) AS total,
-          SUM(CASE WHEN route = 'primary' THEN count ELSE 0 END) AS primary_count,
-          SUM(CASE WHEN route = 'compact' THEN count ELSE 0 END) AS compact_count,
-          SUM(CASE WHEN route = 'claude' THEN count ELSE 0 END) AS claude_count
-        FROM request_log_facets
-        ${where.sql}
-        GROUP BY upstream_host
-        ORDER BY total DESC, upstream_host ASC
-      `
-    )
-    .all(...where.params) as Array<Record<string, unknown>>;
-
-  return rows.map((row) => ({
-    host: String(row.host),
-    total: readNullableNumber(row.total) ?? 0,
-    primary: readNullableNumber(row.primary_count) ?? 0,
-    compact: readNullableNumber(row.compact_count) ?? 0,
-    claude: readNullableNumber(row.claude_count) ?? 0
-  }));
+  // Match the old SQL ordering: hosts by total desc then name, models by total
+  // desc then named models before the unknown group then name (SQLite BINARY).
+  result.host_counts.sort((left, right) =>
+    right.total - left.total || (left.host < right.host ? -1 : left.host > right.host ? 1 : 0));
+  result.model_counts.sort(compareModelCounts);
+  return result;
 }
 
 export function readFacetTotal(db: DatabaseSync, options: Omit<LogPageOptions, "limit" | "offset">): number {

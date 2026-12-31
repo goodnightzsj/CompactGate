@@ -100,6 +100,26 @@ describe("log page reader", () => {
     expect(drilldownUnknown.model_counts).toEqual(all);
   });
 
+  it("reads the unfiltered page facets and model counts in one statement", async () => {
+    const { writer } = await fixture();
+    const prepare = DatabaseSync.prototype.prepare;
+    const statements: string[] = [];
+    vi.spyOn(DatabaseSync.prototype, "prepare").mockImplementation(function (this: DatabaseSync, sql) {
+      statements.push(sql);
+      return prepare.call(this, sql);
+    });
+    const page = readLogPage(writer, { limit: 5, offset: 0 });
+    expect(page).toMatchObject({
+      total: 100,
+      all_total: 100,
+      counts: { all: 100, primary: 90, compact: 10, claude: 0 },
+      status_counts: { all: 100, normal: 50, error: 50 },
+      host_counts: [{ host: "fixture.invalid", total: 100, primary: 90, compact: 10, claude: 0 }],
+      model_counts: [{ model: null, total: 100 }]
+    });
+    expect(statements).toHaveLength(3);
+  });
+
   it.each(["search=fixture", "host=fixture.invalid", "status=error", "status=normal"])("serves %s without scanning logs on the HTTP thread", async query => {
     const app = await startApp();
     const prepare = DatabaseSync.prototype.prepare;

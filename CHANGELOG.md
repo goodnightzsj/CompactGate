@@ -1,3 +1,11 @@
+## 2027-01-01 · 合并日志页无筛选分面查询（Round 158）
+
+无高级筛选的日志页快照（`logger-page.ts` 的 `readPageSnapshot`）此前依次执行 8 条语句：日志行、`total`、`all_total`、路由计数、状态计数、Host 计数、模型计数、`MAX(id)`。本轮把 `total` / `all_total` / 路由 / 状态 / Host（读 `request_log_facets`）与模型分面（读 `request_logs`，受益于 Round 156 的表达式索引）合并为一条 `UNION ALL` 语句；筛选路径的分面查询也顺带合并了 `all_total`。
+
+- `src/server/logger-page.ts`（+79 / −118，320 → 267 行）：新增 `readUnfilteredFacets(db, options)` 单语句返回 `total`、`all_total`、`counts`、`status_counts`、`host_counts`、`model_counts`；`readFilteredFacets` 增加 `all_total` 分支；`readPageSnapshot` 改用统一分面结果（无筛选页从 8 条语句降为 3 条：日志行、分面联合查询、`MAX(id)`）；删除不再使用的 `routeCounts` / `readStatusCounts` / `hostCounts` / `modelCounts`。Host 与模型排序在 JS 中复现原 SQL 的 `total DESC` + 名称 BINARY 升序（未知模型殿后）。
+- `test/log-page-reader.test.ts`（+20）：新增用例断言无筛选页的完整分面结果并验证 `DatabaseSync.prototype.prepare` 只被调用 3 次。
+- 行为不变：计数、排序、`all_total` 与接口响应一致。
+
 ## 2027-01-01 · 稳定真实 IO 与时序敏感测试的超时预算（Round 157）
 
 全量并行测试时，若干真实 SQLite / 子进程用例偶发超过 Vitest 默认 5s 测试超时或 1s `vi.waitFor` 超时（Round 146、152–156 的隔离检查中多次复现；单独运行均在约 1–2s 内通过，与改动无关）。本轮只放宽这些测试的超时预算，断言与测试逻辑不变。
