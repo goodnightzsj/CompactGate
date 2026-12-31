@@ -138,7 +138,12 @@ function readStatsSnapshot(db: DatabaseSync, options: LogStatsOptions): LogAnaly
   const retained = db.prepare(RETAINED_RANGE_SQL).get() as Record<string, unknown>;
 
   // One ephemeral projection per query, not a cache shared across snapshots.
-  const statement = db.prepare(statsSnapshotSql(filter.sql, calendar?.offsetSql ?? null, options.view));
+  const statement = db.prepare(statsSnapshotSql(
+    filter.sql,
+    calendar?.offsetSql ?? null,
+    options.view,
+    options.model === undefined
+  ));
   statement.setReadBigInts(true);
   const rows = statement.all(options.from, options.to, ...filter.params, ...(calendar ? calendar.params : [])) as Array<Record<string, unknown>>;
   const trend = rows.filter(row => row.dimension === "trend");
@@ -167,15 +172,25 @@ function readStatsSnapshot(db: DatabaseSync, options: LogStatsOptions): LogAnaly
 
   // The model picker keeps every model in the current scope so switching
   // models never requires clearing the filter first; only the model filter
-  // itself is dropped from this lightweight aggregate.
-  const modelOptionFilter = statsScopeFilter({
-    route: options.route,
-    scene: options.scene,
-    profile_id: options.profile_id,
-    status: options.status
-  });
-  const modelOptionRows = db.prepare(modelOptionsSql(modelOptionFilter.sql))
-    .all(options.from, options.to, ...modelOptionFilter.params) as Array<Record<string, unknown>>;
+  // itself is dropped from this lightweight aggregate. Without a model filter
+  // the snapshot's analytics_rows already covers that scope, so the
+  // model_option branch rides the same materialized scan instead of a second
+  // request_logs pass.
+  const modelOptions = options.model === undefined
+    ? rows.filter(row => row.dimension === "model_option")
+      .map(row => ({ model: readString(row.key1), requests: readNumber(row.requests) }))
+    : (() => {
+      const modelOptionFilter = statsScopeFilter({
+        route: options.route,
+        scene: options.scene,
+        profile_id: options.profile_id,
+        status: options.status
+      });
+      return (db.prepare(modelOptionsSql(modelOptionFilter.sql))
+        .all(options.from, options.to, ...modelOptionFilter.params) as Array<Record<string, unknown>>)
+        .map(row => ({ model: readString(row.model), requests: readNumber(row.requests) }));
+    })();
+  modelOptions.sort(compareModelOptions);
 
   const common = {
     generated_at: generatedAt,
@@ -212,10 +227,7 @@ function readStatsSnapshot(db: DatabaseSync, options: LogStatsOptions): LogAnaly
       average_post_first_token_ms: readFiniteNumber(row.average_post_first_token_ms),
       average_generation_tps: readFiniteNumber(row.average_generation_tps)
     })),
-    model_options: modelOptionRows.map((row) => ({
-      model: readString(row.model),
-      requests: readNumber(row.requests)
-    })),
+    model_options: modelOptions,
     by_endpoint: endpoints.map(endpointBase),
     by_profile: profiles.map((row) => ({
       profile_id: readString(row.key1),
@@ -578,6 +590,18 @@ function readSearchRecoveryStats(db: DatabaseSync, options: LogStatsOptions, fil
       .sort((left, right) => right[1] - left[1] || left[0].localeCompare(right[0]))
       .map(([provider, count]) => ({ provider, requests: count }))
   };
+}
+
+/** Mirrors `ORDER BY requests DESC, model IS NULL, model ASC` (BINARY names). */
+function compareModelOptions(
+  left: { model: string | null; requests: number },
+  right: { model: string | null; requests: number }
+): number {
+  if (right.requests !== left.requests) return right.requests - left.requests;
+  if (left.model === null || right.model === null) {
+    return left.model === right.model ? 0 : left.model === null ? 1 : -1;
+  }
+  return left.model < right.model ? -1 : left.model > right.model ? 1 : 0;
 }
 
 function readMetric(row: Record<string, unknown>): LogStatsMetric {

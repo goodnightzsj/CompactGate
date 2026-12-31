@@ -122,8 +122,15 @@ const RESULT_CATEGORY_SQL = REQUEST_RESULT_CATEGORIES.map((category) => `'${cate
 const CLAUDE_SCENE_SQL = CLAUDE_SCENES.map((scene) => `'${scene}'`).join(", ");
 
 /** Full analytics snapshot: one materialized row projection feeding every
- * dimension aggregate, with optional calendar-day and non-usage branches. */
-export function statsSnapshotSql(filterSql: string, calendarOffsetSql: string | null, view?: "usage"): string {
+ * dimension aggregate, with optional calendar-day, model-option and non-usage
+ * branches. The model-option branch is only valid when the caller's filter has
+ * no model condition (its scope then matches the picker's scope). */
+export function statsSnapshotSql(
+  filterSql: string,
+  calendarOffsetSql: string | null,
+  view?: "usage",
+  includeModelOptions = false
+): string {
   return `
     WITH analytics_rows AS MATERIALIZED (${analyticsRowsSql(filterSql)})
     SELECT 'summary' AS dimension, NULL AS key1, NULL AS key2, NULL AS key3, NULL AS key4, ${METRIC_SQL} FROM analytics_rows
@@ -147,6 +154,14 @@ export function statsSnapshotSql(filterSql: string, calendarOffsetSql: string | 
       SELECT profile_id AS key1, MAX(profile_name) AS key2, NULL, NULL, ${METRIC_SQL}
       FROM analytics_rows GROUP BY profile_id ORDER BY requests DESC, key1 LIMIT 12
     )
+    ${includeModelOptions ? `UNION ALL SELECT 'model_option', * FROM (
+      SELECT response_model AS key1, NULL, NULL, NULL, COUNT(*) AS requests, 0 AS normal_requests,
+        0 AS error_requests, 0 AS usage_observed_requests, 0 AS input_tokens, 0 AS output_tokens,
+        0 AS cache_read_tokens, 0 AS cache_creation_tokens, 0 AS reasoning_tokens, 0 AS total_tokens,
+        NULL AS average_duration_ms, NULL AS average_first_token_ms, NULL AS average_post_first_token_ms,
+        NULL AS average_generation_tps
+      FROM analytics_rows GROUP BY response_model
+    )` : ""}
     ${view === "usage" ? "" : `
     UNION ALL SELECT 'status', * FROM (
       SELECT CAST(status AS TEXT) AS key1, NULL, NULL, NULL, ${METRIC_SQL}

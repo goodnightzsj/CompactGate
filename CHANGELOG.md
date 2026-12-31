@@ -1,3 +1,11 @@
+## 2027-01-01 · 无模型筛选时模型选项并入统计快照（Round 160）
+
+统计快照（`readStatsSnapshot`）除主快照查询外，还单独执行一条 `modelOptionsSql` 查询扫描 `request_logs` 来生成模型选择器的 `model_options`（范围忽略模型筛选）。当请求本身没有模型筛选（`options.model === undefined`）时，该范围与主快照 `analytics_rows` 完全相同，却多扫描一遍。
+
+- `src/server/logger-analytics-sql.ts`（+17 / −2，348 → 363 行）：`statsSnapshotSql(filterSql, calendarOffsetSql, view?, includeModelOptions = false)` 新增可选分支 `'model_option'`：从已物化的 `analytics_rows` 按 `response_model` 分组，输出与 `METRIC_SQL` 对齐的 14 列（`COUNT(*) AS requests` 其余填 0 / NULL）。
+- `src/server/logger-analytics.ts`（+38 / −14，753 → 777 行）：`options.model === undefined` 时不再执行 `modelOptionsSql`，直接从快照行读取 `model_option`；存在模型筛选时保留原独立查询（范围需忽略模型筛选）。新增 `compareModelOptions` 复现原 SQL 排序（`requests DESC`、命名模型先于 `null`、名称 BINARY 升序），两条路径统一在 JS 中排序。
+- 行为不变：`model_options` 内容、范围与排序不变；无模型筛选的统计请求少一次 `request_logs` 扫描。
+
 ## 2027-01-01 · 无模型筛选时共享筛选分面扫描（Round 159）
 
 筛选日志页（搜索、耗时阈值、端点、凭据等高级筛选）此前固定物化两个 CTE：`matching`（含全部筛选）与 `model_matching`（仅去掉模型筛选，供模型分面使用），两段都扫描 `request_logs`。当没有模型筛选（`responseModel` 与 `drilldown.model` 均未设置）时两者条件完全相同，却仍扫描两遍。
