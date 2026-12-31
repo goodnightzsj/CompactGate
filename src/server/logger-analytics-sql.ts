@@ -61,9 +61,9 @@ END`;
 // The generation rate projection lives in logger-helpers so the log speed
 // filter and the stats aggregation share one definition (LOG_GENERATION_TPS_SQL).
 
-// The row projection the snapshot, overview and summary-metric queries share;
-// `filterSql` appends the route scope right after the two range placeholders
-// (see statsScopeFilter). The slowest lists build their own narrower projection.
+// The row projection the snapshot query reads; `filterSql` appends the route
+// scope right after the two range placeholders (see statsScopeFilter). The
+// overview windows, summary metric and slowest lists build narrower projections.
 export const analyticsRowsSql = (filterSql: string) => `
     SELECT
       time,
@@ -90,6 +90,28 @@ export const analyticsRowsSql = (filterSql: string) => `
       ${OUTPUT} AS output_tokens,
       ${CACHE_READ_TOTAL} AS cache_read_tokens,
       -- Writes are a breakdown in both dialects; only TOTAL_INPUT decides whether they are additive.
+      ${CACHE_CREATION} AS cache_creation_tokens,
+      ${REASONING} AS reasoning_tokens,
+      ${EFFECTIVE_TOTAL} AS total_tokens,
+      ${LOG_GENERATION_TPS_SQL} AS generation_tps
+    FROM request_logs
+    WHERE time >= ? AND time < ?${filterSql}
+`;
+
+// Aggregate-only projection: just the columns METRIC_SQL reads (plus `time`
+// for the overview window branches), so the retained-range overview and the
+// single-row summary metric do not carry unused request metadata.
+export const metricRowsSql = (filterSql: string) => `
+    SELECT
+      time,
+      CASE WHEN ${LOG_STANDALONE_ERROR_SQL} THEN 1 ELSE 0 END AS is_error,
+      CASE WHEN typeof(duration_ms) IN ('integer', 'real') AND duration_ms >= 0 THEN duration_ms END AS duration_ms,
+      CASE WHEN typeof(first_token_ms) IN ('integer', 'real') AND first_token_ms >= 0 THEN first_token_ms END AS first_token_ms,
+      ${LOG_POST_FIRST_TOKEN_MS_SQL} AS post_first_token_ms,
+      CASE WHEN ${USAGE_OBSERVED} THEN 1 ELSE 0 END AS usage_observed,
+      ${TOTAL_INPUT} AS input_tokens,
+      ${OUTPUT} AS output_tokens,
+      ${CACHE_READ_TOTAL} AS cache_read_tokens,
       ${CACHE_CREATION} AS cache_creation_tokens,
       ${REASONING} AS reasoning_tokens,
       ${EFFECTIVE_TOTAL} AS total_tokens,
@@ -281,15 +303,15 @@ export function statsSnapshotSql(
   `;
 }
 
-/** Overview windows share one scope-wide materialized projection instead of
- * scanning request_logs once per window. */
-export function overviewMetricsSql(filterSql: string): string {
+/** Rolling overview windows over a bounded recent range. The retained-range
+ * aggregate runs separately through summaryMetricSql without materializing the
+ * whole table. */
+export function overviewWindowsSql(filterSql: string): string {
   return `
-    WITH analytics_rows AS MATERIALIZED (${analyticsRowsSql(filterSql)})
+    WITH analytics_rows AS MATERIALIZED (${metricRowsSql(filterSql)})
     SELECT 'one_minute' AS dimension, ${METRIC_SQL} FROM analytics_rows WHERE time >= ? AND time < ?
     UNION ALL SELECT 'five_minutes', ${METRIC_SQL} FROM analytics_rows WHERE time >= ? AND time < ?
     UNION ALL SELECT 'today', ${METRIC_SQL} FROM analytics_rows WHERE time >= ? AND time < ?
-    UNION ALL SELECT 'retained', ${METRIC_SQL} FROM analytics_rows
   `;
 }
 
@@ -306,7 +328,7 @@ export function modelOptionsSql(filterSql: string): string {
 
 /** Single-row metric aggregate over one range and scope. */
 export function summaryMetricSql(filterSql: string): string {
-  return `WITH analytics_rows AS (${analyticsRowsSql(filterSql)}) SELECT ${METRIC_SQL} FROM analytics_rows`;
+  return `WITH analytics_rows AS (${metricRowsSql(filterSql)}) SELECT ${METRIC_SQL} FROM analytics_rows`;
 }
 
 /** Oldest and newest recorded log timestamps across the whole table. */

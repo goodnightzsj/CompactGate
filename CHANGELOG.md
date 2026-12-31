@@ -1,3 +1,15 @@
+## 2027-01-01 · 概览拆分保留窗口聚合并收窄聚合投影（Round 169）
+
+`overviewMetricsSql` 为四个窗口（近 1 分钟 / 近 5 分钟 / 今日 / 保留全量）把**整张表**的 `analyticsRowsSql`（27 列）物化成临时表，再在临时表上扫描四个分支。保留窗口覆盖全库，因此每次打开/轮询分析仪表盘都会物化全部保留行，且宽度远大于 `METRIC_SQL` 实际读取的列；在 `temp_store = MEMORY` 下这也是最大的内存占用来源。
+
+- `src/server/logger-analytics-sql.ts`（+30 / −10，442 → 464 行）：
+  - 新增 `metricRowsSql(filterSql)` 窄投影（`time` + `METRIC_SQL` 实际读取的 12 列：`is_error` / 四项时长与速率 / `usage_observed` / 六个 token 汇总），供仅需聚合的查询使用。
+  - `overviewMetricsSql` 替换为 `overviewWindowsSql(filterSql)`：只保留三个滚动/今日窗口分支，不再包含 `retained` 分支。
+  - `summaryMetricSql` 改用 `metricRowsSql`（不再物化完整 27 列）。
+- `src/server/logger-analytics.ts`（+19 / −7，792 → 804 行）：`readOverview` 改为两条语句——保留全量经 `summaryMetricSql` 以单行流式聚合直接得出（不物化临时表）；三个窗口经 `overviewWindowsSql` 物化，范围收紧为 `[min(fiveMinutesFrom, todayFrom), max(generatedAt, to))`（滚动窗口以 `generatedAt` 为基准、`today` 以 `to` 为终点，两条边界都覆盖），分支谓词与旧实现逐字相同。两条语句均保留 `setReadBigInts(true)` 的安全整数保护。
+- 行为不变：随机合成数据 + 近期/历史行场景的 7 组选项（默认 / 日历时区 / route / status / 历史范围 / model / scene+profile）概览结果与旧实现逐项一致（含历史范围下滚动窗口仍相对 `generatedAt` 的语义）。
+- 性能（合成 10 万行 / 30 天，worker PRAGMA 生效，同进程交替 A/B）：旧单条宽投影概览 183 / 224ms → 新拆分 160 / 142ms（约 −25%～−30%）；`summaryMetricSql` 宽 → 窄投影 100.1ms → 90.9ms（约 −9%）；保留窗口不再产生全表物化临时表。
+
 ## 2027-01-01 · 最慢请求列表使用窄行投影并移除快照未用列（Round 168）
 
 `slowestListsSql` 此前复用完整的 `analyticsRowsSql`（28 列，含 token 求和、usage、场景、profile、错误摘要等）物化 `analytics_rows`，但四个最慢分支只读取其中 11 列；同时 `analyticsRowsSql` 的 `request_id` 列在快照、概览、范围摘要查询中均未被使用。

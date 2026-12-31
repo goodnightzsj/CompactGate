@@ -35,7 +35,7 @@ import {
   RETAINED_RANGE_SQL,
   SLOWEST_QUERIES,
   modelOptionsSql,
-  overviewMetricsSql,
+  overviewWindowsSql,
   searchRecoverySql,
   slowestListsSql,
   statsSnapshotSql,
@@ -437,11 +437,23 @@ function readOverview(
   const oneMinuteFrom = new Date(generatedAtMs - 60_000).toISOString();
   const fiveMinutesFrom = new Date(generatedAtMs - 5 * 60_000).toISOString();
   const todayFrom = today.toISOString();
-  const statement = db.prepare(overviewMetricsSql(filter.sql));
-  statement.setReadBigInts(true);
-  const rows = statement.all(
-    RETAINED_RANGE_FROM,
-    RETAINED_RANGE_TO,
+  // The retained window covers the whole table, so it runs as a streaming
+  // single-row aggregate instead of materializing every retained row for the
+  // three recent windows. The windows materialize only the rows they can read:
+  // the rolling windows ignore `to` and look back from `generatedAt`, while
+  // `today` ends at `to`, so the bounded range spans both.
+  const retainedStatement = db.prepare(summaryMetricSql(filter.sql));
+  retainedStatement.setReadBigInts(true);
+  const retained = readMetric(
+    retainedStatement.get(RETAINED_RANGE_FROM, RETAINED_RANGE_TO, ...filter.params) as Record<string, unknown>
+  );
+  const windowFrom = fiveMinutesFrom < todayFrom ? fiveMinutesFrom : todayFrom;
+  const windowTo = generatedAt > to ? generatedAt : to;
+  const windowsStatement = db.prepare(overviewWindowsSql(filter.sql));
+  windowsStatement.setReadBigInts(true);
+  const rows = windowsStatement.all(
+    windowFrom,
+    windowTo,
     ...filter.params,
     oneMinuteFrom,
     generatedAt,
@@ -466,7 +478,7 @@ function readOverview(
       summary: metric("today")
     },
     retained: {
-      summary: metric("retained")
+      summary: retained
     }
   };
 }
