@@ -1,3 +1,11 @@
+## 2027-01-01 · 统计快照按维度裁剪聚合列（Round 166）
+
+`statsSnapshotSql` 的 19 个 `UNION ALL` 分支此前全部计算 `METRIC_SQL` 的 14 个聚合列，但多数维度的读取方只消费其中一部分（状态/凭据/结果分类/场景/错误只读 4 列、四个直方图与 `scene_trend` 只读 2 列、端点 6 列、模型 13 列、配置 11 列）。
+
+- `src/server/logger-analytics-sql.ts`（+83 / −30，377 → 430 行）：`METRIC_SQL` 拆为 `METRIC_COLUMNS` + `METRIC_EXPRESSIONS`，新增 `metricSql(columns)` 为每个分支只输出所需聚合，其余列填 `NULL` 保持 `UNION ALL` 14 列对齐；按读取方定义 `MODEL_METRIC_COLUMNS` / `PROFILE_METRIC_COLUMNS` / `ENDPOINT_METRIC_COLUMNS` / `BUCKET_METRIC_COLUMNS` / `COUNT_METRIC_COLUMNS`。汇总、趋势、日趋势、路由、Host、映射分支仍用完整 `METRIC_SQL`；`overviewMetricsSql`、`summaryMetricSql` 不变。
+- 行为不变：各维度输出字段与旧实现一致（随机 4000 行 × 11 组选项的完整快照差分比对通过）。
+- 基准（合成 10 万行 / 30 天）：快照聚合 810ms → 679ms；完整统计快照中位耗时 1164ms → 1017ms（较 Round 163 前的 3006ms 约 3 倍提速）。
+
 ## 2027-01-01 · 最慢请求列表改为有界 top-N 排序（Round 165）
 
 `slowestListsSql` 的四个「最慢」分支此前对 `analytics_rows` 的每个有效子集整体计算 `ROW_NUMBER() OVER (ORDER BY ...)` 再按 `position <= 5` 过滤，SQLite 需要先排序全部行（10 万行基准约 393ms）。

@@ -98,22 +98,75 @@ export const analyticsRowsSql = (filterSql: string) => `
     WHERE time >= ? AND time < ?${filterSql}
 `;
 
-export const METRIC_SQL = `
-  COUNT(*) AS requests,
-  COALESCE(SUM(CASE WHEN is_error = 0 THEN 1 ELSE 0 END), 0) AS normal_requests,
-  COALESCE(SUM(is_error), 0) AS error_requests,
-  COALESCE(SUM(usage_observed), 0) AS usage_observed_requests,
-  COALESCE(SUM(input_tokens), 0) AS input_tokens,
-  COALESCE(SUM(output_tokens), 0) AS output_tokens,
-  COALESCE(SUM(cache_read_tokens), 0) AS cache_read_tokens,
-  COALESCE(SUM(cache_creation_tokens), 0) AS cache_creation_tokens,
-  COALESCE(SUM(reasoning_tokens), 0) AS reasoning_tokens,
-  COALESCE(SUM(total_tokens), 0) AS total_tokens,
-  AVG(duration_ms) AS average_duration_ms,
-  AVG(first_token_ms) AS average_first_token_ms,
-  AVG(post_first_token_ms) AS average_post_first_token_ms,
-  AVG(generation_tps) AS average_generation_tps
-`;
+const METRIC_COLUMNS = [
+  "requests",
+  "normal_requests",
+  "error_requests",
+  "usage_observed_requests",
+  "input_tokens",
+  "output_tokens",
+  "cache_read_tokens",
+  "cache_creation_tokens",
+  "reasoning_tokens",
+  "total_tokens",
+  "average_duration_ms",
+  "average_first_token_ms",
+  "average_post_first_token_ms",
+  "average_generation_tps"
+] as const;
+
+type MetricColumn = typeof METRIC_COLUMNS[number];
+
+const METRIC_EXPRESSIONS: Record<MetricColumn, string> = {
+  requests: "COUNT(*)",
+  normal_requests: "COALESCE(SUM(CASE WHEN is_error = 0 THEN 1 ELSE 0 END), 0)",
+  error_requests: "COALESCE(SUM(is_error), 0)",
+  usage_observed_requests: "COALESCE(SUM(usage_observed), 0)",
+  input_tokens: "COALESCE(SUM(input_tokens), 0)",
+  output_tokens: "COALESCE(SUM(output_tokens), 0)",
+  cache_read_tokens: "COALESCE(SUM(cache_read_tokens), 0)",
+  cache_creation_tokens: "COALESCE(SUM(cache_creation_tokens), 0)",
+  reasoning_tokens: "COALESCE(SUM(reasoning_tokens), 0)",
+  total_tokens: "COALESCE(SUM(total_tokens), 0)",
+  average_duration_ms: "AVG(duration_ms)",
+  average_first_token_ms: "AVG(first_token_ms)",
+  average_post_first_token_ms: "AVG(post_first_token_ms)",
+  average_generation_tps: "AVG(generation_tps)"
+};
+
+/** Full metric aggregate row for queries whose readers consume every column. */
+export const METRIC_SQL = METRIC_COLUMNS
+  .map((column) => `${METRIC_EXPRESSIONS[column]} AS ${column}`)
+  .join(",\n  ");
+
+/** Aggregate only the listed metric columns; the rest stay NULL so the UNION
+ * row keeps its full 14-column shape without computing unused sums or averages. */
+function metricSql(columns: readonly MetricColumn[]): string {
+  const computed = new Set(columns);
+  return METRIC_COLUMNS
+    .map((column) => computed.has(column) ? `${METRIC_EXPRESSIONS[column]} AS ${column}` : `NULL AS ${column}`)
+    .join(", ");
+}
+
+// Metric subsets each snapshot dimension's reader consumes.
+const MODEL_METRIC_COLUMNS: readonly MetricColumn[] = [
+  "requests", "error_requests", "usage_observed_requests", "input_tokens", "output_tokens",
+  "cache_read_tokens", "cache_creation_tokens", "reasoning_tokens", "total_tokens",
+  "average_duration_ms", "average_first_token_ms", "average_post_first_token_ms", "average_generation_tps"
+];
+const PROFILE_METRIC_COLUMNS: readonly MetricColumn[] = [
+  "requests", "error_requests", "usage_observed_requests", "input_tokens", "output_tokens",
+  "cache_read_tokens", "cache_creation_tokens", "reasoning_tokens", "total_tokens",
+  "average_duration_ms", "average_generation_tps"
+];
+const ENDPOINT_METRIC_COLUMNS: readonly MetricColumn[] = [
+  "requests", "error_requests", "total_tokens", "average_duration_ms", "average_first_token_ms",
+  "average_post_first_token_ms"
+];
+const BUCKET_METRIC_COLUMNS: readonly MetricColumn[] = [
+  "requests", "error_requests", "total_tokens", "average_duration_ms"
+];
+const COUNT_METRIC_COLUMNS: readonly MetricColumn[] = ["requests", "error_requests"];
 
 // Unknown legacy values fold into the unrecorded (null) outcome bucket.
 const STREAM_OUTCOME_SQL = STREAM_OUTCOMES.map((outcome) => `'${outcome}'`).join(", ");
@@ -143,15 +196,15 @@ export function statsSnapshotSql(
       FROM analytics_rows GROUP BY key1
     )` : ""}
     UNION ALL SELECT 'model', * FROM (
-      SELECT response_model AS key1, NULL, NULL, NULL, ${METRIC_SQL}
+      SELECT response_model AS key1, NULL, NULL, NULL, ${metricSql(MODEL_METRIC_COLUMNS)}
       FROM analytics_rows GROUP BY response_model ORDER BY requests DESC, key1 LIMIT 12
     )
     UNION ALL SELECT 'endpoint', * FROM (
-      SELECT endpoint AS key1, NULL, NULL, NULL, ${METRIC_SQL}
+      SELECT endpoint AS key1, NULL, NULL, NULL, ${metricSql(ENDPOINT_METRIC_COLUMNS)}
       FROM analytics_rows GROUP BY endpoint ORDER BY requests DESC, key1 LIMIT 8
     )
     UNION ALL SELECT 'profile', * FROM (
-      SELECT profile_id AS key1, MAX(profile_name) AS key2, NULL, NULL, ${METRIC_SQL}
+      SELECT profile_id AS key1, MAX(profile_name) AS key2, NULL, NULL, ${metricSql(PROFILE_METRIC_COLUMNS)}
       FROM analytics_rows GROUP BY profile_id ORDER BY requests DESC, key1 LIMIT 12
     )
     ${includeModelOptions ? `UNION ALL SELECT 'model_option', * FROM (
@@ -164,52 +217,52 @@ export function statsSnapshotSql(
     )` : ""}
     ${view === "usage" ? "" : `
     UNION ALL SELECT 'status', * FROM (
-      SELECT CAST(status AS TEXT) AS key1, NULL, NULL, NULL, ${METRIC_SQL}
+      SELECT CAST(status AS TEXT) AS key1, NULL, NULL, NULL, ${metricSql(BUCKET_METRIC_COLUMNS)}
       FROM analytics_rows GROUP BY status ORDER BY requests DESC, key1 LIMIT 12
     )
     UNION ALL SELECT 'credential', * FROM (
-      SELECT key_name AS key1, NULL, NULL, NULL, ${METRIC_SQL}
+      SELECT key_name AS key1, NULL, NULL, NULL, ${metricSql(BUCKET_METRIC_COLUMNS)}
       FROM analytics_rows GROUP BY key_name ORDER BY requests DESC, key1 LIMIT 12
     )
     UNION ALL SELECT 'outcome', * FROM (
       SELECT CASE WHEN stream_outcome IN (${STREAM_OUTCOME_SQL}) THEN stream_outcome ELSE NULL END AS key1,
-        NULL, NULL, NULL, ${METRIC_SQL}
+        NULL, NULL, NULL, ${metricSql(BUCKET_METRIC_COLUMNS)}
       FROM analytics_rows GROUP BY key1 ORDER BY requests DESC, key1 LIMIT 12
     )
     UNION ALL SELECT 'result_category', * FROM (
       SELECT CASE WHEN result_category IN (${RESULT_CATEGORY_SQL}) THEN result_category ELSE NULL END AS key1,
-        NULL, NULL, NULL, ${METRIC_SQL}
+        NULL, NULL, NULL, ${metricSql(BUCKET_METRIC_COLUMNS)}
       FROM analytics_rows GROUP BY key1 ORDER BY requests DESC, key1 LIMIT 12
     )
     UNION ALL SELECT 'scene', * FROM (
-      SELECT claude_scene AS key1, NULL, NULL, NULL, ${METRIC_SQL}
+      SELECT claude_scene AS key1, NULL, NULL, NULL, ${metricSql(BUCKET_METRIC_COLUMNS)}
       FROM analytics_rows WHERE claude_scene IN (${CLAUDE_SCENE_SQL})
       GROUP BY key1 ORDER BY requests DESC, key1 LIMIT 12
     )
     UNION ALL SELECT 'scene_trend', * FROM (
-      SELECT substr(time, 1, 13) || ':00:00.000Z' AS key1, claude_scene AS key2, NULL, NULL, ${METRIC_SQL}
+      SELECT substr(time, 1, 13) || ':00:00.000Z' AS key1, claude_scene AS key2, NULL, NULL, ${metricSql(COUNT_METRIC_COLUMNS)}
       FROM analytics_rows WHERE claude_scene IN (${CLAUDE_SCENE_SQL})
       GROUP BY key1, key2 ORDER BY key1, key2
     )
     UNION ALL SELECT 'error', * FROM (
-      SELECT ${LOG_ERROR_SUMMARY_SQL} AS key1, NULL, NULL, NULL, ${METRIC_SQL}
+      SELECT ${LOG_ERROR_SUMMARY_SQL} AS key1, NULL, NULL, NULL, ${metricSql(BUCKET_METRIC_COLUMNS)}
       FROM analytics_rows WHERE ${LOG_ERROR_SUMMARY_SQL} IS NOT NULL
       GROUP BY key1 ORDER BY requests DESC, key1 LIMIT 12
     )
     UNION ALL SELECT 'duration', * FROM (
-      SELECT ${DURATION_BUCKET_KEY_SQL} AS key1, NULL, NULL, NULL, ${METRIC_SQL}
+      SELECT ${DURATION_BUCKET_KEY_SQL} AS key1, NULL, NULL, NULL, ${metricSql(COUNT_METRIC_COLUMNS)}
       FROM analytics_rows WHERE duration_ms IS NOT NULL GROUP BY key1
     )
     UNION ALL SELECT 'first_token', * FROM (
-      SELECT ${FIRST_TOKEN_BUCKET_KEY_SQL} AS key1, NULL, NULL, NULL, ${METRIC_SQL}
+      SELECT ${FIRST_TOKEN_BUCKET_KEY_SQL} AS key1, NULL, NULL, NULL, ${metricSql(COUNT_METRIC_COLUMNS)}
       FROM analytics_rows WHERE first_token_ms IS NOT NULL GROUP BY key1
     )
     UNION ALL SELECT 'post_first_token', * FROM (
-      SELECT ${POST_FIRST_TOKEN_BUCKET_KEY_SQL} AS key1, NULL, NULL, NULL, ${METRIC_SQL}
+      SELECT ${POST_FIRST_TOKEN_BUCKET_KEY_SQL} AS key1, NULL, NULL, NULL, ${metricSql(COUNT_METRIC_COLUMNS)}
       FROM analytics_rows WHERE post_first_token_ms IS NOT NULL GROUP BY key1
     )
     UNION ALL SELECT 'generation_tps', * FROM (
-      SELECT ${GENERATION_TPS_BUCKET_KEY_SQL} AS key1, NULL, NULL, NULL, ${METRIC_SQL}
+      SELECT ${GENERATION_TPS_BUCKET_KEY_SQL} AS key1, NULL, NULL, NULL, ${metricSql(COUNT_METRIC_COLUMNS)}
       FROM analytics_rows WHERE generation_tps IS NOT NULL GROUP BY key1
     )
     UNION ALL SELECT 'route', * FROM (
