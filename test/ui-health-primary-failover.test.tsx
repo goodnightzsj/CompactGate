@@ -111,6 +111,9 @@ describe("HealthPrimaryFailoverSection", () => {
       ]
     })} onRefresh={() => undefined} onConfigure={() => undefined} />);
     expect(markup).toContain("速率 2 次 / 60000ms · 窗口 2/2 已满");
+    expect(markup).toContain("速率窗口已满");
+    expect(markup).toContain("1 个");
+    expect(markup).toMatch(/可接新流量<strong class="">0 个<\/strong>/);
   });
 
   it("shows candidate health, load, deadlines, model cooldowns and failure breakdown", () => {

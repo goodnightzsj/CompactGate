@@ -17,6 +17,22 @@ export interface PrimaryRouteRequestContext {
   compactionStateKey?: string | null;
 }
 
+export type PrimarySelectionSkipReason =
+  | "local_rate_limited"
+  | "model_access"
+  | "rotation_opt_out"
+  | "cooling"
+  | "quarantined"
+  | "rate_limited"
+  | "sticky_only"
+  | "model_cooldown";
+
+export interface PrimarySelectionSkip {
+  candidateId: string;
+  keyLabel: string | null;
+  reason: PrimarySelectionSkipReason;
+}
+
 export interface PrimaryRouteSelection {
   config: CompactGateConfig;
   /** The profile id, never the composite candidate id — `applyProfile` and the
@@ -43,6 +59,8 @@ export interface PrimaryRouteSelection {
   keyRateLimit?: KeyRateLimitPolicy;
   /** Local model access refusal reason; set only when reason is model_not_available. */
   modelAccessError?: string;
+  /** Hard-excluded candidates in automatic selection; absent when none were skipped. */
+  skipped?: PrimarySelectionSkip[];
 }
 
 export interface PrimaryRouteResult {

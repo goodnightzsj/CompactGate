@@ -1,3 +1,18 @@
+## 2027-01-01 · 选钥跳过原因与健康摘要限流感知（Round 122）
+
+自动选钥现在把被硬排除的候选及原因写入决策轨迹 `profile_selected` / `key_selected` 的 `skipped` 字段；健康页摘要同步识别本地速率窗口已满，主路由“可接新流量”不再计入满窗口候选，并显示 `速率窗口已满 N 个/把`。
+
+- Primary 选钥诊断（`src/server/primary-failover-types.ts`、`src/server/primary-failover.ts`）：
+  - 新增 `PrimarySelectionSkipReason`（`local_rate_limited` / `model_access` / `rotation_opt_out` / `cooling` / `quarantined` / `rate_limited` / `sticky_only` / `model_cooldown`）与 `PrimarySelectionSkip`；`PrimaryRouteSelection` 增加可选 `skipped`。
+  - 自动调度分支在选定候选后，为其余候选计算硬跳过原因（模型访问拒绝、轮转退出、本地限流、健康冷却/隔离/上游限流/粘性保留、模型冷却）；仅被选候选或仅因优先级落选不入列；固定/强制/运行时分支不产生跳过诊断。
+  - `openai-proxy-primary.ts` 与 `openai-proxy-compact.ts` 的 `profile_selected` 轨迹 detail 写入 `skipped: "label:reason, ..."`。
+- Claude 选钥诊断（`src/server/claude-key-pool.ts`、`src/server/claude-proxy.ts`）：
+  - 新增 `ClaudeSelectionSkipReason` 与 `ClaudeSelectionSkip`；`ClaudeKeySelection` 增加可选 `skipped`。
+  - `chooseEntry` 计算受限候选（本地限流、隔离、冷却、上游限流、粘性保留），`preChoiceSkips` 补充模型访问拒绝与 `rotation_opt_out` 固定后其余密钥的跳过原因；`selectAdmitted` 预留后保留跳过诊断；`key_selected` 轨迹 detail 写入 `skipped`。
+- 健康摘要（`HealthPrimaryFailoverSection.tsx`、`HealthClaudeSchedulingSection.tsx`）：
+  - Primary“可接新流量”排除 `rate_limit_usage.remaining === 0` 的候选；两处摘要在有满窗口候选时显示 `速率窗口已满 N 个/把`。
+- 测试：`test/rate-limit.test.ts`（Primary/Claude 跳过诊断断言）、`test/server-rate-limit.scenarios.ts`（日志 `profile_selected` / `key_selected` 的 `skipped` 字段）、`test/ui-health-primary-failover.test.tsx` 与 `test/ui-health-claude-scheduling.test.tsx`（摘要限流计数与可接新流量）。
+
 ## 2027-01-01 · 速率限制接入自动选钥与健康窗口状态（Round 121）
 
 本地速率限制从“单键拒绝”升级为池内调度约束：自动选钥跳过窗口已满的密钥，优先使用同池仍有余量的密钥；粘性/会话固定密钥限流时临时改选，窗口恢复后回到粘性规则；固定/强制档案与单密钥运行时保持固定目标。健康快照新增 `rate_limit_usage` 窗口占用，健康页同步显示窗口已用量；准入请求在窗口已满时立即拒绝，不再排队等待。

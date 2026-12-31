@@ -261,7 +261,12 @@ export async function proxyClaudeRequest(
         `选择密钥 ${keyName ?? claudeKeySelection.keyId}：${claudeKeyReasonLabel(claudeKeySelection.reason)}`, {
           key_id: claudeKeySelection.keyId,
           key_label: keyName,
-          reason: claudeKeySelection.reason ?? null
+          reason: claudeKeySelection.reason ?? null,
+          ...(claudeKeySelection.skipped?.length ? {
+            skipped: claudeKeySelection.skipped
+              .map((item) => `${item.keyLabel}:${item.reason}`)
+              .join(", ")
+          } : {})
         });
     } else {
       trace.add("credential", "direct_credential", "使用档案直连凭据", {

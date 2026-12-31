@@ -38,7 +38,9 @@ import type {
   PrimaryRouteRequestContext,
   PrimaryRouteResult,
   PrimaryRouteSelection,
-  PrimarySelectionReason
+  PrimarySelectionReason,
+  PrimarySelectionSkip,
+  PrimarySelectionSkipReason
 } from "./primary-failover-types.js";
 
 export { primaryRouteRequestContextFromBody } from "./primary-failover-context.js";
@@ -718,6 +720,7 @@ export class PrimaryFailoverState {
     // above only overrides old stickiness/health; it is not the saved choice.
     let selected: PrimaryCandidate;
     let reason: PrimarySelectionReason;
+    let skipped: PrimarySelectionSkip[] = [];
     if (forcedCandidate) {
       const denial = this.candidateModelAccessDenial(forcedCandidate, normalizedContext);
       if (denial) {
@@ -758,6 +761,20 @@ export class PrimaryFailoverState {
       const picked = this.selectCandidate(allowed, normalizedContext, now);
       selected = picked.candidate;
       reason = picked.reason;
+      const rotationExcluded = candidates.some((candidate) => candidate.rotationOptOut) &&
+        candidates.some((candidate) => !candidate.rotationOptOut);
+      skipped = candidates
+        .filter((candidate) => candidate.id !== selected.id)
+        .map((candidate) => ({
+          candidate,
+          reason: this.skipReason(candidate, normalizedContext, now, rotationExcluded)
+        }))
+        .filter((entry): entry is { candidate: PrimaryCandidate; reason: PrimarySelectionSkipReason } => entry.reason !== null)
+        .map(({ candidate, reason: skipReason }) => ({
+          candidateId: candidate.id,
+          keyLabel: candidate.keyLabel,
+          reason: skipReason
+        }));
     }
     const health = this.health.forProfile(selected.id);
     return {
@@ -774,7 +791,8 @@ export class PrimaryFailoverState {
       reason,
       ...(selected.keyModelAccess ? { keyModelAccess: selected.keyModelAccess } : {}),
       ...(selected.keyAdmission ? { keyAdmission: selected.keyAdmission } : {}),
-      ...(selected.keyRateLimit ? { keyRateLimit: selected.keyRateLimit } : {})
+      ...(selected.keyRateLimit ? { keyRateLimit: selected.keyRateLimit } : {}),
+      ...(skipped.length > 0 ? { skipped } : {})
     };
   }
 
@@ -952,6 +970,24 @@ export class PrimaryFailoverState {
   }
 
   /** Elapsed-clock deadline when this candidate's local sliding window has room again. */
+  private skipReason(
+    candidate: PrimaryCandidate,
+    context: Required<PrimaryRouteRequestContext>,
+    now: number,
+    rotationExcluded: boolean
+  ): PrimarySelectionSkipReason | null {
+    if (this.candidateModelAccessDenial(candidate, context)) return "model_access";
+    if (rotationExcluded && candidate.rotationOptOut) return "rotation_opt_out";
+    if (this.rateLimitUntil(candidate, now) > now) return "local_rate_limited";
+    const health = this.health.get(candidate.id);
+    const state = candidateHealthState(health, now);
+    if (state !== "healthy") return state;
+    if (this.isStickyOnly(candidate, now)) return "sticky_only";
+    const model = deriveOpenAiModel(context.model, candidate, context.modelRoute);
+    if (model && (health?.modelCooldowns.get(model)?.until ?? 0) > now) return "model_cooldown";
+    return null;
+  }
+
   private rateLimitUntil(candidate: PrimaryCandidate, now: number): number {
     if (!candidate.keyRateLimit) return 0;
     const health = this.health.get(candidate.id);

@@ -249,12 +249,14 @@ describe("local per-key rate limits", () => {
     const logs = await fetchJson<{ logs: Array<{ status: number; decision_trace?: { events: Array<{ outcome: string; detail?: Record<string, unknown> }> } }> }>(
       `${app.url}/api/logs/recent?limit=10`, "GET"
     );
-    const successKeys = logs.body.logs
+    const successEvents = logs.body.logs
       .filter((entry) => entry.status === 200)
       .flatMap((entry) => entry.decision_trace?.events ?? [])
-      .filter((event) => event.outcome === "profile_selected")
-      .map((event) => event.detail?.key_id);
-    expect(successKeys.sort()).toEqual(["k1", "k2"]);
+      .filter((event) => event.outcome === "profile_selected");
+    expect(successEvents.map((event) => event.detail?.key_id).sort()).toEqual(["k1", "k2"]);
+    expect(successEvents.some((event) =>
+      typeof event.detail?.skipped === "string" && event.detail.skipped.includes("alpha:local_rate_limited")
+    )).toBe(true);
     const rejectedLog = await waitForLogEntry(app.url, (entry) => entry.status === 429);
     expect(rejectedLog.result_category).toBe("rate_limit");
     expect(rejectedLog.decision_trace?.events.map((event) => event.outcome)).toContain("rate_limit_rejected");
@@ -298,12 +300,14 @@ describe("local per-key rate limits", () => {
     const logs = await fetchJson<{ logs: Array<{ status: number; decision_trace?: { events: Array<{ outcome: string; detail?: Record<string, unknown> }> } }> }>(
       `${app.url}/api/logs/recent?limit=10`, "GET"
     );
-    const successKeys = logs.body.logs
+    const successEvents = logs.body.logs
       .filter((entry) => entry.status === 200)
       .flatMap((entry) => entry.decision_trace?.events ?? [])
-      .filter((event) => event.outcome === "key_selected")
-      .map((event) => event.detail?.key_id);
-    expect(successKeys.sort()).toEqual(["c1", "c2"]);
+      .filter((event) => event.outcome === "key_selected");
+    expect(successEvents.map((event) => event.detail?.key_id).sort()).toEqual(["c1", "c2"]);
+    expect(successEvents.some((event) =>
+      typeof event.detail?.skipped === "string" && event.detail.skipped.includes("claude-alpha:local_rate_limited")
+    )).toBe(true);
     const rejectedLog = await waitForLogEntry(app.url, (entry) => entry.route === "claude" && entry.status === 429);
     expect(rejectedLog.result_category).toBe("rate_limit");
   });

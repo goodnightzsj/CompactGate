@@ -262,7 +262,12 @@ export async function proxyPrimaryRequest(
           key_id: primarySelection.keyId,
           key_label: primarySelection.keyLabel,
           reason: primarySelection.reason ?? null,
-          candidates: candidates.length
+          candidates: candidates.length,
+          ...(primarySelection.skipped?.length ? {
+            skipped: primarySelection.skipped
+              .map((item) => `${item.keyLabel || item.candidateId}:${item.reason}`)
+              .join(", ")
+          } : {})
         });
     } else {
       trace.add("profile", "no_candidates", "没有可用的 Codex 主路由候选", {

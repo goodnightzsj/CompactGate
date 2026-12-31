@@ -210,7 +210,12 @@ export async function proxyCompactRequest(
           profile_name: selectedPrimary.profileName,
           key_id: selectedPrimary.keyId,
           key_label: selectedPrimary.keyLabel,
-          reason: selectedPrimary.reason ?? null
+          reason: selectedPrimary.reason ?? null,
+          ...(selectedPrimary.skipped?.length ? {
+            skipped: selectedPrimary.skipped
+              .map((item) => `${item.keyLabel || item.candidateId}:${item.reason}`)
+              .join(", ")
+          } : {})
         });
     } else if (config.compact.upstream_mode === "split") {
       trace.add("credential", "compact_upstream", "压缩请求走独立压缩上游", {

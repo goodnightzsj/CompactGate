@@ -214,6 +214,9 @@ describe("rate limit aware pool selection", () => {
     const second = state.preview(config, context);
     expect(second.keyId).toBe("k2");
     expect(second.reason).not.toBe("sticky");
+    expect(second.skipped).toEqual([
+      { candidateId: "codex-a#k1", keyLabel: "alpha", reason: "local_rate_limited" }
+    ]);
     state.reserveSelection(second, true);
     state.recordResult(second, null);
 
@@ -375,6 +378,9 @@ describe("Claude rate limits", () => {
     const second = pool.select(config, null, headers, true, "claude-x");
     expect(second?.keyId).toBe("c2");
     expect(second?.reason).not.toBe("session_pin");
+    expect(second?.skipped).toEqual([
+      { keyId: "c1", keyLabel: "claude-alpha", reason: "local_rate_limited" }
+    ]);
     pool.recordResult(second, success);
 
     expect(pool.snapshot(config).profiles[0].keys.map((item) => ({

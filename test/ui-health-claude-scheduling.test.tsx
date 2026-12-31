@@ -147,6 +147,7 @@ describe("HealthClaudeSchedulingSection", () => {
     />);
     expect(markup).toContain("速率 3 次 / 60000ms · 窗口 1/3");
     expect(markup).not.toContain("窗口 1/3 已满");
+    expect(markup).not.toContain("速率窗口已满");
   });
 
   it("shows scene bindings, profile pools and per-key health", () => {

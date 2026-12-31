@@ -147,6 +147,7 @@ function SchedulingBody({
 }) {
   const keys = scheduling.profiles.flatMap((profile) => profile.keys);
   const blocked = keys.filter((key) => key.state !== "healthy").length;
+  const rateLimited = keys.filter((key) => (key.rate_limit_usage?.remaining ?? 1) === 0).length;
   const boundScenes = scheduling.scenes.filter((scene) => scene.profile_id || scene.model).length;
   const activeName = scheduling.active_profile_name ??
     (scheduling.active_profile_id ? scheduling.active_profile_id : "默认路由");
@@ -161,6 +162,12 @@ function SchedulingBody({
           冷却或隔离
           <strong className={blocked > 0 ? "is-bad" : ""}>{blocked} 把</strong>
         </span>
+        {rateLimited > 0 && (
+          <span>
+            速率窗口已满
+            <strong className="is-bad">{rateLimited} 把</strong>
+          </span>
+        )}
       </div>
       <div className="health-claude-scheduling-block">
         <div className="health-claude-scheduling-block-head">

@@ -76,12 +76,29 @@ interface ClaudeKeyHealth {
 
 export type { ClaudeKeySelectionReason } from "../shared/types.js";
 
+export type ClaudeSelectionSkipReason =
+  | "local_rate_limited"
+  | "model_access"
+  | "rotation_opt_out"
+  | "quarantined"
+  | "cooling"
+  | "rate_limited"
+  | "sticky_only";
+
+export interface ClaudeSelectionSkip {
+  keyId: string;
+  keyLabel: string;
+  reason: ClaudeSelectionSkipReason;
+}
+
 export interface ClaudeKeySelection {
   keyId: string;
   apiKey: string;
   reason?: ClaudeKeySelectionReason;
   /** Selected key's final upstream model override, when configured. */
   modelOverride?: string | null;
+  /** Hard-excluded keys in pool selection; absent when none were skipped. */
+  skipped?: ClaudeSelectionSkip[];
 }
 
 interface ClaudeSessionPin {
@@ -163,11 +180,21 @@ export class ClaudeKeyPoolState {
     const sessionKey = session === null ? null : JSON.stringify([profileId, session]);
     const allowed = this.allowedEntriesForModel(config, profileId, entries, sessionKey, stickyNow, model);
     const chosen = this.chooseEntry(config, profileId, allowed, sessionKey, now, stickyNow);
+    const skipped = this.preChoiceSkips(config, entries, allowed, chosen.skipped);
     const hasModel = typeof model === "string" && model.trim().length > 0;
     const modelOverride = hasModel ? chosen.entry.model_override?.trim() || null : null;
-    return reserve
-      ? this.reserve(chosen.entry, profileId, sessionKey, config, chosen.reason, modelOverride)
-      : { keyId: chosen.entry.id, apiKey: chosen.entry.api_key, reason: chosen.reason, modelOverride };
+    if (reserve) {
+      const selection = this.reserve(chosen.entry, profileId, sessionKey, config, chosen.reason, modelOverride);
+      if (skipped.length > 0) selection.skipped = skipped;
+      return selection;
+    }
+    return {
+      keyId: chosen.entry.id,
+      apiKey: chosen.entry.api_key,
+      reason: chosen.reason,
+      modelOverride,
+      ...(skipped.length > 0 ? { skipped } : {})
+    };
   }
 
   /**
@@ -212,10 +239,9 @@ export class ClaudeKeyPoolState {
     }
     if (!entry.admission) {
       try {
-        return {
-          status: "selected",
-          selection: this.reserve(entry, profileId, sessionKey, config, reason, modelOverride)
-        };
+        const reserved = this.reserve(entry, profileId, sessionKey, config, reason, modelOverride);
+        if (selection.skipped?.length) reserved.skipped = selection.skipped;
+        return { status: "selected", selection: reserved };
       } catch (error) {
         if (error instanceof KeyRateLimitError) {
           options.onAdmissionEvent?.({ type: "rate_limited", keyId: entry.id, keyLabel, error });
@@ -239,7 +265,9 @@ export class ClaudeKeyPoolState {
         isCurrent,
         tryReserve: () => {
           if (!isCurrent()) return null;
-          return this.reserve(entry, profileId, sessionKey, config, reason, modelOverride);
+          const reserved = this.reserve(entry, profileId, sessionKey, config, reason, modelOverride);
+          if (selection.skipped?.length) reserved.skipped = selection.skipped;
+          return reserved;
         },
         signal: options.signal,
         remainingMs: options.remainingMs,
@@ -383,10 +411,10 @@ export class ClaudeKeyPoolState {
     sessionKey: string | null,
     now: number,
     stickyNow: number
-  ): { entry: UpstreamApiKey; reason: ClaudeKeySelectionReason } {
+  ): { entry: UpstreamApiKey; reason: ClaudeKeySelectionReason; skipped: ClaudeSelectionSkip[] } {
     // Explicit fixed selection overrides affinity, even while the key is cooling.
     if (config.claude.primary.rotation_opt_out === true) {
-      return { entry: entries[0], reason: "rotation_opt_out" };
+      return { entry: entries[0], reason: "rotation_opt_out", skipped: [] };
     }
     if (sessionKey) {
       const pin = this.sessionStickiness.get(sessionKey);
@@ -395,7 +423,7 @@ export class ClaudeKeyPoolState {
         if (pinned) {
           const composite = credentialCandidateId(profileId, pinned.id);
           if (!this.isBlocked(composite, now) && this.rateLimitUntil(composite, pinned, now) <= now) {
-            return { entry: pinned, reason: "session_pin" };
+            return { entry: pinned, reason: "session_pin", skipped: [] };
           }
         }
       }
@@ -435,10 +463,62 @@ export class ClaudeKeyPoolState {
           this.rateLimitUntil(candidate.id, candidate.entry, now)
         ), now, this.random);
 
+    const skipped = entries
+      .filter((entry) => entry.id !== pick.entry.id)
+      .map((entry) => ({ entry, reason: this.skipReason(profileId, entry, now) }))
+      .filter((item): item is { entry: UpstreamApiKey; reason: ClaudeSelectionSkipReason } => item.reason !== null)
+      .map(({ entry, reason }) => ({
+        keyId: entry.id,
+        keyLabel: entry.label.trim() || entry.id,
+        reason
+      }));
     return {
       entry: pick.entry,
-      reason: eligible.length === 0 ? "recovering" : spread ? "priority_spread" : "priority_fill"
+      reason: eligible.length === 0 ? "recovering" : spread ? "priority_spread" : "priority_fill",
+      skipped
     };
+  }
+
+  private preChoiceSkips(
+    config: CompactGateConfig,
+    entries: UpstreamApiKey[],
+    allowed: UpstreamApiKey[],
+    chosenSkipped: ClaudeSelectionSkip[]
+  ): ClaudeSelectionSkip[] {
+    const skips: ClaudeSelectionSkip[] = [];
+    if (config.claude.primary.rotation_opt_out === true) {
+      for (const entry of entries.slice(1)) {
+        skips.push({ keyId: entry.id, keyLabel: entry.label.trim() || entry.id, reason: "rotation_opt_out" });
+      }
+    } else {
+      const allowedIds = new Set(allowed.map((entry) => entry.id));
+      for (const entry of entries) {
+        if (!allowedIds.has(entry.id)) {
+          skips.push({ keyId: entry.id, keyLabel: entry.label.trim() || entry.id, reason: "model_access" });
+        }
+      }
+    }
+    const seen = new Set(skips.map((item) => item.keyId));
+    for (const item of chosenSkipped) {
+      if (!seen.has(item.keyId)) {
+        seen.add(item.keyId);
+        skips.push(item);
+      }
+    }
+    return skips;
+  }
+
+  private skipReason(
+    profileId: string | null,
+    entry: UpstreamApiKey,
+    now: number
+  ): ClaudeSelectionSkipReason | null {
+    const composite = credentialCandidateId(profileId, entry.id);
+    if (this.rateLimitUntil(composite, entry, now) > now) return "local_rate_limited";
+    const state = claudeKeyState(this.health.get(composite), now);
+    if (state !== "healthy") return state;
+    if (this.isStickyOnly(composite, now)) return "sticky_only";
+    return null;
   }
 
   private reserve(

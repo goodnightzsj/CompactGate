@@ -171,8 +171,12 @@ function FailoverBody({
   onConfirm: () => void;
   onCancelForced: () => void;
 }) {
-  const ready = failover.candidates.filter((candidate) => candidate.state === "healthy").length;
-  const blocked = failover.candidates.length - ready;
+  const healthy = failover.candidates.filter((candidate) => candidate.state === "healthy").length;
+  const ready = failover.candidates.filter((candidate) =>
+    candidate.state === "healthy" && (candidate.rate_limit_usage?.remaining ?? 1) > 0).length;
+  const rateLimited = failover.candidates.filter((candidate) =>
+    (candidate.rate_limit_usage?.remaining ?? 1) === 0).length;
+  const blocked = failover.candidates.length - healthy;
   const forceableCandidateIds = new Set<string>();
   const seenProfiles = new Set<string>();
   for (const candidate of failover.candidates) {
@@ -199,6 +203,12 @@ function FailoverBody({
           冷却或隔离
           <strong className={blocked > 0 ? "is-bad" : ""}>{blocked} 个</strong>
         </span>
+        {rateLimited > 0 && (
+          <span>
+            速率窗口已满
+            <strong className="is-bad">{rateLimited} 个</strong>
+          </span>
+        )}
       </div>
       {failover.forced_profile_id && (
         <div className="health-primary-failover-forced">
