@@ -1,3 +1,12 @@
+## 2027-01-01 · 日志查询参数解析共享（Round 130）
+
+`GET /api/logs/recent` 与 `GET /api/logs/stats` 的查询参数读取此前把同一种校验各写一遍：8 段“正整数安全整数”校验（min/max 耗时、首响应、首响应后、生成速度），以及 6 段“可选字符串，空串表示未标注组，超过 8192 字符返回 400”（`response_model` / `key_name` / `profile_id` / drilldown `model` / stats `profile_id` 与 `model`）。本轮收进两个本地 helper，错误文案与状态码逐项不变。
+
+- `src/server/api-log-routes.ts`：
+  - `readNullableStringParam(params, name, tooLongMessage)`：缺省 → `undefined`，空串 → `null`，超长 → 400；`readLogPageQuery` 的 `response_model` / `key_name` / `profile_id` / drilldown `model` 与 `readLogStatsQuery` 的 `profile_id` / `model` 改用它。
+  - `readPositiveSafeIntegerParam(params, name)`：缺省 → `undefined`，非十进制安全整数或 `< 1` → 400（`Log ${name} must be a positive safe integer.`）；`readLogPageQuery` 的 8 个 min/max 延迟与速度参数改用它。
+  - 净减 51 行（+50 / −101）；错误消息、参数默认值与返回字段不变。
+
 ## 2027-01-01 · 日志统计分位查询单次扫描（Round 129）
 
 日志统计快照此前按指标逐个查分位数：范围汇总 4 条、模型 4 条、端点 4 条、趋势 4 条，加上概览与上一周期的汇总，一次带概览的仪表盘统计请求要重复扫描同一时间范围约 24 次；四条“最慢请求”查询也各写一份相同 SQL。本轮把每种形状的四项指标合进一条查询（过滤后的行只物化一次），并把四条最慢查询收成一个表驱动的函数。

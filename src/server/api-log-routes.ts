@@ -262,88 +262,23 @@ function readLogPageQuery(url: URL, configStore: ConfigStore) {
   const status = parseStatusFilter(url.searchParams.get("status"));
   const host = parseHostFilter(url.searchParams.get("host"));
   const search = parseSearchFilter(url.searchParams.get("search"));
-  const responseModelParam = url.searchParams.get("response_model");
-  let responseModel: string | null | undefined;
-  if (responseModelParam !== null) {
-    if (responseModelParam.length > 8192) throw new ConfigError("Log response model filter is too long.");
-    responseModel = responseModelParam === "" ? null : responseModelParam;
-  }
-  const keyNameParam = url.searchParams.get("key_name");
-  let keyName: string | null | undefined;
-  if (keyNameParam !== null) {
-    if (keyNameParam.length > 8192) throw new ConfigError("Log key name filter is too long.");
-    keyName = keyNameParam === "" ? null : keyNameParam;
-  }
-  const profileIdParam = url.searchParams.get("profile_id");
-  let profileId: string | null | undefined;
-  if (profileIdParam !== null) {
-    if (profileIdParam.length > 8192) throw new ConfigError("Log profile filter is too long.");
-    profileId = profileIdParam === "" ? null : profileIdParam;
-  }
-  const minDurationParam = url.searchParams.get("min_duration_ms");
-  let minDurationMs: number | undefined;
-  if (minDurationParam !== null) {
-    minDurationMs = /^\d+$/.test(minDurationParam) ? Number(minDurationParam) : Number.NaN;
-    if (!Number.isSafeInteger(minDurationMs) || minDurationMs < 1) {
-      throw new ConfigError("Log min_duration_ms must be a positive safe integer.");
-    }
-  }
-  const maxDurationParam = url.searchParams.get("max_duration_ms");
-  let maxDurationMs: number | undefined;
-  if (maxDurationParam !== null) {
-    maxDurationMs = /^\d+$/.test(maxDurationParam) ? Number(maxDurationParam) : Number.NaN;
-    if (!Number.isSafeInteger(maxDurationMs) || maxDurationMs < 1) {
-      throw new ConfigError("Log max_duration_ms must be a positive safe integer.");
-    }
-  }
-  const minFirstTokenParam = url.searchParams.get("min_first_token_ms");
-  let minFirstTokenMs: number | undefined;
-  if (minFirstTokenParam !== null) {
-    minFirstTokenMs = /^\d+$/.test(minFirstTokenParam) ? Number(minFirstTokenParam) : Number.NaN;
-    if (!Number.isSafeInteger(minFirstTokenMs) || minFirstTokenMs < 1) {
-      throw new ConfigError("Log min_first_token_ms must be a positive safe integer.");
-    }
-  }
-  const maxFirstTokenParam = url.searchParams.get("max_first_token_ms");
-  let maxFirstTokenMs: number | undefined;
-  if (maxFirstTokenParam !== null) {
-    maxFirstTokenMs = /^\d+$/.test(maxFirstTokenParam) ? Number(maxFirstTokenParam) : Number.NaN;
-    if (!Number.isSafeInteger(maxFirstTokenMs) || maxFirstTokenMs < 1) {
-      throw new ConfigError("Log max_first_token_ms must be a positive safe integer.");
-    }
-  }
-  const minPostFirstTokenParam = url.searchParams.get("min_post_first_token_ms");
-  let minPostFirstTokenMs: number | undefined;
-  if (minPostFirstTokenParam !== null) {
-    minPostFirstTokenMs = /^\d+$/.test(minPostFirstTokenParam) ? Number(minPostFirstTokenParam) : Number.NaN;
-    if (!Number.isSafeInteger(minPostFirstTokenMs) || minPostFirstTokenMs < 1) {
-      throw new ConfigError("Log min_post_first_token_ms must be a positive safe integer.");
-    }
-  }
-  const maxPostFirstTokenParam = url.searchParams.get("max_post_first_token_ms");
-  let maxPostFirstTokenMs: number | undefined;
-  if (maxPostFirstTokenParam !== null) {
-    maxPostFirstTokenMs = /^\d+$/.test(maxPostFirstTokenParam) ? Number(maxPostFirstTokenParam) : Number.NaN;
-    if (!Number.isSafeInteger(maxPostFirstTokenMs) || maxPostFirstTokenMs < 1) {
-      throw new ConfigError("Log max_post_first_token_ms must be a positive safe integer.");
-    }
-  }
-  const minGenerationTpsParam = url.searchParams.get("min_generation_tps");
-  let minGenerationTps: number | undefined;
-  if (minGenerationTpsParam !== null) {
-    minGenerationTps = /^\d+$/.test(minGenerationTpsParam) ? Number(minGenerationTpsParam) : Number.NaN;
-    if (!Number.isSafeInteger(minGenerationTps) || minGenerationTps < 1) {
-      throw new ConfigError("Log min_generation_tps must be a positive safe integer.");
-    }
-  }
-  const maxGenerationTpsParam = url.searchParams.get("max_generation_tps");
-  let maxGenerationTps: number | undefined;
-  if (maxGenerationTpsParam !== null) {
-    maxGenerationTps = /^\d+$/.test(maxGenerationTpsParam) ? Number(maxGenerationTpsParam) : Number.NaN;
-    if (!Number.isSafeInteger(maxGenerationTps) || maxGenerationTps < 1) {
-      throw new ConfigError("Log max_generation_tps must be a positive safe integer.");
-    }
-  }
+  const responseModel = readNullableStringParam(
+    url.searchParams, "response_model", "Log response model filter is too long."
+  );
+  const keyName = readNullableStringParam(
+    url.searchParams, "key_name", "Log key name filter is too long."
+  );
+  const profileId = readNullableStringParam(
+    url.searchParams, "profile_id", "Log profile filter is too long."
+  );
+  const minDurationMs = readPositiveSafeIntegerParam(url.searchParams, "min_duration_ms");
+  const maxDurationMs = readPositiveSafeIntegerParam(url.searchParams, "max_duration_ms");
+  const minFirstTokenMs = readPositiveSafeIntegerParam(url.searchParams, "min_first_token_ms");
+  const maxFirstTokenMs = readPositiveSafeIntegerParam(url.searchParams, "max_first_token_ms");
+  const minPostFirstTokenMs = readPositiveSafeIntegerParam(url.searchParams, "min_post_first_token_ms");
+  const maxPostFirstTokenMs = readPositiveSafeIntegerParam(url.searchParams, "max_post_first_token_ms");
+  const minGenerationTps = readPositiveSafeIntegerParam(url.searchParams, "min_generation_tps");
+  const maxGenerationTps = readPositiveSafeIntegerParam(url.searchParams, "max_generation_tps");
   const outcomeParam = url.searchParams.get("outcome");
   let outcome: StreamOutcome | null | undefined;
   if (outcomeParam !== null) {
@@ -407,9 +342,9 @@ function readLogPageQuery(url: URL, configStore: ConfigStore) {
     const { from, to } = readLogStatsRange(url);
     drilldown = { from, to };
     if (url.searchParams.has("model")) {
-      const model = url.searchParams.get("model")!;
-      if (model.length > 8192) throw new ConfigError("Log model filter is too long.");
-      drilldown.model = model === "" ? null : model;
+      drilldown.model = readNullableStringParam(
+        url.searchParams, "model", "Log model filter is too long."
+      ) ?? null;
     }
   }
   const keepRecent = configStore.get().logging.keep_recent;
@@ -512,14 +447,9 @@ function readLogStatsQuery(url: URL): LogStatsOptions {
       "logs stats scene must be default, long_context, background, web_search, thinking or image."
     );
   }
-  const profileIdParam = url.searchParams.get("profile_id");
-  let profileId: string | null | undefined;
-  if (profileIdParam !== null) {
-    if (profileIdParam.length > 8192) {
-      throw new ConfigError("logs stats profile filter is too long.");
-    }
-    profileId = profileIdParam === "" ? null : profileIdParam;
-  }
+  const profileId = readNullableStringParam(
+    url.searchParams, "profile_id", "logs stats profile filter is too long."
+  );
   const statusParam = url.searchParams.get("status");
   let status: "normal" | "error" | undefined;
   if (statusParam !== null) {
@@ -528,14 +458,9 @@ function readLogStatsQuery(url: URL): LogStatsOptions {
     }
     status = statusParam;
   }
-  const modelParam = url.searchParams.get("model");
-  let model: string | null | undefined;
-  if (modelParam !== null) {
-    if (modelParam.length > 8192) {
-      throw new ConfigError("logs stats model filter is too long.");
-    }
-    model = modelParam === "" ? null : modelParam;
-  }
+  const model = readNullableStringParam(
+    url.searchParams, "model", "logs stats model filter is too long."
+  );
   return {
     ...range,
     includeOverview: url.searchParams.get("overview") === "1",
@@ -547,6 +472,30 @@ function readLogStatsQuery(url: URL): LogStatsOptions {
     ...(status !== undefined ? { status } : {}),
     ...(model !== undefined ? { model } : {})
   };
+}
+
+// Absent parameter -> undefined; empty string -> null (the "unknown/unlabeled"
+// group); longer than 8192 -> 400. Shared by the page and stats query readers.
+function readNullableStringParam(
+  params: URLSearchParams,
+  name: string,
+  tooLongMessage: string
+): string | null | undefined {
+  const raw = params.get(name);
+  if (raw === null) return undefined;
+  if (raw.length > 8192) throw new ConfigError(tooLongMessage);
+  return raw === "" ? null : raw;
+}
+
+// Absent parameter -> undefined; anything but a decimal safe integer >= 1 -> 400.
+function readPositiveSafeIntegerParam(params: URLSearchParams, name: string): number | undefined {
+  const raw = params.get(name);
+  if (raw === null) return undefined;
+  const value = /^\d+$/.test(raw) ? Number(raw) : Number.NaN;
+  if (!Number.isSafeInteger(value) || value < 1) {
+    throw new ConfigError(`Log ${name} must be a positive safe integer.`);
+  }
+  return value;
 }
 
 function parseStatsTimestamp(value: string | null, fallback: number, name: string): number {
