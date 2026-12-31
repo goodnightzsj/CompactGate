@@ -10,6 +10,7 @@ import {
   DEFAULT_MAX_LOG_DATABASE_BYTES,
   RequestLogger
 } from "../src/server/logger.js";
+import { LOG_EFFECTIVE_MODEL_SQL } from "../src/server/logger-helpers.js";
 import { addLog, emptyUsageMetrics } from "../src/server/proxy-support.js";
 import { providerStateBindingIdentityHashes } from "../src/server/provider-state-binding.js";
 import { providerStateTargetHealthKey } from "../src/server/provider-state-evidence.js";
@@ -1490,6 +1491,51 @@ describe("getByRequestId", () => {
       ]) {
         expect(indexes.find((index) => index.name === name)).toMatchObject({ unique: 0, partial: 1 });
       }
+      expect(indexes.find((index) => index.name === "idx_request_logs_effective_model")).toMatchObject({
+        unique: 0,
+        partial: 0
+      });
+    } finally {
+      db.close();
+    }
+  });
+
+  it("creates the effective-model index on an existing database and uses it for model facets and filters", async () => {
+    const dir = await mkdtemp(path.join(os.tmpdir(), "compactgate-logger-"));
+    cleanup.push(() => rm(dir, { recursive: true, force: true }));
+    const databasePath = path.join(dir, "compactgate-logs.sqlite");
+    const logger = new RequestLogger(10, databasePath);
+    logger.close();
+
+    const existing = new DatabaseSync(databasePath);
+    try {
+      existing.exec("DROP INDEX idx_request_logs_effective_model;");
+    } finally {
+      existing.close();
+    }
+    const reopened = new RequestLogger(10, databasePath);
+    reopened.close();
+
+    const db = new DatabaseSync(databasePath);
+    try {
+      const indexes = db.prepare("PRAGMA index_list(request_logs)").all() as Array<{ name: string }>;
+      expect(indexes.some((index) => index.name === "idx_request_logs_effective_model")).toBe(true);
+      const facetPlan = db
+        .prepare(
+          `EXPLAIN QUERY PLAN SELECT (${LOG_EFFECTIVE_MODEL_SQL}) AS model, COUNT(*) AS total
+           FROM request_logs GROUP BY 1 ORDER BY total DESC, model IS NULL, model ASC`
+        )
+        .all()
+        .map((row) => String(row.detail))
+        .join(" ");
+      expect(facetPlan).toContain("idx_request_logs_effective_model");
+      expect(facetPlan).not.toContain("TEMP B-TREE FOR GROUP BY");
+      const filterPlan = db
+        .prepare(`EXPLAIN QUERY PLAN SELECT id FROM request_logs WHERE (${LOG_EFFECTIVE_MODEL_SQL}) = ?`)
+        .all("synthetic-model")
+        .map((row) => String(row.detail))
+        .join(" ");
+      expect(filterPlan).toContain("idx_request_logs_effective_model");
     } finally {
       db.close();
     }

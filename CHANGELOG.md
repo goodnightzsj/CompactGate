@@ -1,3 +1,12 @@
+## 2027-01-01 · 有效响应模型表达式索引（Round 156）
+
+日志页的模型分面聚合（`modelCounts`）此前对 `request_logs` 全表扫描并按 `CASE WHEN response_model_source = 'target_fallback' THEN target_model ELSE response_model END` 分组，精确模型筛选也只能整表扫描。本轮为有效模型表达式建立索引。
+
+- `src/server/logger-migrations.ts`：`ensureLogQueryIndexes` 新增 `idx_request_logs_effective_model ON request_logs((${LOG_EFFECTIVE_MODEL_SQL}))`（非部分、非唯一，与既有 profile/scene 索引同在每次打开时 `CREATE INDEX IF NOT EXISTS`，旧库自动补齐）。
+- `test/logger.test.ts`：索引断言补上 `idx_request_logs_effective_model`；新增测试验证旧库重新打开会补建该索引、模型分面聚合走索引且不再需要 `TEMP B-TREE FOR GROUP BY`、精确模型筛选走索引查找。
+- 合成 5 万行基准（本机）：模型分面聚合约 29.7ms → 2.6ms（约 11 倍），模型筛选 0.41ms → 0.26ms，路由 + 模型筛选 1.57ms → 0.45ms。
+- 行为不变：仅新增索引，查询结果与接口响应不变。
+
 ## 2027-01-01 · 配置表单 API Key 映射辅助函数（Round 155）
 
 - `src/ui/config/config-form-state.ts`（+39 / −50）：新增 `apiKeyPoolEntry(key: PublicApiKeyEntry): FormKeyPoolEntry` 与 `apiKeyComparisonKey(entry: FormKeyPoolEntry)`；`formFromConfig` 的 `codexPrimaryApiKeys` / `claudePrimaryApiKeys` 改为 `.map(apiKeyPoolEntry)`，`draftComparisonState` 的两处比较元组改为 `.map(apiKeyComparisonKey)`；补充 `PublicApiKeyEntry` 类型导入。

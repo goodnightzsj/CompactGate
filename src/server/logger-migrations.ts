@@ -1,5 +1,5 @@
 import type { DatabaseSync } from "node:sqlite";
-import { readCount } from "./logger-helpers.js";
+import { LOG_EFFECTIVE_MODEL_SQL, readCount } from "./logger-helpers.js";
 import {
   LOG_FACET_CLASSIFICATION_VERSION,
   LOG_FACET_REBUILD_SQL,
@@ -71,6 +71,9 @@ export function migratePersistedSchema(db: DatabaseSync): void {
  * previously scanned the whole table before ORDER BY id. Keep the footprint
  * small: two covering id-ordered indexes are enough for the log page; stats
  * ranges continue to use the existing time/route indexes and the worker cache.
+ * The effective-model expression index lets the unfiltered model facet aggregate
+ * scan the narrow index (and drop the GROUP BY temp B-tree) and lets the exact
+ * model filter seek instead of scanning the table.
  */
 function ensureLogQueryIndexes(db: DatabaseSync): void {
   db.exec(`
@@ -80,6 +83,8 @@ function ensureLogQueryIndexes(db: DatabaseSync): void {
     CREATE INDEX IF NOT EXISTS idx_request_logs_scene_id
       ON request_logs(claude_scene, id DESC)
       WHERE claude_scene IS NOT NULL;
+    CREATE INDEX IF NOT EXISTS idx_request_logs_effective_model
+      ON request_logs((${LOG_EFFECTIVE_MODEL_SQL}));
   `);
 }
 
