@@ -24,9 +24,6 @@ import {
   cacheHitRateValue,
   compareSortValues,
   dateInputsToRange,
-  downloadUsageCsv,
-  downloadUsageModelCsv,
-  downloadUsageProfileCsv,
   formatGenerationSpeed,
   groupTrend,
   inputDate,
@@ -38,6 +35,11 @@ import {
   type AnalyticsTrendPoint,
   useLogStats
 } from "./analytics-data.js";
+import {
+  downloadUsageCsv,
+  downloadUsageModelCsv,
+  downloadUsageProfileCsv
+} from "./analytics-csv.js";
 import {
   DEFAULT_USAGE_PROFILE_SORT,
   defaultUsagePreferences,

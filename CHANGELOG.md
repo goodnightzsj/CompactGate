@@ -1,3 +1,13 @@
+## 2027-01-01 · 分析 CSV 导出拆分为独立模块（Round 142）
+
+`src/ui/analytics/analytics-data.ts`（1,024 行）同时承载统计读取 hook、时间范围与趋势分组、排序与格式化工具，以及约 310 行 CSV 构建 / 下载函数（25 个导出）。本轮把 CSV 导出拆到 `src/ui/analytics/analytics-csv.ts`，`analytics-data.ts` 只保留数据读取与展示辅助（1,024 → 704 行）。
+
+- 新增 `src/ui/analytics/analytics-csv.ts`（321 行）：`usageCsv` / `trendCsv` / `usageModelCsv` / `usageProfileCsv` / `modelLatencyCsv` / `endpointLatencyCsv` / `modelPathCsv` / `sceneTrendCsv` / `hourProfileCsv` / `distributionRow` / `distributionCsv` / `profileDistributionCsv` / `searchRecoveryCsv` / `DistributionCsvRow` 与对应 `download*Csv` 触发器；仅依赖 `shared/csv`、`shared/claude-scheduling`、`shared/types` 与 `analytics-data` 的 `cacheHitRate` / `inputDate` / `AnalyticsTrendPoint` / `HourlyProfileBucket` / `SceneTrendBucket`（单向依赖，无环）。
+- `src/ui/analytics/analytics-data.ts`：移除 CSV 区段与不再使用的 `csvDocument` / `downloadCsv` import 及 `LogProfileBucket` / `LogSearchRecoveryStats` 类型 import。
+- `AnalyticsDashboardPage.tsx`、`UsageAnalyticsPage.tsx`：CSV 导入改从 `./analytics-csv.js`。
+- 测试：`test/ui-analytics.test.ts`、`test/logger-analytics.test.ts` 的 CSV 函数导入改从 `analytics-csv.js`；`test/ui-analytics-breakdowns.test.tsx`、`test/ui-analytics-trend-drilldown.test.tsx`、`test/ui-analytics-profile-filter.test.tsx` 的 `vi.spyOn(analyticsData, "download…")` 改指向 `analyticsCsv` 模块命名空间（断言不变）。
+- 行为不变：函数体逐字搬移。
+
 ## 2027-01-01 · 共享类型按领域拆分（Round 141）
 
 `src/shared/types.ts`（1,734 行、170 个类型声明）是 server、UI 与测试共用的唯一类型入口，全部声明堆在一个文件里。本轮按依赖 DAG 拆成四个领域模块，`types.ts` 保留为 barrel，既有 `shared/types.js` 导入点（127 处）不变。

@@ -5,7 +5,8 @@ import { DatabaseSync } from "node:sqlite";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { RequestLogger } from "../src/server/logger.js";
 import type { RequestLogEntry } from "../src/shared/types.js";
-import { groupTrend, usageCsv } from "../src/ui/analytics/analytics-data.js";
+import { groupTrend } from "../src/ui/analytics/analytics-data.js";
+import { usageCsv } from "../src/ui/analytics/analytics-csv.js";
 
 const cleanup: Array<() => Promise<void>> = [];
 

@@ -8,32 +8,34 @@ import type {
 } from "../src/shared/types.js";
 import {
   dateInputsToRange,
-  distributionCsv,
-  distributionRow,
   durationBucketLabel,
-  endpointLatencyCsv,
   fetchLogStats,
   formatGenerationSpeed,
   groupSceneTrend,
   groupTrend,
   hourlyProfile,
-  hourProfileCsv,
-  modelLatencyCsv,
-  modelPathCsv,
   percentChangeLabel,
   periodDeltaLabel,
   platformBreakdown,
-  profileDistributionCsv,
   rangeForPreset,
-  searchRecoveryCsv,
   trendBucketRange,
-  trendCsv,
   trendPeriodLogFilter,
-  sceneTrendCsv,
-  speedBucketLabel,
-  usageCsv,
-  usageModelCsv
+  speedBucketLabel
 } from "../src/ui/analytics/analytics-data.js";
+import {
+  distributionCsv,
+  distributionRow,
+  endpointLatencyCsv,
+  hourProfileCsv,
+  modelLatencyCsv,
+  modelPathCsv,
+  profileDistributionCsv,
+  searchRecoveryCsv,
+  trendCsv,
+  usageCsv,
+  usageModelCsv,
+  sceneTrendCsv
+} from "../src/ui/analytics/analytics-csv.js";
 import * as analyticsData from "../src/ui/analytics/analytics-data.js";
 import {
   AnalyticsDistribution,

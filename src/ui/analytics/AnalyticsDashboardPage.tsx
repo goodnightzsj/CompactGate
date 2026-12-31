@@ -41,11 +41,6 @@ import {
   type AnalyticsProfileOption
 } from "./AnalyticsShared.js";
 import {
-  averageDurationMeta,
-  cacheHitRateValue,
-  compareSortValues,
-  dateInputsToRange,
-  defaultUsageDates,
   distributionRow,
   downloadDistributionCsv,
   downloadEndpointLatencyCsv,
@@ -55,7 +50,14 @@ import {
   downloadProfileDistributionCsv,
   downloadSceneTrendCsv,
   downloadSearchRecoveryCsv,
-  downloadTrendCsv,
+  downloadTrendCsv
+} from "./analytics-csv.js";
+import {
+  averageDurationMeta,
+  cacheHitRateValue,
+  compareSortValues,
+  dateInputsToRange,
+  defaultUsageDates,
   formatGenerationSpeed,
   groupSceneTrend,
   groupTrend,

@@ -3,6 +3,7 @@ import { act, useState, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import * as analyticsData from "../src/ui/analytics/analytics-data.js";
+import * as analyticsCsv from "../src/ui/analytics/analytics-csv.js";
 import { AnalyticsDashboardPage, type AnalyticsPreferences } from "../src/ui/analytics/AnalyticsDashboardPage.js";
 import { UsageAnalyticsPage, type UsagePreferences } from "../src/ui/analytics/UsageAnalyticsPage.js";
 import {
@@ -218,7 +219,7 @@ describe("analytics profile filter", () => {
         cache_creation_tokens: 0, reasoning_tokens: 0, total_tokens: 60,
         average_duration_ms: 40, average_generation_tps: null }
     ];
-    const download = vi.spyOn(analyticsData, "downloadUsageProfileCsv").mockImplementation(() => undefined);
+    const download = vi.spyOn(analyticsCsv, "downloadUsageProfileCsv").mockImplementation(() => undefined);
     vi.spyOn(analyticsData, "useLogStats").mockReturnValue({
       data, preset: null, loading: false, error: null, refresh: vi.fn()
     });

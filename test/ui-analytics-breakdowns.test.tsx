@@ -3,6 +3,7 @@ import { act, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import * as analyticsData from "../src/ui/analytics/analytics-data.js";
+import * as analyticsCsv from "../src/ui/analytics/analytics-csv.js";
 import { AnalyticsDashboardPage, type AnalyticsPreferences } from "../src/ui/analytics/AnalyticsDashboardPage.js";
 import { UsageAnalyticsPage, type UsagePreferences } from "../src/ui/analytics/UsageAnalyticsPage.js";
 import type { LogStatsMetric, LogStatsSnapshot, LogStatsSummary, LogUsageStatsSnapshot } from "../src/shared/types.js";
@@ -930,10 +931,10 @@ describe("dashboard secondary breakdowns", () => {
       host: "api.example.test", source_model: "gpt-a", target_model: null, response_model: "gpt-a",
       ...metric({ requests: 2, error_requests: 0, input_tokens: 10, cache_read_tokens: 5, total_tokens: 40, average_duration_ms: 1_200 })
     }];
-    const latencyDownload = vi.spyOn(analyticsData, "downloadModelLatencyCsv").mockImplementation(() => undefined);
-    const pathDownload = vi.spyOn(analyticsData, "downloadModelPathCsv").mockImplementation(() => undefined);
-    const endpointDownload = vi.spyOn(analyticsData, "downloadEndpointLatencyCsv").mockImplementation(() => undefined);
-    const hourDownload = vi.spyOn(analyticsData, "downloadHourProfileCsv").mockImplementation(() => undefined);
+    const latencyDownload = vi.spyOn(analyticsCsv, "downloadModelLatencyCsv").mockImplementation(() => undefined);
+    const pathDownload = vi.spyOn(analyticsCsv, "downloadModelPathCsv").mockImplementation(() => undefined);
+    const endpointDownload = vi.spyOn(analyticsCsv, "downloadEndpointLatencyCsv").mockImplementation(() => undefined);
+    const hourDownload = vi.spyOn(analyticsCsv, "downloadHourProfileCsv").mockImplementation(() => undefined);
     vi.spyOn(analyticsData, "useLogStats").mockReturnValue({ data, preset: null, loading: false, error: null, refresh: vi.fn() });
     const container = document.createElement("div");
     document.body.append(container);
@@ -1001,9 +1002,9 @@ describe("dashboard secondary breakdowns", () => {
       reasons: [{ reason: "native_error", requests: 2, failed_requests: 1, searches: 3 }],
       providers: [{ provider: "mysearch", requests: 2 }]
     };
-    const distributionDownload = vi.spyOn(analyticsData, "downloadDistributionCsv").mockImplementation(() => undefined);
-    const profileDownload = vi.spyOn(analyticsData, "downloadProfileDistributionCsv").mockImplementation(() => undefined);
-    const recoveryDownload = vi.spyOn(analyticsData, "downloadSearchRecoveryCsv").mockImplementation(() => undefined);
+    const distributionDownload = vi.spyOn(analyticsCsv, "downloadDistributionCsv").mockImplementation(() => undefined);
+    const profileDownload = vi.spyOn(analyticsCsv, "downloadProfileDistributionCsv").mockImplementation(() => undefined);
+    const recoveryDownload = vi.spyOn(analyticsCsv, "downloadSearchRecoveryCsv").mockImplementation(() => undefined);
     vi.spyOn(analyticsData, "useLogStats").mockReturnValue({ data, preset: null, loading: false, error: null, refresh: vi.fn() });
     const container = document.createElement("div");
     document.body.append(container);
@@ -1431,7 +1432,7 @@ describe("usage model table", () => {
         average_duration_ms: 300, average_first_token_ms: 100, average_post_first_token_ms: 200, average_generation_tps: null
       }
     ]);
-    const download = vi.spyOn(analyticsData, "downloadUsageModelCsv").mockImplementation(() => undefined);
+    const download = vi.spyOn(analyticsCsv, "downloadUsageModelCsv").mockImplementation(() => undefined);
     vi.spyOn(analyticsData, "useLogStats").mockReturnValue({ data, preset: null, loading: false, error: null, refresh: vi.fn() });
     const container = document.createElement("div");
     document.body.append(container);

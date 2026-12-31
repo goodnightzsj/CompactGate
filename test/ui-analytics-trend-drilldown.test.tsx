@@ -3,6 +3,7 @@ import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import * as analyticsData from "../src/ui/analytics/analytics-data.js";
+import * as analyticsCsv from "../src/ui/analytics/analytics-csv.js";
 import { AnalyticsDashboardPage, type AnalyticsPreferences } from "../src/ui/analytics/AnalyticsDashboardPage.js";
 import type { LogStatsMetric, LogStatsSnapshot, LogStatsSummary } from "../src/shared/types.js";
 
@@ -164,7 +165,7 @@ describe("analytics trend drilldown", () => {
     const data = snapshot([
       { bucket_start: "2026-08-07T00:00:00.000Z", ...metric({ requests: 1, normal_requests: 1, average_duration_ms: 1000 }) }
     ]);
-    const download = vi.spyOn(analyticsData, "downloadTrendCsv").mockImplementation(() => undefined);
+    const download = vi.spyOn(analyticsCsv, "downloadTrendCsv").mockImplementation(() => undefined);
     const { container, root } = await renderDashboard(data, vi.fn());
     try {
       const button = container.querySelector<HTMLButtonElement>(".analytics-trend-export")!;
