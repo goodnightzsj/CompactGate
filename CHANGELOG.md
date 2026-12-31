@@ -1,3 +1,15 @@
+## 2027-01-01 · 日志统计分位查询单次扫描（Round 129）
+
+日志统计快照此前按指标逐个查分位数：范围汇总 4 条、模型 4 条、端点 4 条、趋势 4 条，加上概览与上一周期的汇总，一次带概览的仪表盘统计请求要重复扫描同一时间范围约 24 次；四条“最慢请求”查询也各写一份相同 SQL。本轮把每种形状的四项指标合进一条查询（过滤后的行只物化一次），并把四条最慢查询收成一个表驱动的函数。
+
+- `src/server/logger-analytics.ts`：
+  - `readRangePercentiles(db, options)`：一条 `WITH base AS MATERIALIZED … ranked AS (4 分支 UNION ALL) … GROUP BY metric` 查询同时算出总耗时 / 首响应 / 首响应后 / 生成速度的 P50、P95 与样本量（`PERCENTILE_BASE_SQL` 四列、`PERCENTILE_VALID_SQL` 各列有效条件、`PERCENTILE_RANK_SQL` 沿用 `CAST(row_count * 0.50/0.95 + 0.999999 AS INTEGER)`），替代原先每列一条的 `readPercentiles`。
+  - `readPartitionedPercentiles(db, options, partitionSql)`：模型（`LOG_EFFECTIVE_MODEL_SQL`）与端点（`LOG_DISPLAY_ENDPOINT_SQL`）各一条查询返回四项指标的 `Map<string | null, PercentileSet>`，替代 `readModelPercentiles` / `readEndpointPercentiles`。
+  - `readTrendPercentiles(db, options, calendar)`：一条查询同时产出 UTC 小时与（带 `calendar_tz` 时）日历日的四项趋势分位（`calendar.offsetSql` 参数仍先于范围参数绑定）。
+  - `readSlowestRequests(db, options, kind)`：`duration` / `first_token` / `post_first_token` / `generation` 四种最慢列表共用同一查询模板（`SLOWEST_QUERIES` 表驱动列、有效条件、排序方向；`generation` 额外返回 `generation_tps`），替代三个独立包装。
+  - 查询数：完整快照的分位查询 16 → 4；带概览与上一周期的仪表盘统计请求约 24 → 6；用量视图趋势分位 4 → 1。返回值、样本量与分位口径逐项不变。
+- 测试：新增 `test/logger-analytics-percentiles.test.ts`（8 条合成日志手算范围 / 模型 / 端点 / 小时与日趋势的四项分位与样本量、无效首响应后尾值与生成样本的排除、四条最慢列表的顺序与字段）。
+
 ## 2027-01-01 · 代理失败收尾与轨迹记录共享（Round 128）
 
 三条代理路径（OpenAI primary / compact、Claude）的 catch 块各自重复同一段本地拒绝响应（`Retry-After` + 结构化 `error` / 已发送响应头时断开流）与状态映射，两条 OpenAI 路径的 `recovery_attempt` 与三条路径的 `upstream_result` 轨迹也在各自拼装。本轮把这些收进共享 helper，行为逐项不变。

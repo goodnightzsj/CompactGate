@@ -380,20 +380,20 @@ function readStatsSnapshot(db: DatabaseSync, options: LogStatsOptions): LogAnaly
   const mappings = rows.filter(row => row.dimension === "mapping");
   const summaryMetric = readMetric(rows.find(row => row.dimension === "summary")!);
   const dailyRows = new Map(rows.filter(row => row.dimension === "day").map(row => [row.key1, row]));
-  const trendDuration = readTrendPercentiles(db, options, "duration_ms", calendar);
-  const trendFirstToken = readTrendPercentiles(db, options, "first_token_ms", calendar);
-  const trendPostFirstToken = readTrendPercentiles(db, options, "post_first_token_ms", calendar);
-  const trendGeneration = readTrendPercentiles(db, options, "generation_tps", calendar);
-  const trendPercentiles = (key: string, bucket: "hourly" | "daily"): LogTrendPercentiles => ({
-    duration_p50_ms: trendDuration[bucket].get(key)?.p50 ?? null,
-    duration_p95_ms: trendDuration[bucket].get(key)?.p95 ?? null,
-    first_token_p50_ms: trendFirstToken[bucket].get(key)?.p50 ?? null,
-    first_token_p95_ms: trendFirstToken[bucket].get(key)?.p95 ?? null,
-    post_first_token_p50_ms: trendPostFirstToken[bucket].get(key)?.p50 ?? null,
-    post_first_token_p95_ms: trendPostFirstToken[bucket].get(key)?.p95 ?? null,
-    generation_p50_tps: trendGeneration[bucket].get(key)?.p50 ?? null,
-    generation_p95_tps: trendGeneration[bucket].get(key)?.p95 ?? null
-  });
+  const trendPercentileRows = readTrendPercentiles(db, options, calendar);
+  const trendPercentiles = (key: string, bucket: "hourly" | "daily"): LogTrendPercentiles => {
+    const metrics = trendPercentileRows[bucket].get(key);
+    return {
+      duration_p50_ms: metrics?.duration_ms?.p50 ?? null,
+      duration_p95_ms: metrics?.duration_ms?.p95 ?? null,
+      first_token_p50_ms: metrics?.first_token_ms?.p50 ?? null,
+      first_token_p95_ms: metrics?.first_token_ms?.p95 ?? null,
+      post_first_token_p50_ms: metrics?.post_first_token_ms?.p50 ?? null,
+      post_first_token_p95_ms: metrics?.post_first_token_ms?.p95 ?? null,
+      generation_p50_tps: metrics?.generation_tps?.p50 ?? null,
+      generation_p95_tps: metrics?.generation_tps?.p95 ?? null
+    };
+  };
 
   // The model picker keeps every model in the current scope so switching
   // models never requires clearing the filter first; only the model filter
@@ -486,20 +486,16 @@ function readStatsSnapshot(db: DatabaseSync, options: LogStatsOptions): LogAnaly
       overview: null
     };
   }
-  const modelDuration = readModelPercentiles(db, options, "duration_ms");
-  const modelFirstToken = readModelPercentiles(db, options, "first_token_ms");
-  const modelPostFirstToken = readModelPercentiles(db, options, "post_first_token_ms");
-  const modelGeneration = readModelPercentiles(db, options, "generation_tps");
-  const endpointDuration = readEndpointPercentiles(db, options, "duration_ms");
-  const endpointFirstToken = readEndpointPercentiles(db, options, "first_token_ms");
-  const endpointPostFirstToken = readEndpointPercentiles(db, options, "post_first_token_ms");
+  const modelPercentiles = readPartitionedPercentiles(db, options, LOG_EFFECTIVE_MODEL_SQL);
+  const endpointPercentiles = readPartitionedPercentiles(db, options, LOG_DISPLAY_ENDPOINT_SQL);
   return {
     ...common,
     by_model: common.by_model.map((row) => {
-      const duration = modelDuration.get(row.model);
-      const firstToken = modelFirstToken.get(row.model);
-      const postFirstToken = modelPostFirstToken.get(row.model);
-      const generation = modelGeneration.get(row.model);
+      const percentiles = modelPercentiles.get(row.model);
+      const duration = percentiles?.duration_ms;
+      const firstToken = percentiles?.first_token_ms;
+      const postFirstToken = percentiles?.post_first_token_ms;
+      const generation = percentiles?.generation_tps;
       return {
         ...row,
         duration_p50_ms: duration?.p50 ?? null,
@@ -517,10 +513,10 @@ function readStatsSnapshot(db: DatabaseSync, options: LogStatsOptions): LogAnaly
       };
     }),
     by_endpoint: endpoints.map((row) => {
-      const key = readString(row.key1);
-      const duration = endpointDuration.get(key);
-      const firstToken = endpointFirstToken.get(key);
-      const postFirstToken = endpointPostFirstToken.get(key);
+      const percentiles = endpointPercentiles.get(readString(row.key1));
+      const duration = percentiles?.duration_ms;
+      const firstToken = percentiles?.first_token_ms;
+      const postFirstToken = percentiles?.post_first_token_ms;
       return {
         ...endpointBase(row),
         duration_p50_ms: duration?.p50 ?? null,
@@ -598,10 +594,10 @@ function readStatsSnapshot(db: DatabaseSync, options: LogStatsOptions): LogAnaly
     first_token_histogram: readHistogram(firstTokens),
     post_first_token_histogram: readHistogram(postFirstTokens),
     generation_tps_histogram: readSpeedHistogram(generationTpsBuckets),
-    slowest_requests: readSlowestRequests(db, options),
-    slowest_first_token_requests: readSlowestFirstTokenRequests(db, options),
-    slowest_post_first_token_requests: readSlowestPostFirstTokenRequests(db, options),
-    slowest_generation_requests: readSlowestGenerationRequests(db, options),
+    slowest_requests: readSlowestRequests(db, options, "duration"),
+    slowest_first_token_requests: readSlowestRequests(db, options, "first_token"),
+    slowest_post_first_token_requests: readSlowestRequests(db, options, "post_first_token"),
+    slowest_generation_requests: readSlowestRequests(db, options, "generation"),
     model_mappings: mappings.map((row) => ({
       host: readString(row.key1) ?? "未知 Host",
       source_model: readString(row.key2),
@@ -770,24 +766,21 @@ function readPreviousUsagePeriod(
 }
 
 function readSummary(db: DatabaseSync, options: LogStatsOptions, metric?: LogStatsMetric): LogStatsSummary {
-  const duration = readPercentiles(db, "duration_ms", options);
-  const firstToken = readPercentiles(db, "first_token_ms", options);
-  const postFirstToken = readPercentiles(db, "post_first_token_ms", options);
-  const generation = readPercentiles(db, "generation_tps", options);
+  const percentiles = readRangePercentiles(db, options);
   return {
     ...readUsageSummary(db, options, metric),
-    duration_p50_ms: duration.p50,
-    duration_p95_ms: duration.p95,
-    first_token_p50_ms: firstToken.p50,
-    first_token_p95_ms: firstToken.p95,
-    post_first_token_p50_ms: postFirstToken.p50,
-    post_first_token_p95_ms: postFirstToken.p95,
-    generation_p50_tps: generation.p50,
-    generation_p95_tps: generation.p95,
-    duration_samples: duration.samples,
-    first_token_samples: firstToken.samples,
-    post_first_token_samples: postFirstToken.samples,
-    generation_samples: generation.samples
+    duration_p50_ms: percentiles.duration_ms.p50,
+    duration_p95_ms: percentiles.duration_ms.p95,
+    first_token_p50_ms: percentiles.first_token_ms.p50,
+    first_token_p95_ms: percentiles.first_token_ms.p95,
+    post_first_token_p50_ms: percentiles.post_first_token_ms.p50,
+    post_first_token_p95_ms: percentiles.post_first_token_ms.p95,
+    generation_p50_tps: percentiles.generation_tps.p50,
+    generation_p95_tps: percentiles.generation_tps.p95,
+    duration_samples: percentiles.duration_ms.samples,
+    first_token_samples: percentiles.first_token_ms.samples,
+    post_first_token_samples: percentiles.post_first_token_ms.samples,
+    generation_samples: percentiles.generation_tps.samples
   };
 }
 
@@ -925,136 +918,168 @@ function endpointBase(row: Record<string, unknown>): LogStatsSnapshot["by_endpoi
 
 type PercentileColumn = "duration_ms" | "first_token_ms" | "post_first_token_ms" | "generation_tps";
 
+interface PercentileSummary {
+  p50: number | null;
+  p95: number | null;
+  samples: number;
+}
+
+type PercentileSet = Record<PercentileColumn, PercentileSummary>;
+type PercentilePair = Pick<PercentileSummary, "p50" | "p95">;
+type TrendPercentileBucket = Partial<Record<PercentileColumn, PercentilePair>>;
+
+const PERCENTILE_COLUMNS: readonly PercentileColumn[] = [
+  "duration_ms",
+  "first_token_ms",
+  "post_first_token_ms",
+  "generation_tps"
+];
+
 // Each latency percentile reads one closed set of columns: the two stored
 // samples plus the derived post-first-token tail, which reuses the shared
 // filter expression so its valid rows match the log filter exactly. The
 // generation rate derives from the stored generation sample under the same
 // validity rules as the per-log label.
-const PERCENTILE_SOURCE_SQL: Record<PercentileColumn, { value: string; valid: string }> = {
-  duration_ms: {
-    value: "duration_ms",
-    valid: "typeof(duration_ms) IN ('integer', 'real') AND duration_ms >= 0"
-  },
-  first_token_ms: {
-    value: "first_token_ms",
-    valid: "typeof(first_token_ms) IN ('integer', 'real') AND first_token_ms >= 0"
-  },
-  post_first_token_ms: {
-    value: LOG_POST_FIRST_TOKEN_MS_SQL,
-    valid: `${LOG_POST_FIRST_TOKEN_MS_SQL} IS NOT NULL`
-  },
-  generation_tps: {
-    value: LOG_GENERATION_TPS_SQL,
-    valid: `(${LOG_GENERATION_TPS_SQL}) IS NOT NULL`
-  }
+const PERCENTILE_BASE_SQL = `
+  duration_ms,
+  first_token_ms,
+  ${LOG_POST_FIRST_TOKEN_MS_SQL} AS post_first_token_ms,
+  ${LOG_GENERATION_TPS_SQL} AS generation_tps
+`;
+
+const PERCENTILE_VALID_SQL: Record<PercentileColumn, string> = {
+  duration_ms: "typeof(duration_ms) IN ('integer', 'real') AND duration_ms >= 0",
+  first_token_ms: "typeof(first_token_ms) IN ('integer', 'real') AND first_token_ms >= 0",
+  post_first_token_ms: "post_first_token_ms IS NOT NULL",
+  generation_tps: "generation_tps IS NOT NULL"
 };
 
-function readPercentiles(
-  db: DatabaseSync,
-  column: PercentileColumn,
-  options: LogStatsOptions
-): { p50: number | null; p95: number | null; samples: number } {
-  const source = PERCENTILE_SOURCE_SQL[column];
-  const filter = statsScopeFilter(options);
-  const row = db.prepare(`
-    WITH ranked AS (
-      SELECT
-        ${source.value} AS value,
-        ROW_NUMBER() OVER (ORDER BY ${source.value}) AS row_number,
-        COUNT(*) OVER () AS row_count
-      FROM request_logs
-      WHERE time >= ? AND time < ?${filter.sql}
-        AND ${source.valid}
-    )
-    SELECT
-      MAX(CASE WHEN row_number = CAST(row_count * 0.50 + 0.999999 AS INTEGER) THEN value END) AS p50,
-      MAX(CASE WHEN row_number = CAST(row_count * 0.95 + 0.999999 AS INTEGER) THEN value END) AS p95,
-      MAX(row_count) AS samples
-    FROM ranked
-  `).get(options.from, options.to, ...filter.params) as Record<string, unknown>;
+const PERCENTILE_RANK_SQL = `
+  MAX(CASE WHEN row_number = CAST(row_count * 0.50 + 0.999999 AS INTEGER) THEN value END) AS p50,
+  MAX(CASE WHEN row_number = CAST(row_count * 0.95 + 0.999999 AS INTEGER) THEN value END) AS p95
+`;
 
+function emptyPercentileSet(): PercentileSet {
   return {
-    p50: readNullableNumber(row.p50),
-    p95: readNullableNumber(row.p95),
-    samples: readNumber(row.samples)
+    duration_ms: { p50: null, p95: null, samples: 0 },
+    first_token_ms: { p50: null, p95: null, samples: 0 },
+    post_first_token_ms: { p50: null, p95: null, samples: 0 },
+    generation_tps: { p50: null, p95: null, samples: 0 }
   };
 }
 
-// Per-partition latency percentiles use the same rank formula as
-// readPercentiles, partitioned by the dimension's grouping expression so a
+function readPercentileSummary(row: Record<string, unknown> | undefined): PercentileSummary {
+  return {
+    p50: readNullableNumber(row?.p50),
+    p95: readNullableNumber(row?.p95),
+    samples: readNumber(row?.samples)
+  };
+}
+
+function percentileMetric(value: unknown): PercentileColumn | null {
+  return typeof value === "string" && (PERCENTILE_COLUMNS as readonly string[]).includes(value)
+    ? value as PercentileColumn
+    : null;
+}
+
+// One scan serves all four metrics: the filtered rows are materialized once and
+// each metric ranks its own valid subset inside the same query. Before this,
+// every snapshot walked the range four times per shape (summary, model,
+// endpoint, trend) for the same window.
+function readRangePercentiles(db: DatabaseSync, options: LogStatsOptions): PercentileSet {
+  const filter = statsScopeFilter(options);
+  const branches = PERCENTILE_COLUMNS.map((column) => `
+    SELECT '${column}' AS metric, ${column} AS value,
+      ROW_NUMBER() OVER (ORDER BY ${column}) AS row_number,
+      COUNT(*) OVER () AS row_count
+    FROM base WHERE ${PERCENTILE_VALID_SQL[column]}`).join(" UNION ALL ");
+  const rows = db.prepare(`
+    WITH base AS MATERIALIZED (
+      SELECT ${PERCENTILE_BASE_SQL}
+      FROM request_logs
+      WHERE time >= ? AND time < ?${filter.sql}
+    ),
+    ranked AS (${branches})
+    SELECT metric, ${PERCENTILE_RANK_SQL}, MAX(row_count) AS samples
+    FROM ranked GROUP BY metric
+  `).all(options.from, options.to, ...filter.params) as Array<Record<string, unknown>>;
+  const set = emptyPercentileSet();
+  for (const row of rows) {
+    const metric = percentileMetric(row.metric);
+    if (metric) set[metric] = readPercentileSummary(row);
+  }
+  return set;
+}
+
+// Per-partition latency percentiles use the same rank formula as the range
+// percentiles, partitioned by the dimension's grouping expression so a
 // partition's P50/P95 matches the range percentiles when it is the only
-// partition. Rows without a valid sample for the closed-set latency column are
-// excluded. The model and endpoint wrappers share this SQL shape.
+// partition. The model and endpoint dimensions share this SQL shape.
 function readPartitionedPercentiles(
   db: DatabaseSync,
   options: LogStatsOptions,
-  column: PercentileColumn,
   partitionSql: string
-): Map<string | null, { p50: number | null; p95: number | null; samples: number }> {
-  const source = PERCENTILE_SOURCE_SQL[column];
+): Map<string | null, PercentileSet> {
   const filter = statsScopeFilter(options);
+  const branches = PERCENTILE_COLUMNS.map((column) => `
+    SELECT '${column}' AS metric, partition_key, ${column} AS value,
+      ROW_NUMBER() OVER (PARTITION BY partition_key ORDER BY ${column}) AS row_number,
+      COUNT(*) OVER (PARTITION BY partition_key) AS row_count
+    FROM base WHERE ${PERCENTILE_VALID_SQL[column]}`).join(" UNION ALL ");
   const rows = db.prepare(`
-    WITH ranked AS (
-      SELECT
-        (${partitionSql}) AS partition_key,
-        ${source.value} AS value,
-        ROW_NUMBER() OVER (PARTITION BY (${partitionSql}) ORDER BY ${source.value}) AS row_number,
-        COUNT(*) OVER (PARTITION BY (${partitionSql})) AS row_count
+    WITH base AS MATERIALIZED (
+      SELECT (${partitionSql}) AS partition_key, ${PERCENTILE_BASE_SQL}
       FROM request_logs
       WHERE time >= ? AND time < ?${filter.sql}
-        AND ${source.valid}
-    )
-    SELECT
-      partition_key,
-      MAX(CASE WHEN row_number = CAST(row_count * 0.50 + 0.999999 AS INTEGER) THEN value END) AS p50,
-      MAX(CASE WHEN row_number = CAST(row_count * 0.95 + 0.999999 AS INTEGER) THEN value END) AS p95,
-      MAX(row_count) AS samples
-    FROM ranked
-    GROUP BY partition_key
+    ),
+    ranked AS (${branches})
+    SELECT metric, partition_key, ${PERCENTILE_RANK_SQL}, MAX(row_count) AS samples
+    FROM ranked GROUP BY metric, partition_key
   `).all(options.from, options.to, ...filter.params) as Array<Record<string, unknown>>;
-
-  return new Map(rows.map((row) => [readString(row.partition_key), {
-    p50: readNullableNumber(row.p50),
-    p95: readNullableNumber(row.p95),
-    samples: readNumber(row.samples)
-  }]));
-}
-
-function readModelPercentiles(
-  db: DatabaseSync,
-  options: LogStatsOptions,
-  column: PercentileColumn
-): Map<string | null, { p50: number | null; p95: number | null; samples: number }> {
-  return readPartitionedPercentiles(db, options, column, LOG_EFFECTIVE_MODEL_SQL);
-}
-
-// Endpoints partition by the same displayed path expression that keys
-// by_endpoint and the exact log filter.
-function readEndpointPercentiles(
-  db: DatabaseSync,
-  options: LogStatsOptions,
-  column: PercentileColumn
-): Map<string | null, { p50: number | null; p95: number | null; samples: number }> {
-  return readPartitionedPercentiles(db, options, column, LOG_DISPLAY_ENDPOINT_SQL);
+  const sets = new Map<string | null, PercentileSet>();
+  for (const row of rows) {
+    const metric = percentileMetric(row.metric);
+    if (!metric) continue;
+    const key = readString(row.partition_key);
+    let set = sets.get(key);
+    if (!set) {
+      set = emptyPercentileSet();
+      sets.set(key, set);
+    }
+    set[metric] = readPercentileSummary(row);
+  }
+  return sets;
 }
 
 // Per-bucket latency percentiles use the same closed-set columns and rank
-// formula as readPercentiles, partitioned by UTC hour and (when calendar_tz is
-// set) by the viewer's calendar day. One pass over the range produces both
-// partitions so hourly and daily trend rows carry exact percentiles rather
-// than an average of bucket averages. Rows without a valid sample for the
-// closed-set column are excluded from that bucket's count.
+// formula as the range percentiles, partitioned by UTC hour and (when
+// calendar_tz is set) by the viewer's calendar day. One pass over the range
+// produces every metric and both partitions so hourly and daily trend rows
+// carry exact percentiles rather than an average of bucket averages. Rows
+// without a valid sample for a closed-set column are excluded from that
+// bucket's count.
 function readTrendPercentiles(
   db: DatabaseSync,
   options: LogStatsOptions,
-  column: PercentileColumn,
   calendar: ReturnType<typeof calendarGroups> | null
-): {
-  hourly: Map<string, { p50: number | null; p95: number | null }>;
-  daily: Map<string, { p50: number | null; p95: number | null }>;
-} {
-  const source = PERCENTILE_SOURCE_SQL[column];
+): { hourly: Map<string, TrendPercentileBucket>; daily: Map<string, TrendPercentileBucket> } {
   const filter = statsScopeFilter(options);
+  const branches: string[] = [];
+  for (const column of PERCENTILE_COLUMNS) {
+    const valid = PERCENTILE_VALID_SQL[column];
+    branches.push(`
+      SELECT '${column}' AS metric, 'hour' AS kind, hour AS key, ${column} AS value,
+        ROW_NUMBER() OVER (PARTITION BY hour ORDER BY ${column}) AS row_number,
+        COUNT(*) OVER (PARTITION BY hour) AS row_count
+      FROM base WHERE ${valid}`);
+    if (calendar) {
+      branches.push(`
+        SELECT '${column}' AS metric, 'day' AS kind, day AS key, ${column} AS value,
+          ROW_NUMBER() OVER (PARTITION BY day ORDER BY ${column}) AS row_number,
+          COUNT(*) OVER (PARTITION BY day) AS row_count
+        FROM base WHERE ${valid}`);
+    }
+  }
   // calendar.offsetSql placeholders appear in the SELECT list before the
   // WHERE placeholders, so its params are bound first; the route scope binds
   // after the range placeholders.
@@ -1063,38 +1088,26 @@ function readTrendPercentiles(
       SELECT
         substr(time, 1, 13) AS hour,
         ${calendar ? `date(time, ${calendar.offsetSql})` : "NULL"} AS day,
-        ${source.value} AS value
+        ${PERCENTILE_BASE_SQL}
       FROM request_logs
       WHERE time >= ? AND time < ?${filter.sql}
-        AND ${source.valid}
     ),
-    hour_ranked AS (
-      SELECT 'hour' AS kind, hour AS key, value,
-        ROW_NUMBER() OVER (PARTITION BY hour ORDER BY value) AS row_number,
-        COUNT(*) OVER (PARTITION BY hour) AS row_count
-      FROM base
-    )${calendar ? `,
-    day_ranked AS (
-      SELECT 'day' AS kind, day AS key, value,
-        ROW_NUMBER() OVER (PARTITION BY day ORDER BY value) AS row_number,
-        COUNT(*) OVER (PARTITION BY day) AS row_count
-      FROM base
-    )` : ""}
-    SELECT kind, key,
-      MAX(CASE WHEN row_number = CAST(row_count * 0.50 + 0.999999 AS INTEGER) THEN value END) AS p50,
-      MAX(CASE WHEN row_number = CAST(row_count * 0.95 + 0.999999 AS INTEGER) THEN value END) AS p95
-    FROM (${calendar
-      ? "SELECT * FROM hour_ranked UNION ALL SELECT * FROM day_ranked"
-      : "SELECT * FROM hour_ranked"})
-    GROUP BY kind, key
+    ranked AS (${branches.join(" UNION ALL ")})
+    SELECT metric, kind, key, ${PERCENTILE_RANK_SQL}
+    FROM ranked GROUP BY metric, kind, key
   `).all(...(calendar ? calendar.params : []), options.from, options.to, ...filter.params) as Array<Record<string, unknown>>;
-
-  const hourly = new Map<string, { p50: number | null; p95: number | null }>();
-  const daily = new Map<string, { p50: number | null; p95: number | null }>();
+  const hourly = new Map<string, TrendPercentileBucket>();
+  const daily = new Map<string, TrendPercentileBucket>();
   for (const row of rows) {
+    const metric = percentileMetric(row.metric);
+    if (!metric) continue;
     const entry = { p50: readNullableNumber(row.p50), p95: readNullableNumber(row.p95) };
-    if (row.kind === "hour") hourly.set(`${String(row.key)}:00:00.000Z`, entry);
-    else if (row.kind === "day") daily.set(String(row.key), entry);
+    const target = row.kind === "hour" ? hourly : row.kind === "day" ? daily : null;
+    if (!target) continue;
+    const key = row.kind === "hour" ? `${String(row.key)}:00:00.000Z` : String(row.key);
+    const bucket = target.get(key) ?? {};
+    bucket[metric] = entry;
+    target.set(key, bucket);
   }
   return { hourly, daily };
 }
@@ -1140,72 +1153,53 @@ function readSpeedHistogram(rows: Array<Record<string, unknown>>): LogSpeedBucke
   });
 }
 
-function readSlowestRequests(db: DatabaseSync, options: LogStatsOptions): LogStatsSnapshot["slowest_requests"] {
-  const filter = statsScopeFilter(options);
-  const statement = db.prepare(`
-    WITH analytics_rows AS MATERIALIZED (${analyticsRowsSql(filter.sql)})
-    SELECT request_id, time, status, route, endpoint, response_model, is_error, duration_ms, first_token_ms
-    FROM analytics_rows
-    WHERE duration_ms IS NOT NULL
-    ORDER BY duration_ms DESC, time DESC, request_id
-    LIMIT ${SLOWEST_REQUEST_LIMIT}
-  `);
-  const rows = statement.all(options.from, options.to, ...filter.params) as Array<Record<string, unknown>>;
-  return rows.map(readSlowestRow);
-}
+type SlowestRequest = LogStatsSnapshot["slowest_requests"][number];
+type SlowestGenerationRequest = LogStatsSnapshot["slowest_generation_requests"][number];
 
-function readSlowestFirstTokenRequests(
-  db: DatabaseSync,
-  options: LogStatsOptions
-): LogStatsSnapshot["slowest_first_token_requests"] {
-  const filter = statsScopeFilter(options);
-  const statement = db.prepare(`
-    WITH analytics_rows AS MATERIALIZED (${analyticsRowsSql(filter.sql)})
-    SELECT request_id, time, status, route, endpoint, response_model, is_error, duration_ms, first_token_ms
-    FROM analytics_rows
-    WHERE first_token_ms IS NOT NULL AND duration_ms IS NOT NULL
-    ORDER BY first_token_ms DESC, time DESC, request_id
-    LIMIT ${SLOWEST_REQUEST_LIMIT}
-  `);
-  const rows = statement.all(options.from, options.to, ...filter.params) as Array<Record<string, unknown>>;
-  return rows.map(readSlowestRow);
-}
+const SLOWEST_QUERIES = {
+  duration: { column: "duration_ms", where: "duration_ms IS NOT NULL", direction: "DESC" },
+  first_token: {
+    column: "first_token_ms",
+    where: "first_token_ms IS NOT NULL AND duration_ms IS NOT NULL",
+    direction: "DESC"
+  },
+  post_first_token: { column: "post_first_token_ms", where: "post_first_token_ms IS NOT NULL", direction: "DESC" },
+  generation: { column: "generation_tps", where: "generation_tps IS NOT NULL", direction: "ASC" }
+} as const;
 
-function readSlowestPostFirstTokenRequests(
-  db: DatabaseSync,
-  options: LogStatsOptions
-): LogStatsSnapshot["slowest_post_first_token_requests"] {
-  const filter = statsScopeFilter(options);
-  const statement = db.prepare(`
-    WITH analytics_rows AS MATERIALIZED (${analyticsRowsSql(filter.sql)})
-    SELECT request_id, time, status, route, endpoint, response_model, is_error, duration_ms, first_token_ms
-    FROM analytics_rows
-    WHERE post_first_token_ms IS NOT NULL
-    ORDER BY post_first_token_ms DESC, time DESC, request_id
-    LIMIT ${SLOWEST_REQUEST_LIMIT}
-  `);
-  const rows = statement.all(options.from, options.to, ...filter.params) as Array<Record<string, unknown>>;
-  return rows.map(readSlowestRow);
-}
+type SlowestKind = keyof typeof SLOWEST_QUERIES;
 
-function readSlowestGenerationRequests(
+// The four "slowest" lists share one query shape; only the ranked column, its
+// validity filter and the sort direction differ.
+function readSlowestRequests(
   db: DatabaseSync,
-  options: LogStatsOptions
-): LogStatsSnapshot["slowest_generation_requests"] {
+  options: LogStatsOptions,
+  kind: Exclude<SlowestKind, "generation">
+): SlowestRequest[];
+function readSlowestRequests(
+  db: DatabaseSync,
+  options: LogStatsOptions,
+  kind: "generation"
+): SlowestGenerationRequest[];
+function readSlowestRequests(
+  db: DatabaseSync,
+  options: LogStatsOptions,
+  kind: SlowestKind
+): Array<SlowestRequest | SlowestGenerationRequest> {
+  const query = SLOWEST_QUERIES[kind];
   const filter = statsScopeFilter(options);
-  const statement = db.prepare(`
+  const generationColumn = kind === "generation" ? ", generation_tps" : "";
+  const rows = db.prepare(`
     WITH analytics_rows AS MATERIALIZED (${analyticsRowsSql(filter.sql)})
-    SELECT request_id, time, status, route, endpoint, response_model, is_error, duration_ms, first_token_ms, generation_tps
+    SELECT request_id, time, status, route, endpoint, response_model, is_error, duration_ms, first_token_ms${generationColumn}
     FROM analytics_rows
-    WHERE generation_tps IS NOT NULL
-    ORDER BY generation_tps ASC, time DESC, request_id
+    WHERE ${query.where}
+    ORDER BY ${query.column} ${query.direction}, time DESC, request_id
     LIMIT ${SLOWEST_REQUEST_LIMIT}
-  `);
-  const rows = statement.all(options.from, options.to, ...filter.params) as Array<Record<string, unknown>>;
-  return rows.map((row) => ({
-    ...readSlowestRow(row),
-    generation_tps: readFiniteNumber(row.generation_tps) ?? 0
-  }));
+  `).all(options.from, options.to, ...filter.params) as Array<Record<string, unknown>>;
+  return rows.map((row) => kind === "generation"
+    ? { ...readSlowestRow(row), generation_tps: readFiniteNumber(row.generation_tps) ?? 0 }
+    : readSlowestRow(row));
 }
 
 function readSlowestRow(row: Record<string, unknown>): LogStatsSnapshot["slowest_requests"][number] {
