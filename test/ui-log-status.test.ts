@@ -66,6 +66,20 @@ describe("UI log status helpers", () => {
     expect(outcomeCsv[1].startsWith("success,1,0,100.0,")).toBe(true);
   });
 
+  it("serializes error-summary sample groups with trimmed summaries", () => {
+    const logs = [
+      requestLog({ request_id: "a", error_summary: "upstream timeout", status: 504, duration_ms: 10 }),
+      requestLog({ request_id: "b", error_summary: " upstream timeout ", status: 504, duration_ms: 30 }),
+      requestLog({ request_id: "c", error_summary: null, status: 200, duration_ms: 20 })
+    ];
+    const groups = buildLogSampleGroups(logs, "errorSummary");
+    expect(groups.map((group) => group.error_summary)).toEqual(["upstream timeout", null]);
+    const csv = serializeLogSampleGroupsCsv(groups).replace(/^﻿/, "").trim().split("\n");
+    expect(csv[0]).toBe("error_summary,calls,failures,success_rate_pct,avg_duration_ms,avg_first_token_ms,avg_post_first_token_ms,avg_generation_tps,recent_pattern");
+    expect(csv[1]).toBe("upstream timeout,2,2,0.0,20,,,,ERR ERR");
+    expect(csv[2].startsWith(",1,0,100.0,20,,,,OK")).toBe(true);
+  });
+
   it("serializes model, profile and credential sample groups with dimension-specific columns", () => {
     const logs = [
       requestLog({ request_id: "a", source_model: "src", target_model: "gpt-a", profile_id: "codex-a", profile_name: "Codex A", key_name: "k1", duration_ms: 10 }),

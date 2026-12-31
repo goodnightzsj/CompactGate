@@ -34,7 +34,7 @@ afterEach(async () => {
 });
 
 function Harness() {
-  const feed = useLogFeed({ enabled: true, filterLogs: true, hasConfig: true, logPageLimit: 2,
+  const feed = useLogFeed({ enabled: true, logView: "logs", hasConfig: true, logPageLimit: 2,
     applyRemoteConfig: noop, onServerRecovered: noop, setHealth: noop, setCodexStatus: noop });
   const page = feed.logPage;
   return <>

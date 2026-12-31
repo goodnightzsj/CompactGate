@@ -90,7 +90,7 @@ function ModelsHarness({ source }: { source: string }) {
 }
 
 function LogsHarness() {
-  const feed = useLogFeed({ enabled: true, filterLogs: true, hasConfig: true, logPageLimit: 2,
+  const feed = useLogFeed({ enabled: true, logView: "logs", hasConfig: true, logPageLimit: 2,
     applyRemoteConfig: noop, onServerRecovered: noop, setHealth: noop, setCodexStatus: noop });
   return <>
     <output>{JSON.stringify({ ids: feed.logPage.logs.map((entry) => entry.request_id), total: feed.logPage.total,

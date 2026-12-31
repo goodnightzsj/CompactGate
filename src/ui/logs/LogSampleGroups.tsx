@@ -31,6 +31,7 @@ export interface LogSampleGroup {
   endpoint: string | null;
   status_code: number | null;
   outcome: StreamOutcome | null;
+  error_summary: string | null;
   count: number;
   success: number;
   durationTotal: number;
@@ -52,6 +53,7 @@ export function buildLogSampleGroups(
     const model = entry.target_model ?? entry.source_model;
     const profileId = entry.profile_id ?? null;
     const endpoint = entry.endpoint?.trim() || null;
+    const errorSummary = entry.error_summary?.trim() || null;
     const key = dimension === "identity"
       ? JSON.stringify([entry.upstream_host, entry.key_name, entry.route, model, profileId])
       : dimension === "model"
@@ -64,7 +66,9 @@ export function buildLogSampleGroups(
               ? JSON.stringify(["endpoint", endpoint])
               : dimension === "statusCode"
                 ? JSON.stringify(["statusCode", entry.status])
-                : JSON.stringify(["outcome", entry.stream_outcome ?? null]);
+                : dimension === "outcome"
+                  ? JSON.stringify(["outcome", entry.stream_outcome ?? null])
+                  : JSON.stringify(["errorSummary", errorSummary]);
     let group = groups.get(key);
     if (!group) {
       group = {
@@ -79,6 +83,7 @@ export function buildLogSampleGroups(
         endpoint: dimension === "endpoint" ? endpoint : null,
         status_code: dimension === "statusCode" ? entry.status : null,
         outcome: dimension === "outcome" ? entry.stream_outcome ?? null : null,
+        error_summary: dimension === "errorSummary" ? errorSummary : null,
         count: 0, success: 0, durationTotal: 0, firstTokenTotal: 0, firstTokenCount: 0,
         postFirstTokenTotal: 0, postFirstTokenCount: 0, generationTotal: 0, generationCount: 0, recent: []
       };
@@ -195,13 +200,14 @@ export function serializeLogSampleGroupsCsv(groups: LogSampleGroup[]): string {
   const keyHeader = dimension === "model" ? "model"
     : dimension === "credential" ? "credential"
       : dimension === "endpoint" ? "endpoint"
-        : dimension === "statusCode" ? "status_code" : "stream_outcome";
+        : dimension === "statusCode" ? "status_code"
+          : dimension === "outcome" ? "stream_outcome" : "error_summary";
   const rows = groups.map((group) => [
     dimension === "model" ? group.model ?? ""
       : dimension === "credential" ? group.credential ?? ""
         : dimension === "endpoint" ? group.endpoint ?? ""
           : dimension === "statusCode" ? group.status_code ?? ""
-            : group.outcome ?? "",
+            : dimension === "outcome" ? group.outcome ?? "" : group.error_summary ?? "",
     ...sampleMetricCells(group)
   ]);
   return csvDocument([keyHeader, ...SAMPLE_METRIC_HEADERS], rows);
@@ -231,7 +237,8 @@ export type LogSampleGroupTarget =
   | { kind: "credential"; credential: string | null }
   | { kind: "endpoint"; endpoint: string }
   | { kind: "statusCode"; statusCode: number }
-  | { kind: "outcome"; outcome: StreamOutcome | null };
+  | { kind: "outcome"; outcome: StreamOutcome | null }
+  | { kind: "errorSummary"; errorSummary: string };
 
 function sampleGroupView(group: LogSampleGroup, profileOptions?: readonly AnalyticsProfileOption[]) {
   if (group.dimension === "model") {
@@ -306,6 +313,18 @@ function sampleGroupView(group: LogSampleGroup, profileOptions?: readonly Analyt
       target: { kind: "outcome", outcome: group.outcome } as LogSampleGroupTarget
     };
   }
+  if (group.dimension === "errorSummary") {
+    const label = group.error_summary ?? "无错误摘要";
+    return {
+      primary: label,
+      secondary: "错误摘要",
+      sourcePrimary: "按错误摘要聚合",
+      sourceSecondary: "与请求日志共用筛选",
+      aria: `在日志中查看 错误摘要 ${label}`,
+      searchText: `${label} 错误摘要`,
+      target: group.error_summary ? { kind: "errorSummary", errorSummary: group.error_summary } as LogSampleGroupTarget : null
+    };
+  }
   const route = group.route ?? "primary";
   const profileLabel = profileRowLabel(profileOptions, group.profile_id, group.profile_name);
   return {
@@ -359,7 +378,8 @@ export function LogSampleGroups({ logs, stale, onOpenInLogs, onOpenRequest, prof
         : dimension === "credential" ? "凭据标签"
           : dimension === "endpoint" ? "端点"
             : dimension === "statusCode" ? "状态码"
-              : "结果分类";
+              : dimension === "outcome" ? "结果分类"
+                : "错误摘要";
   const notePrefix = dimension === "identity"
     ? "按上游、凭据标签、通道、模型与档案分组；模型优先取目标模型。同名凭据无法区分；"
     : dimension === "model"
@@ -372,7 +392,9 @@ export function LogSampleGroups({ logs, stale, onOpenInLogs, onOpenRequest, prof
             ? "按端点分组；"
             : dimension === "statusCode"
               ? "按 HTTP 状态码分组；"
-              : "按结果分类分组；";
+              : dimension === "outcome"
+                ? "按结果分类分组；"
+                : "按错误摘要分组（含无错误摘要）；";
   const note = `${notePrefix}平均首响应与平均首响应后只统计带有效样本的调用，无样本显示“-”；平均生成速度只统计带有效生成样本的调用，无样本显示“-”；以上不代表上游健康状态。`;
   return <section className="log-sample-groups" aria-labelledby={headingId} aria-describedby={descriptionId}>
     <header className="log-sample-heading">
@@ -397,6 +419,7 @@ export function LogSampleGroups({ logs, stale, onOpenInLogs, onOpenRequest, prof
         <option value="endpoint">端点</option>
         <option value="statusCode">状态码</option>
         <option value="outcome">结果分类</option>
+        <option value="errorSummary">错误摘要</option>
       </select></label>
       <span role="status">显示 {visible.length} / {groups.length} 组</span>
       <button

@@ -4,6 +4,7 @@ import { routeLabel } from "../../shared/route-meta.js";
 import { streamOutcomeLabel } from "../../shared/stream-outcome.js";
 import { logSearchRecoveryFilterLabel } from "../../shared/web-search-recovery.js";
 import { formatDurationMs } from "../shared/format.js";
+import { CopyActionButton } from "../shared/CopyActionButton.js";
 import type { LogsPage } from "./LogsPage.js";
 import { LogLivePauseButton, LogLivePausedNotice, useLogLivePauseShortcut } from "./LogLivePauseButton.js";
 import { LogSampleGroups, type LogSampleGroupTarget } from "./LogSampleGroups.js";
@@ -14,13 +15,13 @@ type LogSamplesPageProps = Pick<ComponentProps<typeof LogsPage>,
   "logs" | "totalLogCount" | "hasMoreLogs" | "isLoadingLogs" | "isLoadingMoreLogs" |
   "hasStaleLogs" | "error" | "onRetryLogs" | "onLoadMore" | "drilldown" |
   "livePaused" | "pausedLiveCount" | "onToggleLivePaused" |
-  "routeFilter" | "statusFilter" | "hostFilter" | "searchFilter" | "keyNameFilter" | "outcomeFilter" | "endpointFilter" | "statusCodeFilter" | "errorSummaryFilter" | "minDurationMs" | "maxDurationMs" | "minFirstTokenMs" | "maxFirstTokenMs" | "minPostFirstTokenMs" | "maxPostFirstTokenMs" | "minGenerationTps" | "maxGenerationTps" | "searchRecoveryFilter" | "sceneFilter" | "profileIdFilter" | "profileOptions"
+  "routeFilter" | "statusFilter" | "hostFilter" | "searchFilter" | "responseModelFilter" | "keyNameFilter" | "outcomeFilter" | "endpointFilter" | "statusCodeFilter" | "errorSummaryFilter" | "minDurationMs" | "maxDurationMs" | "minFirstTokenMs" | "maxFirstTokenMs" | "minPostFirstTokenMs" | "maxPostFirstTokenMs" | "minGenerationTps" | "maxGenerationTps" | "searchRecoveryFilter" | "sceneFilter" | "profileIdFilter" | "profileOptions"
 > & { onBack: () => void; onOpenGroupInLogs?: (target: LogSampleGroupTarget) => void; onOpenRequestInLogs?: (requestId: string) => void };
 
 export function LogSamplesPage({
   logs, totalLogCount, hasMoreLogs, isLoadingLogs, isLoadingMoreLogs, hasStaleLogs,
   livePaused = false, pausedLiveCount = 0, onToggleLivePaused,
-  error, onRetryLogs, onLoadMore, drilldown, routeFilter, statusFilter, hostFilter, searchFilter, keyNameFilter, outcomeFilter, endpointFilter, statusCodeFilter, errorSummaryFilter, minDurationMs, maxDurationMs, minFirstTokenMs, maxFirstTokenMs, minPostFirstTokenMs, maxPostFirstTokenMs, minGenerationTps, maxGenerationTps, searchRecoveryFilter, sceneFilter, profileIdFilter, profileOptions, onBack,
+  error, onRetryLogs, onLoadMore, drilldown, routeFilter, statusFilter, hostFilter, searchFilter, responseModelFilter, keyNameFilter, outcomeFilter, endpointFilter, statusCodeFilter, errorSummaryFilter, minDurationMs, maxDurationMs, minFirstTokenMs, maxFirstTokenMs, minPostFirstTokenMs, maxPostFirstTokenMs, minGenerationTps, maxGenerationTps, searchRecoveryFilter, sceneFilter, profileIdFilter, profileOptions, onBack,
   onOpenGroupInLogs, onOpenRequestInLogs
 }: LogSamplesPageProps) {
   useLogLivePauseShortcut(onToggleLivePaused);
@@ -34,6 +35,7 @@ export function LogSamplesPage({
     routeFilter !== "all" ? routeLabel(routeFilter) : null,
     statusFilter !== "all" ? (statusFilter === "error" ? "错误" : "正常") : null,
     hostFilter !== ALL_HOSTS_FILTER ? `上游：${hostFilter}` : null,
+    responseModelFilter !== undefined ? `响应模型：${responseModelFilter ?? "未识别模型"}` : null,
     keyNameFilter !== undefined ? `凭据：${keyNameFilter ?? "未标注凭据"}` : null,
     profileLabel !== null ? `档案：${profileLabel}` : null,
     outcomeFilter !== undefined ? `结果：${streamOutcomeLabel(outcomeFilter)}` : null,
@@ -53,6 +55,11 @@ export function LogSamplesPage({
     searchFilter ? `搜索：${searchFilter}` : null
   ].filter(Boolean).join(" · ");
 
+  function filterLink(): string {
+    const { origin, pathname, search, hash } = window.location;
+    return hash.startsWith("#samples") ? window.location.href : `${origin}${pathname}${search}#samples`;
+  }
+
   return <>
     <div className="page-header">
       <div>
@@ -67,6 +74,14 @@ export function LogSamplesPage({
             onToggle={onToggleLivePaused}
           />
         )}
+        <CopyActionButton
+          className="log-samples-copy-filter-link"
+          ariaLabel="复制当前筛选链接"
+          idleText="复制筛选链接"
+          copiedText="已复制"
+          copiedStatus="已复制筛选链接"
+          getText={filterLink}
+        />
         <button type="button" className="btn btn-sm" onClick={onBack}>返回请求日志</button>
       </div>
     </div>

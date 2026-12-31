@@ -66,7 +66,7 @@ export function useStudioPageModels({
   const logPageLimit = config?.logging.keep_recent ?? DEFAULT_LOG_PAGE_LIMIT;
   const logFeed = useLogFeed({
     enabled: !healthMode,
-    filterLogs: currentPage === "logs" || currentPage === "samples",
+    logView: currentPage === "logs" || currentPage === "samples" ? currentPage : null,
     hasConfig,
     logPageLimit,
     applyRemoteConfig,
@@ -237,6 +237,9 @@ export function useStudioPageModels({
             break;
           case "outcome":
             logFeed.setOutcomeFilter(target.outcome);
+            break;
+          case "errorSummary":
+            logFeed.setErrorSummaryFilter(target.errorSummary);
             break;
           case "model":
             logFeed.setSearchFilter(target.model);

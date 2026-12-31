@@ -117,7 +117,7 @@ function Harness({
 }) {
   const feed = useLogFeed({
     enabled: true,
-    filterLogs: true,
+    logView: "logs",
     hasConfig: true,
     logPageLimit: 2,
     applyRemoteConfig,

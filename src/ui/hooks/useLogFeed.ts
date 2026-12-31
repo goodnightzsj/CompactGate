@@ -121,7 +121,7 @@ interface LogPresentationState {
 
 export function useLogFeed({
   enabled,
-  filterLogs,
+  logView,
   hasConfig,
   logPageLimit,
   applyRemoteConfig,
@@ -130,7 +130,8 @@ export function useLogFeed({
   setCodexStatus
 }: {
   enabled: boolean;
-  filterLogs: boolean;
+  /** Active log-backed page, or null on every other page. */
+  logView: "logs" | "samples" | null;
   hasConfig: boolean;
   logPageLimit: number;
   applyRemoteConfig: (config: PublicConfig) => void;
@@ -139,6 +140,7 @@ export function useLogFeed({
   setHealth: React.Dispatch<React.SetStateAction<HealthResponse | null>>;
   setCodexStatus: (codex: HealthResponse["codex"]) => void;
 }) {
+  const filterLogs = logView !== null;
   const [logState, setLogState] = useState<LogPresentationState>(() => ({
     page: emptyLogPage(DEFAULT_LOG_PAGE_LIMIT),
     syncVersion: 0,
@@ -217,10 +219,12 @@ export function useLogFeed({
   const [pageQueryKey, setPageQueryKey] = useState(() => logPageQueryKey(appliedQueryRef.current));
   // Filters are only meaningful on the log-backed pages; mirror them into the
   // hash there so a refresh or shared link restores the same investigation.
+  // `logView` is a dependency because switching logs <-> samples replaces the
+  // hash with the bare page path, which would otherwise drop the query.
   useEffect(() => {
-    if (!filterLogs) return;
+    if (logView === null) return;
     writeLogFiltersToHash({ route: routeFilter, status: statusFilter, host: hostFilter, search: searchFilter, responseModel: responseModelFilter, keyName: keyNameFilter, outcome: outcomeFilter, endpoint: endpointFilter, statusCode: statusCodeFilter, errorSummary: errorSummaryFilter, minDurationMs, maxDurationMs, minFirstTokenMs, maxFirstTokenMs, minPostFirstTokenMs, maxPostFirstTokenMs, minGenerationTps, maxGenerationTps, searchRecovery: searchRecoveryFilter, scene: sceneFilter, profileId: profileIdFilter, drilldown });
-  }, [filterLogs, routeFilter, statusFilter, hostFilter, searchFilter, responseModelFilter, keyNameFilter, outcomeFilter, endpointFilter, statusCodeFilter, errorSummaryFilter, minDurationMs, maxDurationMs, minFirstTokenMs, maxFirstTokenMs, minPostFirstTokenMs, maxPostFirstTokenMs, minGenerationTps, maxGenerationTps, searchRecoveryFilter, sceneFilter, profileIdFilter, drilldown]);
+  }, [logView, routeFilter, statusFilter, hostFilter, searchFilter, responseModelFilter, keyNameFilter, outcomeFilter, endpointFilter, statusCodeFilter, errorSummaryFilter, minDurationMs, maxDurationMs, minFirstTokenMs, maxFirstTokenMs, minPostFirstTokenMs, maxPostFirstTokenMs, minGenerationTps, maxGenerationTps, searchRecoveryFilter, sceneFilter, profileIdFilter, drilldown]);
   const requestedQuery = logQueryForView({
     route: routeFilter, status: statusFilter, host: hostFilter, search: searchFilter, responseModel: responseModelFilter, keyName: keyNameFilter, outcome: outcomeFilter, endpoint: endpointFilter, statusCode: statusCodeFilter, errorSummary: errorSummaryFilter, minDurationMs, maxDurationMs, minFirstTokenMs, maxFirstTokenMs, minPostFirstTokenMs, maxPostFirstTokenMs, minGenerationTps, maxGenerationTps, searchRecovery: searchRecoveryFilter, scene: sceneFilter, profileId: profileIdFilter, drilldown, limit: logPageLimit
   }, filterLogs);

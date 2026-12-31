@@ -1,3 +1,13 @@
+## 2026-12-31 · 样本概览错误摘要分组与筛选链接一致性
+
+样本概览新增“错误摘要”分组维度并可下钻日志；范围文案补齐响应模型；日志页与样本概览互切时筛选查询串不再从地址栏 hash 丢失；样本页头部新增“复制筛选链接”。
+
+- 分组维度（`src/ui/logs/log-sample-prefs.ts`、`src/ui/logs/LogSampleGroups.tsx`）：`LogSampleGroupDimension` 增加 `errorSummary`；`buildLogSampleGroups` 按裁剪后的 `error_summary` 分组（空值归“无错误摘要”），CSV 列头 `error_summary`；`LogSampleGroupTarget` 增加 `{ kind: "errorSummary", errorSummary }`；`sampleGroupView` 增加“错误摘要”标签、来源说明与下钻按钮（无摘要组不提供下钻）；查找占位符、维度说明与下拉选项同步。
+- Studio 接线（`src/ui/app/useStudioPageModels.ts`）：`onLogSampleFilter` 增加 `errorSummary` 分支，写入日志 `errorSummaryFilter`（服务端 `NULLIF(TRIM(error_summary),'') = ?` 精确匹配）。
+- 样本页（`src/ui/logs/LogSamplesPage.tsx`）：范围文案新增 `响应模型：<值 | 未识别模型>`；页头新增 `.log-samples-copy-filter-link`“复制筛选链接”按钮（`CopyActionButton`，复制当前 `#samples?…` 地址）。
+- 地址栏同步（`src/ui/hooks/useLogFeed.ts`、`src/ui/app/useStudioPageModels.ts`）：`useLogFeed` 的 `filterLogs: boolean` 改为 `logView: "logs" | "samples" | null`，切换 logs ↔ samples 时重新把当前筛选写回目标页面 hash；非日志页不写入。
+- 测试：`test/ui-log-filter-url.test.tsx`（切换 logs ↔ samples 保留 hash 查询串、非日志页不写入；既有 harness 改用 `logView`）、`test/ui-log-sample-open-logs.test.tsx`（错误摘要分组/下钻/无摘要无按钮、范围响应模型与复制链接）、`test/ui-log-status.test.ts`（错误摘要 CSV）、`test/ui-log-sample-prefs.test.ts`、`test/ui-drilldown-route.test.tsx`（`errorSummary` 目标映射）。
+
 ## 2026-12-31 · 健康页服务进程 CPU 与系统负载
 
 `/api/health`（及 SSE 快照、健康 JSON 导出）的 `runtime` 新增 `cpu`：系统 1/5/15 分钟负载、可用 CPU 核数与进程累计 CPU 时间；健康页“服务进程”卡片展示“系统负载”与“进程 CPU 时间”。

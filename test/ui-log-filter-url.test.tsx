@@ -301,7 +301,7 @@ it("restores filters from the hash on mount and mirrors changes back", async () 
   function Harness() {
     const feed = useLogFeed({
       enabled: true,
-      filterLogs: true,
+      logView: "logs",
       hasConfig: true,
       logPageLimit: 50,
       ...feedStubs
@@ -345,6 +345,52 @@ it("restores filters from the hash on mount and mirrors changes back", async () 
 
     await act(async () => { latest!.setRouteFilter("all"); latest!.setStatusFilter("all"); latest!.setSearchFilter(""); latest!.setHostFilter(ALL_HOSTS_FILTER); latest!.setDrilldown(undefined); });
     expect(window.location.hash).toBe("#logs");
+  } finally {
+    await act(async () => root.unmount());
+  }
+});
+
+it("keeps filters in the hash when switching between logs and samples", async () => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  window.history.replaceState(null, "", "/#logs?route=claude");
+  const fetchMock = vi.fn(async (_input: RequestInfo | URL, _init?: RequestInit) => new Response(
+    JSON.stringify(emptyLogPage(50)),
+    { status: 200, headers: { "content-type": "application/json" } }
+  ));
+  vi.stubGlobal("fetch", fetchMock);
+  let latest: ReturnType<typeof useLogFeed> | null = null;
+  function Harness({ logView }: { logView: "logs" | "samples" | null }) {
+    const feed = useLogFeed({
+      enabled: true,
+      logView,
+      hasConfig: true,
+      logPageLimit: 50,
+      ...feedStubs
+    });
+    latest = feed;
+    return <div>{feed.hostFilter}</div>;
+  }
+  const container = document.createElement("div");
+  document.body.append(container);
+  const root = createRoot(container);
+  try {
+    await act(async () => { root.render(<Harness logView="logs" />); });
+    await act(async () => { await Promise.resolve(); await Promise.resolve(); });
+    await act(async () => { latest!.setSearchFilter("timeout"); });
+    expect(window.location.hash).toBe("#logs?route=claude&q=timeout");
+
+    // Navigation replaces the hash with the bare page path before the effect runs.
+    window.history.replaceState(null, "", "/#samples");
+    await act(async () => { root.render(<Harness logView="samples" />); });
+    expect(window.location.hash).toBe("#samples?route=claude&q=timeout");
+
+    window.history.replaceState(null, "", "/#logs");
+    await act(async () => { root.render(<Harness logView="logs" />); });
+    expect(window.location.hash).toBe("#logs?route=claude&q=timeout");
+
+    window.history.replaceState(null, "", "/#analytics");
+    await act(async () => { root.render(<Harness logView={null} />); });
+    expect(window.location.hash).toBe("#analytics");
   } finally {
     await act(async () => root.unmount());
   }

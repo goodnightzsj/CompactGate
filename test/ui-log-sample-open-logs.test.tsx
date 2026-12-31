@@ -29,6 +29,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
   document.body.replaceChildren();
   window.localStorage.clear();
+  window.history.replaceState(null, "", "/");
 });
 
 describe("sample group open in logs", () => {
@@ -137,7 +138,7 @@ describe("sample group open in logs", () => {
       ));
       const dimension = container.querySelector<HTMLSelectElement>(".log-sample-dimension")!;
       expect([...dimension.options].map((option) => option.textContent)).toEqual([
-        "上游 · 凭据 · 通道 · 模型 · 档案", "模型", "档案", "凭据", "端点", "状态码", "结果分类"
+        "上游 · 凭据 · 通道 · 模型 · 档案", "模型", "档案", "凭据", "端点", "状态码", "结果分类", "错误摘要"
       ]);
       const choose = async (value: string) => {
         await act(async () => {
@@ -410,6 +411,99 @@ describe("sample group open in logs", () => {
       expect(onOpenGroupInLogs).toHaveBeenLastCalledWith({ kind: "credential", credential: "key-1" });
       await act(async () => item("未标注凭据").querySelector<HTMLButtonElement>(".log-sample-open-logs")!.click());
       expect(onOpenGroupInLogs).toHaveBeenLastCalledWith({ kind: "credential", credential: null });
+    } finally {
+      await act(async () => root.unmount());
+    }
+  });
+
+  it("groups samples by trimmed error summary and opens logs filtered to that summary", async () => {
+    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+    const onOpenGroupInLogs = vi.fn();
+    const logs = [
+      log("a", { status: 502, error_summary: "upstream 502: bad gateway" }),
+      log("b", { status: 502, error_summary: " upstream 502: bad gateway " }),
+      log("c", { status: 504, error_summary: "upstream timeout" }),
+      log("d", { status: 200, error_summary: null })
+    ];
+    const container = document.createElement("div");
+    document.body.append(container);
+    const root = createRoot(container);
+    try {
+      await act(async () => root.render(
+        <LogSamplesPage
+          logs={logs} totalLogCount={logs.length} hasMoreLogs={false}
+          isLoadingLogs={false} isLoadingMoreLogs={false} hasStaleLogs={false} error={null}
+          onRetryLogs={() => {}} onLoadMore={() => {}} onBack={() => {}}
+          drilldown={undefined} routeFilter="all" statusFilter="all" hostFilter={ALL_HOSTS_FILTER} searchFilter=""
+          onOpenGroupInLogs={onOpenGroupInLogs}
+        />
+      ));
+      const dimension = container.querySelector<HTMLSelectElement>(".log-sample-dimension")!;
+      await act(async () => {
+        dimension.value = "errorSummary";
+        dimension.dispatchEvent(new Event("change", { bubbles: true }));
+      });
+      const items = [...container.querySelectorAll(".log-sample-list li")];
+      expect(items).toHaveLength(3);
+      const [top] = items;
+      expect(top.querySelector(".log-sample-identity strong")?.textContent).toBe("upstream 502: bad gateway");
+      expect(top.querySelector(".log-sample-identity span")?.textContent).toBe("错误摘要");
+      expect(top.querySelector(".log-sample-source")?.textContent).toContain("按错误摘要聚合");
+      expect(top.querySelector(".log-sample-metrics dd")?.textContent).toBe("2");
+      const open = top.querySelector<HTMLButtonElement>(".log-sample-open-logs")!;
+      expect(open.getAttribute("aria-label")).toBe("在日志中查看 错误摘要 upstream 502: bad gateway");
+      await act(async () => open.click());
+      expect(onOpenGroupInLogs).toHaveBeenLastCalledWith({ kind: "errorSummary", errorSummary: "upstream 502: bad gateway" });
+      const none = items.find((element) => element.querySelector(".log-sample-identity strong")?.textContent === "无错误摘要")!;
+      expect(none.querySelector(".log-sample-open-logs")).toBeNull();
+      expect(container.querySelector(".log-sample-note")?.textContent).toContain("按错误摘要分组（含无错误摘要）");
+      expect(container.querySelector<HTMLInputElement>(".log-sample-toolbar input")?.placeholder).toBe("错误摘要");
+    } finally {
+      await act(async () => root.unmount());
+    }
+  });
+
+  it("shows the response model filter in the scope and copies the current samples link", async () => {
+    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+    const writeText = vi.fn(async () => undefined);
+    Object.defineProperty(window.navigator, "clipboard", { value: { writeText }, configurable: true });
+    window.history.replaceState(null, "", "/#samples?response_model=gpt-b&q=slow");
+    const logs = [log("a", { response_model: "gpt-b" })];
+    const container = document.createElement("div");
+    document.body.append(container);
+    const root = createRoot(container);
+    try {
+      await act(async () => root.render(
+        <LogSamplesPage
+          logs={logs} totalLogCount={logs.length} hasMoreLogs={false}
+          isLoadingLogs={false} isLoadingMoreLogs={false} hasStaleLogs={false} error={null}
+          onRetryLogs={() => {}} onLoadMore={() => {}} onBack={() => {}}
+          drilldown={undefined} routeFilter="all" statusFilter="all" hostFilter={ALL_HOSTS_FILTER} searchFilter="slow"
+          responseModelFilter="gpt-b"
+        />
+      ));
+      expect(container.querySelector(".log-sample-scope")?.textContent).toContain("响应模型：gpt-b");
+      expect(container.querySelector(".log-sample-scope")?.textContent).toContain("搜索：slow");
+      const copy = container.querySelector<HTMLButtonElement>("button.log-samples-copy-filter-link")!;
+      expect(copy.getAttribute("aria-label")).toBe("复制当前筛选链接");
+      expect(copy.textContent).toBe("复制筛选链接");
+      await act(async () => {
+        copy.click();
+        await Promise.resolve();
+      });
+      expect(writeText).toHaveBeenCalledWith(`${window.location.origin}/#samples?response_model=gpt-b&q=slow`);
+      expect(copy.textContent).toContain("已复制");
+
+      await act(async () => root.render(
+        <LogSamplesPage
+          logs={logs} totalLogCount={logs.length} hasMoreLogs={false}
+          isLoadingLogs={false} isLoadingMoreLogs={false} hasStaleLogs={false} error={null}
+          onRetryLogs={() => {}} onLoadMore={() => {}} onBack={() => {}}
+          drilldown={undefined} routeFilter="all" statusFilter="all" hostFilter={ALL_HOSTS_FILTER} searchFilter=""
+          responseModelFilter={null}
+        />
+      ));
+      expect(container.querySelector(".log-sample-scope")?.textContent).toContain("响应模型：未识别模型");
     } finally {
       await act(async () => root.unmount());
     }
