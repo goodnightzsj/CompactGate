@@ -77,6 +77,18 @@ export interface CodexVersionStatus {
 }
 
 /**
+ * Local model allow/deny filter. Names are exact upstream model names after
+ * model mapping; `all` requires an empty list, the other modes require a
+ * non-empty list. Route and key policies intersect and can only narrow.
+ */
+export type ModelAccessMode = "all" | "allowlist" | "denylist";
+
+export interface ModelAccessPolicy {
+  mode: ModelAccessMode;
+  models: string[];
+}
+
+/**
  * One credential inside a profile's key pool. `id` is the stable handle the
  * patch merge and the failover health key on; renaming a label or reordering
  * must never mint a new one. `enabled` is operator intent only — runtime
@@ -89,6 +101,8 @@ export interface UpstreamApiKey {
   enabled: boolean;
   /** 0–100, higher first within this profile; omitted means 0. */
   priority?: number;
+  /** Optional local model filter for this key; absent means all models. */
+  model_access?: ModelAccessPolicy;
 }
 
 /**
@@ -117,6 +131,8 @@ export interface UpstreamConfig {
   proxy_url: string;
   upstream_protocol: UpstreamProtocol;
   model_override?: string;
+  /** Optional local model filter for the whole route; absent means all models. */
+  model_access?: ModelAccessPolicy;
 }
 
 export interface PrimaryUpstreamConfig extends UpstreamConfig {
@@ -325,6 +341,11 @@ export interface PublicConfigProfile {
   claude_compact_host: string | null;
   claude_primary_model_override: string | null;
   claude_compact_model_override: string | null;
+  /** Present only when the profile configures a local model access policy. */
+  primary_model_access?: string | null;
+  compact_model_access?: string | null;
+  claude_primary_model_access?: string | null;
+  claude_compact_model_access?: string | null;
   claude_model_map: ClaudeModelMap | null;
   compact_upstream_mode: CompactUpstreamMode | null;
   claude_compact_upstream_mode: CompactUpstreamMode | null;
@@ -366,6 +387,7 @@ export interface PublicApiKeyEntry {
   tail: string;
   enabled: boolean;
   priority?: number;
+  model_access?: ModelAccessPolicy;
 }
 
 export interface PublicUpstreamConfig extends PublicCredentialState {
@@ -384,10 +406,12 @@ export interface PublicUpstreamConfig extends PublicCredentialState {
   model_override: string;
   /** Masked key-pool entries; null when the route has no pool. */
   api_keys: PublicApiKeyEntry[] | null;
+  model_access?: ModelAccessPolicy;
 }
 
 export interface PublicCompactConfig extends PublicCredentialState {
   api_keys: PublicApiKeyEntry[] | null;
+  model_access?: ModelAccessPolicy;
   connection_revision: string;
   base_url: string;
   host: string;
@@ -506,6 +530,7 @@ export type PrimarySelectionReason =
   | "sticky"
   | "priority"
   | "recovering"
+  | "model_not_available"
   | "empty";
 
 export interface RoutePreviewResponse {
@@ -532,6 +557,8 @@ export interface RoutePreviewResponse {
   key_id?: string | null;
   key_label?: string | null;
   key_selection_reason?: ClaudeKeySelectionReason | null;
+  /** Why local model access refused the request; absent when allowed. */
+  model_access_error?: string;
   claude_scene?: ClaudeScene;
   scene_text_bytes?: number;
   /** True when the preview was computed from an unsaved config draft, not the saved config. */
@@ -1343,7 +1370,8 @@ export type ClaudeKeySelectionReason =
   | "session_pin"
   | "priority_fill"
   | "priority_spread"
-  | "recovering";
+  | "recovering"
+  | "model_not_available";
 
 export type HealthClaudeKeyState = HealthSchedulingState;
 

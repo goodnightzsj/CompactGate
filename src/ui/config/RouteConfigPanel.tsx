@@ -82,10 +82,12 @@ export function RouteConfigPanel({
       keyRotationEnabled={(scope === "claude" || form.autoSchedulePrimaryFailover) && Boolean(config && profileScopeState(config, scope).active_profile_id)}
       keyStrategy={form[`${prefix}KeyStrategy`]} rotationOptOut={form[`${prefix}RotationOptOut`]}
       stickyReserveSeconds={form[`${prefix}StickyReserveSeconds`]}
+      modelAccess={form[`${prefix}ModelAccess`]}
       onKeyPoolChange={value => onFormChange(previous => ({ ...previous, [`${prefix}ApiKeys`]: value }))}
       onKeyStrategyChange={value => onFormChange(previous => ({ ...previous, [`${prefix}KeyStrategy`]: value }))}
       onRotationOptOutChange={value => onFormChange(previous => ({ ...previous, [`${prefix}RotationOptOut`]: value }))}
       onStickyReserveChange={value => onFormChange(previous => ({ ...previous, [`${prefix}StickyReserveSeconds`]: value }))}
+      onModelAccessChange={value => onFormChange(previous => ({ ...previous, [`${prefix}ModelAccess`]: value }))}
     />
   );
   return (
@@ -140,6 +142,11 @@ export function RouteConfigPanel({
             ...previous,
             codexCompactApiKey: "",
             clearCodexCompactApiKey: !previous.clearCodexCompactApiKey
+          }))}
+          modelAccess={form.codexCompactModelAccess}
+          onModelAccessChange={(value) => onFormChange((previous) => ({
+            ...previous,
+            codexCompactModelAccess: value
           }))}
         />
           </details>

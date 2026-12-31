@@ -12,8 +12,9 @@ import {
   getProfileScopeState,
   profileConfigToRuntime
 } from "./config-profile-scope.js";
-import { resolveRouteCredential, type ResolvedCredential } from "./credentials.js";
+import { enabledApiKeyPool, resolveRouteCredential, type ResolvedCredential } from "./credentials.js";
 import { publicRouteUrlPreset, routeUrlIdentity } from "./config-route-presets.js";
+import { modelAccessSummary } from "../shared/model-access.js";
 import { publicRouteUrl } from "../shared/route-url.js";
 import { safeHost } from "./config-internals.js";
 import type { OAuthStore } from "./oauth-store.js";
@@ -139,6 +140,15 @@ function toPublicProfile(
     claude_primary_upstream_protocol: codexProfile ? null : runtime.claude.primary.upstream_protocol,
     claude_compact_upstream_protocol: codexProfile ? null : runtime.claude.compact.upstream_protocol,
     stored_api_key_count: storedApiKeys.filter(directApiKeyConfigured).length,
+    ...(codexProfile
+      ? {
+          ...(runtime.primary.model_access ? { primary_model_access: modelAccessSummary(runtime.primary.model_access) } : {}),
+          ...(runtime.compact.model_access ? { compact_model_access: modelAccessSummary(runtime.compact.model_access) } : {})
+        }
+      : {
+          ...(runtime.claude.primary.model_access ? { claude_primary_model_access: modelAccessSummary(runtime.claude.primary.model_access) } : {}),
+          ...(runtime.claude.compact.model_access ? { claude_compact_model_access: modelAccessSummary(runtime.claude.compact.model_access) } : {})
+        }),
     ...(routes.primary.oauth_account_id ? {
       oauth_account_id: routes.primary.oauth_account_id
     } : {}),
@@ -163,7 +173,9 @@ function publicUpstream(
       upstream.base_url, upstream.upstream_protocol, upstream.proxy_url,
       Object.entries(upstream.extra_headers).sort(([left], [right]) => left.localeCompare(right)),
       credential.apiKey, credential.oauthAccountId ?? null,
-      credential.oauthAccountId ? oauth?.status(credential.oauthAccountId) ?? "missing" : null
+      credential.oauthAccountId ? oauth?.status(credential.oauthAccountId) ?? "missing" : null,
+      upstream.model_access ?? null,
+      enabledApiKeyPool(upstream)[0]?.model_access ?? null
     ])).digest("base64url"),
     connection_revision: createHmac("sha256", modelSourceKey).update(JSON.stringify([
       upstream.base_url, upstream.upstream_protocol, upstream.proxy_url,
@@ -198,8 +210,14 @@ function publicUpstream(
           label: key.label,
           tail: key.api_key.slice(-4),
           enabled: key.enabled,
-          priority: key.priority ?? 0
+          priority: key.priority ?? 0,
+          ...(key.model_access ? { model_access: cloneModelAccess(key.model_access) } : {})
         }))
-      : null
+      : null,
+    ...(upstream.model_access ? { model_access: cloneModelAccess(upstream.model_access) } : {})
   };
+}
+
+function cloneModelAccess(policy: NonNullable<UpstreamConfig["model_access"]>) {
+  return { mode: policy.mode, models: [...policy.models] };
 }

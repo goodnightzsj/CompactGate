@@ -8,6 +8,7 @@ import type {
   PublicUpstreamConfig
 } from "../shared/types.js";
 import { CLAUDE_SCENE_LABELS } from "../shared/claude-scheduling.js";
+import { modelAccessSummary } from "../shared/model-access.js";
 
 const MAX_DIFF_ENTRIES = 200;
 const CLAUDE_MODEL_ROLES: readonly ClaudeModelMapRole[] = [
@@ -201,6 +202,9 @@ function addRouteEntries(
   set("api_key_priority", "直填密钥优先级", String(route.api_key_priority ?? 0));
   set("oauth_account_id", "OAuth 连接", text(route.oauth_account_id));
   set("api_keys", "密钥池", formatKeyPool(route.api_keys));
+  if (route.model_access) {
+    set("model_access", "模型访问", modelAccessSummary(route.model_access));
+  }
   set("extra_headers", "额外请求头名称", route.extra_header_names.join("、") || "无");
   set("proxy", "代理", route.proxy_configured ? text(route.proxy_host, "已配置") : "未配置");
 }
@@ -228,6 +232,12 @@ function addProfileEntries(
     set("compact_upstream_mode", "压缩上游模式", profile.compact_upstream_mode);
     set("primary_upstream_protocol", "主路由协议", profile.primary_upstream_protocol);
     set("compact_upstream_protocol", "压缩路由协议", profile.compact_upstream_protocol);
+    if (profile.primary_model_access !== undefined) {
+      set("primary_model_access", "主路由模型访问", profile.primary_model_access);
+    }
+    if (profile.compact_model_access !== undefined) {
+      set("compact_model_access", "压缩路由模型访问", profile.compact_model_access);
+    }
   } else {
     set("claude_primary_base_url", "主路由地址", profile.claude_primary_base_url);
     set("claude_compact_base_url", "压缩路由地址", profile.claude_compact_base_url);
@@ -243,6 +253,12 @@ function addProfileEntries(
     set("claude_compact_upstream_mode", "压缩上游模式", profile.claude_compact_upstream_mode);
     set("claude_primary_upstream_protocol", "主路由协议", profile.claude_primary_upstream_protocol);
     set("claude_compact_upstream_protocol", "压缩路由协议", profile.claude_compact_upstream_protocol);
+    if (profile.claude_primary_model_access !== undefined) {
+      set("claude_primary_model_access", "主路由模型访问", profile.claude_primary_model_access);
+    }
+    if (profile.claude_compact_model_access !== undefined) {
+      set("claude_compact_model_access", "压缩路由模型访问", profile.claude_compact_model_access);
+    }
   }
   entries.set(`${prefix}.stored_api_key_count`, {
     label: `${scopeLabel} 档案「${name}」 · 直填密钥数量`,
@@ -261,7 +277,8 @@ function formatKeyPool(entries: PublicUpstreamConfig["api_keys"]): string {
   return entries.map((entry) => {
     const label = entry.label || entry.id;
     const priority = entry.priority ? `，优先级 ${entry.priority}` : "";
-    return `${label}（${entry.enabled ? "启用" : "停用"}${priority}，尾号 ${entry.tail || "—"}）`;
+    const access = entry.model_access ? `，模型访问 ${modelAccessSummary(entry.model_access)}` : "";
+    return `${label}（${entry.enabled ? "启用" : "停用"}${priority}${access}，尾号 ${entry.tail || "—"}）`;
   }).join("；");
 }
 

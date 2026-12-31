@@ -16,7 +16,15 @@ import type {
   UpstreamApiKey
 } from "../shared/types.js";
 import { CLAUDE_SCENES } from "../shared/claude-scheduling.js";
+import { modelAccessAllows } from "../shared/model-access.js";
 import { credentialCandidateId, DIRECT_API_KEY_ID, enabledApiKeyPool } from "./credentials.js";
+import {
+  assertModelAccessAllowed,
+  keyModelAccessLabel,
+  ModelAccessDeniedError,
+  modelAccessDeniedError,
+  routeModelAccessLayer
+} from "./model-access.js";
 import { profileConfigToRuntime } from "./config-profile-scope.js";
 import { readTrimmedString } from "./http-utils.js";
 import { enforceMaxEntries, rememberMapEntry } from "./primary-failover-limits.js";
@@ -122,9 +130,11 @@ export class ClaudeKeyPoolState {
     config: CompactGateConfig,
     profileId: string | null,
     headers: IncomingHttpHeaders,
-    reserve = true
+    reserve = true,
+    model?: string | null
   ): ClaudeKeySelection | null {
     const entries = enabledApiKeyPool(config.claude.primary);
+    assertModelAccessAllowed([routeModelAccessLayer("claude.primary", config.claude.primary.model_access)], model);
     this.reconcile(config, profileId);
     if (!entries.length || (entries.length === 1 && entries[0].id === DIRECT_API_KEY_ID)) {
       return null;
@@ -135,7 +145,8 @@ export class ClaudeKeyPoolState {
     this.cleanupStickiness(stickyNow);
     const session = extractClaudeSessionKey(headers);
     const sessionKey = session === null ? null : JSON.stringify([profileId, session]);
-    const chosen = this.chooseEntry(config, profileId, entries, sessionKey, now, stickyNow);
+    const allowed = this.allowedEntriesForModel(config, profileId, entries, sessionKey, stickyNow, model);
+    const chosen = this.chooseEntry(config, profileId, allowed, sessionKey, now, stickyNow);
     return reserve
       ? this.reserve(chosen.entry, profileId, sessionKey, config, chosen.reason)
       : { keyId: chosen.entry.id, apiKey: chosen.entry.api_key, reason: chosen.reason };
@@ -149,20 +160,67 @@ export class ClaudeKeyPoolState {
   previewKey(
     config: CompactGateConfig,
     profileId: string | null,
-    headers: IncomingHttpHeaders
+    headers: IncomingHttpHeaders,
+    model?: string | null
   ): { keyId: string; keyLabel: string | null; reason: ClaudeKeySelectionReason } | null {
     const entries = enabledApiKeyPool(config.claude.primary);
+    assertModelAccessAllowed([routeModelAccessLayer("claude.primary", config.claude.primary.model_access)], model);
     if (!entries.length || (entries.length === 1 && entries[0].id === DIRECT_API_KEY_ID)) {
       return null;
     }
+    const stickyNow = this.now();
     const session = extractClaudeSessionKey(headers);
     const sessionKey = session === null ? null : JSON.stringify([profileId, session]);
-    const chosen = this.chooseEntry(config, profileId, entries, sessionKey, this.elapsedNow(), this.now());
+    const allowed = this.allowedEntriesForModel(config, profileId, entries, sessionKey, stickyNow, model);
+    const chosen = this.chooseEntry(config, profileId, allowed, sessionKey, this.elapsedNow(), stickyNow);
     return {
       keyId: chosen.entry.id,
       keyLabel: chosen.entry.label.trim() || null,
       reason: chosen.reason
     };
+  }
+
+  /**
+   * Keys that may serve this model under their local policy. A session pin or
+   * fixed first key that the policy excludes is a conflict, not a hint to move
+   * the request to another credential.
+   */
+  private allowedEntriesForModel(
+    config: CompactGateConfig,
+    profileId: string | null,
+    entries: UpstreamApiKey[],
+    sessionKey: string | null,
+    stickyNow: number,
+    model?: string | null
+  ): UpstreamApiKey[] {
+    const keyDenial = (entry: UpstreamApiKey, conflictWith?: string) =>
+      modelAccessDeniedError([{
+        label: keyModelAccessLabel("claude.primary", entry),
+        policy: entry.model_access
+      }], model, conflictWith);
+    if (config.claude.primary.rotation_opt_out === true) {
+      const first = entries[0];
+      const denial = keyDenial(first, `fixed key "${first.label || first.id}"`);
+      if (denial) throw denial;
+      return [first];
+    }
+    if (sessionKey) {
+      const pin = this.sessionStickiness.get(sessionKey);
+      if (pin && pin.expiresAt > stickyNow) {
+        const pinned = entries.find((entry) => credentialCandidateId(profileId, entry.id) === pin.keyId);
+        const denial = pinned ? keyDenial(pinned, `pinned key "${pinned.label || pinned.id}"`) : null;
+        if (denial) throw denial;
+      }
+    }
+    const allowed = entries.filter((entry) => modelAccessAllows(entry.model_access, model));
+    if (allowed.length === 0) {
+      const denied = entries.find((entry) => !modelAccessAllows(entry.model_access, model)) ?? entries[0];
+      throw keyDenial(denied) ?? new ModelAccessDeniedError(
+        `Model "${model?.trim() || "(unknown)"}" is not allowed by any key in claude.primary.`,
+        model?.trim() || null
+      );
+    }
+    return allowed;
   }
 
   private chooseEntry(

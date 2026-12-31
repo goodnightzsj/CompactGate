@@ -6,6 +6,7 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type { CompactGateConfig, ProviderStatePortabilityLog, RouteKind } from "../shared/types.js";
 import { ConfigError } from "./config.js";
+import { ModelAccessDeniedError } from "./model-access.js";
 import { enabledApiKeyPool, upstreamResourceHeaderIdentity } from "./credentials.js";
 import { prepareOAuthRequest } from "./oauth-transport.js";
 import { waitForRequestPreparation } from "./request-preparation.js";
@@ -88,6 +89,12 @@ export async function proxyCompactRequest(
         )
       : null;
     const conversationHash = providerStateConversationHash(primaryRouteRequestContextFromBody(transaction.rawBody, req.headers));
+    if (selectedPrimary?.reason === "model_not_available") {
+      throw new ModelAccessDeniedError(
+        selectedPrimary.modelAccessError ?? "Model is not allowed by the configured model access policy.",
+        null
+      );
+    }
     const plan = buildCompactOpenAiProxyPlan({
       config: selectedPrimary?.config ?? config,
       url,
@@ -96,7 +103,8 @@ export async function proxyCompactRequest(
       nativeCompaction: classification.compactionMode === "remote_v1",
       clientIdentity,
       restoreCompaction: conversationHash ? body => restoreProviderCheckpoint(logger.providerStateRecovery,
-        conversationHash, body, config.primary_failover.state_recovery_retention_hours ?? 0) : undefined
+        conversationHash, body, config.primary_failover.state_recovery_retention_hours ?? 0) : undefined,
+      skipModelAccessCheck: Boolean(selectedPrimary)
     });
     if (selectedPrimary) {
       primaryFailover.reserveSelection(selectedPrimary, config.primary_failover.auto_schedule);
@@ -381,7 +389,12 @@ export async function proxyCompactRequest(
     }
 
     if (!res.headersSent) {
-      sendTransactionJson(transaction, res, { error: transaction.errorSummary, request_id: requestId });
+      sendTransactionJson(transaction, res, {
+        error: error instanceof ModelAccessDeniedError
+          ? { type: "invalid_request_error", code: error.code, message: transaction.errorSummary }
+          : transaction.errorSummary,
+        request_id: requestId
+      });
     } else {
       res.destroy(error instanceof Error ? error : new Error(transaction.errorSummary));
     }

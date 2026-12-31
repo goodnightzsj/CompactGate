@@ -1,5 +1,5 @@
 import type { IncomingHttpHeaders } from "node:http";
-import type { CompactGateConfig, PrimarySelectionReason, StreamOutcome } from "../shared/types.js";
+import type { CompactGateConfig, ModelAccessPolicy, PrimarySelectionReason, StreamOutcome } from "../shared/types.js";
 import type { TokenUsageMetrics } from "./usage-types.js";
 
 export type { PrimarySelectionReason };
@@ -43,6 +43,10 @@ export interface PrimaryRouteSelection {
   context: Required<PrimaryRouteRequestContext>;
   /** Why this candidate won; recorded in the request decision timeline. */
   reason?: PrimarySelectionReason;
+  /** Selected key's local model filter, when the candidate is a pool entry. */
+  keyModelAccess?: ModelAccessPolicy;
+  /** Local model access refusal reason; set only when reason is model_not_available. */
+  modelAccessError?: string;
 }
 
 export interface PrimaryRouteResult {
@@ -73,4 +77,6 @@ export interface PrimaryCandidate {
   active: boolean;
   /** Account-bound credential: automatic rotation must skip it, manual use must not. */
   rotationOptOut: boolean;
+  /** Pool key's local model filter; absent for direct keys. */
+  keyModelAccess?: ModelAccessPolicy;
 }

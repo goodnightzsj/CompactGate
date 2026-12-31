@@ -102,7 +102,8 @@ export function codexPrimaryCandidates(config: CompactGateConfig): PrimaryCandid
         name: single?.label ? `${profile.name} · ${single.label}` : profile.name,
         order: sequentialOrder++,
         active: profileIsActive,
-        rotationOptOut
+        rotationOptOut,
+        ...(single?.model_access ? { keyModelAccess: single.model_access } : {})
       }, snapshot, mergedPrimary, compact, single));
       continue;
     }
@@ -119,7 +120,8 @@ export function codexPrimaryCandidates(config: CompactGateConfig): PrimaryCandid
         // slot so sibling keys land in the same top-K score window.
         order: spread ? sharedOrder : sequentialOrder++,
         active: profileIsActive,
-        rotationOptOut
+        rotationOptOut,
+        ...(key.model_access ? { keyModelAccess: key.model_access } : {})
       }, snapshot, mergedPrimary, compact, key));
     });
 

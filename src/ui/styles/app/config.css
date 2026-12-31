@@ -3503,3 +3503,52 @@
   .key-order-edit { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 88px; }
   .key-order-edit-actions { grid-column: 1 / -1; }
 }
+
+/* Model access policy editor (route-level and per-key) */
+.model-access-editor {
+  display: grid;
+  gap: 8px;
+  padding: 10px 12px;
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-sm);
+  background: var(--surface-muted);
+}
+.key-order-edit .model-access-editor { grid-column: 1 / -1; }
+.model-access-editor .model-access-toggle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 8px;
+  width: fit-content;
+  max-width: 100%;
+  color: var(--ink);
+  font-size: var(--text-small);
+  font-weight: 700;
+  cursor: pointer;
+}
+.model-access-editor .model-access-toggle input[type="checkbox"] {
+  width: 16px;
+  height: 16px;
+  min-width: 0;
+  flex: 0 0 auto;
+  margin: 0;
+  accent-color: var(--accent);
+}
+.model-access-fields { display: grid; gap: 8px; }
+.model-access-fields label { display: grid; gap: 4px; font-size: var(--text-caption); color: var(--muted); }
+.model-access-fields select,
+.model-access-fields textarea {
+  width: 100%;
+  min-width: 0;
+  padding: 8px 10px;
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-sm);
+  background: var(--surface-raised);
+  color: var(--ink);
+  font: inherit;
+  font-size: var(--text-small);
+}
+.model-access-fields textarea { font-family: var(--font-mono); resize: vertical; }
+.model-access-fields select:focus-visible,
+.model-access-fields textarea:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.model-access-fields .field-hint { margin: 0; }

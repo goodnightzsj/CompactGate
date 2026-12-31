@@ -2,6 +2,7 @@ import type {
   ClaudeModelMap,
   ClaudeSceneMap,
   ConfigProfileScope,
+  ModelAccessMode,
   PrimaryKeyStrategy,
   PrimaryReasoningEffort,
   PrimaryStatePortabilityMode,
@@ -9,6 +10,12 @@ import type {
   UpstreamProtocol,
   WebSearchFallbackTrigger
 } from "../../shared/types.js";
+
+/** Draft shape of one model access policy: mode plus one model name per line. */
+export interface ModelAccessFormState {
+  mode: ModelAccessMode;
+  modelsText: string;
+}
 
 export type SaveState = "idle" | "saving" | "saved" | "error";
 
@@ -40,6 +47,8 @@ export interface FormKeyPoolEntry {
   priority: number | "";
   /** Four trailing characters of the stored secret, for telling keys apart. */
   tail: string;
+  /** Optional per-key local model filter; absent/null means all models. */
+  modelAccess?: ModelAccessFormState | null;
 }
 
 export interface WebSearchFallbackEndpointFormState {
@@ -77,12 +86,14 @@ export type ConfigFormState = {
   codexPrimaryKeyStrategy: PrimaryKeyStrategy;
   codexPrimaryRotationOptOut: boolean;
   codexPrimaryStickyReserveSeconds: number;
+  codexPrimaryModelAccess: ModelAccessFormState | null;
   codexCompactBaseUrl: string;
   codexCompactOAuthAccountId: string;
   codexCompactApiKey: string;
   clearCodexCompactApiKey: boolean;
   codexCompactCredentialPresetId: string;
   codexCompactUpstreamProtocol: UpstreamProtocol;
+  codexCompactModelAccess: ModelAccessFormState | null;
   claudePrimaryBaseUrl: string;
   claudePrimaryOAuthAccountId: string;
   claudePrimaryApiKey: string;
@@ -94,6 +105,7 @@ export type ConfigFormState = {
   claudePrimaryKeyStrategy: PrimaryKeyStrategy;
   claudePrimaryRotationOptOut: boolean;
   claudePrimaryStickyReserveSeconds: number;
+  claudePrimaryModelAccess: ModelAccessFormState | null;
   claudeModelMap: ClaudeModelMap;
   claudeSceneMap: ClaudeSceneMap;
   claudeLongContextBytes: number | "";

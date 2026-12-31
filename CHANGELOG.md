@@ -1,3 +1,23 @@
+## 2026-12-31 · 路由与密钥模型访问策略（`model_access`）
+
+上游路由（`primary`、`compact`、`claude.primary`、`claude.compact`）与池内密钥（`api_keys[]`）新增可选本地模型访问策略 `model_access: { mode: "all" | "allowlist" | "denylist", models: string[] }`，按映射后的上游模型名精确过滤，路由与密钥策略取交集；被排除的模型请求在本地以 HTTP 400 `model_not_available` 拒绝，不发送上游、不更新密钥健康，粘性/固定候选冲突明确报告；路由试算、模型目录与配置页同步支持。
+
+- 共享类型与规则（`src/shared/types.ts`、`src/shared/model-access.ts` 新增）：`ModelAccessMode`、`ModelAccessPolicy`；`UpstreamApiKey`、`UpstreamConfig`、`PublicApiKeyEntry`、`PublicUpstreamConfig`、`PublicCompactConfig` 增加可选 `model_access`；`PublicConfigProfile` 增加可选 `model_access` 摘要字段；`PrimarySelectionReason` 与 `ClaudeKeySelectionReason` 增加 `model_not_available`；`RoutePreviewResponse` 增加 `model_access_error`。共享函数 `modelAccessAllows`（缺省/空模型放行、精确匹配）、`modelAccessAllowsAll`（路由与密钥层交集，报告首个拒绝层）与 `modelAccessSummary`。
+- 配置合同（`src/server/config-runtime.ts`、`config-import-validation.ts`、`config-public.ts`、`config-profile-scope.ts`、`config-backup-diff.ts`）：
+  - `validateModelAccess` / `readModelAccess` 校验模式、`all` 必须空列表、`allowlist`/`denylist` 非空、精确模型名（去空白、拒绝重复/通配符/控制字符/超长、最多 128 项）；路由与 `api_keys[]` 条目均支持合并（省略保留、`null` 清除、对象整体替换）；导入容器校验畸形结构。
+  - 公开配置输出路由与密钥策略（不含密钥），`model_source_revision` 纳入路由与首把启用密钥策略；档案跨作用域复制、提取与同步保留策略；备份/档案差异输出“模型访问”摘要。
+- 服务端执行（`src/server/model-access.ts`、`primary-failover.ts`、`primary-failover-types.ts`、`primary-failover-candidates.ts`、`openai-proxy-plan.ts`、`openai-proxy-primary.ts`、`openai-proxy-compact.ts`、`claude-key-pool.ts`、`claude-proxy.ts`、`api-runtime-routes.ts`、`openai-models.ts`、`claude-models.ts`）：
+  - 新增 `ModelAccessDeniedError`（`ConfigError` 子类，HTTP 400，`code: "model_not_available"`）；拒绝消息包含模型名、策略字段与允许/禁止列表，粘性/固定冲突附带 `refusing to switch away from ...`。
+  - Primary 候选按每个候选映射模型（`deriveOpenAiModel`）与路由 `primary.model_access` + 候选密钥策略过滤；强制档案、固定当前档案、会话粘性候选被排除时返回冲突；无候选或无档案运行时按路由与首把密钥策略检查；`buildPrimaryOpenAiProxyPlan` 在规划阶段抛出拒绝，未发生上游尝试/占用/健康记录。
+  - Compact 独立分流按 `compact.model_access` 与首把密钥策略检查，复用主路由的 compact 由主路由候选检查；`buildCompactOpenAiProxyPlan` 新增 `skipModelAccessCheck`（failover 已检查时跳过，避免丢失所选密钥策略）。
+  - Claude 路由在 `claudeKeyPool.select` / `previewKey` 中检查 `claude.primary.model_access` 与密钥策略，过滤池内候选；会话粘性密钥、固定首个密钥被排除时报告冲突；代理在密钥选择前计算映射模型并传入，拒绝时返回结构化 400 错误。
+  - 路由试算 API 返回 `model_access_error`（主路由选择原因、独立 compact、显式档案与 Claude 密钥预览）；`/api/openai/models` 与 `/api/claude/models` 按路由与首把密钥策略过滤模型列表；Proxy/Claude 错误响应新增结构化 `model_not_available`。
+- 配置 UI（`src/ui/config/types.ts`、`model-access-form.ts`、`ModelAccessEditor.tsx`、`config-form-state.ts`、`RouteCredentialFields.tsx`、`ApiKeyPoolEditor.tsx`、`RouteConfigPanel.tsx`、`ConfigPreviewPanel.tsx`、`styles/app/config.css`）：
+  - `ModelAccessFormState`（模式 + 每行/逗号分隔模型名），`modelAccessFromPolicy` / `modelAccessToPolicy` / `modelAccessPolicyKey`；草稿字段 `codexPrimaryModelAccess`、`codexCompactModelAccess`、`claudePrimaryModelAccess` 与池条目 `modelAccess`，纳入脏检查、改动分组标签、作用域档案字段与保存/导入回放（`replayPoolEdits`）。
+  - 新增 `ModelAccessEditor`（开关 + 模式下拉 + 模型名 textarea，`all` 隐藏列表），渲染在三条路由连接区域与每个池内密钥展开项；`formToPatch` 输出 `model_access`（路由缺省发 `null` 清除，密钥条目仅在显式编辑后发送）。
+  - 路由试算面板显示“模型访问”拒绝原因；主路由/Claude 选择原因与密钥原因标签新增 `model_not_available`。
+- 测试：`test/model-access.test.ts`（新增 15 个用例：共享规则、配置合并/清除/校验/公开配置、Primary 候选过滤与冲突/运行时/规划抛错、Claude 池过滤/路由策略/粘性冲突/固定冲突）、`test/server-model-access.scenarios.ts`（新增 4 个场景：OpenAI 本地 400 不调上游与日志、试算与目录过滤、独立 compact 策略、Claude 路由与密钥池策略/试算/公开配置）、`test/ui-model-access.test.tsx`（新增 4 个用例：表单转换、加载/脏检查/标签/patch、路由与密钥编辑器交互）。
+
 ## 2026-12-31 · 样本概览快速筛选栏
 
 样本概览页顶部新增与请求日志同款的快速筛选栏（搜索、通道 / 状态 / 响应模型下拉带分面计数、最近 15 分钟 / 1 小时 / 24 小时快捷时间、日期范围与“只看错误”），直接复用日志页的筛选状态、分面计数与 `#samples?…` 地址，无需返回请求日志即可缩小样本范围；通道 / 状态下拉选项构造抽为日志页与样本页共享的 `logRouteFilterOptions` / `logStatusFilterOptions`。

@@ -116,7 +116,17 @@ function carriedRouteFields(route: PrimaryUpstreamConfig | CompactConfig | Claud
     // An absent pool must stay absent: materializing `api_keys: []` would read as
     // "the pool was cleared" and shadow the single `api_key` beside it.
     ...(route.api_keys && route.api_keys.length > 0
-      ? { api_keys: route.api_keys.map((entry) => ({ ...entry })) }
+      ? {
+          api_keys: route.api_keys.map((entry) => ({
+            ...entry,
+            ...(entry.model_access
+              ? { model_access: { mode: entry.model_access.mode, models: [...entry.model_access.models] } }
+              : {})
+          }))
+        }
+      : {}),
+    ...(route.model_access
+      ? { model_access: { mode: route.model_access.mode, models: [...route.model_access.models] } }
       : {}),
     ...("key_strategy" in route ? { key_strategy: route.key_strategy } : {}),
     ...("rotation_opt_out" in route ? { rotation_opt_out: route.rotation_opt_out } : {}),

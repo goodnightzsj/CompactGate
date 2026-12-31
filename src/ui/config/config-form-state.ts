@@ -5,6 +5,11 @@ import type {
 } from "../../shared/types.js";
 import { emptyClaudeModelMap, normalizeClaudeModelMap } from "./model-map.js";
 import { emptyClaudeSceneMap, normalizeClaudeSceneMap } from "./claude-scene-map.js";
+import {
+  modelAccessFromPolicy,
+  modelAccessPolicyKey,
+  modelAccessToPolicy
+} from "./model-access-form.js";
 import type { ConfigFormState, ConfigTab, FormKeyPoolEntry, WebSearchFallbackEndpointFormState, WebSearchFallbackFormState } from "./types.js";
 import type { OAuthAccountView } from "../../shared/oauth.js";
 import { isApiKeyPriority, MAX_API_KEY_PRIORITY } from "../../shared/api-key-priority.js";
@@ -16,6 +21,7 @@ const GIBIBYTE = 1024 * 1024 * 1024;
 const IMPORT_INDEPENDENT_FIELDS: ReadonlyArray<keyof ConfigFormState> = [
   "listen",
   "primaryModelOverride", "primaryReasoningEffort", "primaryStateDomainId", "primaryStatePortability",
+  "codexPrimaryModelAccess", "codexCompactModelAccess", "claudePrimaryModelAccess",
   "upstreamMode", "modelMode", "modelTemplate", "modelOverride", "claudeModelMap",
   "claudeSceneMap", "claudeLongContextBytes",
   "claudeCompactModelOverride", "claudeCompactUpstreamMode", "autoSchedulePrimaryFailover",
@@ -117,7 +123,9 @@ function replayPoolEdits(draft: FormKeyPoolEntry[], original: FormKeyPoolEntry[]
     return { ...current, apiKey: row.apiKey === base.apiKey ? current.apiKey : row.apiKey,
       label: row.label === base.label ? current.label : row.label,
       enabled: row.enabled === base.enabled ? current.enabled : row.enabled,
-      priority: row.priority === base.priority ? current.priority : row.priority };
+      priority: row.priority === base.priority ? current.priority : row.priority,
+      modelAccess: modelAccessPolicyKey(row.modelAccess) === modelAccessPolicyKey(base.modelAccess)
+        ? current.modelAccess : row.modelAccess };
   });
 }
 
@@ -175,6 +183,7 @@ const SCOPED_PROFILE_FORM_FIELDS: Record<ConfigProfileScope, ReadonlyArray<keyof
     "codexPrimaryKeyStrategy",
     "codexPrimaryRotationOptOut",
     "codexPrimaryStickyReserveSeconds",
+    "codexPrimaryModelAccess",
     "primaryModelOverride",
     "primaryReasoningEffort",
     "primaryStateDomainId",
@@ -184,6 +193,7 @@ const SCOPED_PROFILE_FORM_FIELDS: Record<ConfigProfileScope, ReadonlyArray<keyof
     "clearCodexCompactApiKey",
     "codexCompactCredentialPresetId",
     "codexCompactUpstreamProtocol",
+    "codexCompactModelAccess",
     "upstreamMode",
     "modelMode",
     "modelTemplate",
@@ -201,6 +211,7 @@ const SCOPED_PROFILE_FORM_FIELDS: Record<ConfigProfileScope, ReadonlyArray<keyof
     "claudePrimaryKeyStrategy",
     "claudePrimaryRotationOptOut",
     "claudePrimaryStickyReserveSeconds",
+    "claudePrimaryModelAccess",
     "claudeModelMap",
     "claudeSceneMap",
     "claudeLongContextBytes",
@@ -258,12 +269,14 @@ export function emptyForm(): ConfigFormState {
     codexPrimaryKeyStrategy: "fill_first",
     codexPrimaryRotationOptOut: false,
     codexPrimaryStickyReserveSeconds: 0,
+    codexPrimaryModelAccess: null,
     codexCompactBaseUrl: "",
     codexCompactOAuthAccountId: "",
     codexCompactApiKey: "",
     clearCodexCompactApiKey: false,
     codexCompactCredentialPresetId: "",
     codexCompactUpstreamProtocol: "openai_responses",
+    codexCompactModelAccess: null,
     claudePrimaryBaseUrl: "",
     claudePrimaryOAuthAccountId: "",
     claudePrimaryApiKey: "",
@@ -275,6 +288,7 @@ export function emptyForm(): ConfigFormState {
     claudePrimaryKeyStrategy: "fill_first",
     claudePrimaryRotationOptOut: false,
     claudePrimaryStickyReserveSeconds: 0,
+    claudePrimaryModelAccess: null,
     claudeModelMap: emptyClaudeModelMap(),
     claudeSceneMap: emptyClaudeSceneMap(),
     claudeLongContextBytes: 0,
@@ -326,11 +340,13 @@ export function formFromConfig(config: PublicConfig): ConfigFormState {
       apiKey: "",
       enabled: key.enabled,
       priority: key.priority ?? 0,
-      tail: key.tail
+      tail: key.tail,
+      ...(key.model_access ? { modelAccess: modelAccessFromPolicy(key.model_access) } : {})
     })),
     codexPrimaryKeyStrategy: config.primary.key_strategy ?? "fill_first",
     codexPrimaryRotationOptOut: config.primary.rotation_opt_out,
     codexPrimaryStickyReserveSeconds: config.primary.sticky_reserve_seconds ?? 0,
+    codexPrimaryModelAccess: modelAccessFromPolicy(config.primary.model_access),
     primaryStatePortability: config.primary_failover.state_portability,
     codexCompactBaseUrl: config.compact.base_url,
     codexCompactOAuthAccountId: config.compact.oauth_account_id ?? "",
@@ -338,6 +354,7 @@ export function formFromConfig(config: PublicConfig): ConfigFormState {
     clearCodexCompactApiKey: false,
     codexCompactCredentialPresetId: "",
     codexCompactUpstreamProtocol: config.compact.upstream_protocol,
+    codexCompactModelAccess: modelAccessFromPolicy(config.compact.model_access),
     claudePrimaryBaseUrl: config.claude.primary.base_url,
     claudePrimaryOAuthAccountId: config.claude.primary.oauth_account_id ?? "",
     claudePrimaryApiKey: "",
@@ -351,11 +368,13 @@ export function formFromConfig(config: PublicConfig): ConfigFormState {
       apiKey: "",
       enabled: key.enabled,
       priority: key.priority ?? 0,
-      tail: key.tail
+      tail: key.tail,
+      ...(key.model_access ? { modelAccess: modelAccessFromPolicy(key.model_access) } : {})
     })),
     claudePrimaryKeyStrategy: config.claude.primary.key_strategy ?? "fill_first",
     claudePrimaryRotationOptOut: config.claude.primary.rotation_opt_out,
     claudePrimaryStickyReserveSeconds: config.claude.primary.sticky_reserve_seconds ?? 0,
+    claudePrimaryModelAccess: modelAccessFromPolicy(config.claude.primary.model_access),
     claudeModelMap: normalizeClaudeModelMap(config.claude.model_map),
     claudeSceneMap: normalizeClaudeSceneMap(config.claude.scene_map),
     claudeLongContextBytes: config.claude.long_context_bytes,
@@ -432,6 +451,7 @@ function codexProfilePatch(form: ConfigFormState) {
     key_strategy: form.codexPrimaryKeyStrategy,
     rotation_opt_out: form.codexPrimaryRotationOptOut,
     sticky_reserve_seconds: boundedStickyReserve(form.codexPrimaryStickyReserveSeconds),
+    model_access: modelAccessToPolicy(form.codexPrimaryModelAccess),
     // A typed secret travels; an empty one means "keep the stored value", which
     // the server inherits by id. Deleting every row clears the pool outright.
     api_keys: form.codexPrimaryApiKeys.map((entry) => ({
@@ -439,6 +459,7 @@ function codexProfilePatch(form: ConfigFormState) {
       label: entry.label,
       enabled: entry.enabled,
       priority: apiKeyPriority(entry.priority, `Codex 密钥 ${entry.label || entry.id}`),
+      ...(entry.modelAccess !== undefined ? { model_access: modelAccessToPolicy(entry.modelAccess) } : {}),
       ...(entry.apiKey.trim().length > 0 ? { api_key: entry.apiKey.trim() } : {})
     }))
   };
@@ -452,7 +473,8 @@ function codexProfilePatch(form: ConfigFormState) {
     model_mode: form.modelMode,
     model_template: form.modelTemplate,
     model_override: form.modelOverride,
-    upstream_protocol: form.codexCompactUpstreamProtocol
+    upstream_protocol: form.codexCompactUpstreamProtocol,
+    model_access: modelAccessToPolicy(form.codexCompactModelAccess)
   };
   return { primary, compact };
 }
@@ -472,11 +494,13 @@ function claudeProfilePatch(form: ConfigFormState) {
       key_strategy: form.claudePrimaryKeyStrategy,
       rotation_opt_out: form.claudePrimaryRotationOptOut,
       sticky_reserve_seconds: boundedStickyReserve(form.claudePrimaryStickyReserveSeconds),
+      model_access: modelAccessToPolicy(form.claudePrimaryModelAccess),
       api_keys: form.claudePrimaryApiKeys.map((entry) => ({
         id: entry.id,
         label: entry.label,
         enabled: entry.enabled,
         priority: apiKeyPriority(entry.priority, `Claude 密钥 ${entry.label || entry.id}`),
+        ...(entry.modelAccess !== undefined ? { model_access: modelAccessToPolicy(entry.modelAccess) } : {}),
         ...(entry.apiKey.trim().length > 0 ? { api_key: entry.apiKey.trim() } : {})
       }))
     },
@@ -531,12 +555,14 @@ export const CONFIG_FIELD_LABELS: Record<keyof ConfigFormState, string> = {
   codexPrimaryKeyStrategy: "Codex 主路由轮转策略",
   codexPrimaryRotationOptOut: "Codex 主路由固定首个密钥",
   codexPrimaryStickyReserveSeconds: "Codex 主路由粘性保留秒数",
+  codexPrimaryModelAccess: "Codex 主路由模型访问",
   codexCompactBaseUrl: "Codex 压缩路由基础地址",
   codexCompactOAuthAccountId: "Codex 压缩路由 OAuth 账号",
   codexCompactApiKey: "Codex 压缩路由访问密钥",
   clearCodexCompactApiKey: "清除 Codex 压缩路由已保存密钥",
   codexCompactCredentialPresetId: "Codex 压缩路由凭据预设",
   codexCompactUpstreamProtocol: "Codex 压缩路由上游格式",
+  codexCompactModelAccess: "Codex 压缩路由模型访问",
   claudePrimaryBaseUrl: "Claude 主路由基础地址",
   claudePrimaryOAuthAccountId: "Claude 主路由 OAuth 账号",
   claudePrimaryApiKey: "Claude 主路由访问密钥",
@@ -548,6 +574,7 @@ export const CONFIG_FIELD_LABELS: Record<keyof ConfigFormState, string> = {
   claudePrimaryKeyStrategy: "Claude 主路由轮转策略",
   claudePrimaryRotationOptOut: "Claude 主路由固定首个密钥",
   claudePrimaryStickyReserveSeconds: "Claude 主路由粘性保留秒数",
+  claudePrimaryModelAccess: "Claude 主路由模型访问",
   claudeModelMap: "Claude 模型映射",
   claudeSceneMap: "Claude 场景路由",
   claudeLongContextBytes: "Claude 长上下文阈值",
@@ -663,9 +690,12 @@ function draftComparisonState(form: ConfigFormState) {
       entry.apiKey,
       entry.enabled,
       entry.priority === "" ? 0 : entry.priority,
-      entry.tail
+      entry.tail,
+      modelAccessPolicyKey(entry.modelAccess)
     ]),
+    codexPrimaryModelAccess: modelAccessPolicyKey(form.codexPrimaryModelAccess),
     codexCompactApiKey: normalizedApiKey(form.codexCompactApiKey),
+    codexCompactModelAccess: modelAccessPolicyKey(form.codexCompactModelAccess),
     claudePrimaryApiKey: normalizedApiKey(form.claudePrimaryApiKey),
     claudePrimaryApiKeyPriority: form.claudePrimaryApiKeyPriority === "" ? 0 : form.claudePrimaryApiKeyPriority,
     claudePrimaryApiKeys: form.claudePrimaryApiKeys.map((entry) => [
@@ -674,8 +704,10 @@ function draftComparisonState(form: ConfigFormState) {
       entry.apiKey,
       entry.enabled,
       entry.priority === "" ? 0 : entry.priority,
-      entry.tail
+      entry.tail,
+      modelAccessPolicyKey(entry.modelAccess)
     ]),
+    claudePrimaryModelAccess: modelAccessPolicyKey(form.claudePrimaryModelAccess),
     claudeModelMap: normalizeClaudeModelMap(form.claudeModelMap),
     claudeSceneMap: normalizeClaudeSceneMap(form.claudeSceneMap),
     claudeLongContextBytes: form.claudeLongContextBytes === "" ? 0 : form.claudeLongContextBytes,

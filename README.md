@@ -944,6 +944,17 @@ Primary 的本地准备失败以及复用 Primary 的 compact 缓存命中也只
 
 内部候选身份统一转义档案/密钥 ID 中的 `%`、`#`、`:` 和 UTF-16 surrogate，避免不同组合共享健康、会话亲和或默认状态域；公开 ID 不变。普通 ID 的内部格式保持不变，含这些字符的旧内部身份/默认域会改变，不复用有歧义的旧键。请求级显式档案依旧不参与自动调度，但状态域会使用实际发送的池内密钥。
 
+### 模型访问策略
+
+上游路由（`primary`、`compact`、`claude.primary`、`claude.compact`）和池内密钥（`api_keys[]`）均可选配置本地模型访问策略 `model_access: { mode: "all" | "allowlist" | "denylist", models: string[] }`。缺省或 `all` 表示全部模型，且 `models` 必须为空；`allowlist` / `denylist` 要求非空、去重、精确的模型名（自动去除首尾空白，不支持 `*`、`?`、`[]` 通配符或正则，最多 128 项）。这是本地筛选，不是上游授权。
+
+- 策略按**实际映射后的上游模型名**判断（Primary `model_override`、compact linked/custom 模板、Claude `model_map` / 场景模型）；模型目录、无模型请求不做本地拒绝。路由级与密钥级策略取交集，任何一层拒绝即拒绝，不能互相放宽。
+- Codex 主路由候选选择按每个候选的映射模型与「路由策略 + 该密钥策略」过滤；被策略排除的候选不参与评分，全部排除时返回 `model_not_available`。已绑定的会话粘性候选、手动切换强制档案、固定当前档案若被策略排除，会明确报告冲突而不是自动转向其他账号；失败的请求不发送上游、不预留占用、不更新密钥健康。Primary 请求在规划阶段抛错前不会产生上游尝试；compact 独立分流按 `compact.model_access` 与当前密钥策略判断，复用主路由的 compact 按主路由策略判断。
+- Claude 路由按 `claude.primary.model_access` 与池内密钥策略过滤候选；会话粘性密钥或固定首个密钥被策略排除时报告冲突；直连凭据只有路由级策略。拒绝统一返回 HTTP 400，错误体为 `{ type: "invalid_request_error", code: "model_not_available", message }`，消息包含模型名、拒绝的策略字段（如 `primary.model_access`、`primary.api_keys[备用].model_access`、`claude.primary.model_access`）及允许/禁止列表。
+- 路由试算复用同一判断：主路由/Claude 预览会给出 `profile_selection_reason` / `key_selection_reason` 为 `model_not_available`，并在 `model_access_error` 中返回具体原因；`/api/openai/models`、`/api/claude/models` 目录按路由与当前首把密钥策略过滤。客户端直通 `GET /v1/models` 仍透传上游响应，不做本地过滤。
+- Studio 配置页在 Codex / Claude 主路由与 Codex 压缩路由的连接区域提供“模型访问”开关（模式：全部模型 / 仅允许列表 / 禁止列表，模型名每行一个或逗号分隔），并在每个池内密钥展开项中提供同一编辑器；保存草稿写入 `model_access`，取消勾选发送 `null` 清除已存策略。公开配置、配置备份差异（路由与密钥池、档案摘要）会显示策略摘要但不含密钥；配置导入/加载会拒绝畸形策略，旧配置无需迁移。
+- 策略变更不影响密钥健康、会话绑定或状态域，只影响后续请求的候选过滤与模型目录；`model_source_revision` 纳入路由与首把密钥策略，策略修改后配置页模型目录会重新读取。
+
 ## 档案 OAuth
 
 在 `/config/profiles` 添加授权连接，按厂商选择浏览器或设备码授权。授权完成后，填写模型 ID 并创建 Codex 或 Claude 档案；创建不会应用，也不会清除现有草稿。已有连接还可在“连接与路由”中绑定到四个独立槽位。绑定会清除该槽位互斥的 API key、环境变量和密钥池，URL 与上游协议由厂商连接管理。

@@ -6,7 +6,8 @@ import {
   CompactionBridgeStore,
   UnresolvedCompactionStateError
 } from "./compaction-bridge.js";
-import { resolveRouteCredential } from "./credentials.js";
+import { enabledApiKeyPool, resolveRouteCredential } from "./credentials.js";
+import { assertModelAccessAllowed, ModelAccessDeniedError, routeModelAccessLayer } from "./model-access.js";
 import { appendHeaderToken, buildUpstreamHeaders, parseJsonRecord } from "./http-utils.js";
 import { applyHostBodyQuirks, applyHostQuirks, type HostBodyQuirkContext } from "./host-quirks.js";
 import { applyClientIdentityUserAgent, isNativeCliRequest } from "./client-identity.js";
@@ -98,6 +99,20 @@ export function buildPrimaryOpenAiProxyPlan({
   );
   const selectedPrimaryConfig = primarySelection.config;
   const modelRewrite = rewritePrimaryBody(rawBody, selectedPrimaryConfig, endpoint);
+  if (primarySelection.reason === "model_not_available") {
+    throw new ModelAccessDeniedError(
+      primarySelection.modelAccessError ?? `Model "${modelRewrite.targetModel ?? ""}" is not available.`,
+      modelRewrite.targetModel
+    );
+  }
+  assertPlanModelAccess(
+    "primary",
+    selectedPrimaryConfig.primary,
+    modelRewrite.targetModel,
+    primarySelection.keyModelAccess,
+    primarySelection.keyLabel,
+    primarySelection.keyId
+  );
   const sourceModel = modelRewrite.sourceModel;
   const compactBridgeScope: CompactionBridgeScope = {
     compactUpstream: compactUpstreamBaseUrl(config),
@@ -193,7 +208,8 @@ export function buildCompactOpenAiProxyPlan({
   rawBody,
   nativeCompaction,
   clientIdentity,
-  restoreCompaction
+  restoreCompaction,
+  skipModelAccessCheck = false
 }: {
   config: CompactGateConfig;
   url: URL;
@@ -202,8 +218,14 @@ export function buildCompactOpenAiProxyPlan({
   nativeCompaction: boolean;
   clientIdentity?: ClientIdentityStore;
   restoreCompaction?: CompileProviderStateOptions["recoverCompaction"];
+  /** True when the failover scheduler already enforced route + key policies. */
+  skipModelAccessCheck?: boolean;
 }): OpenAiProxyPlan {
   const rewrite = rewriteCompactBody(rawBody, config);
+  if (!skipModelAccessCheck) {
+    const field = config.compact.upstream_mode === "split" ? "compact" : "primary";
+    assertPlanModelAccess(field, field === "compact" ? config.compact : config.primary, rewrite.targetModel);
+  }
   const upstreamProtocol = compactUpstreamProtocol(config.compact.upstream_mode === "split"
     ? config.compact.upstream_protocol
     : config.primary.upstream_protocol);
@@ -242,6 +264,23 @@ export function buildCompactOpenAiProxyPlan({
     delete plan.requestHeaders.authorization;
   }
   return plan;
+}
+
+function assertPlanModelAccess(
+  field: "primary" | "compact",
+  route: CompactGateConfig["primary"] | CompactGateConfig["compact"],
+  model: string | null,
+  keyModelAccess?: CompactGateConfig["primary"]["model_access"],
+  keyLabel?: string | null,
+  keyId?: string | null
+): void {
+  const topKey = enabledApiKeyPool(route)[0];
+  const keyPolicy = keyModelAccess ?? topKey?.model_access;
+  const keyLabelText = keyModelAccess ? (keyLabel || keyId || "key") : topKey ? (topKey.label || topKey.id) : null;
+  assertModelAccessAllowed([
+    routeModelAccessLayer(field, route.model_access),
+    ...(keyPolicy ? [{ label: `${field}.api_keys[${keyLabelText}].model_access`, policy: keyPolicy }] : [])
+  ], model);
 }
 
 function withRequestHeaders(

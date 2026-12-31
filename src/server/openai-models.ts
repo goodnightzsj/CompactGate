@@ -3,6 +3,8 @@ import type { ClientIdentityStore } from "./client-identity-store.js";
 import { factoryClientUserAgent } from "./config-defaults.js";
 import { buildAnthropicUpstreamHeaders } from "./claude-models.js";
 import { resolveRouteCredential } from "./credentials.js";
+import { filterModelCatalog } from "./model-access.js";
+import { modelAccessLayerForRoute } from "./model-access-layers.js";
 import { buildUpstreamHeaders } from "./http-utils.js";
 import type { OAuthStore } from "./oauth-store.js";
 import { fetchOAuthModels } from "./oauth-transport.js";
@@ -37,10 +39,15 @@ export async function fetchOpenAiModels(
   const userAgent = clientIdentity
     ? clientIdentity.userAgentFor(identityKind)
     : factoryClientUserAgent(identityKind);
-  if (config.primary.oauth_account_id) return fetchOAuthModels(config.primary, oauth, config.timeouts.primary_ms, userAgent, signal);
+  if (config.primary.oauth_account_id) {
+    return withModelAccess(
+      await fetchOAuthModels(config.primary, oauth, config.timeouts.primary_ms, userAgent, signal),
+      config
+    );
+  }
   const anthropic = config.primary.upstream_protocol === "anthropic_messages";
   const buildHeaders = anthropic ? buildAnthropicUpstreamHeaders : buildUpstreamHeaders;
-  return fetchUpstreamModels({
+  return withModelAccess(await fetchUpstreamModels({
     baseUrl: config.primary.base_url,
     protocol: config.primary.upstream_protocol,
     // Identity rides in as the request baseline, which `extra_headers` overwrites,
@@ -56,5 +63,12 @@ export async function fetchOpenAiModels(
     proxyUrl: config.primary.proxy_url,
     timeoutMs: config.timeouts.primary_ms,
     signal
-  });
+  }), config);
+}
+
+function withModelAccess(response: OpenAiModelsResponse, config: CompactGateConfig): OpenAiModelsResponse {
+  return {
+    ...response,
+    models: filterModelCatalog(response.models, modelAccessLayerForRoute("primary", config.primary))
+  };
 }

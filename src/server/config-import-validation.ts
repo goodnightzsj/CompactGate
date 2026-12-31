@@ -43,8 +43,27 @@ function validateRuntimeContainers(config: Record<string, unknown>, prefix: stri
 
 function validateRouteContainers(route: Record<string, unknown>, field: string): void {
   readObject(route.extra_headers, `${field}.extra_headers`);
+  validateModelAccessContainer(route.model_access, `${field}.model_access`);
   for (const [index, key] of readArray(route.api_keys, `${field}.api_keys`).entries()) {
-    if (isRecord(key)) validateScalars(key, { id: "", label: "", api_key: "", enabled: true }, `${field}.api_keys[${index}].`);
+    if (isRecord(key)) {
+      validateScalars(key, { id: "", label: "", api_key: "", enabled: true }, `${field}.api_keys[${index}].`);
+      validateModelAccessContainer(key.model_access, `${field}.api_keys[${index}].model_access`);
+    }
+  }
+}
+
+function validateModelAccessContainer(value: unknown, field: string): void {
+  if (value === undefined || value === null) return;
+  const policy = readObject(value, field);
+  if (policy.mode !== undefined && typeof policy.mode !== "string") {
+    throw new ConfigError(`${field}.mode must be a string.`);
+  }
+  if (policy.models !== undefined) {
+    for (const [index, model] of readArray(policy.models, `${field}.models`).entries()) {
+      if (typeof model !== "string") {
+        throw new ConfigError(`${field}.models[${index}] must be a string.`);
+      }
+    }
   }
 }
 

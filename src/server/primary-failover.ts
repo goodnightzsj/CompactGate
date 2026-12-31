@@ -10,6 +10,13 @@ import {
   candidateSignatures,
   codexPrimaryCandidates
 } from "./primary-failover-candidates.js";
+import { enabledApiKeyPool } from "./credentials.js";
+import {
+  modelAccessDeniedError,
+  ModelAccessDeniedError,
+  routeModelAccessLayer
+} from "./model-access.js";
+import type { ModelAccessLayer } from "../shared/model-access.js";
 import { normalizeRequestContext } from "./primary-failover-context.js";
 import { deriveOpenAiModel } from "./routing.js";
 import {
@@ -533,6 +540,17 @@ export class PrimaryFailoverState {
       this.forcedProfileId = null;
     }
     if (candidates.length === 0) {
+      const runtimeDenial = this.runtimeModelAccessDenial(config, normalizedContext);
+      if (runtimeDenial) {
+        return this.modelAccessDeniedSelection({
+          config,
+          profileId: null,
+          keyId: null,
+          keyLabel: null,
+          candidateId: null,
+          profileName: null
+        }, normalizedContext, runtimeDenial);
+      }
       return {
         config,
         profileId: null,
@@ -553,15 +571,43 @@ export class PrimaryFailoverState {
     let selected: PrimaryCandidate;
     let reason: PrimarySelectionReason;
     if (forcedCandidate) {
+      const denial = this.candidateModelAccessDenial(forcedCandidate, normalizedContext);
+      if (denial) {
+        return this.modelAccessDeniedSelection(selectionBase(forcedCandidate), normalizedContext, denial);
+      }
       selected = forcedCandidate;
       reason = "forced_profile";
     } else if (!config.primary_failover.auto_schedule || candidates.some(candidate => candidate.active && candidate.rotationOptOut)) {
-      selected = candidates.find(candidate => candidate.active) ?? candidates[0];
+      const fixed = candidates.find(candidate => candidate.active) ?? candidates[0];
+      const denial = this.candidateModelAccessDenial(fixed, normalizedContext);
+      if (denial) {
+        return this.modelAccessDeniedSelection(selectionBase(fixed), normalizedContext, denial);
+      }
+      selected = fixed;
       reason = "fixed_active";
     } else {
       const now = this.elapsedNow();
       this.cleanupExpiredState(now);
-      const picked = this.selectCandidate(candidates, normalizedContext, now);
+      // A pin is a binding, not a hint: when its candidate is excluded by the
+      // local model policy, report the conflict instead of silently moving the
+      // conversation to another account.
+      const pinnedProfileId = this.stickiness.findProfileId(normalizedContext);
+      if (pinnedProfileId) {
+        const pinned = candidates.find(candidate => candidate.id === pinnedProfileId);
+        const denial = pinned
+          ? this.candidateModelAccessDenial(pinned, normalizedContext, `pinned candidate "${pinned.name}"`)
+          : null;
+        if (pinned && denial) {
+          return this.modelAccessDeniedSelection(selectionBase(pinned), normalizedContext, denial);
+        }
+      }
+      const allowed = candidates.filter((candidate) =>
+        !this.candidateModelAccessDenial(candidate, normalizedContext));
+      if (allowed.length === 0) {
+        const denial = this.candidateModelAccessDenial(candidates[0], normalizedContext)!;
+        return this.modelAccessDeniedSelection(selectionBase(candidates[0]), normalizedContext, denial);
+      }
+      const picked = this.selectCandidate(allowed, normalizedContext, now);
       selected = picked.candidate;
       reason = picked.reason;
     }
@@ -577,7 +623,67 @@ export class PrimaryFailoverState {
       healthVersion: health.version,
       healthFailures: health.failures,
       context: normalizedContext,
-      reason
+      reason,
+      ...(selected.keyModelAccess ? { keyModelAccess: selected.keyModelAccess } : {})
+    };
+  }
+
+  private candidateModelAccessLayers(candidate: PrimaryCandidate): ModelAccessLayer[] {
+    return [
+      routeModelAccessLayer("primary", candidate.primary.model_access),
+      ...(candidate.keyModelAccess
+        ? [{
+            label: `primary.api_keys[${candidate.keyLabel || candidate.keyId || "key"}].model_access`,
+            policy: candidate.keyModelAccess
+          }]
+        : [])
+    ];
+  }
+
+  private candidateModelAccessDenial(
+    candidate: PrimaryCandidate,
+    context: Required<PrimaryRouteRequestContext>,
+    conflictWith?: string
+  ): ModelAccessDeniedError | null {
+    const model = deriveOpenAiModel(context.model, candidate, context.modelRoute);
+    return modelAccessDeniedError(this.candidateModelAccessLayers(candidate), model, conflictWith);
+  }
+
+  private runtimeModelAccessDenial(
+    config: CompactGateConfig,
+    context: Required<PrimaryRouteRequestContext>
+  ): ModelAccessDeniedError | null {
+    const splitCompact = context.modelRoute === "compact" && config.compact.upstream_mode === "split";
+    const field = splitCompact ? "compact" : "primary";
+    const route = splitCompact ? config.compact : config.primary;
+    const model = deriveOpenAiModel(context.model, config, context.modelRoute);
+    const topKey = enabledApiKeyPool(route)[0];
+    return modelAccessDeniedError([
+      routeModelAccessLayer(field, route.model_access),
+      ...(topKey?.model_access
+        ? [{
+            label: `${field}.api_keys[${topKey.label || topKey.id}].model_access`,
+            policy: topKey.model_access
+          }]
+        : [])
+    ], model);
+  }
+
+  private modelAccessDeniedSelection(
+    base: Pick<PrimaryRouteSelection,
+      "config" | "profileId" | "keyId" | "keyLabel" | "candidateId" | "profileName" | "keyModelAccess">,
+    context: Required<PrimaryRouteRequestContext>,
+    error: ModelAccessDeniedError
+  ): PrimaryRouteSelection {
+    const health = base.candidateId ? this.health.get(base.candidateId) : null;
+    return {
+      ...base,
+      generation: this.generation,
+      healthVersion: health?.version ?? 0,
+      healthFailures: health?.failures ?? 0,
+      context,
+      reason: "model_not_available",
+      modelAccessError: error.message
     };
   }
 
@@ -705,6 +811,19 @@ export class PrimaryFailoverState {
     this.stickiness.cleanup(this.now());
     this.health.cleanupExpiredModelCooldowns(now);
   }
+}
+
+function selectionBase(candidate: PrimaryCandidate): Pick<PrimaryRouteSelection,
+  "config" | "profileId" | "keyId" | "keyLabel" | "candidateId" | "profileName" | "keyModelAccess"> {
+  return {
+    config: candidate.config,
+    profileId: candidate.profileId,
+    keyId: candidate.keyId,
+    keyLabel: candidate.keyLabel,
+    candidateId: candidate.id,
+    profileName: candidate.name,
+    ...(candidate.keyModelAccess ? { keyModelAccess: candidate.keyModelAccess } : {})
+  };
 }
 
 function candidateHealthState(

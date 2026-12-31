@@ -3,6 +3,7 @@ import { DIRECT_API_KEY_ID, isApiKeyPriority, MAX_API_KEY_PRIORITY } from "../..
 import type { PrimaryKeyStrategy } from "../../shared/types.js";
 import { CustomSelect } from "../shared/CustomSelect.js";
 import { moveKeyInOrder, orderedKeys, type KeyPriorityEntry } from "./key-pool-order.js";
+import { ModelAccessEditor } from "./ModelAccessEditor.js";
 import type { FormKeyPoolEntry } from "./types.js";
 
 export function ApiKeyPoolEditor({
@@ -146,6 +147,14 @@ export function ApiKeyPoolEditor({
               </>}
               <KeyPriorityField label={isDirect ? `${title} 直填密钥优先级` : `${title} ${label} 优先级`} value={entry.priority}
                 onChange={(value) => isDirect ? onDirectPriorityChange(value) : updateEntry(entry.id, { priority: value })} />
+              {!isDirect && (
+                <ModelAccessEditor
+                  label={`${label} 模型访问`}
+                  value={entry.modelAccess ?? null}
+                  onChange={(modelAccess) => updateEntry(entry.id, { modelAccess })}
+                  hint="仅限制这把密钥可使用的上游模型；与路由级策略取交集。这是本地筛选，不是上游授权。"
+                />
+              )}
               {isDirect ? <p>在上方「访问密钥」修改密钥值。</p> : <div className="key-order-edit-actions">
                 <label className="key-pool-toggle"><input type="checkbox" checked={entry.enabled} onChange={(event) => updateEntry(entry.id, { enabled: event.target.checked })} />
                   <span className="key-pool-track" aria-hidden="true"><span className="key-pool-thumb" /></span><span>启用</span></label>
@@ -170,7 +179,7 @@ export function ApiKeyPoolEditor({
       </ol>}
     <div className="key-order-footer">
       <button className="ghost-button" type="button" onClick={() => {
-        const entry = { id: crypto.randomUUID(), label: "", apiKey: "", enabled: true, priority: 0, tail: "" };
+        const entry = { id: crypto.randomUUID(), label: "", apiKey: "", enabled: true, priority: 0, tail: "", modelAccess: null };
         onEntriesChange([...entries, entry]); setExpandedId(entry.id);
       }}>＋ 添加密钥</button>
       {undoPriorities && <button className="field-inline-button" type="button" onClick={() => {

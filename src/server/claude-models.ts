@@ -5,6 +5,8 @@ import type {
 } from "../shared/types.js";
 import type { ClientIdentityStore } from "./client-identity-store.js";
 import { factoryClientUserAgent } from "./config-defaults.js";
+import { filterModelCatalog } from "./model-access.js";
+import { modelAccessLayerForRoute } from "./model-access-layers.js";
 import { resolveRouteCredential } from "./credentials.js";
 import {
   buildUpstreamHeaders,
@@ -92,7 +94,12 @@ export async function fetchClaudeModels(
   const userAgent = clientIdentity
     ? clientIdentity.userAgentFor(identityKind)
     : factoryClientUserAgent(identityKind);
-  if (config.claude.primary.oauth_account_id) return fetchOAuthModels(config.claude.primary, oauth, config.timeouts.claude_ms, userAgent, signal);
+  if (config.claude.primary.oauth_account_id) {
+    return withClaudeModelAccess(
+      await fetchOAuthModels(config.claude.primary, oauth, config.timeouts.claude_ms, userAgent, signal),
+      config
+    );
+  }
   const anthropic = identityKind === "claude";
   const buildHeaders = anthropic ? buildAnthropicUpstreamHeaders : buildUpstreamHeaders;
   const headers = buildHeaders(
@@ -103,14 +110,27 @@ export async function fetchClaudeModels(
     auth.apiKey,
     config.claude.primary.extra_headers
   );
-  return fetchUpstreamModels({
+  return withClaudeModelAccess(await fetchUpstreamModels({
     baseUrl: config.claude.primary.base_url,
     protocol: config.claude.primary.upstream_protocol,
     headers,
     proxyUrl: config.claude.primary.proxy_url,
     timeoutMs: config.timeouts.claude_ms,
     signal
-  });
+  }), config);
+}
+
+function withClaudeModelAccess(
+  response: UpstreamModelsResponse,
+  config: CompactGateConfig
+): UpstreamModelsResponse {
+  return {
+    ...response,
+    models: filterModelCatalog(
+      response.models,
+      modelAccessLayerForRoute("claude.primary", config.claude.primary)
+    )
+  };
 }
 
 export function buildAnthropicUpstreamHeaders(

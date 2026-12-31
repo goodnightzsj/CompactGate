@@ -242,6 +242,7 @@ export function selectionReasonLabel(reason: PrimarySelectionReason | undefined)
     case "sticky": return "会话粘性";
     case "priority": return "优先级与健康评分";
     case "recovering": return "候选均在冷却，选择最早恢复";
+    case "model_not_available": return "模型访问策略拒绝";
     case "empty": return "无可用候选";
     case "explicit_profile": return "显式档案";
     default: return "默认";

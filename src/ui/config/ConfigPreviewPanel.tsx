@@ -160,6 +160,12 @@ export function ConfigPreviewPanel({
               </div>
             </div>
           )}
+          {preview.model_access_error && (
+            <div>
+              <span className="field-hint">模型访问</span>
+              <div className="config-preview-note" role="alert">{preview.model_access_error}</div>
+            </div>
+          )}
           {(preview.key_id || preview.key_label) && (
             <div>
               <span className="field-hint">调度密钥</span>
@@ -193,6 +199,7 @@ function selectionReasonLabel(reason: NonNullable<RoutePreviewResponse["profile_
     case "sticky": return "会话粘性";
     case "priority": return "优先级与健康评分";
     case "recovering": return "候选均在冷却，选择最早恢复";
+    case "model_not_available": return "模型访问策略拒绝";
     case "empty": return "无可用候选";
   }
 }
@@ -201,6 +208,7 @@ function previewProfileLabel(preview: RoutePreviewResponse): string {
   if (preview.profile_name) return preview.profile_name;
   if (preview.profile_id) return preview.profile_id;
   if (preview.profile_selection_reason === "empty") return "无可用候选";
+  if (preview.profile_selection_reason === "model_not_available") return "模型访问策略拒绝";
   return "默认路由";
 }
 
@@ -219,5 +227,6 @@ function keySelectionReasonLabel(reason: NonNullable<RoutePreviewResponse["key_s
     case "priority_fill": return "优先级填充";
     case "priority_spread": return "优先级轮转";
     case "recovering": return "恢复选择";
+    case "model_not_available": return "模型访问策略拒绝";
   }
 }

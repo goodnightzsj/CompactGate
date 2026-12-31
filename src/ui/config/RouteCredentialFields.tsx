@@ -7,10 +7,11 @@ import type {
 import { formatClock } from "../shared/format.js";
 import { CustomSelect, scrollMenuOption, useSelectMenu, type SelectOption } from "../shared/CustomSelect.js";
 import { Field } from "./Field.js";
-import type { FormKeyPoolEntry } from "./types.js";
+import type { FormKeyPoolEntry, ModelAccessFormState } from "./types.js";
 import type { OAuthAccountView } from "../../shared/oauth.js";
 import { oauthStatusLabel } from "./useOAuthAccounts.js";
 import { ApiKeyPoolEditor } from "./ApiKeyPoolEditor.js";
+import { ModelAccessEditor } from "./ModelAccessEditor.js";
 
 const UPSTREAM_PROTOCOL_OPTIONS: SelectOption[] = [
   {
@@ -65,6 +66,7 @@ export function RouteCredentialFields({
   stickyReserveSeconds,
   keyRotationEnabled = true,
   keyActivity,
+  modelAccess = null,
   oauthAccountId = "",
   oauthAccounts = [],
   onOAuthAccountChange,
@@ -78,7 +80,8 @@ export function RouteCredentialFields({
   onKeyPoolChange,
   onKeyStrategyChange,
   onRotationOptOutChange,
-  onStickyReserveChange
+  onStickyReserveChange,
+  onModelAccessChange
 }: {
   title: string;
   badge: string;
@@ -103,6 +106,7 @@ export function RouteCredentialFields({
   stickyReserveSeconds?: number;
   keyRotationEnabled?: boolean;
   keyActivity?: { key_id: string; used_at: string };
+  modelAccess?: ModelAccessFormState | null;
   oauthAccountId?: string;
   oauthAccounts?: OAuthAccountView[];
   onOAuthAccountChange?: (account: OAuthAccountView | null) => void;
@@ -117,6 +121,7 @@ export function RouteCredentialFields({
   onKeyStrategyChange?: (strategy: PrimaryKeyStrategy) => void;
   onRotationOptOutChange?: (optedOut: boolean) => void;
   onStickyReserveChange?: (seconds: number) => void;
+  onModelAccessChange?: (value: ModelAccessFormState | null) => void;
 }) {
   const showKeyPool = Boolean(
     keyPool &&
@@ -349,6 +354,13 @@ export function RouteCredentialFields({
         onStrategyChange={onKeyStrategyChange!} onRotationOptOutChange={onRotationOptOutChange!}
         onStickyReserveChange={onStickyReserveChange!}
       />}
+      {onModelAccessChange && (
+        <ModelAccessEditor
+          label={`${title}模型访问`}
+          value={modelAccess}
+          onChange={onModelAccessChange}
+        />
+      )}
       </>}
     </section>
   );

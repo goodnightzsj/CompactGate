@@ -8,6 +8,7 @@ import { webSearchScopeHash } from "./web-search-capabilities.js";
 import type { CompactGateConfig, ProviderStatePortabilityLog, RouteKind } from "../shared/types.js";
 import { UnresolvedCompactionStateError } from "./compaction-bridge.js";
 import { ConfigError } from "./config.js";
+import { ModelAccessDeniedError } from "./model-access.js";
 import { credentialCandidateId, DIRECT_API_KEY_ID, enabledApiKeyPool, upstreamResourceHeaderIdentity } from "./credentials.js";
 import { codexPrimaryCandidates } from "./primary-failover-candidates.js";
 import { prepareOAuthRequest } from "./oauth-transport.js";
@@ -563,6 +564,8 @@ export async function proxyPrimaryRequest(
     if (!res.headersSent) {
       sendTransactionJson(transaction, res, {
         error: error instanceof ProviderStateRecoveryUnavailableError
+          ? { type: "invalid_request_error", code: error.code, message: transaction.errorSummary }
+          : error instanceof ModelAccessDeniedError
           ? { type: "invalid_request_error", code: error.code, message: transaction.errorSummary }
           : error instanceof UnsupportedClientProtocolError
           ? { type: "invalid_request_error", code: "unsupported_protocol", message: transaction.errorSummary }

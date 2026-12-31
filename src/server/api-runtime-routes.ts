@@ -1,5 +1,7 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { ConfigError } from "./config.js";
+import { ModelAccessDeniedError, modelAccessDeniedError } from "./model-access.js";
+import { modelAccessLayerForRoute } from "./model-access-layers.js";
 import { healthForConfig } from "./health.js";
 import { isRecord, readJsonBody, sendJson } from "./http-utils.js";
 import { primaryRouteRequestContextFromBody } from "./primary-failover.js";
@@ -201,20 +203,46 @@ export async function handleRuntimeApi(
             profile_name: profileName,
             profile_selection_reason: selection.reason,
             key_id: selection.keyId,
-            key_label: selection.keyLabel
+            key_label: selection.keyLabel,
+            ...(selection.modelAccessError ? { model_access_error: selection.modelAccessError } : {})
           };
         }
       }
       let preview: RoutePreviewResponse = previewRoute(method, body.path, requestBody, previewConfig, previewHeaders);
+      if (!claudeIngress && !primaryPreview.profile_selection_reason) {
+        const previewClassification = classifyOpenAiRequest(parsedUrl.pathname, requestBody, previewHeaders);
+        const usesPrimaryPlan = previewClassification.route === "primary" ||
+          previewClassification.compactionMode === "remote_v2" ||
+          (previewClassification.route === "compact" && previewConfig.compact.upstream_mode === "primary");
+        const denial = modelAccessDeniedError(
+          modelAccessLayerForRoute(
+            usesPrimaryPlan ? "primary" : "compact",
+            usesPrimaryPlan ? previewConfig.primary : previewConfig.compact
+          ),
+          preview.target_model
+        );
+        if (denial) {
+          preview = { ...preview, model_access_error: denial.message };
+        }
+      }
       if (claudeIngress && preview.profile_id !== undefined) {
         const routedConfig = preview.profile_id ? applyProfile(config, "claude", preview.profile_id) : config;
-        const key = claudeKeyPool.previewKey(routedConfig, preview.profile_id, previewHeaders ?? {});
-        if (key) {
+        try {
+          const key = claudeKeyPool.previewKey(routedConfig, preview.profile_id, previewHeaders ?? {}, preview.target_model);
+          if (key) {
+            preview = {
+              ...preview,
+              key_id: key.keyId,
+              key_label: key.keyLabel,
+              key_selection_reason: key.reason
+            };
+          }
+        } catch (error) {
+          if (!(error instanceof ModelAccessDeniedError)) throw error;
           preview = {
             ...preview,
-            key_id: key.keyId,
-            key_label: key.keyLabel,
-            key_selection_reason: key.reason
+            key_selection_reason: "model_not_available",
+            model_access_error: error.message
           };
         }
       }

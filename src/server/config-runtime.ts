@@ -2,6 +2,7 @@ import { validateHeaderName, validateHeaderValue } from "node:http";
 import { isIPv6 } from "node:net";
 import { hasNestedClaudeRoutes } from "../shared/claude-route-shape.js";
 import { isApiKeyPriority, MAX_API_KEY_PRIORITY } from "../shared/api-key-priority.js";
+import { isModelAccessMode } from "../shared/model-access.js";
 import type {
   ClaudeModelMap,
   ClaudePrimaryConfig,
@@ -9,6 +10,8 @@ import type {
   CompactGateRuntimeConfig,
   CompactModelMode,
   CompactUpstreamMode,
+  ModelAccessMode,
+  ModelAccessPolicy,
   PrimaryKeyStrategy,
   PrimaryReasoningEffort,
   PrimaryStatePortabilityMode,
@@ -73,6 +76,7 @@ export function validateRuntimeConfig(config: CompactGateRuntimeConfig): void {
     validateExtraHeaders(upstream.extra_headers, `${field}.extra_headers`);
     validateProxyUrl(upstream.proxy_url, upstream.base_url, `${field}.proxy_url`);
     validateApiKeys(upstream.api_keys, `${field}.api_keys`);
+    validateModelAccess(upstream.model_access, `${field}.model_access`);
     readApiKeyPriority(upstream.api_key_priority, undefined, `${field}.api_key_priority`);
     if (upstream.oauth_account_id !== undefined) {
       if (!/^[a-zA-Z0-9_-]{1,128}$/.test(upstream.oauth_account_id)) {
@@ -371,6 +375,7 @@ function validateApiKeys(value: UpstreamApiKey[] | undefined, field: string): vo
   const seen = new Set<string>();
   for (const [index, key] of value.entries()) {
     readApiKeyPriority(key.priority, undefined, `${field}[${index}].priority`);
+    validateModelAccess(key.model_access, `${field}[${index}].model_access`);
     // The id is what patch merge and failover health key on — a blank or
     // duplicated one would either orphan or conflate two credentials.
     if (key.id.trim().length === 0) {
@@ -449,6 +454,91 @@ function validateOptionalModelName(value: string, field: string): void {
   }
 }
 
+const MAX_MODEL_ACCESS_MODELS = 128;
+const MODEL_ACCESS_WILDCARD_PATTERN = /[*?[\]]/;
+
+function validateModelAccess(value: ModelAccessPolicy | undefined, field: string): void {
+  if (value === undefined) {
+    return;
+  }
+  if (!isRecord(value) || !isModelAccessMode(value.mode) || !Array.isArray(value.models)) {
+    throw new ConfigError(
+      `${field} must be an object with mode "all", "allowlist", or "denylist" and a models array.`
+    );
+  }
+  if (value.models.length > MAX_MODEL_ACCESS_MODELS) {
+    throw new ConfigError(`${field}.models must contain at most ${MAX_MODEL_ACCESS_MODELS} entries.`);
+  }
+  const seen = new Set<string>();
+  for (const [index, model] of value.models.entries()) {
+    if (typeof model !== "string" || model.trim().length === 0) {
+      throw new ConfigError(`${field}.models[${index}] must be a non-empty model name.`);
+    }
+    if (model !== model.trim()) {
+      throw new ConfigError(`${field}.models[${index}] must not have surrounding whitespace.`);
+    }
+    if (model.length > 256) {
+      throw new ConfigError(`${field}.models[${index}] must be 256 characters or fewer.`);
+    }
+    if (/[\u0000-\u001f\u007f]/.test(model)) {
+      throw new ConfigError(`${field}.models[${index}] must be a printable model name.`);
+    }
+    if (MODEL_ACCESS_WILDCARD_PATTERN.test(model)) {
+      throw new ConfigError(`${field}.models[${index}] must be an exact model name; wildcards are not supported.`);
+    }
+    if (seen.has(model)) {
+      throw new ConfigError(`${field}.models contains a duplicate model: ${model}.`);
+    }
+    seen.add(model);
+  }
+  if (value.mode === "all" && value.models.length > 0) {
+    throw new ConfigError(`${field}.models must be empty when mode is "all".`);
+  }
+  if (value.mode !== "all" && value.models.length === 0) {
+    throw new ConfigError(`${field}.models must contain at least one model when mode is "${value.mode}".`);
+  }
+}
+
+function cloneModelAccess(policy: ModelAccessPolicy): ModelAccessPolicy {
+  return { mode: policy.mode, models: [...policy.models] };
+}
+
+/**
+ * Merge an optional model access policy. `undefined` keeps the baseline,
+ * `null` clears it, and an object replaces it wholesale (lists are not merged,
+ * because a policy is one allow/deny statement).
+ */
+function readModelAccess(
+  value: unknown,
+  fallback: ModelAccessPolicy | undefined,
+  field: string
+): ModelAccessPolicy | undefined {
+  if (value === undefined) {
+    return fallback ? cloneModelAccess(fallback) : undefined;
+  }
+  if (value === null) {
+    return undefined;
+  }
+  if (!isRecord(value)) {
+    throw new ConfigError(`${field} must be a JSON object or null.`);
+  }
+  if (typeof value.mode !== "string") {
+    throw new ConfigError(`${field}.mode must be "all", "allowlist", or "denylist".`);
+  }
+  if (value.models !== undefined && !Array.isArray(value.models)) {
+    throw new ConfigError(`${field}.models must be an array of model names.`);
+  }
+  const models = (value.models ?? []).map((item, index) => {
+    if (typeof item !== "string") {
+      throw new ConfigError(`${field}.models[${index}] must be a string.`);
+    }
+    return item.trim();
+  });
+  const policy: ModelAccessPolicy = { mode: value.mode as ModelAccessMode, models };
+  validateModelAccess(policy, field);
+  return policy;
+}
+
 function validateClaudeModelMap(modelMap: ClaudeModelMap): void {
   for (const role of CLAUDE_MODEL_MAP_ROLES) {
     validateOptionalModelName(modelMap[role] ?? "", `claude.model_map.${role}`);
@@ -494,6 +584,7 @@ function mergeUpstreamConfig(
   patch: Record<string, unknown>
 ): UpstreamConfig & { model_override: string } {
   const apiKeys = mergeApiKeys(patch.api_keys, base.api_keys);
+  const modelAccess = readModelAccess(patch.model_access, base.model_access, "model_access");
   const priority = readApiKeyPriority(patch.api_key_priority, base.api_key_priority, "api_key_priority");
   const oauthId = patch.oauth_account_id === undefined ? base.oauth_account_id
     : patch.oauth_account_id === null || patch.oauth_account_id === "" ? undefined
@@ -514,7 +605,8 @@ function mergeUpstreamConfig(
     extra_headers: readExtraHeaders(patch.extra_headers, base.extra_headers),
     proxy_url: readString(patch.proxy_url, base.proxy_url),
     upstream_protocol: readUpstreamProtocol(patch.upstream_protocol, base.upstream_protocol),
-    model_override: readString(patch.model_override, base.model_override ?? "")
+    model_override: readString(patch.model_override, base.model_override ?? ""),
+    ...(modelAccess ? { model_access: modelAccess } : {})
   };
 }
 
@@ -545,6 +637,7 @@ function mergeApiKeys(
     const id = readString(entry.id, "");
     const existing = baseline.get(id);
     const priority = readApiKeyPriority(entry.priority, existing?.priority, `api_keys[${index}].priority`);
+    const modelAccess = readModelAccess(entry.model_access, existing?.model_access, `api_keys[${index}].model_access`);
     return {
       id,
       label: readString(entry.label, existing?.label ?? ""),
@@ -552,7 +645,8 @@ function mergeApiKeys(
         ? readString(entry.api_key, "")
         : existing?.api_key ?? "",
       enabled: typeof entry.enabled === "boolean" ? entry.enabled : existing?.enabled ?? true,
-      ...(priority !== undefined ? { priority } : {})
+      ...(priority !== undefined ? { priority } : {}),
+      ...(modelAccess ? { model_access: modelAccess } : {})
     };
   });
 

@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import { profileIdHeader } from "./profile-id-header.js";
 import type { RouteKind } from "../shared/types.js";
 import { ConfigError } from "./config.js";
+import { ModelAccessDeniedError } from "./model-access.js";
 import { prepareOAuthRequest } from "./oauth-transport.js";
 import { waitForRequestPreparation } from "./request-preparation.js";
 import { createCodexResponseTransform } from "./oauth-response.js";
@@ -154,8 +155,17 @@ export async function proxyClaudeRequest(
         method: req.method ?? "GET"
       });
     liveRequests.annotate(requestId, { route: "claude", profile_id: routing.profileId, phase: "preparing" });
+    const mappedClaudeModel = routing.sceneModel ??
+      resolveClaudeMappedModel(transaction.sourceModel, routing.config, transaction.rawBody) ??
+      transaction.sourceModel;
     if (claudeKeyPool) {
-      claudeKeySelection = claudeKeyPool.select(config, routing.profileId, req.headers, !modelList);
+      claudeKeySelection = claudeKeyPool.select(
+        config,
+        routing.profileId,
+        req.headers,
+        !modelList,
+        modelList ? null : mappedClaudeModel
+      );
     }
     if (claudeKeySelection) {
       config = {
@@ -204,9 +214,7 @@ export async function proxyClaudeRequest(
         rotation_opt_out: config.claude.primary.rotation_opt_out === true
       });
     }
-    transaction.targetModel = routing.sceneModel ??
-      resolveClaudeMappedModel(transaction.sourceModel, config, transaction.rawBody) ??
-      transaction.sourceModel;
+    transaction.targetModel = mappedClaudeModel;
     const upstreamProtocol = config.claude.primary.upstream_protocol;
     const normalizedUpstreamPath = upstreamPathForEndpoint(req.method ?? "POST", upstreamPath, "anthropic", upstreamProtocol);
     const countTokens = upstreamPath === "/v1/messages/count_tokens" || upstreamPath === "/messages/count_tokens";
@@ -467,7 +475,9 @@ export async function proxyClaudeRequest(
     transaction.errorSummary = summaryForError(error);
     if (!res.headersSent) {
       sendTransactionJson(transaction, res, {
-        error: error instanceof UnsupportedClientProtocolError
+        error: error instanceof ModelAccessDeniedError
+          ? { type: "invalid_request_error", code: error.code, message: transaction.errorSummary }
+          : error instanceof UnsupportedClientProtocolError
           ? { type: "invalid_request_error", code: "unsupported_protocol", message: transaction.errorSummary }
           : transaction.errorSummary,
         request_id: requestId
@@ -559,6 +569,7 @@ function claudeKeyReasonLabel(reason: ClaudeKeySelectionReason | undefined): str
     case "priority_fill": return "优先级按序";
     case "priority_spread": return "优先级轮转";
     case "recovering": return "候选均在冷却，选择最早恢复";
+    case "model_not_available": return "模型访问策略拒绝";
     default: return "默认";
   }
 }
