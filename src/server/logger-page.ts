@@ -63,10 +63,8 @@ function readPageSnapshot(db: DatabaseSync, options: LogPageOptions): RequestLog
 }
 
 function readFilteredFacets(db: DatabaseSync, options: LogPageOptions): Pick<RequestLogPage, "total" | "counts" | "status_counts" | "host_counts" | "model_counts"> {
-  const matching = buildWhereClause({
+  const baseFilters = {
     search: options.search,
-    drilldown: options.drilldown,
-    responseModel: options.responseModel,
     keyName: options.keyName,
     minDurationMs: options.minDurationMs,
     maxDurationMs: options.maxDurationMs,
@@ -84,29 +82,17 @@ function readFilteredFacets(db: DatabaseSync, options: LogPageOptions): Pick<Req
     searchRecovery: options.searchRecovery,
     claudeScene: options.claudeScene,
     profileId: options.profileId
+  };
+  const matching = buildWhereClause({
+    ...baseFilters,
+    drilldown: options.drilldown,
+    responseModel: options.responseModel
   });
   // The model facet keeps the other raw filters and route/status/host, but
   // drops the model filter itself so the picker can list every model in scope.
   const modelBase = buildWhereClause({
-    search: options.search,
-    drilldown: options.drilldown ? { ...options.drilldown, model: undefined } : undefined,
-    keyName: options.keyName,
-    minDurationMs: options.minDurationMs,
-    maxDurationMs: options.maxDurationMs,
-    minFirstTokenMs: options.minFirstTokenMs,
-    maxFirstTokenMs: options.maxFirstTokenMs,
-    minPostFirstTokenMs: options.minPostFirstTokenMs,
-    maxPostFirstTokenMs: options.maxPostFirstTokenMs,
-    minGenerationTps: options.minGenerationTps,
-    maxGenerationTps: options.maxGenerationTps,
-    outcome: options.outcome,
-    resultCategory: options.resultCategory,
-    endpoint: options.endpoint,
-    statusCode: options.statusCode,
-    errorSummary: options.errorSummary,
-    searchRecovery: options.searchRecovery,
-    claudeScene: options.claudeScene,
-    profileId: options.profileId
+    ...baseFilters,
+    drilldown: options.drilldown ? { ...options.drilldown, model: undefined } : undefined
   });
   const total = buildFacetWhereClause(options);
   const routes = buildFacetWhereClause({ status: options.status, host: options.host });

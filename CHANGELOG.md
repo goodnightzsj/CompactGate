@@ -1,3 +1,11 @@
+## 2027-01-01 · 共享统计行读取器与日志页筛选基底（Round 146）
+
+`logger-analytics.ts` 中 `by_model` / `by_profile` 的用量字段、`by_model` / `by_endpoint` / 趋势桶的分位数字段、以及两张直方图的桶计数各自重复展开同一组字段映射；`logger-page.ts` 的 `readFilteredFacets` 也把 20 个筛选字段写了两遍（`matching` 与 `modelBase`）。本轮把它们收敛为单一映射。
+
+- `src/server/logger-analytics.ts`：新增 `readUsageRow(row)`（`by_model` 与 `by_profile` 共用的 10 个用量聚合字段）、`readPercentilePairFields(percentiles)`（延迟四项 P50/P95）、`readPercentileFields(percentiles)`（在前者上追加生成速率两项，供趋势桶与 `by_model` 使用）、`readBucketCounts(rows, bucketCount)`（两张直方图共用的桶计数）。`by_model` 仍在共用字段之后按原顺序追加 `average_first_token_ms` / `average_post_first_token_ms` / `average_generation_tps`，`by_profile` 追加 `average_generation_tps`，`by_endpoint` 使用无生成速率的配对字段，输出键与顺序不变。
+- `src/server/logger-page.ts`：`readFilteredFacets` 抽出 `baseFilters`（search、keyName、时长 / 首 token / post-first-token / 生成速率阈值、outcome、resultCategory、endpoint、statusCode、errorSummary、searchRecovery、claudeScene、profileId），`matching` 追加 `drilldown` + `responseModel`，`modelBase` 追加去掉 `model` 的 `drilldown`。`buildWhereClause` 内部按固定顺序生成条件与参数，输出 SQL 与绑定顺序不变。
+- 改动：`logger-analytics.ts` +76 / −75（922 行），`logger-page.ts` +8 / −22（净 −13 行）。
+
 ## 2027-01-01 · 日志统计 SQL 词汇独立模块（Round 145）
 
 `src/server/logger-analytics.ts` 中部内联了整套统计 SQL 词汇：token 有效值与派生表达式（`validToken`、`CACHE_READ_TOTAL`、`TOTAL_INPUT`、`EFFECTIVE_TOTAL` 等）、行投影 `analyticsRowsSql`、`METRIC_SQL`，以及四张直方图的桶定义与 `CASE` 桶键（其中三段只是把同一模板换成不同列名）。本轮把这部分拆到 `src/server/logger-analytics-sql.ts`，并用 `bucketKeySql(column, upperBounds)` 统一四段桶键生成。

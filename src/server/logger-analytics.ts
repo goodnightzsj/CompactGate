@@ -45,7 +45,9 @@ import {
 import {
   readDimensionPercentiles,
   readRangePercentiles,
-  readTrendPercentiles
+  readTrendPercentiles,
+  type PercentileSet,
+  type PercentileSummary
 } from "./logger-analytics-percentiles.js";
 
 export type LogStatsOptions = LogStatsSnapshot["range"] & {
@@ -256,19 +258,8 @@ function readStatsSnapshot(db: DatabaseSync, options: LogStatsOptions): LogAnaly
   const summaryMetric = readMetric(rows.find(row => row.dimension === "summary")!);
   const dailyRows = new Map(rows.filter(row => row.dimension === "day").map(row => [row.key1, row]));
   const trendPercentileRows = readTrendPercentiles(db, options.from, options.to, filter, calendar);
-  const trendPercentiles = (key: string, bucket: "hourly" | "daily"): LogTrendPercentiles => {
-    const metrics = trendPercentileRows[bucket].get(key);
-    return {
-      duration_p50_ms: metrics?.duration_ms?.p50 ?? null,
-      duration_p95_ms: metrics?.duration_ms?.p95 ?? null,
-      first_token_p50_ms: metrics?.first_token_ms?.p50 ?? null,
-      first_token_p95_ms: metrics?.first_token_ms?.p95 ?? null,
-      post_first_token_p50_ms: metrics?.post_first_token_ms?.p50 ?? null,
-      post_first_token_p95_ms: metrics?.post_first_token_ms?.p95 ?? null,
-      generation_p50_tps: metrics?.generation_tps?.p50 ?? null,
-      generation_p95_tps: metrics?.generation_tps?.p95 ?? null
-    };
-  };
+  const trendPercentiles = (key: string, bucket: "hourly" | "daily"): LogTrendPercentiles =>
+    readPercentileFields(trendPercentileRows[bucket].get(key));
 
   // The model picker keeps every model in the current scope so switching
   // models never requires clearing the filter first; only the model filter
@@ -317,16 +308,7 @@ function readStatsSnapshot(db: DatabaseSync, options: LogStatsOptions): LogAnaly
     } : {}),
     by_model: models.map((row) => ({
       model: readString(row.key1),
-      requests: readNumber(row.requests),
-      error_requests: readNumber(row.error_requests),
-      usage_observed_requests: readNumber(row.usage_observed_requests),
-      input_tokens: readNumber(row.input_tokens),
-      output_tokens: readNumber(row.output_tokens),
-      cache_read_tokens: readNumber(row.cache_read_tokens),
-      cache_creation_tokens: readNumber(row.cache_creation_tokens),
-      reasoning_tokens: readNumber(row.reasoning_tokens),
-      total_tokens: readNumber(row.total_tokens),
-      average_duration_ms: readFiniteNumber(row.average_duration_ms),
+      ...readUsageRow(row),
       average_first_token_ms: readFiniteNumber(row.average_first_token_ms),
       average_post_first_token_ms: readFiniteNumber(row.average_post_first_token_ms),
       average_generation_tps: readFiniteNumber(row.average_generation_tps)
@@ -339,16 +321,7 @@ function readStatsSnapshot(db: DatabaseSync, options: LogStatsOptions): LogAnaly
     by_profile: profiles.map((row) => ({
       profile_id: readString(row.key1),
       profile_name: readString(row.key2),
-      requests: readNumber(row.requests),
-      error_requests: readNumber(row.error_requests),
-      usage_observed_requests: readNumber(row.usage_observed_requests),
-      input_tokens: readNumber(row.input_tokens),
-      output_tokens: readNumber(row.output_tokens),
-      cache_read_tokens: readNumber(row.cache_read_tokens),
-      cache_creation_tokens: readNumber(row.cache_creation_tokens),
-      reasoning_tokens: readNumber(row.reasoning_tokens),
-      total_tokens: readNumber(row.total_tokens),
-      average_duration_ms: readFiniteNumber(row.average_duration_ms),
+      ...readUsageRow(row),
       average_generation_tps: readFiniteNumber(row.average_generation_tps)
     }))
   };
@@ -367,42 +340,23 @@ function readStatsSnapshot(db: DatabaseSync, options: LogStatsOptions): LogAnaly
     ...common,
     by_model: common.by_model.map((row) => {
       const percentiles = modelPercentiles.get(row.model);
-      const duration = percentiles?.duration_ms;
-      const firstToken = percentiles?.first_token_ms;
-      const postFirstToken = percentiles?.post_first_token_ms;
-      const generation = percentiles?.generation_tps;
       return {
         ...row,
-        duration_p50_ms: duration?.p50 ?? null,
-        duration_p95_ms: duration?.p95 ?? null,
-        first_token_p50_ms: firstToken?.p50 ?? null,
-        first_token_p95_ms: firstToken?.p95 ?? null,
-        post_first_token_p50_ms: postFirstToken?.p50 ?? null,
-        post_first_token_p95_ms: postFirstToken?.p95 ?? null,
-        generation_p50_tps: generation?.p50 ?? null,
-        generation_p95_tps: generation?.p95 ?? null,
-        duration_samples: duration?.samples ?? 0,
-        first_token_samples: firstToken?.samples ?? 0,
-        post_first_token_samples: postFirstToken?.samples ?? 0,
-        generation_samples: generation?.samples ?? 0
+        ...readPercentileFields(percentiles),
+        duration_samples: percentiles?.duration_ms.samples ?? 0,
+        first_token_samples: percentiles?.first_token_ms.samples ?? 0,
+        post_first_token_samples: percentiles?.post_first_token_ms.samples ?? 0,
+        generation_samples: percentiles?.generation_tps.samples ?? 0
       };
     }),
     by_endpoint: endpoints.map((row) => {
       const percentiles = endpointPercentiles.get(readString(row.key1));
-      const duration = percentiles?.duration_ms;
-      const firstToken = percentiles?.first_token_ms;
-      const postFirstToken = percentiles?.post_first_token_ms;
       return {
         ...endpointBase(row),
-        duration_p50_ms: duration?.p50 ?? null,
-        duration_p95_ms: duration?.p95 ?? null,
-        first_token_p50_ms: firstToken?.p50 ?? null,
-        first_token_p95_ms: firstToken?.p95 ?? null,
-        post_first_token_p50_ms: postFirstToken?.p50 ?? null,
-        post_first_token_p95_ms: postFirstToken?.p95 ?? null,
-        duration_samples: duration?.samples ?? 0,
-        first_token_samples: firstToken?.samples ?? 0,
-        post_first_token_samples: postFirstToken?.samples ?? 0
+        ...readPercentilePairFields(percentiles),
+        duration_samples: percentiles?.duration_ms.samples ?? 0,
+        first_token_samples: percentiles?.first_token_ms.samples ?? 0,
+        post_first_token_samples: percentiles?.post_first_token_ms.samples ?? 0
       };
     }),
     range: options,
@@ -795,28 +749,75 @@ function readFiniteNumber(value: unknown): number | null {
   return typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : null;
 }
 
-function readHistogram(rows: Array<Record<string, unknown>>): LogDurationBucket[] {
-  return DURATION_BUCKETS.map((bucket, index) => {
+/** Usage aggregates shared by `by_model` and `by_profile` rows (both carry no `normal_requests`). */
+function readUsageRow(row: Record<string, unknown>) {
+  return {
+    requests: readNumber(row.requests),
+    error_requests: readNumber(row.error_requests),
+    usage_observed_requests: readNumber(row.usage_observed_requests),
+    input_tokens: readNumber(row.input_tokens),
+    output_tokens: readNumber(row.output_tokens),
+    cache_read_tokens: readNumber(row.cache_read_tokens),
+    cache_creation_tokens: readNumber(row.cache_creation_tokens),
+    reasoning_tokens: readNumber(row.reasoning_tokens),
+    total_tokens: readNumber(row.total_tokens),
+    average_duration_ms: readFiniteNumber(row.average_duration_ms)
+  };
+}
+
+type PercentileLookup = Partial<Record<keyof PercentileSet, Pick<PercentileSummary, "p50" | "p95">>>;
+
+/** Latency P50/P95 fields for models and endpoints (the two lists without generation samples). */
+function readPercentilePairFields(percentiles: PercentileLookup | undefined) {
+  const duration = percentiles?.duration_ms;
+  const firstToken = percentiles?.first_token_ms;
+  const postFirstToken = percentiles?.post_first_token_ms;
+  return {
+    duration_p50_ms: duration?.p50 ?? null,
+    duration_p95_ms: duration?.p95 ?? null,
+    first_token_p50_ms: firstToken?.p50 ?? null,
+    first_token_p95_ms: firstToken?.p95 ?? null,
+    post_first_token_p50_ms: postFirstToken?.p50 ?? null,
+    post_first_token_p95_ms: postFirstToken?.p95 ?? null
+  };
+}
+
+/** Full P50/P95 set including generation rate, used by trend buckets and model rows. */
+function readPercentileFields(percentiles: PercentileLookup | undefined) {
+  const generation = percentiles?.generation_tps;
+  return {
+    ...readPercentilePairFields(percentiles),
+    generation_p50_tps: generation?.p50 ?? null,
+    generation_p95_tps: generation?.p95 ?? null
+  };
+}
+
+function readBucketCounts(rows: Array<Record<string, unknown>>, bucketCount: number) {
+  return Array.from({ length: bucketCount }, (_, index) => {
     const row = rows.find(candidate => candidate.key1 === String(index));
     return {
-      min_ms: bucket.min_ms,
-      max_ms: bucket.max_ms,
       requests: row ? readNumber(row.requests) : 0,
       error_requests: row ? readNumber(row.error_requests) : 0
     };
   });
 }
 
+function readHistogram(rows: Array<Record<string, unknown>>): LogDurationBucket[] {
+  const counts = readBucketCounts(rows, DURATION_BUCKETS.length);
+  return DURATION_BUCKETS.map((bucket, index) => ({
+    min_ms: bucket.min_ms,
+    max_ms: bucket.max_ms,
+    ...counts[index]
+  }));
+}
+
 function readSpeedHistogram(rows: Array<Record<string, unknown>>): LogSpeedBucket[] {
-  return GENERATION_TPS_BUCKETS.map((bucket, index) => {
-    const row = rows.find(candidate => candidate.key1 === String(index));
-    return {
-      min_tps: bucket.min_tps,
-      max_tps: bucket.max_tps,
-      requests: row ? readNumber(row.requests) : 0,
-      error_requests: row ? readNumber(row.error_requests) : 0
-    };
-  });
+  const counts = readBucketCounts(rows, GENERATION_TPS_BUCKETS.length);
+  return GENERATION_TPS_BUCKETS.map((bucket, index) => ({
+    min_tps: bucket.min_tps,
+    max_tps: bucket.max_tps,
+    ...counts[index]
+  }));
 }
 
 type SlowestRequest = LogStatsSnapshot["slowest_requests"][number];
