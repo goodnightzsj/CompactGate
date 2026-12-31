@@ -32,11 +32,14 @@ import {
 import {
   DURATION_BUCKETS,
   GENERATION_TPS_BUCKETS,
-  analyticsRowsSql,
+  RETAINED_RANGE_SQL,
+  SLOWEST_QUERIES,
   modelOptionsSql,
   searchRecoverySql,
+  slowestListsSql,
   statsSnapshotSql,
-  summaryMetricSql
+  summaryMetricSql,
+  type SlowestKind
 } from "./logger-analytics-sql.js";
 import {
   readDimensionPercentiles,
@@ -112,7 +115,6 @@ function scopeOptions(scope: StatsScopeInput): StatsScopeInput {
   };
 }
 
-const SLOWEST_REQUEST_LIMIT = 5;
 
 export function readLogStats(db: DatabaseSync, options: LogStatsOptions & { view: "usage" }): LogUsageStatsSnapshot;
 export function readLogStats(db: DatabaseSync, options: LogStatsOptions & { view?: undefined }): LogStatsSnapshot;
@@ -133,10 +135,7 @@ function readStatsSnapshot(db: DatabaseSync, options: LogStatsOptions): LogAnaly
   const filter = statsScopeFilter(options);
   const calendar = options.calendar_tz ? calendarGroups(options.from, options.to, options.calendar_tz) : null;
   const generatedAt = new Date().toISOString();
-  const retained = db.prepare(
-    `SELECT (SELECT MIN(time) FROM request_logs) AS oldest_at,
-      (SELECT MAX(time) FROM request_logs) AS newest_at`
-  ).get() as Record<string, unknown>;
+  const retained = db.prepare(RETAINED_RANGE_SQL).get() as Record<string, unknown>;
 
   // One ephemeral projection per query, not a cache shared across snapshots.
   const statement = db.prepare(statsSnapshotSql(filter.sql, calendar?.offsetSql ?? null, options.view));
@@ -691,22 +690,6 @@ function readSpeedHistogram(rows: Array<Record<string, unknown>>): LogSpeedBucke
 type SlowestRequest = LogStatsSnapshot["slowest_requests"][number];
 type SlowestGenerationRequest = LogStatsSnapshot["slowest_generation_requests"][number];
 
-const SLOWEST_QUERIES = {
-  duration: { column: "duration_ms", where: "duration_ms IS NOT NULL", direction: "DESC" },
-  first_token: {
-    column: "first_token_ms",
-    where: "first_token_ms IS NOT NULL AND duration_ms IS NOT NULL",
-    direction: "DESC"
-  },
-  post_first_token: { column: "post_first_token_ms", where: "post_first_token_ms IS NOT NULL", direction: "DESC" },
-  generation: { column: "generation_tps", where: "generation_tps IS NOT NULL", direction: "ASC" }
-} as const;
-
-type SlowestKind = keyof typeof SLOWEST_QUERIES;
-
-// The four "slowest" lists share one scan: analytics_rows is materialized once
-// and each list ranks its own valid subset in a branch, keeping its top rows
-// with an explicit position so branch output order never matters.
 function readSlowestLists(
   db: DatabaseSync,
   options: LogStatsOptions
@@ -717,28 +700,8 @@ function readSlowestLists(
   generation: SlowestGenerationRequest[];
 } {
   const filter = statsScopeFilter(options);
-  const kinds = Object.keys(SLOWEST_QUERIES) as SlowestKind[];
-  const branches = kinds.map((kind) => {
-    const query = SLOWEST_QUERIES[kind];
-    return `${kind} AS (
-      SELECT '${kind}' AS kind, ranked.position, ranked.request_id, ranked.time, ranked.status, ranked.route,
-        ranked.endpoint, ranked.response_model, ranked.is_error, ranked.duration_ms, ranked.first_token_ms,
-        ranked.generation_tps
-      FROM (
-        SELECT request_id, time, status, route, endpoint, response_model, is_error, duration_ms, first_token_ms,
-          generation_tps,
-          ROW_NUMBER() OVER (ORDER BY ${query.column} ${query.direction}, time DESC, request_id) AS position
-        FROM analytics_rows
-        WHERE ${query.where}
-      ) AS ranked
-      WHERE ranked.position <= ${SLOWEST_REQUEST_LIMIT}
-    )`;
-  }).join(",\n    ");
-  const rows = db.prepare(`
-    WITH analytics_rows AS MATERIALIZED (${analyticsRowsSql(filter.sql)}),
-    ${branches}
-    SELECT * FROM ${kinds.join(" UNION ALL SELECT * FROM ")}
-  `).all(options.from, options.to, ...filter.params) as Array<Record<string, unknown>>;
+  const rows = db.prepare(slowestListsSql(filter.sql))
+    .all(options.from, options.to, ...filter.params) as Array<Record<string, unknown>>;
   const lists = {
     duration: [] as SlowestRequest[],
     first_token: [] as SlowestRequest[],

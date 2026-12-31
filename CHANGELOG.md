@@ -1,3 +1,9 @@
+## 2027-01-01 · 慢查询与保留区间 SQL 迁入 SQL 词汇模块（Round 153）
+
+- `src/server/logger-analytics-sql.ts`（300 → 348 行）：新增 `RETAINED_RANGE_SQL`、`SLOWEST_QUERIES`（四类排名的列 / 有效条件 / 方向）、`SlowestKind` 与 `slowestListsSql(filterSql)`（物化 `analytics_rows` 一次，四个 `ROW_NUMBER()` 排名分支按 position 截取前 5 条后 `UNION ALL`）。
+- `src/server/logger-analytics.ts`（790 → 753 行）：删除 `SLOWEST_REQUEST_LIMIT`、`SLOWEST_QUERIES`、`SlowestKind` 与分支构造，改为调用 `RETAINED_RANGE_SQL` / `slowestListsSql`；移除不再使用的 `analyticsRowsSql` 导入。统计 SQL 文本全部集中到 SQL 模块。
+- 行为不变：脚本核对保留区间查询、分支构造与最终 SQL 模板与 HEAD 逐字一致；参数绑定顺序不变。
+
 ## 2027-01-01 · 复用共享分析指标类型（Round 152）
 
 - `src/ui/analytics/analytics-data.ts`（+2 / −24）：`AnalyticsTrendPoint` 由手抄 22 个字段改为 `LogStatsMetric & Required<LogTrendPercentiles> & { key: string; label: string }`，字段集合与必填性一致。
