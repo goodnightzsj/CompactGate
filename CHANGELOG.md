@@ -1,3 +1,11 @@
+## 2027-01-01 · 最慢请求列表改为有界 top-N 排序（Round 165）
+
+`slowestListsSql` 的四个「最慢」分支此前对 `analytics_rows` 的每个有效子集整体计算 `ROW_NUMBER() OVER (ORDER BY ...)` 再按 `position <= 5` 过滤，SQLite 需要先排序全部行（10 万行基准约 393ms）。
+
+- `src/server/logger-analytics-sql.ts`（+11 / −9，375 → 377 行）：每个分支改为在子查询内 `ORDER BY <metric> <direction>, time DESC, request_id LIMIT 5`（SQLite 有界 top-N 排序只保留 5 行），外层对至多 5 行计算 `ROW_NUMBER()` 生成 `position`，输出列与排序语义（方向、`time DESC`、`request_id ASC` 平局规则）保持不变。
+- 行为不变：随机 4000 行（含重复时间戳与重复指标值的平局场景）× 11 组筛选/视图与旧实现快照逐项比对一致。
+- 基准（合成 10 万行 / 30 天）：`slowestListsSql` 393ms → 155ms；完整统计快照中位耗时 1537ms → 1164ms。
+
 ## 2027-01-01 · 百分位引擎改为单次扫描 + JS 排序（Round 164）
 
 统计快照此前执行三条独立的 SQL 百分位查询：趋势（`readTrendPercentiles`，按小时/日分区 8 个窗口分支）、模型与端点（`readDimensionPercentiles`，8 个窗口分支）、范围（`readRangePercentiles`，4 个窗口分支）。每条都重新扫描 `request_logs` 并重算 `post_first_token_ms` / `generation_tps` 表达式，20 个 `ROW_NUMBER()` 窗口排序占满统计耗时的大头；上一周期的 `readRangeSummary` 同样把指标与 4 个窗口分支合并为一条重查询。

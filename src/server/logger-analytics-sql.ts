@@ -277,24 +277,26 @@ export const SLOWEST_QUERIES = {
 export type SlowestKind = keyof typeof SLOWEST_QUERIES;
 
 /** The four "slowest" lists share one scan: analytics_rows is materialized once
- * and each list ranks its own valid subset in a branch, keeping its top rows
- * with an explicit position so branch output order never matters. */
+ * and each list keeps its top rows in a branch with an inner ORDER BY ... LIMIT
+ * (a bounded top-N sort instead of ranking the whole range) and an outer
+ * ROW_NUMBER position so branch output order never matters. */
 export function slowestListsSql(filterSql: string): string {
   const kinds = Object.keys(SLOWEST_QUERIES) as SlowestKind[];
   const branches = kinds.map((kind) => {
     const query = SLOWEST_QUERIES[kind];
+    const order = `${query.column} ${query.direction}, time DESC, request_id`;
     return `${kind} AS (
-      SELECT '${kind}' AS kind, ranked.position, ranked.request_id, ranked.time, ranked.status, ranked.route,
-        ranked.endpoint, ranked.response_model, ranked.is_error, ranked.duration_ms, ranked.first_token_ms,
-        ranked.generation_tps
+      SELECT '${kind}' AS kind, ROW_NUMBER() OVER (ORDER BY ${order}) AS position,
+        request_id, time, status, route, endpoint, response_model, is_error, duration_ms, first_token_ms,
+        generation_tps
       FROM (
         SELECT request_id, time, status, route, endpoint, response_model, is_error, duration_ms, first_token_ms,
-          generation_tps,
-          ROW_NUMBER() OVER (ORDER BY ${query.column} ${query.direction}, time DESC, request_id) AS position
+          post_first_token_ms, generation_tps
         FROM analytics_rows
         WHERE ${query.where}
-      ) AS ranked
-      WHERE ranked.position <= ${SLOWEST_REQUEST_LIMIT}
+        ORDER BY ${order}
+        LIMIT ${SLOWEST_REQUEST_LIMIT}
+      )
     )`;
   }).join(",\n    ");
   return `
