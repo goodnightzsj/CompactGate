@@ -23,7 +23,7 @@ import {
   formatMetricNumber,
   formatShortDateTime
 } from "../shared/format.js";
-import { cacheHitRate, durationBucketLabel, formatGenerationSpeed, speedBucketLabel, type AnalyticsRouteFilter, type AnalyticsSceneFilter, type AnalyticsTrendPoint, type HourlyProfileBucket, type SortPreference } from "./analytics-data.js";
+import { cacheHitRate, durationBucketLabel, formatGenerationSpeed, speedBucketLabel, type AnalyticsRouteFilter, type AnalyticsSceneFilter, type AnalyticsStatusFilter, type AnalyticsTrendPoint, type HourlyProfileBucket, type SortPreference } from "./analytics-data.js";
 
 /** Route scope choices shared by the dashboard and usage filter bars. */
 export const ROUTE_FILTER_OPTIONS: ReadonlyArray<{ value: AnalyticsRouteFilter; label: string }> = [
@@ -37,6 +37,13 @@ export const ROUTE_FILTER_OPTIONS: ReadonlyArray<{ value: AnalyticsRouteFilter; 
 export const SCENE_FILTER_OPTIONS: ReadonlyArray<{ value: AnalyticsSceneFilter; label: string; meta?: string }> = [
   { value: "all", label: "全部场景" },
   ...CLAUDE_SCENES.map((scene) => ({ value: scene, label: CLAUDE_SCENE_LABELS[scene], meta: scene }))
+];
+
+/** Request status scope choices shared by the dashboard and usage filter bars. */
+export const STATUS_FILTER_OPTIONS: ReadonlyArray<{ value: AnalyticsStatusFilter; label: string }> = [
+  { value: "all", label: "全部状态" },
+  { value: "normal", label: "正常" },
+  { value: "error", label: "错误" }
 ];
 
 export interface AnalyticsProfileOption {

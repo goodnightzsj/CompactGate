@@ -139,6 +139,47 @@ describe("log stats API", () => {
     }
   });
 
+  it("scopes statistics to normal or error requests and rejects unknown status values", async () => {
+    const app = await startApp();
+    const from = "2026-08-07T00:00:00.000Z";
+    const to = "2026-08-08T00:00:00.000Z";
+    const db = new DatabaseSync(path.join(app.dir, "compactgate-logs.sqlite"));
+    try {
+      const insert = db.prepare(`INSERT INTO request_logs (time, route, method, path, status, duration_ms, upstream_host, request_id, total_tokens, error_summary)
+        VALUES (?, ?, 'POST', ?, ?, ?, 'synthetic.invalid', ?, ?, ?)`);
+      insert.run(from, "primary", "/v1/responses", 200, 10, "st-normal-1", 5, null);
+      insert.run(from, "claude", "/v1/messages", 200, 30, "st-soft-1", 15, "soft failure");
+      insert.run(from, "claude", "/v1/messages", 502, 20, "st-error-1", 0, "upstream down");
+      insert.run(from, "primary", "/v1/responses", 500, 40, "st-error-2", 3, "boom");
+    } finally { db.close(); }
+    const base = `${app.url}/api/logs/stats?${new URLSearchParams({ from, to })}`;
+    const errors = await (await fetch(`${base}&status=error`)).json();
+    expect(errors.range).toMatchObject({ from, to, status: "error" });
+    expect(errors.summary).toMatchObject({ requests: 3, normal_requests: 0, error_requests: 3, total_tokens: 18 });
+    expect(errors.by_route).toEqual([
+      expect.objectContaining({ route: "claude", requests: 2 }),
+      expect.objectContaining({ route: "primary", requests: 1 })
+    ]);
+    expect((errors.slowest_requests as Array<{ request_id: string }>).map((row) => row.request_id))
+      .toEqual(["st-error-2", "st-soft-1", "st-error-1"]);
+    expect((await (await fetch(`${base}&status=error&route=claude`)).json()).summary.requests).toBe(2);
+    const normal = await (await fetch(`${base}&status=normal`)).json();
+    expect(normal.range).toMatchObject({ from, to, status: "normal" });
+    expect(normal.summary).toMatchObject({ requests: 1, normal_requests: 1, error_requests: 0, total_tokens: 5 });
+    const usage = await fetch(`${base}&view=usage&status=error&compare=previous`);
+    expect(usage.status).toBe(200);
+    expect(await usage.json()).toMatchObject({
+      view: "usage", range: expect.objectContaining({ from, to, status: "error" }), summary: { requests: 3, total_tokens: 18 }
+    });
+    for (const invalid of ["status=all", "status=", "status=ok"]) {
+      const response = await fetch(`${base}&${invalid}`);
+      expect(response.status).toBe(400);
+      await expect(response.json()).resolves.toMatchObject({
+        error: "logs stats status must be normal or error when supplied."
+      });
+    }
+  });
+
   it("scopes statistics to one routing profile and rejects oversized profile values", async () => {
     const app = await startApp();
     const from = "2026-08-07T00:00:00.000Z";

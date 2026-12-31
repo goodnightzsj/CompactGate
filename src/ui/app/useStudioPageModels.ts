@@ -178,9 +178,9 @@ export function useStudioPageModels({
       pageError: displayedPageError,
       profileOptions,
       onRetry: pageError || !configActions.exportError ? retryBootstrap : () => { void configActions.retryExport(); },
-      onLogDrilldown: ({ host, search, keyName, outcome, endpoint, statusCode, errorSummary, minDurationMs, maxDurationMs, minFirstTokenMs, maxFirstTokenMs, minPostFirstTokenMs, maxPostFirstTokenMs, minGenerationTps, maxGenerationTps, searchRecovery, scene, route, profile_id, ...filter }) => {
+      onLogDrilldown: ({ host, search, keyName, outcome, endpoint, statusCode, errorSummary, minDurationMs, maxDurationMs, minFirstTokenMs, maxFirstTokenMs, minPostFirstTokenMs, maxPostFirstTokenMs, minGenerationTps, maxGenerationTps, searchRecovery, scene, route, profile_id, status, ...filter }) => {
         logFeed.setRouteFilter(route ?? "all");
-        logFeed.setStatusFilter("all");
+        logFeed.setStatusFilter(status ?? "all");
         logFeed.setHostFilter(host ?? ALL_HOSTS_FILTER);
         logFeed.setSearchFilter(search ?? "");
         logFeed.setResponseModelFilter(undefined);

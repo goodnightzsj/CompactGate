@@ -1,3 +1,19 @@
+## 2026-12-31 · 仪表盘与用量页按请求状态筛选统计
+
+`/api/logs/stats` 新增 `status=normal|error` 筛选；仪表盘与用量页筛选栏新增“状态”下拉（全部状态 / 正常 / 错误），统计查询、深链与日志下钻都携带该筛选。
+
+- 共享类型（`src/shared/types.ts`）：`LogStatsSnapshot["range"]` 新增可选 `status?: LogStatusKind`。
+- 服务端（`src/server/logger-analytics.ts`、`src/server/api-log-routes.ts`）：
+  - `statsScopeFilter` 改为接收 `{ route, scene, profile_id, status }` 作用域对象；`status` 使用 `LOG_STANDALONE_ERROR_SQL` / `NOT ...` 追加条件，覆盖汇总、趋势、分桶、直方图、最慢列表、`search_recovery`、`previous` 与 `overview`（1 分钟 / 5 分钟 / 今日 / 保留累计）。
+  - `readOverview` 改为接收作用域对象，`scopeOptions` 统一把作用域传给嵌套的 5 分钟与上一周期查询；`common.range` 回显 `status`。
+  - `GET /api/logs/stats` 解析 `status`（仅 `normal` / `error`），非法或空值返回 400 `logs stats status must be normal or error when supplied.`。
+- 仪表盘与用量页（`analytics-data.ts`、`analytics-url.ts`、`AnalyticsShared.tsx`、`AnalyticsDashboardPage.tsx`、`UsageAnalyticsPage.tsx`）：
+  - `AnalyticsStatusFilter = "all" | LogStatusKind`、`STATUS_FILTER_OPTIONS`、`fetchLogStats` 第 9 参数 `status`、`useLogStats` 选项/缓存键/依赖加入 `status`。
+  - 两页筛选栏新增“状态”下拉；偏好写入 `#analytics?status=` / `#usage?status=`（`all` 不写入，非法忽略）；用量页 `matchesSelectedRange` 与表格 key 纳入状态，未加载时提示并禁用导出。
+  - 仪表盘作用域提示与“历史范围”标题追加状态；`trendPeriodLogFilter` 保留 `status`。
+- 下钻接线（`StudioPageOutlet.tsx`、`useStudioPageModels.ts`）：`LogDrilldownTarget` 新增 `status`，`onLogDrilldown` 写入 `statusFilter`（缺省清除）。
+- 测试：`test/log-stats-reader.test.ts`（状态作用域汇总/分桶/最慢/overview/previous/usage 与组合 route）、`test/server-log-analytics.scenarios.ts`（API 状态筛选、usage、非法值 400）、`test/ui-analytics-status-filter.test.tsx`（两页选择器/提示/下钻/导出门控）、`test/ui-analytics-url.test.tsx`、`test/ui-analytics.test.ts`、`test/ui-drilldown-route.test.tsx`。
+
 ## 2026-12-31 · 样本概览按 Claude 场景与搜索回退分组
 
 样本概览“分组方式”新增“Claude 场景”与“搜索回退”两个维度，可按场景或搜索回退触发原因聚合调用、失败率与耗时，并下钻日志或导出 CSV。

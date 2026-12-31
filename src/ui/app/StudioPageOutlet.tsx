@@ -1,6 +1,6 @@
 import { Component, Suspense, useRef, useState, type ComponentProps, type ReactNode } from "react";
 import type { StudioPage } from "../app-types.js";
-import type { ClaudeScene, LogDrilldownFilter, LogSearchRecoveryFilter, RequestLogEntry, RouteKind, StreamOutcome } from "../../shared/types.js";
+import type { ClaudeScene, LogDrilldownFilter, LogSearchRecoveryFilter, LogStatusKind, RequestLogEntry, RouteKind, StreamOutcome } from "../../shared/types.js";
 import type { LogSampleGroupTarget } from "../logs/LogSampleGroups.js";
 import { DashboardPage } from "../dashboard/DashboardPage.js";
 import type { ConfigDisplayScope } from "../config/ConfigPage.js";
@@ -44,6 +44,7 @@ type LogDrilldownTarget = LogDrilldownFilter & {
   scene?: ClaudeScene;
   route?: RouteKind;
   profile_id?: string | null;
+  status?: LogStatusKind;
 };
 
 export type StudioPageOutletProps = {

@@ -40,9 +40,15 @@ it("carries a drilldown route into the log route filter and resets it when absen
     expect(models.pageOutlet.logsPage.routeFilter).toBe("claude");
     expect(models.pageOutlet.logsPage.endpointFilter).toBe("/v1/messages");
     await act(async () => models.pageOutlet.onLogDrilldown({
+      from: "2026-08-07T00:00:00.000Z", to: "2026-08-08T00:00:00.000Z", route: "primary", status: "error"
+    }));
+    expect(models.pageOutlet.logsPage.statusFilter).toBe("error");
+    expect(models.pageOutlet.logsPage.routeFilter).toBe("primary");
+    await act(async () => models.pageOutlet.onLogDrilldown({
       from: "2026-08-07T00:00:00.000Z", to: "2026-08-08T00:00:00.000Z", route: "compact"
     }));
     expect(models.pageOutlet.logsPage.routeFilter).toBe("compact");
+    expect(models.pageOutlet.logsPage.statusFilter).toBe("all");
     await act(async () => models.pageOutlet.onLogDrilldown({
       from: "2026-08-07T00:00:00.000Z", to: "2026-08-08T00:00:00.000Z", profile_id: "codex-a"
     }));

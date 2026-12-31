@@ -511,6 +511,14 @@ function readLogStatsQuery(url: URL): LogStatsOptions {
     }
     profileId = profileIdParam === "" ? null : profileIdParam;
   }
+  const statusParam = url.searchParams.get("status");
+  let status: "normal" | "error" | undefined;
+  if (statusParam !== null) {
+    if (statusParam !== "normal" && statusParam !== "error") {
+      throw new ConfigError("logs stats status must be normal or error when supplied.");
+    }
+    status = statusParam;
+  }
   return {
     ...range,
     includeOverview: url.searchParams.get("overview") === "1",
@@ -518,7 +526,8 @@ function readLogStatsQuery(url: URL): LogStatsOptions {
     ...(compare === "previous" ? { compare } : {}),
     ...(route !== undefined ? { route } : {}),
     ...(scene !== undefined ? { scene } : {}),
-    ...(profileId !== undefined ? { profile_id: profileId } : {})
+    ...(profileId !== undefined ? { profile_id: profileId } : {}),
+    ...(status !== undefined ? { status } : {})
   };
 }
 

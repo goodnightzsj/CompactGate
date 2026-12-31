@@ -296,6 +296,35 @@ it("round-trips a Claude scene filter through the analytics and usage hashes", (
   expect(readUsagePreferencesFromHash(usagePreferencesHash(usageScoped, "#usage")!)).toEqual(usageScoped);
 });
 
+it("round-trips a request status filter through the analytics and usage hashes", () => {
+  expect(readAnalyticsPreferencesFromHash("#analytics?status=error")).toEqual({
+    ...DEFAULT_ANALYTICS, statusFilter: "error"
+  });
+  expect(readAnalyticsPreferencesFromHash("#analytics?status=unknown")).toBeNull();
+  expect(readAnalyticsPreferencesFromHash("#analytics?status=all")).toEqual({
+    ...DEFAULT_ANALYTICS, statusFilter: "all"
+  });
+  expect(analyticsPreferencesQuery({ ...DEFAULT_ANALYTICS, statusFilter: "error" })).toBe("status=error");
+  expect(analyticsPreferencesQuery({ ...DEFAULT_ANALYTICS, statusFilter: "all" })).toBe("");
+  const scoped = { ...DEFAULT_ANALYTICS, preset: "7d" as const, routeFilter: "claude" as const, statusFilter: "error" as const };
+  expect(analyticsPreferencesHash(scoped, "#analytics")).toBe("#analytics?preset=7d&route=claude&status=error");
+  expect(readAnalyticsPreferencesFromHash(analyticsPreferencesHash(scoped, "#analytics")!)).toEqual(scoped);
+
+  const defaults = { ...defaultUsageDates(), routeFilter: "all" as const };
+  const defaultSort = { key: "requests" as const, direction: "descending" as const };
+  expect(readUsagePreferencesFromHash("#usage?status=error")).toEqual({
+    ...defaults, granularity: "day", endpointMeasure: "requests", modelSort: defaultSort, statusFilter: "error"
+  });
+  expect(readUsagePreferencesFromHash("#usage?status=unknown")).toBeNull();
+  const usageScoped = {
+    ...defaults, granularity: "day" as const, endpointMeasure: "requests" as const,
+    modelSort: defaultSort, statusFilter: "error" as const
+  };
+  expect(usagePreferencesQuery(usageScoped)).toBe("status=error");
+  expect(usagePreferencesHash(usageScoped, "#usage")).toBe("#usage?status=error");
+  expect(readUsagePreferencesFromHash(usagePreferencesHash(usageScoped, "#usage")!)).toEqual(usageScoped);
+});
+
 it("writes preferences with replaceState and leaves other pages alone", () => {
   window.history.replaceState({ marker: 1 }, "", "/#analytics");
   writeAnalyticsPreferencesToHash({ ...DEFAULT_ANALYTICS, preset: "7d" });

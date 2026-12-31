@@ -143,6 +143,17 @@ describe("analytics data helpers", () => {
     expect(queries[1].has("scene")).toBe(false);
   });
 
+  it("adds the request status scope only when the filter is set", async () => {
+    const fetcher = vi.spyOn(globalThis, "fetch").mockImplementation(async () => Response.json(snapshot([])));
+    await fetchLogStats("24h", false, undefined, undefined, "previous", "claude", "background", "codex-a", "error");
+    await fetchLogStats("24h", false);
+    const queries = fetcher.mock.calls.map(([url]) => new URL(String(url), "https://synthetic.example").searchParams);
+    expect(queries[0].get("status")).toBe("error");
+    expect(queries[0].get("profile_id")).toBe("codex-a");
+    expect(queries[0].get("scene")).toBe("background");
+    expect(queries[1].has("status")).toBe(false);
+  });
+
   it("labels the previous-period delta and requests it only when asked", async () => {
     expect(periodDeltaLabel(10, undefined)).toBeNull();
     expect(periodDeltaLabel(0, 0)).toBe("较上一周期持平");

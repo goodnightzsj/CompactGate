@@ -213,6 +213,47 @@ describe("log statistics reader", () => {
     expect(usage).not.toHaveProperty("scene_trend");
   });
 
+  it("scopes the full and usage stats snapshots by request status", async () => {
+    const { writer } = await fixture();
+    writer.exec("DELETE FROM request_logs;");
+    writer.exec(`
+      INSERT INTO request_logs(time, route, method, path, status, duration_ms, upstream_host, request_id, total_tokens, error_summary)
+      VALUES ('2026-08-07T00:00:00.000Z', 'primary', 'POST', '/v1/responses', 200, 10, 'fixture.invalid', 'st-normal', 5, NULL),
+             ('2026-08-07T00:01:00.000Z', 'claude', 'POST', '/v1/messages', 200, 30, 'fixture.invalid', 'st-soft', 15, 'soft failure'),
+             ('2026-08-07T00:02:00.000Z', 'claude', 'POST', '/v1/messages', 502, 20, 'fixture.invalid', 'st-error', 0, 'upstream down'),
+             ('2026-08-07T00:03:00.000Z', 'primary', 'POST', '/v1/responses', 500, 40, 'fixture.invalid', 'st-boom', 3, 'boom')
+    `);
+    const errors = { ...range, status: "error" as const };
+    const full = readLogStats(writer, { ...errors, includeOverview: true });
+    expect(full.range).toMatchObject(errors);
+    expect(full.summary).toMatchObject({ requests: 3, normal_requests: 0, error_requests: 3, total_tokens: 18, average_duration_ms: 30 });
+    expect(full.by_route).toEqual([
+      expect.objectContaining({ route: "claude", requests: 2 }),
+      expect.objectContaining({ route: "primary", requests: 1 })
+    ]);
+    expect(full.by_status).toEqual([
+      { status: 200, requests: 1, error_requests: 1, total_tokens: 15, average_duration_ms: 30 },
+      { status: 500, requests: 1, error_requests: 1, total_tokens: 3, average_duration_ms: 40 },
+      { status: 502, requests: 1, error_requests: 1, total_tokens: 0, average_duration_ms: 20 }
+    ]);
+    expect(full.trend.reduce((sum, row) => sum + row.requests, 0)).toBe(3);
+    expect(full.slowest_requests.map((row) => row.request_id)).toEqual(["st-boom", "st-soft", "st-error"]);
+    expect(full.overview?.retained.summary.requests).toBe(3);
+    expect(readLogStats(writer, { ...errors, route: "claude" }).summary.requests).toBe(2);
+    expect(readLogStats(writer, { ...errors, route: "primary" }).summary.requests).toBe(1);
+    expect(readLogStats(writer, { ...errors, compare: "previous" }).previous).toMatchObject({
+      summary: { requests: 0 }
+    });
+    const usage = readLogStats(writer, { ...errors, view: "usage" });
+    expect(usage.range).toMatchObject(errors);
+    expect(usage.summary).toMatchObject({ requests: 3, error_requests: 3, total_tokens: 18 });
+    const normal = readLogStats(writer, { ...range, status: "normal" });
+    expect(normal.range).toMatchObject({ status: "normal" });
+    expect(normal.summary).toMatchObject({ requests: 1, normal_requests: 1, error_requests: 0, total_tokens: 5, average_duration_ms: 10 });
+    expect(normal.slowest_requests.map((row) => row.request_id)).toEqual(["st-normal"]);
+    expect(readLogStats(writer, range).summary).toMatchObject({ requests: 4, normal_requests: 1, error_requests: 3 });
+  });
+
   it("groups the full stats snapshot by routing profile and scopes every aggregate by profile", async () => {
     const { writer } = await fixture();
     writer.exec("DELETE FROM request_logs;");

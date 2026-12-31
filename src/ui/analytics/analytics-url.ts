@@ -15,6 +15,7 @@ import {
   type AnalyticsPreset,
   type AnalyticsRouteFilter,
   type AnalyticsSceneFilter,
+  type AnalyticsStatusFilter,
   type SortDirection,
   type SortPreference
 } from "./analytics-data.js";
@@ -56,6 +57,7 @@ const DEFAULT_USAGE_PROFILE_SORT: SortPreference<UsageProfileSortKey> = { key: "
 const GRANULARITIES: readonly AnalyticsGranularity[] = ["hour", "day"];
 const ROUTE_FILTERS: readonly AnalyticsRouteFilter[] = ["all", "primary", "compact", "claude"];
 const SCENE_FILTERS: readonly AnalyticsSceneFilter[] = ["all", ...CLAUDE_SCENES];
+const STATUS_FILTERS: readonly AnalyticsStatusFilter[] = ["all", "normal", "error"];
 
 function hashPage(hash: string): string {
   return hash.replace(/^#/, "").split("?")[0];
@@ -160,6 +162,8 @@ export function readAnalyticsPreferencesFromHash(hash: string): AnalyticsPrefere
   if (sceneFilter) { preferences.sceneFilter = sceneFilter; found = true; }
   const profileFilter = readProfileFilter(params);
   if (profileFilter !== undefined) { preferences.profileFilter = profileFilter; found = true; }
+  const statusFilter = pick(params.get("status"), STATUS_FILTERS);
+  if (statusFilter) { preferences.statusFilter = statusFilter; found = true; }
   const modelSort = readSortPreference(params, "sort", "dir", MODEL_SORT_KEYS, DEFAULT_ANALYTICS_PREFERENCES.modelSort);
   if (modelSort) { preferences.modelSort = modelSort; found = true; }
   const modelPathSort = readSortPreference(params, "path_sort", "path_dir", MODEL_PATH_SORT_KEYS, DEFAULT_ANALYTICS_PREFERENCES.modelPathSort);
@@ -200,6 +204,9 @@ export function analyticsPreferencesQuery(preferences: AnalyticsPreferences): st
     params.set("scene", preferences.sceneFilter);
   }
   writeProfileFilter(params, preferences.profileFilter);
+  if (preferences.statusFilter && preferences.statusFilter !== "all") {
+    params.set("status", preferences.statusFilter);
+  }
   writeSortPreference(params, "sort", "dir", preferences.modelSort, DEFAULT_ANALYTICS_PREFERENCES.modelSort);
   writeSortPreference(params, "path_sort", "path_dir", preferences.modelPathSort, DEFAULT_ANALYTICS_PREFERENCES.modelPathSort);
   writeSortPreference(params, "endpoint_sort", "endpoint_dir", preferences.endpointSort, DEFAULT_ANALYTICS_PREFERENCES.endpointSort);
@@ -216,9 +223,10 @@ export function readUsagePreferencesFromHash(hash: string): UsagePreferences | n
   const routeFilter = pick(params.get("route"), ROUTE_FILTERS);
   const sceneFilter = pick(params.get("scene"), SCENE_FILTERS);
   const profileFilter = readProfileFilter(params);
+  const statusFilter = pick(params.get("status"), STATUS_FILTERS);
   const hasAny = params.has("from") || params.has("to") || params.has("granularity") ||
     params.has("endpoint") || modelSort !== null || profileSort !== null || routeFilter !== undefined ||
-    sceneFilter !== undefined || profileFilter !== undefined;
+    sceneFilter !== undefined || profileFilter !== undefined || statusFilter !== undefined;
   if (!hasAny) return null;
   const defaults = defaultUsageDates();
   const from = params.get("from") ?? defaults.from;
@@ -237,6 +245,7 @@ export function readUsagePreferencesFromHash(hash: string): UsagePreferences | n
     routeFilter: routeFilter ?? "all",
     ...(sceneFilter !== undefined ? { sceneFilter } : {}),
     ...(profileFilter !== undefined ? { profileFilter } : {}),
+    ...(statusFilter !== undefined ? { statusFilter } : {}),
     ...(profileSort !== null ? { profileSort } : {})
   };
 }
@@ -252,6 +261,7 @@ export function usagePreferencesQuery(preferences: UsagePreferences): string {
   if (preferences.routeFilter !== "all") params.set("route", preferences.routeFilter);
   if (preferences.sceneFilter && preferences.sceneFilter !== "all") params.set("scene", preferences.sceneFilter);
   writeProfileFilter(params, preferences.profileFilter);
+  if (preferences.statusFilter && preferences.statusFilter !== "all") params.set("status", preferences.statusFilter);
   writeSortPreference(params, "model_sort", "model_dir", preferences.modelSort, DEFAULT_USAGE_MODEL_SORT);
   writeSortPreference(params, "profile_sort", "profile_dir", preferences.profileSort ?? DEFAULT_USAGE_PROFILE_SORT, DEFAULT_USAGE_PROFILE_SORT);
   return params.toString();

@@ -1,6 +1,6 @@
 import { useMemo, useState, type RefObject } from "react";
 import type { StudioPage } from "../app-types.js";
-import type { ClaudeScene, LogDrilldownFilter, LogStatsSnapshot, RouteKind } from "../../shared/types.js";
+import type { ClaudeScene, LogDrilldownFilter, LogStatsSnapshot, LogStatusKind, RouteKind } from "../../shared/types.js";
 import { isClaudeScene } from "../../shared/claude-scheduling.js";
 import { formatCompactMetricNumber, formatDurationMs, formatMetricNumber } from "../shared/format.js";
 import {
@@ -20,6 +20,7 @@ import {
   profileRowLabel,
   ROUTE_FILTER_OPTIONS,
   SCENE_FILTER_OPTIONS,
+  STATUS_FILTER_OPTIONS,
   type AnalyticsProfileOption
 } from "./AnalyticsShared.js";
 import {
@@ -41,6 +42,7 @@ import {
   type AnalyticsGranularity,
   type AnalyticsRouteFilter,
   type AnalyticsSceneFilter,
+  type AnalyticsStatusFilter,
   type AnalyticsSnapshotCache,
   type AnalyticsTrendPoint,
   type SortPreference,
@@ -82,6 +84,8 @@ export interface UsagePreferences {
   sceneFilter?: AnalyticsSceneFilter;
   /** Routing profile scope applied to every statistics query; `undefined` = all, `null` = unrecorded, mirrored into `#usage?profile_id=`. */
   profileFilter?: string | null;
+  /** Request status scope applied to every statistics query; mirrored into `#usage?status=`. */
+  statusFilter?: AnalyticsStatusFilter;
   /** Sort state of the profile usage table; mirrored into `#usage?profile_sort=&profile_dir=`. */
   profileSort?: SortPreference<UsageProfileSortKey>;
 }
@@ -90,7 +94,7 @@ export function UsageAnalyticsPage({ preferences, onPreferencesChange, onNavigat
   preferences: UsagePreferences | null;
   onPreferencesChange: (preferences: UsagePreferences) => void;
   onNavigate: (page: StudioPage) => void;
-  onOpenLogs: (filter: LogDrilldownFilter & { host?: string; endpoint?: string; scene?: ClaudeScene; route?: RouteKind; profile_id?: string | null }) => void;
+  onOpenLogs: (filter: LogDrilldownFilter & { host?: string; endpoint?: string; scene?: ClaudeScene; route?: RouteKind; profile_id?: string | null; status?: LogStatusKind }) => void;
   snapshot?: RefObject<AnalyticsSnapshotCache<"usage"> | null>;
   profileOptions?: readonly AnalyticsProfileOption[];
 }) {
@@ -109,13 +113,16 @@ export function UsageAnalyticsPage({ preferences, onPreferencesChange, onNavigat
   const statsScene = sceneFilter === "all" ? undefined : sceneFilter;
   const profileFilter = current.profileFilter;
   const statsProfile = profileFilter;
+  const statusFilter = current.statusFilter ?? "all";
+  const statsStatus = statusFilter === "all" ? undefined : statusFilter;
   const profileSort = current.profileSort ?? DEFAULT_USAGE_PROFILE_SORT;
   const range = useMemo(() => dateInputsToRange(fromDate, toDate), [fromDate, toDate]);
   const [formError, setFormError] = useState<string | null>(null);
-  const stats = useLogStats(range, { view: "usage", snapshot, compare: "previous", route: statsRoute, scene: statsScene, profileId: statsProfile });
+  const stats = useLogStats(range, { view: "usage", snapshot, compare: "previous", route: statsRoute, scene: statsScene, profileId: statsProfile, status: statsStatus });
   const matchesSelectedRange = stats.data?.range.from === range.from && stats.data.range.to === range.to &&
     stats.data.range.calendar_tz === range.calendar_tz && stats.data.range.route === statsRoute &&
-    stats.data.range.scene === statsScene && stats.data.range.profile_id === statsProfile;
+    stats.data.range.scene === statsScene && stats.data.range.profile_id === statsProfile &&
+    stats.data.range.status === statsStatus;
   const trend = useMemo(
     () => stats.data ? groupTrend(stats.data, granularity) : [],
     [granularity, stats.data]
@@ -146,7 +153,7 @@ export function UsageAnalyticsPage({ preferences, onPreferencesChange, onNavigat
       ))
       .map(({ row }) => row);
   }, [profileSort, stats.data]);
-  const tableKey = `${stats.data?.range.from}/${stats.data?.range.to}/${stats.data?.range.calendar_tz}/${granularity}/${statsRoute ?? "all"}/${statsScene ?? "all"}/${statsProfile === undefined ? "all" : statsProfile ?? "none"}`;
+  const tableKey = `${stats.data?.range.from}/${stats.data?.range.to}/${stats.data?.range.calendar_tz}/${granularity}/${statsRoute ?? "all"}/${statsScene ?? "all"}/${statsProfile === undefined ? "all" : statsProfile ?? "none"}/${statsStatus ?? "all"}`;
   const previous = stats.data?.previous?.summary ?? null;
   const tokenDelta = periodDeltaLabel(stats.data?.summary.total_tokens ?? 0, previous?.total_tokens);
   const requestDelta = periodDeltaLabel(stats.data?.summary.requests ?? 0, previous?.requests);
@@ -240,6 +247,12 @@ export function UsageAnalyticsPage({ preferences, onPreferencesChange, onNavigat
             onChange={(routeFilter) => onPreferencesChange({ ...current, routeFilter })}
           />
         </div>
+        <CustomSelect
+          label="状态"
+          value={statusFilter}
+          options={[...STATUS_FILTER_OPTIONS]}
+          onChange={(value) => onPreferencesChange({ ...current, statusFilter: value === "normal" || value === "error" ? value : "all" })}
+        />
         <CustomSelect
           label="Claude 场景"
           value={sceneFilter}

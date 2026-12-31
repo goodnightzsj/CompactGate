@@ -1014,6 +1014,8 @@ export interface LogStatsSnapshot {
     scene?: ClaudeScene;
     /** Routing profile scope echoed back when the stats request filtered by profile (null = unrecorded). */
     profile_id?: string | null;
+    /** Request status scope echoed back when the stats request filtered by status. */
+    status?: LogStatusKind;
   };
   retained_range: {
     oldest_at: string | null;

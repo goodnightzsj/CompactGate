@@ -1,6 +1,6 @@
 import { useMemo, useState, type RefObject } from "react";
 import type { StudioPage } from "../app-types.js";
-import type { ClaudeScene, LogDrilldownFilter, LogSearchRecoveryFilter, LogStatsSnapshot, RouteKind, StreamOutcome } from "../../shared/types.js";
+import type { ClaudeScene, LogDrilldownFilter, LogSearchRecoveryFilter, LogStatsSnapshot, LogStatusKind, RouteKind, StreamOutcome } from "../../shared/types.js";
 import { CLAUDE_SCENE_LABELS, isClaudeScene } from "../../shared/claude-scheduling.js";
 import { streamOutcomeLabel } from "../../shared/stream-outcome.js";
 import { routeLabel } from "../../shared/route-meta.js";
@@ -36,6 +36,7 @@ import {
   RetainedRange,
   ROUTE_FILTER_OPTIONS,
   SCENE_FILTER_OPTIONS,
+  STATUS_FILTER_OPTIONS,
   profileFilterLabel,
   profileFilterSelectOptions,
   profileRowLabel,
@@ -70,6 +71,7 @@ import {
   trendBucketRange,
   trendPeriodLogFilter,
   type AnalyticsGranularity,
+  type AnalyticsStatusFilter,
   type AnalyticsTrendPoint,
   type AnalyticsPreset,
   type AnalyticsRange,
@@ -142,6 +144,8 @@ export interface AnalyticsPreferences {
   sceneFilter?: AnalyticsSceneFilter;
   /** Routing profile scope applied to every statistics query; `undefined` = all, `null` = unrecorded, mirrored into `#analytics?profile_id=`. */
   profileFilter?: string | null;
+  /** Request status scope applied to every statistics query; mirrored into `#analytics?status=`. */
+  statusFilter?: AnalyticsStatusFilter;
 }
 
 const DEFAULT_PREFERENCES: AnalyticsPreferences = {
@@ -162,7 +166,7 @@ export function AnalyticsDashboardPage({ preferences, onPreferencesChange, onNav
   preferences: AnalyticsPreferences | null;
   onPreferencesChange: (preferences: AnalyticsPreferences) => void;
   onNavigate: (page: StudioPage) => void;
-  onOpenLogs: (filter: LogDrilldownFilter & { host?: string; search?: string; keyName?: string | null; outcome?: StreamOutcome | null; endpoint?: string; statusCode?: number; errorSummary?: string; minDurationMs?: number; maxDurationMs?: number; minFirstTokenMs?: number; maxFirstTokenMs?: number; minPostFirstTokenMs?: number; maxPostFirstTokenMs?: number; minGenerationTps?: number; maxGenerationTps?: number; searchRecovery?: LogSearchRecoveryFilter; scene?: ClaudeScene; route?: RouteKind; profile_id?: string | null }) => void;
+  onOpenLogs: (filter: LogDrilldownFilter & { host?: string; search?: string; keyName?: string | null; outcome?: StreamOutcome | null; endpoint?: string; statusCode?: number; errorSummary?: string; minDurationMs?: number; maxDurationMs?: number; minFirstTokenMs?: number; maxFirstTokenMs?: number; minPostFirstTokenMs?: number; maxPostFirstTokenMs?: number; minGenerationTps?: number; maxGenerationTps?: number; searchRecovery?: LogSearchRecoveryFilter; scene?: ClaudeScene; route?: RouteKind; profile_id?: string | null; status?: LogStatusKind }) => void;
   onOpenLog?: (requestId: string) => void;
   snapshot?: RefObject<AnalyticsSnapshotCache | null>;
   profileOptions?: readonly AnalyticsProfileOption[];
@@ -175,19 +179,29 @@ export function AnalyticsDashboardPage({ preferences, onPreferencesChange, onNav
   const profileFilter = current.profileFilter;
   const statsProfile = profileFilter;
   const profileScopeLabel = statsProfile === undefined ? null : profileFilterLabel(profileOptions, statsProfile);
-  const scopeHint = profileScopeLabel !== null
+  const statusFilter = current.statusFilter ?? "all";
+  const statsStatus = statusFilter === "all" ? undefined : statusFilter;
+  const statusScopeLabel = statsStatus ? `状态：${statsStatus === "error" ? "错误" : "正常"}` : null;
+  const scopeHint = statusScopeLabel !== null
     ? `仅统计 ${[
         statsRoute ? `${routeLabel(statsRoute)} 通道` : null,
         statsScene ? `Claude 场景：${CLAUDE_SCENE_LABELS[statsScene]}` : null,
-        `档案：${profileScopeLabel}`
+        profileScopeLabel !== null ? `档案：${profileScopeLabel}` : null,
+        statusScopeLabel
       ].filter(Boolean).join(" · ")} · 下钻日志自动带上筛选`
-    : statsRoute && statsScene
-      ? `仅统计 ${routeLabel(statsRoute)} 通道 · Claude 场景：${CLAUDE_SCENE_LABELS[statsScene]} · 下钻日志自动带上筛选`
-      : statsRoute
-        ? `仅统计 ${routeLabel(statsRoute)} 通道 · 下钻日志自动带上通道筛选`
-        : statsScene
-          ? `仅统计 Claude 场景：${CLAUDE_SCENE_LABELS[statsScene]} · 下钻日志自动带上场景筛选`
-          : null;
+    : profileScopeLabel !== null
+      ? `仅统计 ${[
+          statsRoute ? `${routeLabel(statsRoute)} 通道` : null,
+          statsScene ? `Claude 场景：${CLAUDE_SCENE_LABELS[statsScene]}` : null,
+          `档案：${profileScopeLabel}`
+        ].filter(Boolean).join(" · ")} · 下钻日志自动带上筛选`
+      : statsRoute && statsScene
+        ? `仅统计 ${routeLabel(statsRoute)} 通道 · Claude 场景：${CLAUDE_SCENE_LABELS[statsScene]} · 下钻日志自动带上筛选`
+        : statsRoute
+          ? `仅统计 ${routeLabel(statsRoute)} 通道 · 下钻日志自动带上通道筛选`
+          : statsScene
+            ? `仅统计 Claude 场景：${CLAUDE_SCENE_LABELS[statsScene]} · 下钻日志自动带上场景筛选`
+            : null;
   const defaultDates = useMemo(() => defaultUsageDates(), []);
   const [rangeError, setRangeError] = useState<string | null>(null);
   const customFrom = current.customRange?.from ?? null;
@@ -200,7 +214,7 @@ export function AnalyticsDashboardPage({ preferences, onPreferencesChange, onNav
       return null;
     }
   }, [customFrom, customTo]);
-  const stats = useLogStats(customRange?.range ?? preset, { includeOverview: true, transitionUpdates: true, snapshot, compare: "previous", route: statsRoute, scene: statsScene, profileId: statsProfile });
+  const stats = useLogStats(customRange?.range ?? preset, { includeOverview: true, transitionUpdates: true, snapshot, compare: "previous", route: statsRoute, scene: statsScene, profileId: statsProfile, status: statsStatus });
   const displayedPreset = stats.preset ?? (customRange ? null : preset);
   const granularity: AnalyticsGranularity = displayedPreset === "24h"
     ? "hour"
@@ -476,6 +490,12 @@ export function AnalyticsDashboardPage({ preferences, onPreferencesChange, onNav
           />
         </div>
         <CustomSelect
+          label="状态"
+          value={statusFilter}
+          options={[...STATUS_FILTER_OPTIONS]}
+          onChange={(value) => onPreferencesChange({ ...current, statusFilter: value === "normal" || value === "error" ? value : "all" })}
+        />
+        <CustomSelect
           label="Claude 场景"
           value={sceneFilter}
           options={[...SCENE_FILTER_OPTIONS]}
@@ -508,7 +528,7 @@ export function AnalyticsDashboardPage({ preferences, onPreferencesChange, onNav
           >
             <div className="analytics-overview-metrics">
               <section className="analytics-history-metrics" aria-label="历史范围统计">
-                <h3 className="analytics-metric-group-label">历史范围 · {rangeLabel}{statsRoute ? ` · ${routeLabel(statsRoute)} 通道` : ""}</h3>
+                <h3 className="analytics-metric-group-label">历史范围 · {rangeLabel}{statsRoute ? ` · ${routeLabel(statsRoute)} 通道` : ""}{statsStatus ? ` · 状态：${statsStatus === "error" ? "错误" : "正常"}` : ""}</h3>
                 <AnalyticsMetricGrid items={[
                   {
                     label: `${rangeLabel}请求`,
