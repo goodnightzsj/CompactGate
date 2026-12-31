@@ -1,3 +1,11 @@
+## 2027-01-01 · 无模型筛选时共享筛选分面扫描（Round 159）
+
+筛选日志页（搜索、耗时阈值、端点、凭据等高级筛选）此前固定物化两个 CTE：`matching`（含全部筛选）与 `model_matching`（仅去掉模型筛选，供模型分面使用），两段都扫描 `request_logs`。当没有模型筛选（`responseModel` 与 `drilldown.model` 均未设置）时两者条件完全相同，却仍扫描两遍。
+
+- `src/server/logger-page.ts`（+24 / −11，267 → 280 行）：`readFilteredFacets` 判定 `sharedModelScope`；为真时 `matching` CTE 直接多投影 `(${LOG_EFFECTIVE_MODEL_SQL}) AS effective_model`，模型分面分支改从 `matching` 读取，不再创建 `model_matching`、参数也不再重复绑定 `modelBase.params`。存在模型筛选（`responseModel` 或 `drilldown.model`）时保持双 CTE 行为不变（模型分面必须忽略模型筛选）。
+- `test/log-page-reader.test.ts`（+16）：新增用例断言无模型筛选的筛选页 SQL 不含 `model_matching` 且模型分面读 `matching`，有模型筛选时仍使用 `model_matching`。
+- 行为不变：计数、模型分面与接口响应一致；筛选页扫描次数由 2 次减为 1 次。
+
 ## 2027-01-01 · 合并日志页无筛选分面查询（Round 158）
 
 无高级筛选的日志页快照（`logger-page.ts` 的 `readPageSnapshot`）此前依次执行 8 条语句：日志行、`total`、`all_total`、路由计数、状态计数、Host 计数、模型计数、`MAX(id)`。本轮把 `total` / `all_total` / 路由 / 状态 / Host（读 `request_log_facets`）与模型分面（读 `request_logs`，受益于 Round 156 的表达式索引）合并为一条 `UNION ALL` 语句；筛选路径的分面查询也顺带合并了 `all_total`。

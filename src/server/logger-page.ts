@@ -87,25 +87,38 @@ function readFilteredFacets(db: DatabaseSync, options: LogPageOptions): Pick<Req
   });
   // The model facet keeps the other raw filters and route/status/host, but
   // drops the model filter itself so the picker can list every model in scope.
-  const modelBase = buildWhereClause({
-    ...baseFilters,
-    drilldown: options.drilldown ? { ...options.drilldown, model: undefined } : undefined
-  });
+  // Without a model filter the two scopes are identical, so one materialized
+  // scan serves both the row facets and the model facet.
+  const sharedModelScope = options.responseModel === undefined && options.drilldown?.model === undefined;
+  const modelBase = sharedModelScope
+    ? matching
+    : buildWhereClause({
+      ...baseFilters,
+      drilldown: options.drilldown ? { ...options.drilldown, model: undefined } : undefined
+    });
   const total = buildFacetWhereClause(options);
   const routes = buildFacetWhereClause({ status: options.status, host: options.host });
   const statuses = buildFacetWhereClause({ route: options.route, host: options.host });
   const hosts = buildFacetWhereClause({ route: options.route, status: options.status });
   const models = buildFacetWhereClause({ route: options.route, status: options.status, host: options.host });
   // Materialize search/drilldown once; each facet still excludes its own filter.
-  const rows = db.prepare(`
-    WITH matching AS MATERIALIZED (
-      SELECT route, upstream_host, CASE WHEN ${LOG_STANDALONE_ERROR_SQL} THEN 'error' ELSE 'normal' END AS log_status
+  const matchingCte = `WITH matching AS MATERIALIZED (
+      SELECT route, upstream_host, CASE WHEN ${LOG_STANDALONE_ERROR_SQL} THEN 'error' ELSE 'normal' END AS log_status${sharedModelScope
+        ? `,
+        (${LOG_EFFECTIVE_MODEL_SQL}) AS effective_model`
+        : ""}
       FROM request_logs ${matching.sql}
-    ), model_matching AS MATERIALIZED (
+    )${sharedModelScope ? "" : `, model_matching AS MATERIALIZED (
       SELECT route, upstream_host, CASE WHEN ${LOG_STANDALONE_ERROR_SQL} THEN 'error' ELSE 'normal' END AS log_status,
         (${LOG_EFFECTIVE_MODEL_SQL}) AS effective_model
       FROM request_logs ${modelBase.sql}
-    )
+    )`}`;
+  const modelSource = sharedModelScope ? "matching" : "model_matching";
+  const params = sharedModelScope
+    ? [...matching.params, ...total.params, ...routes.params, ...statuses.params, ...hosts.params, ...models.params]
+    : [...matching.params, ...modelBase.params, ...total.params, ...routes.params, ...statuses.params, ...hosts.params, ...models.params];
+  const rows = db.prepare(`
+    ${matchingCte}
     SELECT 'total' AS dimension, '' AS value, COUNT(*) AS count, 0 AS primary_count, 0 AS compact_count, 0 AS claude_count
       FROM matching ${total.sql}
     UNION ALL SELECT 'all_total', '', COALESCE(SUM(count), 0), 0, 0, 0 FROM request_log_facets
@@ -117,9 +130,9 @@ function readFilteredFacets(db: DatabaseSync, options: LogPageOptions): Pick<Req
       SUM(CASE WHEN route = 'claude' THEN 1 ELSE 0 END)
       FROM matching ${hosts.sql} GROUP BY upstream_host
     UNION ALL SELECT 'model', effective_model, COUNT(*), 0, 0, 0
-      FROM model_matching ${models.sql} GROUP BY effective_model
+      FROM ${modelSource} ${models.sql} GROUP BY effective_model
     ORDER BY dimension, count DESC, value ASC
-  `).all(...matching.params, ...modelBase.params, ...total.params, ...routes.params, ...statuses.params, ...hosts.params, ...models.params) as Array<Record<string, unknown>>;
+  `).all(...params) as Array<Record<string, unknown>>;
   const result = { total: 0, all_total: 0, counts: { all: 0, primary: 0, compact: 0, claude: 0 },
     status_counts: { all: 0, normal: 0, error: 0 }, host_counts: [] as HostLogCount[],
     model_counts: [] as ModelLogCount[] };

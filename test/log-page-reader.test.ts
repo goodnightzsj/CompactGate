@@ -120,6 +120,22 @@ describe("log page reader", () => {
     expect(statements).toHaveLength(3);
   });
 
+  it("shares the filtered facet scan when no model filter is active", async () => {
+    const { writer } = await fixture();
+    const prepare = DatabaseSync.prototype.prepare;
+    const statements: string[] = [];
+    vi.spyOn(DatabaseSync.prototype, "prepare").mockImplementation(function (this: DatabaseSync, sql) {
+      statements.push(sql);
+      return prepare.call(this, sql);
+    });
+    readLogPage(writer, { limit: 5, offset: 0, search: "responses" });
+    expect(statements.some(sql => sql.includes("model_matching"))).toBe(false);
+    expect(statements.some(sql => sql.includes("effective_model") && sql.includes("FROM matching"))).toBe(true);
+    statements.length = 0;
+    readLogPage(writer, { limit: 5, offset: 0, responseModel: null });
+    expect(statements.some(sql => sql.includes("model_matching"))).toBe(true);
+  });
+
   it.each(["search=fixture", "host=fixture.invalid", "status=error", "status=normal"])("serves %s without scanning logs on the HTTP thread", async query => {
     const app = await startApp();
     const prepare = DatabaseSync.prototype.prepare;
