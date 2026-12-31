@@ -1,9 +1,10 @@
-import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import type { RequestLogEntry, StoredLogBodies } from "../../shared/types.js";
 import { api, errorSummary } from "../shared/api.js";
 import { CopyActionButton } from "../shared/CopyActionButton.js";
 import { LogBodyContent } from "./LogBodyContent.js";
 import { LogCaptureTabs } from "./LogCaptureTabs.js";
+import { useViewerFocusRestore } from "./useViewerFocusRestore.js";
 
 type StoredBodyStage = "incoming_request" | "upstream_request" | "upstream_response" | "client_response";
 type StoredBodyKey =
@@ -43,14 +44,7 @@ function StoredBodyViewer({ entry }: { entry: StoredBodyEntry }) {
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => () => pending.current?.abort(), []);
-  useLayoutEffect(() => {
-    if (!restoreFocus.current) return;
-    restoreFocus.current = false;
-    if (document.activeElement !== document.body) return;
-    const destination = container.current?.querySelector<HTMLElement>('[role="tab"][aria-selected="true"], button')
-      ?? container.current;
-    destination?.focus();
-  }, [viewState]);
+  useViewerFocusRestore(restoreFocus, viewState, container);
 
   const load = async (trigger: HTMLButtonElement) => {
     pending.current?.abort();

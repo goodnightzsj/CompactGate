@@ -18,6 +18,7 @@ import {
 import { CopyActionButton } from "../shared/CopyActionButton.js";
 import { LogBodyContent } from "./LogBodyContent.js";
 import { LogCaptureTabs } from "./LogCaptureTabs.js";
+import { useViewerFocusRestore } from "./useViewerFocusRestore.js";
 
 type CaptureStage =
   | "incoming_request"
@@ -64,15 +65,7 @@ function CaptureViewer({ entry }: { entry: CaptureEntry }) {
     if (activeStage === "response_diff") return captureResponseDiff(capture);
     return null;
   }, [capture, activeStage]);
-  useLayoutEffect(() => {
-    if (!restoreFocus.current) return;
-    restoreFocus.current = false;
-    if (document.activeElement !== document.body) return;
-    const destination = container.current?.querySelector<HTMLElement>('[role="tab"][aria-selected="true"], button')
-      ?? container.current;
-    destination?.focus();
-  }, [viewState]);
-  const effectiveStatus = capture && entry.capture_status !== "purged"
+  useViewerFocusRestore(restoreFocus, viewState, container);  const effectiveStatus = capture && entry.capture_status !== "purged"
     ? "present"
     : viewState === "pending"
       ? "pending"

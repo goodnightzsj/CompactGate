@@ -1,3 +1,12 @@
+## 2027-01-01 · 查看器焦点恢复 hook 共享（Round 138）
+
+日志抓包查看器 `LogCaptureViewer.tsx` 与 SQLite 正文查看器 `LogStoredBodyViewer.tsx` 各写一份完全相同的 8 行 `useLayoutEffect`：状态切换导致触发按钮卸载、焦点落回 `document.body` 时，把焦点移回激活的 `[role="tab"][aria-selected="true"]` 或查看器容器内按钮。本轮抽出共享 hook。
+
+- 新增 `src/ui/logs/useViewerFocusRestore.ts`：`useViewerFocusRestore(restoreFocus, viewState, container)`，依赖 `[viewState]`，逻辑与原实现逐项一致。
+- `src/ui/logs/LogStoredBodyViewer.tsx`：删除本地 `useLayoutEffect` 与不再使用的 import，改用 hook。
+- `src/ui/logs/LogCaptureViewer.tsx`：删除本地副本改用 hook（另一处 `entry.capture_status` 重置的 `useLayoutEffect` 保留）。
+- 行为不变；两查看器 +5 / −18，新增 hook 文件 20 行。
+
 ## 2027-01-01 · 日志页筛选状态构造共享（Round 137）
 
 `src/ui/logs/LogsPage.tsx` 里 `exportFilters()`（导出载荷 `LogExportFilters`）与 `currentFilters()`（可分享 URL `LogFilterState`）各写一份 22 个字段的筛选状态构造，逐项相同，只有 `host` 不同（导出把“全部 Host”哨兵值映射为 `null`）。本轮把共享部分收进组件内 `selectedFilters(host)`。
