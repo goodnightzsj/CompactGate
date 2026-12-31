@@ -39,7 +39,7 @@ import { providerStateConversationHash } from "./provider-state-binding.js";
 import { stateDomainForPrimary } from "./provider-state-domain.js";
 import { rememberProviderCheckpoint, restoreProviderCheckpoint } from "./provider-state-checkpoints.js";
 import { createOpenAiStreamObserver } from "./upstream-openai-stream.js";
-import { applyCachedCompactResponse, applyClientResult, buildProviderStatePortabilityLog, compactionResponseHeaders, pickResponseTransform, requestProfileResponseHeaders, syncScheduledPrimaryProfile, type OpenAiRequestScope } from "./openai-proxy-shared.js";
+import { applyCachedCompactResponse, applyClientResult, buildProviderStatePortabilityLog, compactionResponseHeaders, pickResponseTransform, primaryResultFromTransaction, requestProfileResponseHeaders, syncScheduledPrimaryProfile, type OpenAiRequestScope } from "./openai-proxy-shared.js";
 
 export async function proxyCompactRequest(
   req: IncomingMessage,
@@ -441,16 +441,7 @@ export async function proxyCompactRequest(
     sendLocalRejection(transaction, res, error, requestId);
   } finally {
     if (primarySelection && !requestProfile) {
-      primaryFailover.recordResult(primarySelection, attemptedUpstream ? {
-        status: transaction.status,
-        accountFailure: transaction.accountFailure,
-        errorSummary: transaction.errorSummary,
-        streamOutcome: transaction.streamOutcome,
-        responseBody: transaction.responseBody,
-        responseHeaders: transaction.responseHeaders,
-        firstTokenMs: transaction.firstTokenMs,
-        usage: transaction.usage
-      } : null);
+      primaryFailover.recordResult(primarySelection, attemptedUpstream ? primaryResultFromTransaction(transaction) : null);
     }
     recordTraceResult(trace, transaction, startedAt);
     await finalizeFromTransaction(transaction, {

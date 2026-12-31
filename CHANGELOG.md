@@ -1,3 +1,12 @@
+## 2027-01-01 · 代理事务结果映射共享（Round 135）
+
+OpenAI primary 与 compact 两条代理路径在收尾时都把已完成的 `OpenAiProxyTransactionState` 映射成 `PrimaryRouteResult` 交给 `primaryFailover.recordResult`，两处各写一份 9–10 个字段的对象字面量（primary 含 `responseId: transaction.responseId`，compact 不含，响应 ID 由粘性层回退解析响应体）。本轮把共享字段收进 `openai-proxy-shared.ts` 的 `primaryResultFromTransaction(transaction)`。
+
+- `src/server/openai-proxy-shared.ts`：新增 `primaryResultFromTransaction(transaction)`，返回 `{ status, accountFailure, errorSummary, streamOutcome, responseBody, responseHeaders, firstTokenMs, usage }`（导入 `PrimaryRouteResult` 类型）。
+- `src/server/openai-proxy-compact.ts`：`finally` 中的 `recordResult` 改用 `primaryResultFromTransaction(transaction)`，字段集合与原先一致（不含 `responseId`）。
+- `src/server/openai-proxy-primary.ts`：改用 `{ responseId: transaction.responseId, ...primaryResultFromTransaction(transaction) }`，保留原先显式传入的 `responseId`，并注释说明 compact 不传的原因。
+- 行为不变；Claude 路径的 `claudeKeyPool.recordResult` 字面量字段集合不同，保持原样。
+
 ## 2027-01-01 · 分析偏好模型与耗时表格列共享（Round 134）
 
 分析仪表盘与用量页的偏好类型（`AnalyticsPreferences` / `UsagePreferences` 与排序键类型）此前定义在两个页面组件里，URL 编解码模块 `analytics-url.ts` 因此反向依赖页面组件；默认偏好也在 `AnalyticsDashboardPage.tsx` 与 `analytics-url.ts` 各写一份完全相同的字面量，用量页与 URL 模块各有一份 `DEFAULT_USAGE_*_SORT`。同时仪表盘“模型耗时”与“端点耗时”两张表把 11 个排序表头与 11 个指标单元格各复制一份。本轮把偏好模型与默认值收到独立模块，并把两张耗时表的列收成共享组件。

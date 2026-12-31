@@ -46,7 +46,7 @@ import { isEligibleGenericProviderStateFailure, CONFIRMED_WINDOW_TTL_MS, PROVIDE
 import { completedResponseOutput, confirmedWindowEvidenceKey, rememberProviderCheckpoint, restoreProviderCheckpoint, recoveryPlanKey } from "./provider-state-checkpoints.js";
 import { recoveryHash } from "./provider-state-recovery-store.js";
 import { proxyCompactRequest } from "./openai-proxy-compact.js";
-import { buildProviderStatePortabilityLog, compactionResponseHeaders, applyClientResult, pickResponseTransform, requestProfileResponseHeaders, syncScheduledPrimaryProfile, type OpenAiRequestScope } from "./openai-proxy-shared.js";
+import { buildProviderStatePortabilityLog, compactionResponseHeaders, applyClientResult, pickResponseTransform, primaryResultFromTransaction, requestProfileResponseHeaders, syncScheduledPrimaryProfile, type OpenAiRequestScope } from "./openai-proxy-shared.js";
 
 export async function proxyPrimaryRequest(
   req: IncomingMessage,
@@ -630,17 +630,11 @@ export async function proxyPrimaryRequest(
           streamOutcome: searchContext?.protocol === "anthropic_messages" ? classifyAnthropicUpstreamResult(health) : classifyOpenAiUpstreamResult(health),
           responseBody: health.responseBody, responseHeaders: health.responseHeaders, firstTokenMs: health.firstTokenMs });
       } else {
-      primaryFailover.recordResult(primarySelection, attemptedUpstream ? {
-        responseId: transaction.responseId,
-        status: transaction.status,
-        accountFailure: transaction.accountFailure,
-        errorSummary: transaction.errorSummary,
-        streamOutcome: transaction.streamOutcome,
-        responseBody: transaction.responseBody,
-        responseHeaders: transaction.responseHeaders,
-        firstTokenMs: transaction.firstTokenMs,
-        usage: transaction.usage
-      } : null);
+      // Primary passes the transaction's explicit response id; compact records
+      // the shared fields only and lets stickiness parse the body as before.
+      primaryFailover.recordResult(primarySelection, attemptedUpstream
+        ? { responseId: transaction.responseId, ...primaryResultFromTransaction(transaction) }
+        : null);
       }
     }
 

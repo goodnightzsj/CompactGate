@@ -12,7 +12,7 @@ import { ConfigRevisionError } from "./config.js";
 import { FileCommitError } from "./config-file-repository.js";
 import type { OAuthProviderId } from "../shared/oauth.js";
 import { createCodexResponseTransform } from "./oauth-response.js";
-import { type PrimaryRouteSelection } from "./primary-failover.js";
+import { type PrimaryRouteResult, type PrimaryRouteSelection } from "./primary-failover.js";
 import { type OpenAiProxyPlan } from "./openai-proxy-plan.js";
 import { type RequestScopedProfile } from "./request-profile.js";
 import { createOpenAiProxyTransactionState, extractProxyUsage, type OpenAiProxyTransactionState } from "./openai-proxy-transaction.js";
@@ -233,4 +233,18 @@ export function applyCachedCompactResponse(
   // A replay has no new upstream response sample.
   transaction.firstTokenMs = null;
   transaction.generationSample = null;
+}
+
+/** Primary failover result recorded from a finished proxy transaction. */
+export function primaryResultFromTransaction(transaction: OpenAiProxyTransactionState): PrimaryRouteResult {
+  return {
+    status: transaction.status,
+    accountFailure: transaction.accountFailure,
+    errorSummary: transaction.errorSummary,
+    streamOutcome: transaction.streamOutcome,
+    responseBody: transaction.responseBody,
+    responseHeaders: transaction.responseHeaders,
+    firstTokenMs: transaction.firstTokenMs,
+    usage: transaction.usage
+  };
 }
