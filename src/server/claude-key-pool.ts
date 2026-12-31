@@ -18,6 +18,7 @@ import type {
 } from "../shared/types.js";
 import { CLAUDE_SCENES } from "../shared/claude-scheduling.js";
 import { AdmissionError, AdmissionGate } from "./admission-queue.js";
+import { KeyRateLimiter, KeyRateLimitError } from "./rate-limit.js";
 import { credentialCandidateId, DIRECT_API_KEY_ID, enabledApiKeyPool } from "./credentials.js";
 import {
   assertModelAccessAllowed,
@@ -101,7 +102,8 @@ export type ClaudeAdmissionEvent =
   | { type: "waiting"; keyId: string; keyLabel: string; policy: KeyAdmissionPolicy }
   | { type: "admitted"; keyId: string; keyLabel: string; policy: KeyAdmissionPolicy; waitMs: number }
   | { type: "stale"; keyId: string; keyLabel: string; policy: KeyAdmissionPolicy; waitMs: number }
-  | { type: "rejected"; keyId: string; keyLabel: string; policy: KeyAdmissionPolicy; waitMs: number; error: AdmissionError };
+  | { type: "rejected"; keyId: string; keyLabel: string; policy: KeyAdmissionPolicy; waitMs: number; error: AdmissionError }
+  | { type: "rate_limited"; keyId: string; keyLabel: string; error: KeyRateLimitError };
 
 export class ClaudeKeyPoolState {
   private readonly health = new Map<string, ClaudeKeyHealth>();
@@ -121,6 +123,7 @@ export class ClaudeKeyPoolState {
   private readonly sessionStickiness = new Map<string, ClaudeSessionPin>();
 
   private readonly admission = new AdmissionGate();
+  private readonly rateLimiter: KeyRateLimiter;
   private admissionEpoch = 0;
   private readonly eventBuffer = new SchedulingEventBuffer();
   private readonly now: () => number;
@@ -130,6 +133,7 @@ export class ClaudeKeyPoolState {
   constructor(options: { now?: () => number; random?: () => number } = {}) {
     this.now = options.now ?? Date.now;
     this.elapsedNow = options.now ?? (() => performance.now());
+    this.rateLimiter = new KeyRateLimiter(() => this.elapsedNow());
     this.random = options.random ?? Math.random;
   }
 
@@ -195,11 +199,19 @@ export class ClaudeKeyPoolState {
     const sessionKey = session === null ? null : JSON.stringify([profileId, session]);
     const reason = selection.reason ?? "priority_fill";
     const modelOverride = selection.modelOverride ?? null;
+    const keyLabel = entry.label.trim() || entry.id;
     if (!entry.admission) {
-      return {
-        status: "selected",
-        selection: this.reserve(entry, profileId, sessionKey, config, reason, modelOverride)
-      };
+      try {
+        return {
+          status: "selected",
+          selection: this.reserve(entry, profileId, sessionKey, config, reason, modelOverride)
+        };
+      } catch (error) {
+        if (error instanceof KeyRateLimitError) {
+          options.onAdmissionEvent?.({ type: "rate_limited", keyId: entry.id, keyLabel, error });
+        }
+        throw error;
+      }
     }
     const composite = credentialCandidateId(profileId, entry.id);
     const health = this.healthFor(composite);
@@ -210,7 +222,6 @@ export class ClaudeKeyPoolState {
       enabledApiKeyPool(config.claude.primary).some(
         (item) => item.id === entry.id && item.api_key === entry.api_key
       );
-    const keyLabel = entry.label.trim() || entry.id;
     options.onAdmissionEvent?.({ type: "waiting", keyId: entry.id, keyLabel, policy: entry.admission });
     const admissionStarted = performance.now();
     let outcome;
@@ -236,6 +247,8 @@ export class ClaudeKeyPoolState {
           waitMs: Math.max(0, Math.round(performance.now() - admissionStarted)),
           error
         });
+      } else if (error instanceof KeyRateLimitError) {
+        options.onAdmissionEvent?.({ type: "rate_limited", keyId: entry.id, keyLabel, error });
       }
       throw error;
     }
@@ -409,7 +422,7 @@ export class ClaudeKeyPoolState {
   }
 
   private reserve(
-    key: { id: string; api_key: string },
+    key: UpstreamApiKey,
     profileId: string | null,
     sessionKey: string | null,
     config: CompactGateConfig,
@@ -418,6 +431,9 @@ export class ClaudeKeyPoolState {
   ): ClaudeKeySelection {
     const composite = credentialCandidateId(profileId, key.id);
     const health = this.healthFor(composite);
+    if (key.rate_limit) {
+      this.rateLimiter.consume(health, key.rate_limit, key.label?.trim() || key.id);
+    }
     health.inFlight += 1;
     // The reservation WeakMap is keyed by this exact object; never copy it.
     const selection: ClaudeKeySelection = {
@@ -738,6 +754,7 @@ export class ClaudeKeyPoolState {
           in_flight: health?.inFlight ?? 0,
           ...(health && this.admission.pending(health) > 0 ? { queued: this.admission.pending(health) } : {}),
           ...(entry.admission ? { admission: { ...entry.admission } } : {}),
+          ...(entry.rate_limit ? { rate_limit: { ...entry.rate_limit } } : {}),
           sticky_sessions: stickyCounts.get(composite) ?? 0,
           successes: health?.successes ?? 0,
           failures: health?.failures ?? 0,

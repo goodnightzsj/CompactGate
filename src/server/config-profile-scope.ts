@@ -122,7 +122,8 @@ function carriedRouteFields(route: PrimaryUpstreamConfig | CompactConfig | Claud
             ...(entry.model_access
               ? { model_access: { mode: entry.model_access.mode, models: [...entry.model_access.models] } }
               : {}),
-            ...(entry.admission ? { admission: { ...entry.admission } } : {})
+            ...(entry.admission ? { admission: { ...entry.admission } } : {}),
+            ...(entry.rate_limit ? { rate_limit: { ...entry.rate_limit } } : {})
           }))
         }
       : {}),

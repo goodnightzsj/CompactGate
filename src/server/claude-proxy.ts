@@ -4,6 +4,8 @@ import { profileIdHeader } from "./profile-id-header.js";
 import type { RouteKind } from "../shared/types.js";
 import { ConfigError } from "./config.js";
 import { AdmissionError } from "./admission-queue.js";
+import { KeyRateLimitError } from "./rate-limit.js";
+import { traceRateLimitRejected } from "./rate-limit-trace.js";
 import {
   traceAdmissionAdmitted,
   traceAdmissionRejected,
@@ -170,6 +172,10 @@ export async function proxyClaudeRequest(
               signal,
               remainingMs: config.timeouts.claude_ms - (performance.now() - startedAt),
               onAdmissionEvent: (event) => {
+                if (event.type === "rate_limited") {
+                  traceRateLimitRejected(trace, { id: event.keyId, label: event.keyLabel }, event.error);
+                  return;
+                }
                 const admissionKey = { id: event.keyId, label: event.keyLabel, policy: event.policy };
                 if (event.type === "waiting") traceAdmissionWaiting(trace, admissionKey);
                 else if (event.type === "admitted") traceAdmissionAdmitted(trace, admissionKey, event.waitMs);
@@ -524,9 +530,13 @@ export async function proxyClaudeRequest(
     if (!res.headersSent) {
       if (error instanceof AdmissionError) {
         res.setHeader("retry-after", error.code === "admission_closed" ? "5" : "1");
+      } else if (error instanceof KeyRateLimitError) {
+        res.setHeader("retry-after", String(error.retryAfterSeconds));
       }
       sendTransactionJson(transaction, res, {
         error: error instanceof AdmissionError
+          ? { type: error.type, code: error.code, message: transaction.errorSummary }
+          : error instanceof KeyRateLimitError
           ? { type: error.type, code: error.code, message: transaction.errorSummary }
           : error instanceof ModelAccessDeniedError
           ? { type: "invalid_request_error", code: error.code, message: transaction.errorSummary }

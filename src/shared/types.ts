@@ -110,6 +110,12 @@ export interface KeyAdmissionPolicy {
   max_wait_ms: number;
 }
 
+/** Optional local sliding-window request limit for one key instance. */
+export interface KeyRateLimitPolicy {
+  max_requests: number;
+  window_ms: number;
+}
+
 /**
  * One credential inside a profile's key pool. `id` is the stable handle the
  * patch merge and the failover health key on; renaming a label or reordering
@@ -129,6 +135,8 @@ export interface UpstreamApiKey {
   model_access?: ModelAccessPolicy;
   /** Optional local concurrency cap and bounded FIFO wait queue for this key. */
   admission?: KeyAdmissionPolicy;
+  /** Optional local request-rate limit for this key instance. */
+  rate_limit?: KeyRateLimitPolicy;
 }
 
 /**
@@ -416,6 +424,7 @@ export interface PublicApiKeyEntry {
   model_override?: string;
   model_access?: ModelAccessPolicy;
   admission?: KeyAdmissionPolicy;
+  rate_limit?: KeyRateLimitPolicy;
 }
 
 export interface PublicUpstreamConfig extends PublicCredentialState {
@@ -1379,6 +1388,8 @@ export interface PrimaryFailoverCandidateHealth {
   queued?: number;
   /** Per-key admission limits when configured for this candidate. */
   admission?: KeyAdmissionPolicy;
+  /** Per-key local rate limit when configured for this candidate. */
+  rate_limit?: KeyRateLimitPolicy;
   sticky_sessions: number;
   successes: number;
   failures: number;
@@ -1432,6 +1443,8 @@ export interface HealthClaudeKey {
   queued?: number;
   /** Per-key admission limits when configured for this key. */
   admission?: KeyAdmissionPolicy;
+  /** Per-key local rate limit when configured for this key. */
+  rate_limit?: KeyRateLimitPolicy;
   sticky_sessions: number;
   successes: number;
   failures: number;

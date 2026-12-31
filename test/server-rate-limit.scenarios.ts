@@ -1,0 +1,197 @@
+import { describe, expect, it } from "vitest";
+import type { HealthResponse, PublicConfig } from "../src/shared/types.js";
+import { fetchJson, startApp, startClaudeUpstream, waitForLogEntry } from "./helpers/server-test-utils.js";
+
+const JSON_HEADERS = { "content-type": "application/json" };
+
+async function startCountingUpstream() {
+  const state = { requests: [] as string[] };
+  const upstream = await startClaudeUpstream((req, res) => {
+    let body = "";
+    req.on("data", (chunk) => { body += chunk; });
+    req.on("end", () => {
+      let parsed: Record<string, unknown> = {};
+      try { parsed = JSON.parse(body) as Record<string, unknown>; } catch { /* synthetic */ }
+      const model = typeof parsed.model === "string" ? parsed.model : null;
+      const path = req.url ?? "";
+      state.requests.push(model ?? path);
+      res.writeHead(200, JSON_HEADERS);
+      res.end(JSON.stringify(path.includes("/messages")
+        ? {
+            id: "msg_synthetic", type: "message", role: "assistant", model,
+            content: [{ type: "text", text: "ok" }], stop_reason: "end_turn",
+            usage: { input_tokens: 1, output_tokens: 1 }
+          }
+        : {
+            id: "resp_synthetic", object: "response", status: "completed", model,
+            output: [{ type: "message", role: "assistant", content: [{ type: "output_text", text: "ok" }] }],
+            usage: { input_tokens: 1, output_tokens: 1, total_tokens: 2 }
+          }));
+    });
+  });
+  return { upstream, state };
+}
+
+function postResponses(url: string, model: string) {
+  return fetch(`${url}/v1/responses`, {
+    method: "POST",
+    headers: JSON_HEADERS,
+    body: JSON.stringify({ model, input: "hi" })
+  });
+}
+
+function postClaude(url: string, model: string) {
+  return fetch(`${url}/anthropic/v1/messages`, {
+    method: "POST",
+    headers: { ...JSON_HEADERS, "anthropic-version": "2023-06-01" },
+    body: JSON.stringify({
+      model,
+      max_tokens: 16,
+      messages: [{ role: "user", content: "hi" }]
+    })
+  });
+}
+
+describe("local per-key rate limits", () => {
+  it("rejects over-limit Codex profile requests locally with Retry-After, trace and recovery", async () => {
+    const { upstream, state } = await startCountingUpstream();
+    const app = await startApp(`${upstream.url}/v1`, undefined, {
+      primary: { api_key: "synthetic-key", api_key_env: "" }
+    });
+    const saved = await fetchJson<PublicConfig>(`${app.url}/api/config/profiles`, "POST", {
+      scope: "codex",
+      name: "Rate limit profile",
+      config: {
+        primary: {
+          base_url: `${upstream.url}/v1`,
+          api_key: "",
+          api_key_env: "",
+          api_keys: [{
+            id: "k1",
+            label: "alpha",
+            api_key: "synthetic-1",
+            enabled: true,
+            rate_limit: { max_requests: 1, window_ms: 1_000 }
+          }]
+        },
+        compact: { base_url: `${upstream.url}/v1`, api_key: "synthetic-key", api_key_env: "" }
+      }
+    });
+    expect(saved.response.status).toBe(200);
+    const profile = saved.body.profiles.find((candidate) => candidate.name === "Rate limit profile");
+    expect(profile).toBeTruthy();
+    const applied = await fetchJson<PublicConfig>(`${app.url}/api/config/profiles/apply`, "POST", {
+      scope: "codex",
+      profile_id: profile!.id
+    });
+    expect(applied.response.status).toBe(200);
+
+    const first = await postResponses(app.url, "gpt-first");
+    expect(first.status).toBe(200);
+    expect(state.requests).toHaveLength(1);
+
+    const second = await postResponses(app.url, "gpt-second");
+    expect(second.status).toBe(429);
+    expect(second.headers.get("retry-after")).toBe("1");
+    const secondBody = await second.json() as { error: { type: string; code: string; message: string } };
+    expect(secondBody.error).toMatchObject({ type: "rate_limit_error", code: "rate_limit_exceeded" });
+    expect(secondBody.error.message).toContain('Key "alpha" exceeded local rate limit');
+    expect(secondBody.error.message).toContain("1 requests per 1000ms");
+    expect(state.requests).toHaveLength(1);
+
+    const { body: health } = await fetchJson<HealthResponse>(`${app.url}/api/health`, "GET");
+    expect(health.primary_failover.candidates[0]).toMatchObject({
+      in_flight: 0,
+      successes: 1,
+      failures: 0,
+      rate_limit: { max_requests: 1, window_ms: 1_000 }
+    });
+
+    const rejectedLog = await waitForLogEntry(app.url, (entry) => entry.status === 429);
+    expect(rejectedLog.result_category).toBe("rate_limit");
+    const rejectedEvents = rejectedLog.decision_trace?.events ?? [];
+    const rateLimitEvent = rejectedEvents.find((event) => event.outcome === "rate_limit_rejected");
+    expect(rateLimitEvent).toMatchObject({
+      stage: "credential",
+      detail: expect.objectContaining({ key_id: "k1", key_label: "alpha", max_requests: 1, window_ms: 1_000 })
+    });
+
+    await new Promise((resolve) => setTimeout(resolve, 1_050));
+    const third = await postResponses(app.url, "gpt-third");
+    expect(third.status).toBe(200);
+    expect(state.requests).toHaveLength(2);
+  });
+
+  it("applies runtime no-profile OpenAI rate limits without touching upstream", async () => {
+    const { upstream, state } = await startCountingUpstream();
+    const app = await startApp(`${upstream.url}/v1`, undefined, {
+      primary: {
+        api_key: "",
+        api_key_env: "",
+        api_keys: [{
+          id: "k1",
+          label: "alpha",
+          api_key: "synthetic-1",
+          enabled: true,
+          rate_limit: { max_requests: 1, window_ms: 60_000 }
+        }]
+      }
+    });
+    const first = await postResponses(app.url, "gpt-first");
+    expect(first.status).toBe(200);
+    const second = await postResponses(app.url, "gpt-second");
+    expect(second.status).toBe(429);
+    expect(second.headers.get("retry-after")).toBe("60");
+    const secondBody = await second.json() as { error: { type: string; code: string; message: string } };
+    expect(secondBody.error).toMatchObject({ type: "rate_limit_error", code: "rate_limit_exceeded" });
+    expect(state.requests).toHaveLength(1);
+    const rejectedLog = await waitForLogEntry(app.url, (entry) => entry.status === 429);
+    expect(rejectedLog.result_category).toBe("rate_limit");
+    expect(rejectedLog.decision_trace?.events.map((event) => event.outcome)).toContain("rate_limit_rejected");
+  });
+
+  it("applies Claude pool rate limits with health snapshot and trace evidence", async () => {
+    const { upstream, state } = await startCountingUpstream();
+    const app = await startApp(undefined, undefined, {
+      claude: {
+        primary: {
+          base_url: upstream.url,
+          api_key: "",
+          api_key_env: "",
+          api_keys: [{
+            id: "c1",
+            label: "claude-alpha",
+            api_key: "synthetic-1",
+            enabled: true,
+            rate_limit: { max_requests: 1, window_ms: 60_000 }
+          }]
+        }
+      }
+    });
+    const first = await postClaude(app.url, "claude-first");
+    expect(first.status).toBe(200);
+    const second = await postClaude(app.url, "claude-second");
+    expect(second.status).toBe(429);
+    expect(second.headers.get("retry-after")).toBe("60");
+    const secondBody = await second.json() as { error: { type: string; code: string; message: string } };
+    expect(secondBody.error).toMatchObject({ type: "rate_limit_error", code: "rate_limit_exceeded" });
+    expect(secondBody.error.message).toContain('Key "claude-alpha" exceeded local rate limit');
+    expect(state.requests).toHaveLength(1);
+
+    const { body: health } = await fetchJson<HealthResponse>(`${app.url}/api/health`, "GET");
+    expect(health.claude_scheduling.profiles[0].keys[0]).toMatchObject({
+      in_flight: 0,
+      successes: 1,
+      failures: 0,
+      rate_limit: { max_requests: 1, window_ms: 60_000 }
+    });
+
+    const rejectedLog = await waitForLogEntry(app.url, (entry) => entry.route === "claude" && entry.status === 429);
+    expect(rejectedLog.result_category).toBe("rate_limit");
+    const rateLimitEvent = rejectedLog.decision_trace?.events.find((event) => event.outcome === "rate_limit_rejected");
+    expect(rateLimitEvent).toMatchObject({
+      stage: "credential",
+      detail: expect.objectContaining({ key_id: "c1", key_label: "claude-alpha" })
+    });
+  });
+});

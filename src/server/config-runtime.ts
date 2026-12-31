@@ -11,6 +11,7 @@ import type {
   CompactModelMode,
   CompactUpstreamMode,
   KeyAdmissionPolicy,
+  KeyRateLimitPolicy,
   ModelAccessMode,
   ModelAccessPolicy,
   PrimaryKeyStrategy,
@@ -22,6 +23,7 @@ import type {
 } from "../shared/types.js";
 import type { WebSearchFallbackConfig, WebSearchFallbackTrigger } from "../shared/types.js";
 import { MAX_ADMISSION_IN_FLIGHT, MAX_ADMISSION_PENDING, MAX_ADMISSION_WAIT_MS } from "../shared/admission.js";
+import { MAX_RATE_LIMIT_REQUESTS, MAX_RATE_LIMIT_WINDOW_MS, MIN_RATE_LIMIT_WINDOW_MS } from "../shared/rate-limit.js";
 import { CLAUDE_MODEL_MAP_ROLES, CLAUDE_SCENES } from "./config-defaults.js";
 import { DIRECT_API_KEY_ID } from "./credentials.js";
 import {
@@ -382,6 +384,9 @@ function validateApiKeys(value: UpstreamApiKey[] | undefined, field: string): vo
     if (key.admission !== undefined) {
       validateKeyAdmission(key.admission, `${field}[${index}].admission`);
     }
+    if (key.rate_limit !== undefined) {
+      validateKeyRateLimit(key.rate_limit, `${field}[${index}].rate_limit`);
+    }
     // The id is what patch merge and failover health key on — a blank or
     // duplicated one would either orphan or conflate two credentials.
     if (key.id.trim().length === 0) {
@@ -532,6 +537,40 @@ function cloneKeyAdmission(policy: KeyAdmissionPolicy): KeyAdmissionPolicy {
   };
 }
 
+function validateKeyRateLimit(value: unknown, field: string): void {
+  if (!isRecord(value)) {
+    throw new ConfigError(`${field} must be an object with max_requests and window_ms.`);
+  }
+  if (!Number.isInteger(value.max_requests) || (value.max_requests as number) < 1 || (value.max_requests as number) > MAX_RATE_LIMIT_REQUESTS) {
+    throw new ConfigError(`${field}.max_requests must be an integer between 1 and ${MAX_RATE_LIMIT_REQUESTS}.`);
+  }
+  if (!Number.isInteger(value.window_ms) || (value.window_ms as number) < MIN_RATE_LIMIT_WINDOW_MS || (value.window_ms as number) > MAX_RATE_LIMIT_WINDOW_MS) {
+    throw new ConfigError(`${field}.window_ms must be an integer between ${MIN_RATE_LIMIT_WINDOW_MS} and ${MAX_RATE_LIMIT_WINDOW_MS}.`);
+  }
+}
+
+function cloneKeyRateLimit(policy: KeyRateLimitPolicy): KeyRateLimitPolicy {
+  return { max_requests: policy.max_requests, window_ms: policy.window_ms };
+}
+
+function readKeyRateLimit(
+  value: unknown,
+  fallback: KeyRateLimitPolicy | undefined,
+  field: string
+): KeyRateLimitPolicy | undefined {
+  if (value === undefined) {
+    return fallback ? cloneKeyRateLimit(fallback) : undefined;
+  }
+  if (value === null) {
+    return undefined;
+  }
+  if (!isRecord(value)) {
+    throw new ConfigError(`${field} must be a JSON object or null.`);
+  }
+  validateKeyRateLimit(value, field);
+  return cloneKeyRateLimit(value as unknown as KeyRateLimitPolicy);
+}
+
 /**
  * Merge an optional per-key admission policy. `undefined` keeps the baseline,
  * `null` clears it, and an object replaces it wholesale.
@@ -676,7 +715,8 @@ function mergeApiKeys(
   if (value === undefined) {
     return base?.map((key) => ({
       ...key,
-      ...(key.admission ? { admission: cloneKeyAdmission(key.admission) } : {})
+      ...(key.admission ? { admission: cloneKeyAdmission(key.admission) } : {}),
+      ...(key.rate_limit ? { rate_limit: cloneKeyRateLimit(key.rate_limit) } : {})
     }));
   }
   if (!Array.isArray(value)) {
@@ -693,6 +733,7 @@ function mergeApiKeys(
     const priority = readApiKeyPriority(entry.priority, existing?.priority, `api_keys[${index}].priority`);
     const modelAccess = readModelAccess(entry.model_access, existing?.model_access, `api_keys[${index}].model_access`);
     const admission = readKeyAdmission(entry.admission, existing?.admission, `api_keys[${index}].admission`);
+    const rateLimit = readKeyRateLimit(entry.rate_limit, existing?.rate_limit, `api_keys[${index}].rate_limit`);
     if (entry.model_override !== undefined && entry.model_override !== null && typeof entry.model_override !== "string") {
       throw new ConfigError(`api_keys[${index}].model_override must be a string.`);
     }
@@ -709,7 +750,8 @@ function mergeApiKeys(
       ...(priority !== undefined ? { priority } : {}),
       ...(modelOverride ? { model_override: modelOverride } : {}),
       ...(modelAccess ? { model_access: modelAccess } : {}),
-      ...(admission ? { admission } : {})
+      ...(admission ? { admission } : {}),
+      ...(rateLimit ? { rate_limit: rateLimit } : {})
     };
   });
 

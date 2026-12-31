@@ -7,6 +7,7 @@ import type {
   SchedulingEvent
 } from "../shared/types.js";
 import { AdmissionGate } from "./admission-queue.js";
+import { KeyRateLimiter } from "./rate-limit.js";
 import {
   candidateSignatures,
   codexPrimaryCandidates
@@ -84,6 +85,7 @@ export class PrimaryFailoverState {
   } | null>();
   private readonly stickiness: PrimaryStickinessStore;
   private readonly admission = new AdmissionGate();
+  private readonly rateLimiter: KeyRateLimiter;
   private admissionEpoch = 0;
   private readonly runtimeAdmission = new Map<string, { inFlight: number }>();
   private readonly runtimeReservations = new WeakMap<PrimaryRouteSelection, { instance: { inFlight: number } }>();
@@ -95,6 +97,7 @@ export class PrimaryFailoverState {
   constructor(options: PrimaryFailoverOptions = {}) {
     this.now = options.now ?? Date.now;
     this.elapsedNow = options.now ?? (() => performance.now());
+    this.rateLimiter = new KeyRateLimiter(() => this.elapsedNow());
     this.random = options.random ?? Math.random;
     this.health = new PrimaryProfileHealthStore(options.maxModelCooldownEntries);
     this.stickiness = new PrimaryStickinessStore(options.maxStickyEntries);
@@ -116,12 +119,7 @@ export class PrimaryFailoverState {
         this.reserveSelection(selection, rememberRequestStickiness);
         return "acquired";
       }
-      const instanceKey = selection.keyId ?? "";
-      let instance = this.runtimeAdmission.get(instanceKey);
-      if (!instance) {
-        instance = { inFlight: 0 };
-        this.runtimeAdmission.set(instanceKey, instance);
-      }
+      const instance = this.runtimeAdmissionInstance(selection.keyId ?? "");
       const epoch = this.admissionEpoch;
       const isCurrent = () => this.admissionEpoch === epoch;
       const outcome = await this.admission.acquire(instance, selection.keyAdmission, {
@@ -129,6 +127,9 @@ export class PrimaryFailoverState {
         isCurrent,
         tryReserve: () => {
           if (!isCurrent()) return null;
+          if (selection.keyRateLimit) {
+            this.rateLimiter.consume(instance, selection.keyRateLimit, selection.keyLabel || selection.keyId || "runtime");
+          }
           instance.inFlight += 1;
           this.runtimeReservations.set(selection, { instance });
           return true;
@@ -192,6 +193,13 @@ export class PrimaryFailoverState {
     // must not bleed into its siblings'.
     const candidateId = selection.candidateId ?? selection.profileId;
     if (!candidateId) {
+      if (selection.keyRateLimit) {
+        this.rateLimiter.consume(
+          this.runtimeAdmissionInstance(selection.keyId ?? ""),
+          selection.keyRateLimit,
+          selection.keyLabel || selection.keyId || "runtime"
+        );
+      }
       return;
     }
 
@@ -200,6 +208,13 @@ export class PrimaryFailoverState {
       throw new Error("Cannot reserve a stale primary route selection.");
     }
     if (this.reservations.has(selection)) throw new Error("Primary route selection was already reserved.");
+    if (selection.keyRateLimit) {
+      this.rateLimiter.consume(
+        health,
+        selection.keyRateLimit,
+        selection.keyLabel || selection.keyId || selection.profileName || candidateId
+      );
+    }
 
     if (
       this.forcedProfileId !== null &&
@@ -555,6 +570,7 @@ export class PrimaryFailoverState {
           in_flight: health?.inFlight ?? 0,
           ...(health && this.admission.pending(health) > 0 ? { queued: this.admission.pending(health) } : {}),
           ...(candidate.keyAdmission ? { admission: { ...candidate.keyAdmission } } : {}),
+          ...(candidate.keyRateLimit ? { rate_limit: { ...candidate.keyRateLimit } } : {}),
           sticky_sessions: stickyCounts.get(candidate.id) ?? 0,
           successes: health?.successes ?? 0,
           failures: health?.failures ?? 0,
@@ -650,11 +666,12 @@ export class PrimaryFailoverState {
         }, normalizedContext, runtimeDenial);
       }
       const topKey = enabledApiKeyPool(config.primary)[0];
+      const runtimeKey = topKey && (topKey.admission || topKey.rate_limit) ? topKey : undefined;
       return {
         config,
         profileId: null,
-        keyId: topKey?.admission ? topKey.id : null,
-        keyLabel: topKey?.admission ? topKey.label || null : null,
+        keyId: runtimeKey?.id ?? null,
+        keyLabel: runtimeKey ? runtimeKey.label || null : null,
         candidateId: null,
         profileName: null,
         generation: this.generation,
@@ -662,7 +679,8 @@ export class PrimaryFailoverState {
         healthFailures: 0,
         context: normalizedContext,
         reason: "empty",
-        ...(topKey?.admission ? { keyAdmission: topKey.admission } : {})
+        ...(runtimeKey?.admission ? { keyAdmission: runtimeKey.admission } : {}),
+        ...(runtimeKey?.rate_limit ? { keyRateLimit: runtimeKey.rate_limit } : {})
       };
     }
     // Applying an opted-out profile pins the route until the operator changes
@@ -725,7 +743,8 @@ export class PrimaryFailoverState {
       context: normalizedContext,
       reason,
       ...(selected.keyModelAccess ? { keyModelAccess: selected.keyModelAccess } : {}),
-      ...(selected.keyAdmission ? { keyAdmission: selected.keyAdmission } : {})
+      ...(selected.keyAdmission ? { keyAdmission: selected.keyAdmission } : {}),
+      ...(selected.keyRateLimit ? { keyRateLimit: selected.keyRateLimit } : {})
     };
   }
 
@@ -774,7 +793,7 @@ export class PrimaryFailoverState {
 
   private modelAccessDeniedSelection(
     base: Pick<PrimaryRouteSelection,
-      "config" | "profileId" | "keyId" | "keyLabel" | "candidateId" | "profileName" | "keyModelAccess" | "keyAdmission">,
+      "config" | "profileId" | "keyId" | "keyLabel" | "candidateId" | "profileName" | "keyModelAccess" | "keyAdmission" | "keyRateLimit">,
     context: Required<PrimaryRouteRequestContext>,
     error: ModelAccessDeniedError
   ): PrimaryRouteSelection {
@@ -910,6 +929,15 @@ export class PrimaryFailoverState {
     return health.stickyOnlyUntil > now;
   }
 
+  private runtimeAdmissionInstance(keyId: string): { inFlight: number } {
+    let instance = this.runtimeAdmission.get(keyId);
+    if (!instance) {
+      instance = { inFlight: 0 };
+      this.runtimeAdmission.set(keyId, instance);
+    }
+    return instance;
+  }
+
   private cleanupExpiredState(now: number): void {
     this.stickiness.cleanup(this.now());
     this.health.cleanupExpiredModelCooldowns(now);
@@ -917,7 +945,7 @@ export class PrimaryFailoverState {
 }
 
 function selectionBase(candidate: PrimaryCandidate): Pick<PrimaryRouteSelection,
-  "config" | "profileId" | "keyId" | "keyLabel" | "candidateId" | "profileName" | "keyModelAccess" | "keyAdmission"> {
+  "config" | "profileId" | "keyId" | "keyLabel" | "candidateId" | "profileName" | "keyModelAccess" | "keyAdmission" | "keyRateLimit"> {
   return {
     config: candidate.config,
     profileId: candidate.profileId,
@@ -926,7 +954,8 @@ function selectionBase(candidate: PrimaryCandidate): Pick<PrimaryRouteSelection,
     candidateId: candidate.id,
     profileName: candidate.name,
     ...(candidate.keyModelAccess ? { keyModelAccess: candidate.keyModelAccess } : {}),
-    ...(candidate.keyAdmission ? { keyAdmission: candidate.keyAdmission } : {})
+    ...(candidate.keyAdmission ? { keyAdmission: candidate.keyAdmission } : {}),
+    ...(candidate.keyRateLimit ? { keyRateLimit: candidate.keyRateLimit } : {})
   };
 }
 

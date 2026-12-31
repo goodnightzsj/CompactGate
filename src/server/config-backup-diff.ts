@@ -282,7 +282,10 @@ function formatKeyPool(entries: PublicUpstreamConfig["api_keys"]): string {
     const admission = entry.admission
       ? `，并发准入 并发 ${entry.admission.max_in_flight} / 等待 ${entry.admission.max_pending} / ${entry.admission.max_wait_ms}ms`
       : "";
-    return `${label}（${entry.enabled ? "启用" : "停用"}${priority}${model}${access}${admission}，尾号 ${entry.tail || "—"}）`;
+    const rateLimit = entry.rate_limit
+      ? `，速率限制 每 ${entry.rate_limit.window_ms}ms 最多 ${entry.rate_limit.max_requests} 次`
+      : "";
+    return `${label}（${entry.enabled ? "启用" : "停用"}${priority}${model}${access}${admission}${rateLimit}，尾号 ${entry.tail || "—"}）`;
   }).join("；");
 }
 

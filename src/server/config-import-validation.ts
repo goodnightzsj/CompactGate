@@ -49,6 +49,7 @@ function validateRouteContainers(route: Record<string, unknown>, field: string):
       validateScalars(key, { id: "", label: "", api_key: "", enabled: true, model_override: "" }, `${field}.api_keys[${index}].`);
       validateModelAccessContainer(key.model_access, `${field}.api_keys[${index}].model_access`);
       validateAdmissionContainer(key.admission, `${field}.api_keys[${index}].admission`);
+      validateRateLimitContainer(key.rate_limit, `${field}.api_keys[${index}].rate_limit`);
     }
   }
 }
@@ -72,6 +73,16 @@ function validateAdmissionContainer(value: unknown, field: string): void {
   if (value === undefined || value === null) return;
   const policy = readObject(value, field);
   for (const name of ["max_in_flight", "max_pending", "max_wait_ms"] as const) {
+    if (policy[name] !== undefined && typeof policy[name] !== "number") {
+      throw new ConfigError(`${field}.${name} must be a number.`);
+    }
+  }
+}
+
+function validateRateLimitContainer(value: unknown, field: string): void {
+  if (value === undefined || value === null) return;
+  const policy = readObject(value, field);
+  for (const name of ["max_requests", "window_ms"] as const) {
     if (policy[name] !== undefined && typeof policy[name] !== "number") {
       throw new ConfigError(`${field}.${name} must be a number.`);
     }

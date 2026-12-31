@@ -281,6 +281,7 @@ function KeyRow({
         {item.in_flight > 0 && <span>进行中 {item.in_flight}</span>}
         {(item.queued ?? 0) > 0 && <span>排队 {item.queued}</span>}
         {item.admission && <span>准入 并发 {item.admission.max_in_flight} / 等待 {item.admission.max_pending} / {item.admission.max_wait_ms}ms</span>}
+        {item.rate_limit && <span>速率 {item.rate_limit.max_requests} 次 / {item.rate_limit.window_ms}ms</span>}
         {item.sticky_sessions > 0 && <span>粘性会话 {item.sticky_sessions}</span>}
         {item.last_first_token_ms !== null && <span>首字 {item.last_first_token_ms} ms</span>}
         {item.last_result_at && <span>最近结果 {formatShortDateTime(item.last_result_at)}</span>}

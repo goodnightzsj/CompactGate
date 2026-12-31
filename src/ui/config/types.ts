@@ -41,6 +41,11 @@ export interface AdmissionFormState {
   maxWaitMs: number | "";
 }
 
+export interface RateLimitFormState {
+  maxRequests: number | "";
+  windowMs: number | "";
+}
+
 export interface FormKeyPoolEntry {
   /** Stable handle from the saved pool; new draft entries get a fresh uuid. */
   id: string;
@@ -59,6 +64,8 @@ export interface FormKeyPoolEntry {
   modelOverride?: string;
   /** Optional per-key admission limit; absent/null means unlimited with no queue. */
   admission?: AdmissionFormState | null;
+  /** Optional per-key local rate limit; absent/null means unlimited. */
+  rateLimit?: RateLimitFormState | null;
 }
 
 export interface WebSearchFallbackEndpointFormState {

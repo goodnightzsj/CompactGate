@@ -15,6 +15,8 @@ import {
   traceAdmissionWaiting
 } from "./admission-trace.js";
 import { ConfigError } from "./config.js";
+import { KeyRateLimitError } from "./rate-limit.js";
+import { traceRateLimitRejected } from "./rate-limit-trace.js";
 import { ModelAccessDeniedError } from "./model-access.js";
 import { credentialCandidateId, DIRECT_API_KEY_ID, enabledApiKeyPool, upstreamResourceHeaderIdentity } from "./credentials.js";
 import { codexPrimaryCandidates } from "./primary-failover-candidates.js";
@@ -188,7 +190,14 @@ export async function proxyPrimaryRequest(
       const selection = plan.primarySelection;
       if (!trackPrimarySelection || !selection) break;
       if (!selection.keyAdmission) {
-        primaryFailover.reserveSelection(selection, config.primary_failover.auto_schedule);
+        try {
+          primaryFailover.reserveSelection(selection, config.primary_failover.auto_schedule);
+        } catch (error) {
+          if (error instanceof KeyRateLimitError) {
+            traceRateLimitRejected(trace, { id: selection.keyId, label: selection.keyLabel }, error);
+          }
+          throw error;
+        }
         break;
       }
       const admissionKey = { id: selection.keyId, label: selection.keyLabel, policy: selection.keyAdmission };
@@ -213,6 +222,8 @@ export async function proxyPrimaryRequest(
       } catch (error) {
         if (error instanceof AdmissionError) {
           traceAdmissionRejected(trace, admissionKey, error, Math.max(0, Math.round(performance.now() - admissionStarted)));
+        } else if (error instanceof KeyRateLimitError) {
+          traceRateLimitRejected(trace, { id: selection.keyId, label: selection.keyLabel }, error);
         }
         throw error;
       }
@@ -617,11 +628,15 @@ export async function proxyPrimaryRequest(
     if (!res.headersSent) {
       if (error instanceof AdmissionError) {
         res.setHeader("retry-after", error.code === "admission_closed" ? "5" : "1");
+      } else if (error instanceof KeyRateLimitError) {
+        res.setHeader("retry-after", String(error.retryAfterSeconds));
       }
       sendTransactionJson(transaction, res, {
         error: error instanceof ProviderStateRecoveryUnavailableError
           ? { type: "invalid_request_error", code: error.code, message: transaction.errorSummary }
           : error instanceof AdmissionError
+          ? { type: error.type, code: error.code, message: transaction.errorSummary }
+          : error instanceof KeyRateLimitError
           ? { type: error.type, code: error.code, message: transaction.errorSummary }
           : error instanceof ModelAccessDeniedError
           ? { type: "invalid_request_error", code: error.code, message: transaction.errorSummary }

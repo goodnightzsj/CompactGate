@@ -4,6 +4,7 @@ import type { PrimaryKeyStrategy } from "../../shared/types.js";
 import { CustomSelect } from "../shared/CustomSelect.js";
 import { moveKeyInOrder, orderedKeys, type KeyPriorityEntry } from "./key-pool-order.js";
 import { AdmissionEditor } from "./AdmissionEditor.js";
+import { RateLimitEditor } from "./RateLimitEditor.js";
 import { ModelAccessEditor } from "./ModelAccessEditor.js";
 import { parseModelAccessModels } from "./model-access-form.js";
 import type { FormKeyPoolEntry } from "./types.js";
@@ -108,6 +109,9 @@ export function ApiKeyPoolEditor({
           const admissionTag = entry.admission
             ? `准入 ${displayTagNumber(entry.admission.maxInFlight)}/${displayTagNumber(entry.admission.maxPending)}/${displayTagNumber(entry.admission.maxWaitMs)}ms`
             : null;
+          const rateLimitTag = entry.rateLimit
+            ? `速率 ${displayTagNumber(entry.rateLimit.maxRequests)}/${displayTagNumber(entry.rateLimit.windowMs)}ms`
+            : null;
           const preferred = available && (strategy === "spread"
             ? Number(entry.priority) === Number(firstPriority) : entry.id === eligible[0]?.id);
           return <li key={entry.id} data-key-id={entry.id}
@@ -145,6 +149,7 @@ export function ApiKeyPoolEditor({
                 {overrideText && <span className="key-order-policy-tag" title={`模型覆盖 ${overrideText}`}>覆盖 {overrideText}</span>}
                 {accessTag && <span className="key-order-policy-tag" title="本地模型访问筛选；与路由策略取交集">{accessTag}</span>}
                 {admissionTag && <span className="key-order-policy-tag" title="本地并发准入；满额后按到达顺序等待">{admissionTag}</span>}
+                {rateLimitTag && <span className="key-order-policy-tag" title="本地滑动窗口限流；超限直接返回 429">{rateLimitTag}</span>}
               </span>
             </button>
             <div className="key-order-actions" role="group" aria-label={`${label} 排序操作`}>
@@ -184,6 +189,13 @@ export function ApiKeyPoolEditor({
                   onChange={(admission) => updateEntry(entry.id, { admission })}
                 />
               )}
+              {!isDirect && (
+                <RateLimitEditor
+                  label={`${label} 速率限制`}
+                  value={entry.rateLimit ?? null}
+                  onChange={(rateLimit) => updateEntry(entry.id, { rateLimit })}
+                />
+              )}
               {isDirect ? <p>在上方「访问密钥」修改密钥值。</p> : <div className="key-order-edit-actions">
                 <label className="key-pool-toggle"><input type="checkbox" checked={entry.enabled} onChange={(event) => updateEntry(entry.id, { enabled: event.target.checked })} />
                   <span className="key-pool-track" aria-hidden="true"><span className="key-pool-thumb" /></span><span>启用</span></label>
@@ -208,7 +220,7 @@ export function ApiKeyPoolEditor({
       </ol>}
     <div className="key-order-footer">
       <button className="ghost-button" type="button" onClick={() => {
-        const entry = { id: crypto.randomUUID(), label: "", apiKey: "", enabled: true, priority: 0, tail: "", modelAccess: null, modelOverride: "", admission: null };
+        const entry = { id: crypto.randomUUID(), label: "", apiKey: "", enabled: true, priority: 0, tail: "", modelAccess: null, modelOverride: "", admission: null, rateLimit: null };
         onEntriesChange([...entries, entry]); setExpandedId(entry.id);
       }}>＋ 添加密钥</button>
       {undoPriorities && <button className="field-inline-button" type="button" onClick={() => {

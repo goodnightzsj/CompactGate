@@ -1,3 +1,20 @@
+## 2027-01-01 · 池内密钥本地速率限制（`rate_limit`，Round 120）
+
+池内密钥（`api_keys[]`）新增可选本地滑动窗口速率限制 `rate_limit: { max_requests, window_ms }`（缺省关闭）：超限请求在预留前直接本地返回 HTTP 429 `rate_limit_exceeded`，附带按窗口计算的 `Retry-After`，不发送上游、不占用并发准入、不更新密钥健康；健康快照、健康页、配置编辑器与决策轨迹同步可见。
+
+- 共享类型与配置合同（`src/shared/types.ts`、`src/shared/rate-limit.ts` 新增、`config-runtime.ts`、`config-import-validation.ts`、`config-public.ts`、`config-backup-diff.ts`、`config-profile-scope.ts`）：
+  - 新增 `KeyRateLimitPolicy`（`max_requests` 1–100000、`window_ms` 1000–3600000 的整数），`UpstreamApiKey`、`PublicApiKeyEntry`、`PrimaryFailoverCandidateHealth`、`HealthClaudeKey` 增加可选 `rate_limit`。
+  - `validateKeyRateLimit` / `cloneKeyRateLimit` / `readKeyRateLimit` 校验并在 `mergeApiKeys` 中省略保留、`null` 清除、对象整体替换；导入容器校验数值类型；公开配置与备份差异输出速率摘要（不含密钥）；跨作用域复制深拷贝。
+- 限流器与执行层（`src/server/rate-limit.ts` 新增、`rate-limit-trace.ts` 新增、`primary-failover.ts`、`primary-failover-types.ts`、`primary-failover-candidates.ts`、`claude-key-pool.ts`、`openai-proxy-primary.ts`、`openai-proxy-compact.ts`、`claude-proxy.ts`）：
+  - `KeyRateLimiter` 以候选实例对象为键维护滑动窗口时间戳，同步 `consume`；`KeyRateLimitError`（`ConfigError` 子类，429，`code: "rate_limit_exceeded"`，`type: "rate_limit_error"`，`retryAfterSeconds`）。
+  - Primary 候选与选择携带 `keyRateLimit`；`reserveSelection` 在预留 `inFlight` 前消费，`admitSelection` 的运行时准入在 `tryReserve` 内先消费再增加 `inFlight`；运行时无档案分支复用 `runtimeAdmission` 实例；被拒绝时 `forcedProfileId`、`inFlight` 与粘性均不变。
+  - Claude 池在 `reserve` 内先消费再增加 `inFlight`；`selectAdmitted` 的 `onAdmissionEvent` 新增 `rate_limited` 事件；无准入路径与准入路径都发出该事件。
+  - 三个代理捕获 `KeyRateLimitError`，记录 `credential` 阶段 `rate_limit_rejected` 轨迹事件（detail 含 `key_id` / `key_label` / `max_requests` / `window_ms` / `retry_after_ms`），响应设置 `Retry-After` 与结构化 `{ type: "rate_limit_error", code: "rate_limit_exceeded", message }`；`LogDecisionTimeline` 将其标为失败步骤。
+- 健康与配置 UI（`HealthPrimaryFailoverSection.tsx`、`HealthClaudeSchedulingSection.tsx`、`src/ui/config/types.ts`、`rate-limit-form.ts` 新增、`RateLimitEditor.tsx` 新增、`ApiKeyPoolEditor.tsx`、`config-form-state.ts`、`styles/app/config.css`）：
+  - 健康快照候选/密钥在配置速率限制时输出 `rate_limit` 策略，健康页显示 `速率 X 次 / Yms`。
+  - 密钥展开项新增“速率限制”开关与两个数值输入（默认 60 次 / 60000ms），加载、脏检查、标签、patch、回放与折叠行徽标 `速率 x/yms` 全链路支持。
+- 测试：`test/rate-limit.test.ts`（限流器、Primary/Claude 候选、运行时、准入与无泄漏）、`test/rate-limit-config.test.ts`（校验/合并/清除/公开/备份差异/跨作用域）、`test/server-rate-limit.scenarios.ts`（Codex 档案/运行时与 Claude 的 429、`Retry-After`、健康、日志类别与轨迹、窗口恢复）、`test/ui-rate-limit.test.tsx`（表单、编辑器、徽标与时间线失败样式）。
+
 ## 2027-01-01 · 统一请求结果分类（`result_category`，Round 119）
 
 Primary、Compact 与 Claude 路由共享统一语义结果分类，请求日志持久化 `result_category`，日志筛选/详情/诊断导出与仪表盘结果类别面板全链路消费。

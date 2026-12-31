@@ -13,6 +13,8 @@ import {
   traceAdmissionWaiting
 } from "./admission-trace.js";
 import { ConfigError } from "./config.js";
+import { KeyRateLimitError } from "./rate-limit.js";
+import { traceRateLimitRejected } from "./rate-limit-trace.js";
 import { ModelAccessDeniedError } from "./model-access.js";
 import { enabledApiKeyPool, upstreamResourceHeaderIdentity } from "./credentials.js";
 import { prepareOAuthRequest } from "./oauth-transport.js";
@@ -123,7 +125,14 @@ export async function proxyCompactRequest(
       if (!selectedPrimary) break;
       const candidate = selectedPrimary;
       if (!candidate.keyAdmission) {
-        primaryFailover.reserveSelection(candidate, config.primary_failover.auto_schedule);
+        try {
+          primaryFailover.reserveSelection(candidate, config.primary_failover.auto_schedule);
+        } catch (error) {
+          if (error instanceof KeyRateLimitError) {
+            traceRateLimitRejected(trace, { id: candidate.keyId, label: candidate.keyLabel }, error);
+          }
+          throw error;
+        }
         break;
       }
       const admissionKey = { id: candidate.keyId, label: candidate.keyLabel, policy: candidate.keyAdmission };
@@ -148,6 +157,8 @@ export async function proxyCompactRequest(
       } catch (error) {
         if (error instanceof AdmissionError) {
           traceAdmissionRejected(trace, admissionKey, error, Math.max(0, Math.round(performance.now() - admissionStarted)));
+        } else if (error instanceof KeyRateLimitError) {
+          traceRateLimitRejected(trace, { id: candidate.keyId, label: candidate.keyLabel }, error);
         }
         throw error;
       }
@@ -442,9 +453,13 @@ export async function proxyCompactRequest(
     if (!res.headersSent) {
       if (error instanceof AdmissionError) {
         res.setHeader("retry-after", error.code === "admission_closed" ? "5" : "1");
+      } else if (error instanceof KeyRateLimitError) {
+        res.setHeader("retry-after", String(error.retryAfterSeconds));
       }
       sendTransactionJson(transaction, res, {
         error: error instanceof AdmissionError
+          ? { type: error.type, code: error.code, message: transaction.errorSummary }
+          : error instanceof KeyRateLimitError
           ? { type: error.type, code: error.code, message: transaction.errorSummary }
           : error instanceof ModelAccessDeniedError
           ? { type: "invalid_request_error", code: error.code, message: transaction.errorSummary }

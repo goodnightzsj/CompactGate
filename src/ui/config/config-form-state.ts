@@ -11,6 +11,7 @@ import {
   modelAccessToPolicy
 } from "./model-access-form.js";
 import { admissionFromPolicy, admissionPolicyKey, admissionToPolicy } from "./admission-form.js";
+import { rateLimitFromPolicy, rateLimitPolicyKey, rateLimitToPolicy } from "./rate-limit-form.js";
 import type { ConfigFormState, ConfigTab, FormKeyPoolEntry, WebSearchFallbackEndpointFormState, WebSearchFallbackFormState } from "./types.js";
 import type { OAuthAccountView } from "../../shared/oauth.js";
 import { isApiKeyPriority, MAX_API_KEY_PRIORITY } from "../../shared/api-key-priority.js";
@@ -129,7 +130,9 @@ function replayPoolEdits(draft: FormKeyPoolEntry[], original: FormKeyPoolEntry[]
         ? current.modelAccess : row.modelAccess,
       modelOverride: row.modelOverride === base.modelOverride ? current.modelOverride : row.modelOverride,
       admission: admissionPolicyKey(row.admission) === admissionPolicyKey(base.admission)
-        ? current.admission : row.admission };
+        ? current.admission : row.admission,
+      rateLimit: rateLimitPolicyKey(row.rateLimit) === rateLimitPolicyKey(base.rateLimit)
+        ? current.rateLimit : row.rateLimit };
   });
 }
 
@@ -347,7 +350,8 @@ export function formFromConfig(config: PublicConfig): ConfigFormState {
       tail: key.tail,
       ...(key.model_access ? { modelAccess: modelAccessFromPolicy(key.model_access) } : {}),
       ...(key.model_override ? { modelOverride: key.model_override } : {}),
-      ...(key.admission ? { admission: admissionFromPolicy(key.admission) } : {})
+      ...(key.admission ? { admission: admissionFromPolicy(key.admission) } : {}),
+      ...(key.rate_limit ? { rateLimit: rateLimitFromPolicy(key.rate_limit) } : {})
     })),
     codexPrimaryKeyStrategy: config.primary.key_strategy ?? "fill_first",
     codexPrimaryRotationOptOut: config.primary.rotation_opt_out,
@@ -377,7 +381,8 @@ export function formFromConfig(config: PublicConfig): ConfigFormState {
       tail: key.tail,
       ...(key.model_access ? { modelAccess: modelAccessFromPolicy(key.model_access) } : {}),
       ...(key.model_override ? { modelOverride: key.model_override } : {}),
-      ...(key.admission ? { admission: admissionFromPolicy(key.admission) } : {})
+      ...(key.admission ? { admission: admissionFromPolicy(key.admission) } : {}),
+      ...(key.rate_limit ? { rateLimit: rateLimitFromPolicy(key.rate_limit) } : {})
     })),
     claudePrimaryKeyStrategy: config.claude.primary.key_strategy ?? "fill_first",
     claudePrimaryRotationOptOut: config.claude.primary.rotation_opt_out,
@@ -470,6 +475,7 @@ function codexProfilePatch(form: ConfigFormState) {
       ...(entry.modelAccess !== undefined ? { model_access: modelAccessToPolicy(entry.modelAccess) } : {}),
       ...(entry.modelOverride !== undefined ? { model_override: entry.modelOverride.trim() } : {}),
       ...(entry.admission !== undefined ? { admission: admissionToPolicy(entry.admission) } : {}),
+      ...(entry.rateLimit !== undefined ? { rate_limit: rateLimitToPolicy(entry.rateLimit) } : {}),
       ...(entry.apiKey.trim().length > 0 ? { api_key: entry.apiKey.trim() } : {})
     }))
   };
@@ -513,6 +519,7 @@ function claudeProfilePatch(form: ConfigFormState) {
         ...(entry.modelAccess !== undefined ? { model_access: modelAccessToPolicy(entry.modelAccess) } : {}),
         ...(entry.modelOverride !== undefined ? { model_override: entry.modelOverride.trim() } : {}),
         ...(entry.admission !== undefined ? { admission: admissionToPolicy(entry.admission) } : {}),
+        ...(entry.rateLimit !== undefined ? { rate_limit: rateLimitToPolicy(entry.rateLimit) } : {}),
         ...(entry.apiKey.trim().length > 0 ? { api_key: entry.apiKey.trim() } : {})
       }))
     },
@@ -705,7 +712,8 @@ function draftComparisonState(form: ConfigFormState) {
       entry.tail,
       modelAccessPolicyKey(entry.modelAccess),
       entry.modelOverride ?? "",
-      admissionPolicyKey(entry.admission)
+      admissionPolicyKey(entry.admission),
+      rateLimitPolicyKey(entry.rateLimit)
     ]),
     codexPrimaryModelAccess: modelAccessPolicyKey(form.codexPrimaryModelAccess),
     codexCompactApiKey: normalizedApiKey(form.codexCompactApiKey),
@@ -721,7 +729,8 @@ function draftComparisonState(form: ConfigFormState) {
       entry.tail,
       modelAccessPolicyKey(entry.modelAccess),
       entry.modelOverride ?? "",
-      admissionPolicyKey(entry.admission)
+      admissionPolicyKey(entry.admission),
+      rateLimitPolicyKey(entry.rateLimit)
     ]),
     claudePrimaryModelAccess: modelAccessPolicyKey(form.claudePrimaryModelAccess),
     claudeModelMap: normalizeClaudeModelMap(form.claudeModelMap),
