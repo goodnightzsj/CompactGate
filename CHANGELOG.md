@@ -1,3 +1,13 @@
+## 2027-01-01 · Studio 浏览器小工具共享（Round 131）
+
+Studio 前端有几组小函数在两个模块里各写一份：hash 页面名与查询串解析、`document` 可见性订阅与快照、带 try/catch 的 `localStorage` 访问，以及上游地址 host 展示标签 `hostLabel`。本轮把这些收到共享模块或既有 config helper，行为与文案不变。
+
+- 新增 `src/ui/shared/hash-query.ts`（`hashPage` / `hashQuery`）：`analytics-url.ts`、`log-filter-url.ts`（含 `logFilterHash` / `withOpenLogIdHash` 的页面名）与 `routing.ts`（`detectPageFromLocation`）改用共享实现。
+- 新增 `src/ui/shared/document-visibility.ts`（`subscribeDocumentVisibility` / `isDocumentVisible`）：`analytics-data.ts` 与 `useStudioPageModels.ts` 的 `useSyncExternalStore` 改用它（各自的服务端快照 `() => false` 与 `readServerVisibility` 保留）；`DashboardLiveRequests.tsx` 改用 `subscribeDocumentVisibility` 注册与清理。
+- 新增 `src/ui/shared/storage.ts`（`StorageLike` / `defaultStorage`）：`log-views.ts` 与 `log-sample-prefs.ts` 删除本地副本。
+- `hostLabel` 移到 `src/ui/config/profile-utils.ts` 并导出；`config-import-summary.ts` 与 `RouteConfigPanel.tsx` 删除本地副本改为导入。
+- 行为不变；`formatBytes` 两处单位/精度不同（KB/MB 与 KiB/MiB）有意保留。
+
 ## 2027-01-01 · 日志查询参数解析共享（Round 130）
 
 `GET /api/logs/recent` 与 `GET /api/logs/stats` 的查询参数读取此前把同一种校验各写一遍：8 段“正整数安全整数”校验（min/max 耗时、首响应、首响应后、生成速度），以及 6 段“可选字符串，空串表示未标注组，超过 8192 字符返回 400”（`response_model` / `key_name` / `profile_id` / drilldown `model` / stats `profile_id` 与 `model`）。本轮收进两个本地 helper，错误文案与状态码逐项不变。

@@ -4,6 +4,7 @@ import { isStreamOutcome, streamOutcomeLabel } from "../../shared/stream-outcome
 import { isRequestResultCategory, requestResultCategoryLabel } from "../../shared/result-category.js";
 import { isLogSearchRecoveryFilter, logSearchRecoveryFilterLabel } from "../../shared/web-search-recovery.js";
 import { formatDurationMs } from "../shared/format.js";
+import { defaultStorage, type StorageLike } from "../shared/storage.js";
 import type { LogDrilldownFilter } from "../../shared/types.js";
 import type { LogFilterState } from "./log-filter-url.js";
 import { logFiltersToQuery, readLogFiltersFromHash } from "./log-filter-url.js";
@@ -18,16 +19,6 @@ export interface LogSavedView {
 export const LOG_VIEWS_STORAGE_KEY = "compactgate-log-views";
 export const LOG_VIEW_NAME_MAX = 40;
 export const LOG_VIEWS_MAX = 20;
-
-type StorageLike = Pick<Storage, "getItem" | "setItem">;
-
-function defaultStorage(): Storage | null {
-  try {
-    return typeof window === "undefined" ? null : window.localStorage;
-  } catch {
-    return null;
-  }
-}
 
 function sanitizeDrilldown(value: unknown): LogDrilldownFilter | undefined {
   if (!value || typeof value !== "object") return undefined;

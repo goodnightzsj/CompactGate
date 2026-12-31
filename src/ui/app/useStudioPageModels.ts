@@ -14,6 +14,7 @@ import { writeOpenLogIdToHash } from "../logs/log-filter-url.js";
 import { previewInputFromLog } from "../routes/route-preview-from-log.js";
 import type { LogSampleGroupTarget } from "../logs/LogSampleGroups.js";
 import { useStaggeredLogs } from "../logs/useStaggeredLogs.js";
+import { isDocumentVisible, subscribeDocumentVisibility } from "../shared/document-visibility.js";
 import type { HealthResponse, RequestLogEntry, RouteKind } from "../../shared/types.js";
 import type { ProfileDeleteDialogHostProps } from "./ProfileDeleteDialogHost.js";
 import type { StudioPageOutletProps } from "./StudioPageOutlet.js";
@@ -85,7 +86,7 @@ export function useStudioPageModels({
   const logs = logFeed.logPage.logs;
   const documentVisible = useSyncExternalStore(
     subscribeDocumentVisibility,
-    readDocumentVisibility,
+    isDocumentVisible,
     readServerVisibility
   );
   const staggeredLogs = useStaggeredLogs(
@@ -427,15 +428,6 @@ export function useStudioPageModels({
     sidebarHealth: health,
     hasPendingChanges
   };
-}
-
-function subscribeDocumentVisibility(onChange: () => void): () => void {
-  document.addEventListener("visibilitychange", onChange);
-  return () => document.removeEventListener("visibilitychange", onChange);
-}
-
-function readDocumentVisibility(): boolean {
-  return document.visibilityState === "visible";
 }
 
 function readServerVisibility(): boolean {

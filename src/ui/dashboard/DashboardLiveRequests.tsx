@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { routeLabel } from "../../shared/route-meta.js";
 import type { LiveRequestPhase, LiveRequestSnapshotEntry, StudioLiveEvent } from "../../shared/types.js";
 import { api, errorSummary } from "../shared/api.js";
+import { subscribeDocumentVisibility } from "../shared/document-visibility.js";
 import { formatDurationMs } from "../shared/format.js";
 
 const LIVE_POLL_MS = 2000;
@@ -87,7 +88,7 @@ export function DashboardLiveRequests() {
     const onVisibility = () => {
       if (!document.hidden && transportRef.current !== "stream") void poll();
     };
-    document.addEventListener("visibilitychange", onVisibility);
+    const unsubscribeVisibility = subscribeDocumentVisibility(onVisibility);
 
     const stream = typeof window.EventSource === "function" ? new EventSource("/api/events") : null;
     const handleOpen = () => {
@@ -131,7 +132,7 @@ export function DashboardLiveRequests() {
       disposed = true;
       clearTimer();
       controller?.abort();
-      document.removeEventListener("visibilitychange", onVisibility);
+      unsubscribeVisibility();
       if (stream) {
         stream.removeEventListener("open", handleOpen);
         stream.removeEventListener("live", handleLive as EventListener);

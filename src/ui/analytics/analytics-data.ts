@@ -4,6 +4,7 @@ import type { ClaudeScene, LogDurationBucket, LogProfileBucket, LogSearchRecover
 import { DAY_MS, MAX_LOG_RANGE_DAYS } from "../../shared/log-range.js";
 import { CLAUDE_SCENES } from "../../shared/claude-scheduling.js";
 import { api, errorSummary } from "../shared/api.js";
+import { isDocumentVisible, subscribeDocumentVisibility } from "../shared/document-visibility.js";
 import { formatDurationMs } from "../shared/format.js";
 import { csvDocument, downloadCsv } from "../shared/csv.js";
 
@@ -39,16 +40,6 @@ export interface AnalyticsSnapshotCache<View extends AnalyticsView = "full"> {
  * every visit, short enough that the rolling rates stay meaningful.
  */
 const STATS_REFRESH_MS = 60 * 1000;
-
-/** Same visibility contract the log feed's resume path uses. */
-function subscribeDocumentVisibility(onChange: () => void): () => void {
-  document.addEventListener("visibilitychange", onChange);
-  return () => document.removeEventListener("visibilitychange", onChange);
-}
-
-function readDocumentVisible(): boolean {
-  return document.visibilityState === "visible";
-}
 
 export interface AnalyticsTrendPoint {
   key: string;
@@ -205,7 +196,7 @@ export function useLogStats<View extends AnalyticsView = "full">(
   const [loading, setLoading] = useState(() => !initial || Date.now() - initial.receivedAt >= STATS_REFRESH_MS);
   const [revision, setRevision] = useState(0);
   const hasData = useRef(initial !== null);
-  const documentVisible = useSyncExternalStore(subscribeDocumentVisibility, readDocumentVisible, () => false);
+  const documentVisible = useSyncExternalStore(subscribeDocumentVisibility, isDocumentVisible, () => false);
   const autoRefreshRef = useRef(false);
   const inFlight = useRef(false);
   const forceRefreshRef = useRef(false);

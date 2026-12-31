@@ -3,6 +3,7 @@ import { isClaudeScene } from "../../shared/claude-scheduling.js";
 import { isStreamOutcome } from "../../shared/stream-outcome.js";
 import { isRequestResultCategory } from "../../shared/result-category.js";
 import { isLogSearchRecoveryFilter } from "../../shared/web-search-recovery.js";
+import { hashPage, hashQuery } from "../shared/hash-query.js";
 import { ALL_HOSTS_FILTER } from "./log-utils.js";
 
 /** Log page filter state as carried in the location hash (`#logs?…`). */
@@ -63,11 +64,6 @@ function isRouteKind(value: string | null): value is RouteKind {
 
 function isLogStatusKind(value: string | null): value is LogStatusKind {
   return value === "normal" || value === "error";
-}
-
-function hashQuery(hash: string): URLSearchParams | null {
-  const start = hash.indexOf("?");
-  return start < 0 ? null : new URLSearchParams(hash.slice(start + 1));
 }
 
 /** Reads the filter query out of a hash such as `#logs?route=claude&q=timeout`. */
@@ -220,7 +216,7 @@ export function logFiltersToQuery(filters: LogFilterState): string {
  * filter edits do not collapse the inspector.
  */
 export function logFilterHash(filters: LogFilterState, currentHash: string): string | null {
-  const page = currentHash.replace(/^#/, "").split("?")[0];
+  const page = hashPage(currentHash);
   if (page !== "logs" && page !== "samples") return null;
   const params = new URLSearchParams(logFiltersToQuery(filters));
   const open = readOpenLogIdFromHash(currentHash);
@@ -237,7 +233,7 @@ export function readOpenLogIdFromHash(hash: string): string | null {
 
 /** Adds or removes `open` on a log-backed hash without touching filter params. */
 export function withOpenLogIdHash(currentHash: string, requestId: string | null): string | null {
-  const page = currentHash.replace(/^#/, "").split("?")[0];
+  const page = hashPage(currentHash);
   if (page !== "logs" && page !== "samples") return null;
   const params = new URLSearchParams(hashQuery(currentHash) ?? undefined);
   if (requestId) params.set("open", requestId);

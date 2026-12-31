@@ -4,6 +4,7 @@ import {
   isConfigTab
 } from "./config/config-tabs.js";
 import type { ConfigTab } from "./config/types.js";
+import { hashPage } from "./shared/hash-query.js";
 
 interface LocationLike {
   pathname: string;
@@ -33,7 +34,7 @@ export function detectPageFromLocation(location: LocationLike): PageMode {
     return "config";
   }
   // Log filters live in the hash query (`#logs?route=claude`); page detection ignores it.
-  const hash = location.hash.slice(1).split("?")[0];
+  const hash = hashPage(location.hash);
   if (
     hash === "analytics" ||
     hash === "usage" ||

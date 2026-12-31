@@ -2,6 +2,7 @@ import type { ConfigProfileScope } from "../../shared/types.js";
 import { isRecord } from "../../shared/records.js";
 import { legacyProfileScope } from "../../shared/config-profile.js";
 import { hasNestedClaudeRoutes } from "../../shared/claude-route-shape.js";
+import { hostLabel } from "./profile-utils.js";
 
 export type ImportState = "idle" | "reading" | "ready" | "error";
 export type ImportPreviewState = "idle" | "loading" | "ready" | "error";
@@ -91,16 +92,4 @@ function readNestedString(value: unknown, path: string[]): string | null {
 
 function readRecord(value: unknown): Record<string, unknown> | null {
   return isRecord(value) ? value : null;
-}
-
-function hostLabel(value: string | null): string {
-  if (!value || !value.trim()) {
-    return "默认或未声明";
-  }
-
-  try {
-    return new URL(value).host;
-  } catch {
-    return "无效 URL";
-  }
 }

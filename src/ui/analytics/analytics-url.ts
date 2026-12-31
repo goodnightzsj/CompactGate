@@ -8,6 +8,7 @@ import type {
 } from "./AnalyticsDashboardPage.js";
 import type { UsagePreferences, UsageModelSortKey, UsageProfileSortKey } from "./UsageAnalyticsPage.js";
 import { CLAUDE_SCENES } from "../../shared/claude-scheduling.js";
+import { hashPage, hashQuery } from "../shared/hash-query.js";
 import {
   dateInputsToRange,
   defaultUsageDates,
@@ -58,15 +59,6 @@ const GRANULARITIES: readonly AnalyticsGranularity[] = ["hour", "day"];
 const ROUTE_FILTERS: readonly AnalyticsRouteFilter[] = ["all", "primary", "compact", "claude"];
 const SCENE_FILTERS: readonly AnalyticsSceneFilter[] = ["all", ...CLAUDE_SCENES];
 const STATUS_FILTERS: readonly AnalyticsStatusFilter[] = ["all", "normal", "error"];
-
-function hashPage(hash: string): string {
-  return hash.replace(/^#/, "").split("?")[0];
-}
-
-function hashQuery(hash: string): URLSearchParams | null {
-  const start = hash.indexOf("?");
-  return start < 0 ? null : new URLSearchParams(hash.slice(start + 1));
-}
 
 function pick<T extends string>(value: string | null, allowed: readonly T[]): T | undefined {
   return value !== null && (allowed as readonly string[]).includes(value) ? value as T : undefined;

@@ -1,3 +1,5 @@
+import { defaultStorage, type StorageLike } from "../shared/storage.js";
+
 export type LogSampleGroupDimension = "identity" | "model" | "profile" | "credential" | "endpoint" | "statusCode" | "outcome" | "errorSummary" | "scene" | "searchRecovery";
 
 export type LogSampleGroupOrder = "calls" | "failures" | "duration" | "firstToken" | "postFirstToken" | "generation";
@@ -11,16 +13,6 @@ export const LOG_SAMPLE_PREFS_STORAGE_KEY = "compactgate-log-sample-prefs";
 
 const DIMENSIONS: readonly LogSampleGroupDimension[] = ["identity", "model", "profile", "credential", "endpoint", "statusCode", "outcome", "errorSummary", "scene", "searchRecovery"];
 const ORDERS: readonly LogSampleGroupOrder[] = ["calls", "failures", "duration", "firstToken", "postFirstToken", "generation"];
-
-type StorageLike = Pick<Storage, "getItem" | "setItem">;
-
-function defaultStorage(): Storage | null {
-  try {
-    return typeof window === "undefined" ? null : window.localStorage;
-  } catch {
-    return null;
-  }
-}
 
 export function readLogSamplePreferences(storage: StorageLike | null = defaultStorage()): LogSamplePreferences {
   const fallback: LogSamplePreferences = { dimension: "identity", order: "calls" };

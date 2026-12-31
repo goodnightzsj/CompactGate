@@ -5,7 +5,7 @@ import type {
   RouteUrlPresetKind,
   StudioKeyActivityEvent
 } from "../../shared/types.js";
-import { profileScopeState } from "./profile-utils.js";
+import { hostLabel, profileScopeState } from "./profile-utils.js";
 import {
   RouteCredentialFields,
   type RouteUrlSuggestion
@@ -293,16 +293,4 @@ function suggestionMatchesRoute(config: PublicConfig | null, form: ConfigFormSta
     preset.kind === `${scope}_primary` && preset.id === presetId)
     : scope === "codex" ? config?.primary : config?.claude.primary;
   return Boolean(saved?.base_url_identity && saved.base_url_identity === suggestion.baseUrlIdentity);
-}
-
-function hostLabel(value: string | null): string {
-  if (!value || !value.trim()) {
-    return "默认或未声明";
-  }
-
-  try {
-    return new URL(value).host;
-  } catch {
-    return "无效 URL";
-  }
 }

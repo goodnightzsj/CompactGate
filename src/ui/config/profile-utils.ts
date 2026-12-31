@@ -9,6 +9,19 @@ export function compactModeLabel(mode: "split" | "primary"): string {
   return mode === "split" ? "独立分流" : "复用主上游";
 }
 
+/** Display host of an upstream base URL; unset and unparsable values get labels. */
+export function hostLabel(value: string | null): string {
+  if (!value || !value.trim()) {
+    return "默认或未声明";
+  }
+
+  try {
+    return new URL(value).host;
+  } catch {
+    return "无效 URL";
+  }
+}
+
 export function profileScopeState(config: PublicConfig, scope: ConfigProfileScope) {
   return config.profile_scopes?.[scope] ?? {
     profiles: scope === "codex" ? config.profiles : [],
