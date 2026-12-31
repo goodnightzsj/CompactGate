@@ -40,32 +40,10 @@ export interface AnalyticsSnapshotCache<View extends AnalyticsView = "full"> {
  */
 const STATS_REFRESH_MS = 60 * 1000;
 
-export interface AnalyticsTrendPoint {
+export type AnalyticsTrendPoint = LogStatsMetric & Required<LogTrendPercentiles> & {
   key: string;
   label: string;
-  requests: number;
-  normal_requests: number;
-  error_requests: number;
-  usage_observed_requests: number;
-  input_tokens: number;
-  output_tokens: number;
-  cache_read_tokens: number;
-  cache_creation_tokens: number;
-  reasoning_tokens: number;
-  total_tokens: number;
-  average_duration_ms: number | null;
-  average_first_token_ms: number | null;
-  average_post_first_token_ms: number | null;
-  average_generation_tps: number | null;
-  duration_p50_ms: number | null;
-  duration_p95_ms: number | null;
-  first_token_p50_ms: number | null;
-  first_token_p95_ms: number | null;
-  post_first_token_p50_ms: number | null;
-  post_first_token_p95_ms: number | null;
-  generation_p50_tps: number | null;
-  generation_p95_tps: number | null;
-}
+};
 
 export interface HourlyProfileBucket {
   hour: number;

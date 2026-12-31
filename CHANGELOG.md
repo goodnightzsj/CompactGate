@@ -1,3 +1,9 @@
+## 2027-01-01 · 复用共享分析指标类型（Round 152）
+
+- `src/ui/analytics/analytics-data.ts`（+2 / −24）：`AnalyticsTrendPoint` 由手抄 22 个字段改为 `LogStatsMetric & Required<LogTrendPercentiles> & { key: string; label: string }`，字段集合与必填性一致。
+- `src/shared/types-logs.ts`（+2 / −12）：`LogProfileBucket` 改为 `extends Omit<LogStatsMetric, "normal_requests" | "average_first_token_ms" | "average_post_first_token_ms">`，保留 `profile_id` / `profile_name` 与原注释。
+- 行为不变：纯类型层调整（净 −32 行）。
+
 ## 2027-01-01 · 共享日志筛选字段类型（Round 151）
 
 同一组日志筛选字段（`route` / `status` / `host` / `search` + 19 个可选条件）在四处各声明了一遍：`LogFilterState`（URL 状态）、`LogPageQuery`（查询参数）、`fetchLogPage` 的匿名参数类型与 `LogExportFilters`（导出筛选，`host` 可为 `null`）。

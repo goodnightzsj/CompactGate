@@ -427,22 +427,12 @@ export interface LogSceneBucket {
 }
 
 /** One routing profile bucket from the stats snapshot (full view only). */
-export interface LogProfileBucket {
+export interface LogProfileBucket
+  extends Omit<LogStatsMetric, "normal_requests" | "average_first_token_ms" | "average_post_first_token_ms"> {
   /** null = no recorded profile (legacy rows or routes without profile selection). */
   profile_id: string | null;
   /** Latest recorded profile name for the bucket; null for the unrecorded group. */
   profile_name: string | null;
-  requests: number;
-  error_requests: number;
-  usage_observed_requests: number;
-  input_tokens: number;
-  output_tokens: number;
-  cache_read_tokens: number;
-  cache_creation_tokens: number;
-  reasoning_tokens: number;
-  total_tokens: number;
-  average_duration_ms: number | null;
-  average_generation_tps: number | null;
 }
 
 /** One UTC-hour Claude scene request bucket from the stats snapshot (full view only). */
