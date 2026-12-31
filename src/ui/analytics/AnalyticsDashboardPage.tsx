@@ -16,10 +16,14 @@ import { CopyActionButton } from "../shared/CopyActionButton.js";
 import { AnalyticsScopeFilters, analyticsScopeHint, resolveAnalyticsScope } from "./AnalyticsFilters.js";
 import { AnalyticsSceneTrendChart } from "./AnalyticsSceneTrend.js";
 import {
-  AnalyticsDistribution,
   AnalyticsDurationHistogram,
-  AnalyticsEmptyState,
   AnalyticsHourProfile,
+  AnalyticsSpeedHistogram,
+  AnalyticsTrendChart
+} from "./AnalyticsCharts.js";
+import {
+  AnalyticsDistribution,
+  AnalyticsEmptyState,
   AnalyticsLatencyCells,
   AnalyticsLatencyHeaders,
   AnalyticsLoadState,
@@ -30,8 +34,6 @@ import {
   AnalyticsSearchRecovery,
   AnalyticsSegmented,
   AnalyticsSlowestRequests,
-  AnalyticsSpeedHistogram,
-  AnalyticsTrendChart,
   SortableHeader,
   cacheHitRate,
   durationPair,

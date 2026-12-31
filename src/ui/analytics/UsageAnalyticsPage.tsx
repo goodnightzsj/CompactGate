@@ -2,6 +2,7 @@ import { useMemo, useState, type RefObject } from "react";
 import type { StudioPage } from "../app-types.js";
 import type { ClaudeScene, LogDrilldownFilter, LogStatsSnapshot, LogStatusKind, RouteKind } from "../../shared/types.js";
 import { formatCompactMetricNumber, formatDurationMs, formatMetricNumber } from "../shared/format.js";
+import { AnalyticsTokenBreakdownChart } from "./AnalyticsCharts.js";
 import {
   AnalyticsDistribution,
   AnalyticsEmptyState,
@@ -10,7 +11,6 @@ import {
   AnalyticsPanel,
   AnalyticsRefreshStatus,
   AnalyticsSegmented,
-  AnalyticsTokenBreakdownChart,
   RetainedRange,
   SortableHeader,
   cacheHitRate,

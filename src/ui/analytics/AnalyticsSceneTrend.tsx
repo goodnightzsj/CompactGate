@@ -2,7 +2,7 @@ import { useEffect, useState, type PointerEvent } from "react";
 import type { ClaudeScene } from "../../shared/types.js";
 import { CLAUDE_SCENES, CLAUDE_SCENE_LABELS } from "../../shared/claude-scheduling.js";
 import { formatCompactMetricNumber } from "../shared/format.js";
-import { ChartReadout } from "./AnalyticsShared.js";
+import { ChartReadout } from "./AnalyticsCharts.js";
 import type { SceneTrendBucket } from "./analytics-data.js";
 
 const SCENE_CLASS: Record<ClaudeScene, string> = {

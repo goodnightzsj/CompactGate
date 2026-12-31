@@ -1,3 +1,12 @@
+## 2027-01-01 · 分析图表组件拆分为独立模块（Round 144）
+
+`src/ui/analytics/AnalyticsShared.tsx`（1,179 行）同时承载面板壳层 / 分段控件 / 排序表头 / 延迟表格单元格、分布与排行组件，以及 7 个图表组件（趋势图、时段分布、两张直方图、Token 构成图与图表读数条）。本轮把图表组件拆到 `src/ui/analytics/AnalyticsCharts.tsx`，`AnalyticsShared.tsx` 1,179 → 518 行。
+
+- 新增 `src/ui/analytics/AnalyticsCharts.tsx`（674 行）：`TrendMetric` / `TrendDurationStat` / `trendMetricValue` / `trendMetricLabel` / `DurationSeries` / `durationStatValue` / `generationStatValue` / `AnalyticsTrendChart` / `AnalyticsHourProfile` / `AnalyticsDurationHistogram` / `AnalyticsSpeedHistogram` 与 `TOKEN_SERIES` / `AnalyticsTokenBreakdownChart` / `MARKER_GAP_PX` / `sampleMarkerIndexes` / `useChartCursor` / `ChartReadout`，函数体逐字搬移。
+- `src/ui/analytics/AnalyticsShared.tsx`（518 行）：删除图表区间并清理不再使用的 import；面板、分段控件、排序表头、`AnalyticsLatencyHeaders` / `AnalyticsLatencyCells`、`AnalyticsModelSpeed` / `AnalyticsSearchRecovery` / `AnalyticsSlowestRequests` / `AnalyticsDistribution` 与筛选词汇保留。
+- 调用方：`AnalyticsDashboardPage.tsx`（4 个图表）、`UsageAnalyticsPage.tsx`（`AnalyticsTokenBreakdownChart`）、`AnalyticsSceneTrend.tsx`（`ChartReadout`）与 `test/ui-analytics.test.ts`（5 个图表）改从 `./AnalyticsCharts.js` 导入。
+- 行为不变：组件实现、类名、aria、读数与指针交互逐字一致。
+
 ## 2027-01-01 · 日志页动效原语拆分为独立模块（Round 143）
 
 `src/ui/logs/LogsPage.tsx`（约 1,430 行）顶部内联了整组行 / 卡片动效原语：行键与可聚焦行查询（`logEntryKey` / `logRowTriggers`）、framer-motion 别名（`MotionDiv` / `MotionSpan` / `MotionTr`）、详情与减弱动效过渡（`detailTransition` / `REDUCED_MOTION_TRANSITION`）、视口懒挂载行 / 卡片（`LogMotionRow` / `LogMotionCard`）与按组动画壳（`LogAnimationGroup` / `LogGroup`）。本轮把它们拆到 `src/ui/logs/log-motion.tsx`。

@@ -38,15 +38,17 @@ import {
 } from "../src/ui/analytics/analytics-csv.js";
 import * as analyticsData from "../src/ui/analytics/analytics-data.js";
 import {
-  AnalyticsDistribution,
   AnalyticsDurationHistogram,
   AnalyticsHourProfile,
+  AnalyticsSpeedHistogram,
+  AnalyticsTokenBreakdownChart,
+  AnalyticsTrendChart
+} from "../src/ui/analytics/AnalyticsCharts.js";
+import {
+  AnalyticsDistribution,
   AnalyticsModelSpeed,
   AnalyticsRefreshStatus,
   AnalyticsSlowestRequests,
-  AnalyticsSpeedHistogram,
-  AnalyticsTokenBreakdownChart,
-  AnalyticsTrendChart,
   cacheHitRate,
   speedPair
 } from "../src/ui/analytics/AnalyticsShared.js";
