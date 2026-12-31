@@ -1,9 +1,14 @@
 /** SQL vocabulary for the log statistics snapshot: token projection, metric
  * aggregates and histogram bucket keys shared by the stats queries. */
+import { CLAUDE_SCENES } from "../shared/claude-scheduling.js";
+import { REQUEST_RESULT_CATEGORIES } from "../shared/result-category.js";
+import { STREAM_OUTCOMES } from "../shared/stream-outcome.js";
+import { WEB_SEARCH_RECOVERY_OUTCOMES, WEB_SEARCH_RECOVERY_REASONS } from "../shared/web-search-recovery.js";
 import type { LogDurationBucket, LogSpeedBucket } from "../shared/types.js";
 import {
   LOG_DISPLAY_ENDPOINT_SQL,
   LOG_EFFECTIVE_MODEL_SQL,
+  LOG_ERROR_SUMMARY_SQL,
   LOG_GENERATION_TPS_SQL,
   LOG_POST_FIRST_TOKEN_MS_SQL,
   LOG_STANDALONE_ERROR_SQL
@@ -109,6 +114,155 @@ export const METRIC_SQL = `
   AVG(post_first_token_ms) AS average_post_first_token_ms,
   AVG(generation_tps) AS average_generation_tps
 `;
+
+// Unknown legacy values fold into the unrecorded (null) outcome bucket.
+const STREAM_OUTCOME_SQL = STREAM_OUTCOMES.map((outcome) => `'${outcome}'`).join(", ");
+const RESULT_CATEGORY_SQL = REQUEST_RESULT_CATEGORIES.map((category) => `'${category}'`).join(", ");
+// Only known scenes form buckets; unknown or legacy values stay out of by_scene.
+const CLAUDE_SCENE_SQL = CLAUDE_SCENES.map((scene) => `'${scene}'`).join(", ");
+
+/** Full analytics snapshot: one materialized row projection feeding every
+ * dimension aggregate, with optional calendar-day and non-usage branches. */
+export function statsSnapshotSql(filterSql: string, calendarOffsetSql: string | null, view?: "usage"): string {
+  return `
+    WITH analytics_rows AS MATERIALIZED (${analyticsRowsSql(filterSql)})
+    SELECT 'summary' AS dimension, NULL AS key1, NULL AS key2, NULL AS key3, NULL AS key4, ${METRIC_SQL} FROM analytics_rows
+    UNION ALL SELECT 'trend', * FROM (
+      SELECT substr(time, 1, 13) || ':00:00.000Z' AS key1, NULL, NULL, NULL, ${METRIC_SQL}
+      FROM analytics_rows GROUP BY key1 ORDER BY key1
+    )
+    ${calendarOffsetSql ? `UNION ALL SELECT 'day', * FROM (
+      SELECT date(time, ${calendarOffsetSql}) AS key1, NULL, NULL, NULL, ${METRIC_SQL}
+      FROM analytics_rows GROUP BY key1
+    )` : ""}
+    UNION ALL SELECT 'model', * FROM (
+      SELECT response_model AS key1, NULL, NULL, NULL, ${METRIC_SQL}
+      FROM analytics_rows GROUP BY response_model ORDER BY requests DESC, key1 LIMIT 12
+    )
+    UNION ALL SELECT 'endpoint', * FROM (
+      SELECT endpoint AS key1, NULL, NULL, NULL, ${METRIC_SQL}
+      FROM analytics_rows GROUP BY endpoint ORDER BY requests DESC, key1 LIMIT 8
+    )
+    UNION ALL SELECT 'profile', * FROM (
+      SELECT profile_id AS key1, MAX(profile_name) AS key2, NULL, NULL, ${METRIC_SQL}
+      FROM analytics_rows GROUP BY profile_id ORDER BY requests DESC, key1 LIMIT 12
+    )
+    ${view === "usage" ? "" : `
+    UNION ALL SELECT 'status', * FROM (
+      SELECT CAST(status AS TEXT) AS key1, NULL, NULL, NULL, ${METRIC_SQL}
+      FROM analytics_rows GROUP BY status ORDER BY requests DESC, key1 LIMIT 12
+    )
+    UNION ALL SELECT 'credential', * FROM (
+      SELECT key_name AS key1, NULL, NULL, NULL, ${METRIC_SQL}
+      FROM analytics_rows GROUP BY key_name ORDER BY requests DESC, key1 LIMIT 12
+    )
+    UNION ALL SELECT 'outcome', * FROM (
+      SELECT CASE WHEN stream_outcome IN (${STREAM_OUTCOME_SQL}) THEN stream_outcome ELSE NULL END AS key1,
+        NULL, NULL, NULL, ${METRIC_SQL}
+      FROM analytics_rows GROUP BY key1 ORDER BY requests DESC, key1 LIMIT 12
+    )
+    UNION ALL SELECT 'result_category', * FROM (
+      SELECT CASE WHEN result_category IN (${RESULT_CATEGORY_SQL}) THEN result_category ELSE NULL END AS key1,
+        NULL, NULL, NULL, ${METRIC_SQL}
+      FROM analytics_rows GROUP BY key1 ORDER BY requests DESC, key1 LIMIT 12
+    )
+    UNION ALL SELECT 'scene', * FROM (
+      SELECT claude_scene AS key1, NULL, NULL, NULL, ${METRIC_SQL}
+      FROM analytics_rows WHERE claude_scene IN (${CLAUDE_SCENE_SQL})
+      GROUP BY key1 ORDER BY requests DESC, key1 LIMIT 12
+    )
+    UNION ALL SELECT 'scene_trend', * FROM (
+      SELECT substr(time, 1, 13) || ':00:00.000Z' AS key1, claude_scene AS key2, NULL, NULL, ${METRIC_SQL}
+      FROM analytics_rows WHERE claude_scene IN (${CLAUDE_SCENE_SQL})
+      GROUP BY key1, key2 ORDER BY key1, key2
+    )
+    UNION ALL SELECT 'error', * FROM (
+      SELECT ${LOG_ERROR_SUMMARY_SQL} AS key1, NULL, NULL, NULL, ${METRIC_SQL}
+      FROM analytics_rows WHERE ${LOG_ERROR_SUMMARY_SQL} IS NOT NULL
+      GROUP BY key1 ORDER BY requests DESC, key1 LIMIT 12
+    )
+    UNION ALL SELECT 'duration', * FROM (
+      SELECT ${DURATION_BUCKET_KEY_SQL} AS key1, NULL, NULL, NULL, ${METRIC_SQL}
+      FROM analytics_rows WHERE duration_ms IS NOT NULL GROUP BY key1
+    )
+    UNION ALL SELECT 'first_token', * FROM (
+      SELECT ${FIRST_TOKEN_BUCKET_KEY_SQL} AS key1, NULL, NULL, NULL, ${METRIC_SQL}
+      FROM analytics_rows WHERE first_token_ms IS NOT NULL GROUP BY key1
+    )
+    UNION ALL SELECT 'post_first_token', * FROM (
+      SELECT ${POST_FIRST_TOKEN_BUCKET_KEY_SQL} AS key1, NULL, NULL, NULL, ${METRIC_SQL}
+      FROM analytics_rows WHERE post_first_token_ms IS NOT NULL GROUP BY key1
+    )
+    UNION ALL SELECT 'generation_tps', * FROM (
+      SELECT ${GENERATION_TPS_BUCKET_KEY_SQL} AS key1, NULL, NULL, NULL, ${METRIC_SQL}
+      FROM analytics_rows WHERE generation_tps IS NOT NULL GROUP BY key1
+    )
+    UNION ALL SELECT 'route', * FROM (
+      SELECT route AS key1, NULL, NULL, NULL, ${METRIC_SQL}
+      FROM analytics_rows GROUP BY route ORDER BY requests DESC, key1
+    )
+    UNION ALL SELECT 'host', * FROM (
+      SELECT upstream_host AS key1, NULL, NULL, NULL, ${METRIC_SQL}
+      FROM analytics_rows GROUP BY upstream_host ORDER BY requests DESC, key1 LIMIT 12
+    )
+    UNION ALL SELECT 'mapping', * FROM (
+      SELECT upstream_host AS key1, source_model AS key2, target_model AS key3, response_model AS key4, ${METRIC_SQL}
+      FROM analytics_rows GROUP BY upstream_host, source_model, target_model, response_model
+      ORDER BY requests DESC, key1, key2, key3, key4 LIMIT 20
+    )`}
+  `;
+}
+
+/** Every model in the current route/scene/profile/status scope for the picker. */
+export function modelOptionsSql(filterSql: string): string {
+  return `
+    SELECT (${LOG_EFFECTIVE_MODEL_SQL}) AS model, COUNT(*) AS requests
+    FROM request_logs
+    WHERE time >= ? AND time < ?${filterSql}
+    GROUP BY 1
+    ORDER BY requests DESC, model IS NULL, model ASC
+  `;
+}
+
+/** Single-row metric aggregate over one range and scope. */
+export function summaryMetricSql(filterSql: string): string {
+  return `WITH analytics_rows AS (${analyticsRowsSql(filterSql)}) SELECT ${METRIC_SQL} FROM analytics_rows`;
+}
+
+/**
+ * Search fallback aggregate over rows with a valid web_search_recovery record.
+ * The SQL validity rules mirror readWebSearchRecovery: malformed JSON, non-object
+ * values and unknown reasons/outcomes are ignored instead of forming buckets.
+ */
+export function searchRecoverySql(filterSql: string): string {
+  return `
+    WITH valid AS (
+      SELECT CASE WHEN json_valid(web_search_recovery) THEN
+        CASE WHEN json_type(web_search_recovery) = 'object' THEN web_search_recovery END
+      END AS raw
+      FROM request_logs
+      WHERE time >= ? AND time < ?${filterSql}
+    ),
+    recovery AS (
+      SELECT
+        json_extract(raw, '$.reason') AS reason,
+        json_extract(raw, '$.outcome') AS outcome,
+        CASE WHEN typeof(json_extract(raw, '$.searches')) = 'integer'
+            AND json_extract(raw, '$.searches') BETWEEN 0 AND 9007199254740991
+          THEN json_extract(raw, '$.searches') ELSE 0 END AS searches,
+        CASE WHEN json_type(json_extract(raw, '$.providers')) = 'array'
+            AND json_array_length(raw, '$.providers') > 0
+          THEN json_extract(raw, '$.providers[' || (json_array_length(raw, '$.providers') - 1) || ']')
+        END AS provider
+      FROM valid WHERE raw IS NOT NULL
+    )
+    SELECT reason, outcome, provider, COUNT(*) AS requests, COALESCE(SUM(searches), 0) AS searches
+    FROM recovery
+    WHERE reason IN (${WEB_SEARCH_RECOVERY_REASONS.map(reason => `'${reason}'`).join(", ")})
+      AND outcome IN (${WEB_SEARCH_RECOVERY_OUTCOMES.map(outcome => `'${outcome}'`).join(", ")})
+    GROUP BY reason, outcome, provider
+  `;
+}
 
 // Ascending total-duration buckets; the SQL CASE keys and the response rows
 // both come from this list so their boundaries cannot drift apart.

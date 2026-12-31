@@ -1,13 +1,11 @@
 import type { DatabaseSync } from "node:sqlite";
 import { DAY_MS } from "../shared/log-range.js";
-import { isStreamOutcome, STREAM_OUTCOMES } from "../shared/stream-outcome.js";
-import { isRequestResultCategory, REQUEST_RESULT_CATEGORIES } from "../shared/result-category.js";
-import { CLAUDE_SCENES, isClaudeScene } from "../shared/claude-scheduling.js";
+import { isStreamOutcome } from "../shared/stream-outcome.js";
+import { isRequestResultCategory } from "../shared/result-category.js";
+import { isClaudeScene } from "../shared/claude-scheduling.js";
 import {
   isWebSearchRecoveryOutcome,
-  isWebSearchRecoveryReason,
-  WEB_SEARCH_RECOVERY_OUTCOMES,
-  WEB_SEARCH_RECOVERY_REASONS
+  isWebSearchRecoveryReason
 } from "../shared/web-search-recovery.js";
 import type {
   ClaudeScene,
@@ -28,19 +26,17 @@ import type {
 import {
   LOG_STANDALONE_ERROR_SQL,
   LOG_EFFECTIVE_MODEL_SQL,
-  LOG_ERROR_SUMMARY_SQL,
   normalizeRoute,
   readNumber
 } from "./logger-helpers.js";
 import {
   DURATION_BUCKETS,
-  DURATION_BUCKET_KEY_SQL,
-  FIRST_TOKEN_BUCKET_KEY_SQL,
   GENERATION_TPS_BUCKETS,
-  GENERATION_TPS_BUCKET_KEY_SQL,
-  METRIC_SQL,
-  POST_FIRST_TOKEN_BUCKET_KEY_SQL,
-  analyticsRowsSql
+  analyticsRowsSql,
+  modelOptionsSql,
+  searchRecoverySql,
+  statsSnapshotSql,
+  summaryMetricSql
 } from "./logger-analytics-sql.js";
 import {
   readDimensionPercentiles,
@@ -117,11 +113,6 @@ function scopeOptions(scope: StatsScopeInput): StatsScopeInput {
 }
 
 const SLOWEST_REQUEST_LIMIT = 5;
-// Unknown legacy values fold into the unrecorded (null) outcome bucket.
-const STREAM_OUTCOME_SQL = STREAM_OUTCOMES.map((outcome) => `'${outcome}'`).join(", ");
-const RESULT_CATEGORY_SQL = REQUEST_RESULT_CATEGORIES.map((category) => `'${category}'`).join(", ");
-// Only known scenes form buckets; unknown or legacy values stay out of by_scene.
-const CLAUDE_SCENE_SQL = CLAUDE_SCENES.map((scene) => `'${scene}'`).join(", ");
 
 export function readLogStats(db: DatabaseSync, options: LogStatsOptions & { view: "usage" }): LogUsageStatsSnapshot;
 export function readLogStats(db: DatabaseSync, options: LogStatsOptions & { view?: undefined }): LogStatsSnapshot;
@@ -148,93 +139,7 @@ function readStatsSnapshot(db: DatabaseSync, options: LogStatsOptions): LogAnaly
   ).get() as Record<string, unknown>;
 
   // One ephemeral projection per query, not a cache shared across snapshots.
-  const statement = db.prepare(`
-    WITH analytics_rows AS MATERIALIZED (${analyticsRowsSql(filter.sql)})
-    SELECT 'summary' AS dimension, NULL AS key1, NULL AS key2, NULL AS key3, NULL AS key4, ${METRIC_SQL} FROM analytics_rows
-    UNION ALL SELECT 'trend', * FROM (
-      SELECT substr(time, 1, 13) || ':00:00.000Z' AS key1, NULL, NULL, NULL, ${METRIC_SQL}
-      FROM analytics_rows GROUP BY key1 ORDER BY key1
-    )
-    ${calendar ? `UNION ALL SELECT 'day', * FROM (
-      SELECT date(time, ${calendar.offsetSql}) AS key1, NULL, NULL, NULL, ${METRIC_SQL}
-      FROM analytics_rows GROUP BY key1
-    )` : ""}
-    UNION ALL SELECT 'model', * FROM (
-      SELECT response_model AS key1, NULL, NULL, NULL, ${METRIC_SQL}
-      FROM analytics_rows GROUP BY response_model ORDER BY requests DESC, key1 LIMIT 12
-    )
-    UNION ALL SELECT 'endpoint', * FROM (
-      SELECT endpoint AS key1, NULL, NULL, NULL, ${METRIC_SQL}
-      FROM analytics_rows GROUP BY endpoint ORDER BY requests DESC, key1 LIMIT 8
-    )
-    UNION ALL SELECT 'profile', * FROM (
-      SELECT profile_id AS key1, MAX(profile_name) AS key2, NULL, NULL, ${METRIC_SQL}
-      FROM analytics_rows GROUP BY profile_id ORDER BY requests DESC, key1 LIMIT 12
-    )
-    ${options.view === "usage" ? "" : `
-    UNION ALL SELECT 'status', * FROM (
-      SELECT CAST(status AS TEXT) AS key1, NULL, NULL, NULL, ${METRIC_SQL}
-      FROM analytics_rows GROUP BY status ORDER BY requests DESC, key1 LIMIT 12
-    )
-    UNION ALL SELECT 'credential', * FROM (
-      SELECT key_name AS key1, NULL, NULL, NULL, ${METRIC_SQL}
-      FROM analytics_rows GROUP BY key_name ORDER BY requests DESC, key1 LIMIT 12
-    )
-    UNION ALL SELECT 'outcome', * FROM (
-      SELECT CASE WHEN stream_outcome IN (${STREAM_OUTCOME_SQL}) THEN stream_outcome ELSE NULL END AS key1,
-        NULL, NULL, NULL, ${METRIC_SQL}
-      FROM analytics_rows GROUP BY key1 ORDER BY requests DESC, key1 LIMIT 12
-    )
-    UNION ALL SELECT 'result_category', * FROM (
-      SELECT CASE WHEN result_category IN (${RESULT_CATEGORY_SQL}) THEN result_category ELSE NULL END AS key1,
-        NULL, NULL, NULL, ${METRIC_SQL}
-      FROM analytics_rows GROUP BY key1 ORDER BY requests DESC, key1 LIMIT 12
-    )
-    UNION ALL SELECT 'scene', * FROM (
-      SELECT claude_scene AS key1, NULL, NULL, NULL, ${METRIC_SQL}
-      FROM analytics_rows WHERE claude_scene IN (${CLAUDE_SCENE_SQL})
-      GROUP BY key1 ORDER BY requests DESC, key1 LIMIT 12
-    )
-    UNION ALL SELECT 'scene_trend', * FROM (
-      SELECT substr(time, 1, 13) || ':00:00.000Z' AS key1, claude_scene AS key2, NULL, NULL, ${METRIC_SQL}
-      FROM analytics_rows WHERE claude_scene IN (${CLAUDE_SCENE_SQL})
-      GROUP BY key1, key2 ORDER BY key1, key2
-    )
-    UNION ALL SELECT 'error', * FROM (
-      SELECT ${LOG_ERROR_SUMMARY_SQL} AS key1, NULL, NULL, NULL, ${METRIC_SQL}
-      FROM analytics_rows WHERE ${LOG_ERROR_SUMMARY_SQL} IS NOT NULL
-      GROUP BY key1 ORDER BY requests DESC, key1 LIMIT 12
-    )
-    UNION ALL SELECT 'duration', * FROM (
-      SELECT ${DURATION_BUCKET_KEY_SQL} AS key1, NULL, NULL, NULL, ${METRIC_SQL}
-      FROM analytics_rows WHERE duration_ms IS NOT NULL GROUP BY key1
-    )
-    UNION ALL SELECT 'first_token', * FROM (
-      SELECT ${FIRST_TOKEN_BUCKET_KEY_SQL} AS key1, NULL, NULL, NULL, ${METRIC_SQL}
-      FROM analytics_rows WHERE first_token_ms IS NOT NULL GROUP BY key1
-    )
-    UNION ALL SELECT 'post_first_token', * FROM (
-      SELECT ${POST_FIRST_TOKEN_BUCKET_KEY_SQL} AS key1, NULL, NULL, NULL, ${METRIC_SQL}
-      FROM analytics_rows WHERE post_first_token_ms IS NOT NULL GROUP BY key1
-    )
-    UNION ALL SELECT 'generation_tps', * FROM (
-      SELECT ${GENERATION_TPS_BUCKET_KEY_SQL} AS key1, NULL, NULL, NULL, ${METRIC_SQL}
-      FROM analytics_rows WHERE generation_tps IS NOT NULL GROUP BY key1
-    )
-    UNION ALL SELECT 'route', * FROM (
-      SELECT route AS key1, NULL, NULL, NULL, ${METRIC_SQL}
-      FROM analytics_rows GROUP BY route ORDER BY requests DESC, key1
-    )
-    UNION ALL SELECT 'host', * FROM (
-      SELECT upstream_host AS key1, NULL, NULL, NULL, ${METRIC_SQL}
-      FROM analytics_rows GROUP BY upstream_host ORDER BY requests DESC, key1 LIMIT 12
-    )
-    UNION ALL SELECT 'mapping', * FROM (
-      SELECT upstream_host AS key1, source_model AS key2, target_model AS key3, response_model AS key4, ${METRIC_SQL}
-      FROM analytics_rows GROUP BY upstream_host, source_model, target_model, response_model
-      ORDER BY requests DESC, key1, key2, key3, key4 LIMIT 20
-    )`}
-  `);
+  const statement = db.prepare(statsSnapshotSql(filter.sql, calendar?.offsetSql ?? null, options.view));
   statement.setReadBigInts(true);
   const rows = statement.all(options.from, options.to, ...filter.params, ...(calendar ? calendar.params : [])) as Array<Record<string, unknown>>;
   const trend = rows.filter(row => row.dimension === "trend");
@@ -270,13 +175,8 @@ function readStatsSnapshot(db: DatabaseSync, options: LogStatsOptions): LogAnaly
     profile_id: options.profile_id,
     status: options.status
   });
-  const modelOptionRows = db.prepare(`
-    SELECT (${LOG_EFFECTIVE_MODEL_SQL}) AS model, COUNT(*) AS requests
-    FROM request_logs
-    WHERE time >= ? AND time < ?${modelOptionFilter.sql}
-    GROUP BY 1
-    ORDER BY requests DESC, model IS NULL, model ASC
-  `).all(options.from, options.to, ...modelOptionFilter.params) as Array<Record<string, unknown>>;
+  const modelOptionRows = db.prepare(modelOptionsSql(modelOptionFilter.sql))
+    .all(options.from, options.to, ...modelOptionFilter.params) as Array<Record<string, unknown>>;
 
   const common = {
     generated_at: generatedAt,
@@ -630,47 +530,15 @@ function readSummaryMetric(
   to: string,
   filter: StatsScopeFilter = NO_SCOPE_FILTER
 ): LogStatsMetric {
-  const statement = db.prepare(
-    `WITH analytics_rows AS (${analyticsRowsSql(filter.sql)}) SELECT ${METRIC_SQL} FROM analytics_rows`
-  );
+  const statement = db.prepare(summaryMetricSql(filter.sql));
   statement.setReadBigInts(true);
   const row = statement.get(from, to, ...filter.params) as Record<string, unknown>;
   return readMetric(row);
 }
 
-/**
- * Search fallback aggregate over rows with a valid web_search_recovery record.
- * The SQL validity rules mirror readWebSearchRecovery: malformed JSON, non-object
- * values and unknown reasons/outcomes are ignored instead of forming buckets.
- */
+/** Aggregates the rows built by `searchRecoverySql` into the snapshot shape. */
 function readSearchRecoveryStats(db: DatabaseSync, options: LogStatsOptions, filter: StatsScopeFilter): LogSearchRecoveryStats {
-  const statement = db.prepare(`
-    WITH valid AS (
-      SELECT CASE WHEN json_valid(web_search_recovery) THEN
-        CASE WHEN json_type(web_search_recovery) = 'object' THEN web_search_recovery END
-      END AS raw
-      FROM request_logs
-      WHERE time >= ? AND time < ?${filter.sql}
-    ),
-    recovery AS (
-      SELECT
-        json_extract(raw, '$.reason') AS reason,
-        json_extract(raw, '$.outcome') AS outcome,
-        CASE WHEN typeof(json_extract(raw, '$.searches')) = 'integer'
-            AND json_extract(raw, '$.searches') BETWEEN 0 AND 9007199254740991
-          THEN json_extract(raw, '$.searches') ELSE 0 END AS searches,
-        CASE WHEN json_type(json_extract(raw, '$.providers')) = 'array'
-            AND json_array_length(raw, '$.providers') > 0
-          THEN json_extract(raw, '$.providers[' || (json_array_length(raw, '$.providers') - 1) || ']')
-        END AS provider
-      FROM valid WHERE raw IS NOT NULL
-    )
-    SELECT reason, outcome, provider, COUNT(*) AS requests, COALESCE(SUM(searches), 0) AS searches
-    FROM recovery
-    WHERE reason IN (${WEB_SEARCH_RECOVERY_REASONS.map(reason => `'${reason}'`).join(", ")})
-      AND outcome IN (${WEB_SEARCH_RECOVERY_OUTCOMES.map(outcome => `'${outcome}'`).join(", ")})
-    GROUP BY reason, outcome, provider
-  `);
+  const statement = db.prepare(searchRecoverySql(filter.sql));
   statement.setReadBigInts(true);
   const rows = statement.all(options.from, options.to, ...filter.params) as Array<Record<string, unknown>>;
   let requests = 0;

@@ -1,3 +1,11 @@
+## 2027-01-01 · 统计 SQL 语句迁入 SQL 词汇模块（Round 147）
+
+Round 145 把 token 派生表达式、`analyticsRowsSql`、`METRIC_SQL`、桶定义与桶键拆到了 `src/server/logger-analytics-sql.ts`，但 `logger-analytics.ts` 仍内联四条统计语句的 SQL 文本与三段枚举列表 SQL。本轮把它们也迁入 SQL 模块，使 SQL 文本只有一个归属，`logger-analytics.ts` 只保留参数绑定、行映射与结果组装。
+
+- `src/server/logger-analytics-sql.ts`（146 → 300 行）：新增内部常量 `STREAM_OUTCOME_SQL`、`RESULT_CATEGORY_SQL`、`CLAUDE_SCENE_SQL`（由 `shared` 的枚举生成）与 `LOG_ERROR_SUMMARY_SQL` 依赖；新增四个导出函数 `statsSnapshotSql(filterSql, calendarOffsetSql, view)`（完整快照 UNION ALL，含可选 `day` 与 `usage` 视图分支）、`modelOptionsSql(filterSql)`（模型选择器聚合）、`summaryMetricSql(filterSql)`（单范围 `METRIC_SQL` 聚合）、`searchRecoverySql(filterSql)`（`web_search_recovery` 有效记录聚合）。
+- `src/server/logger-analytics.ts`（922 → 790 行）：删除四条内联 SQL 与三段枚举列表常量，改为调用 SQL 模块函数；清理不再使用的 import（`STREAM_OUTCOMES`、`REQUEST_RESULT_CATEGORIES`、`CLAUDE_SCENES`、`WEB_SEARCH_RECOVERY_REASONS` / `OUTCOMES`、`LOG_ERROR_SUMMARY_SQL`、`METRIC_SQL` 与四个桶键 SQL）。
+- 行为不变：四条 SQL 字符串与旧模板逐字一致（脚本核对快照 / 模型选项 / 单范围汇总 / 搜索回退四段文本），参数绑定顺序不变。
+
 ## 2027-01-01 · 共享统计行读取器与日志页筛选基底（Round 146）
 
 `logger-analytics.ts` 中 `by_model` / `by_profile` 的用量字段、`by_model` / `by_endpoint` / 趋势桶的分位数字段、以及两张直方图的桶计数各自重复展开同一组字段映射；`logger-page.ts` 的 `readFilteredFacets` 也把 20 个筛选字段写了两遍（`matching` 与 `modelBase`）。本轮把它们收敛为单一映射。
