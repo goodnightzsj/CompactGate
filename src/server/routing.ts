@@ -321,9 +321,21 @@ export function previewRoute(
     ? buildClaudeUpstreamUrl(upstreamBase, upstreamPath, parsedUrl.search)
     : buildUpstreamUrl(upstreamBase, upstreamPath, parsedUrl.search);
   const endpoint = endpointFromPath(parsedUrl.pathname);
-  const ingressProtocol = endpoint === "/chat/completions" ? "openai_chat" : "openai_responses";
+  const ingressProtocol: UpstreamProtocol = endpoint === "/chat/completions" ? "openai_chat" : "openai_responses";
   const convertsBody = !usesPrimaryPlan || isProtocolConversionRequest(method, parsedUrl.pathname, "openai");
-  const translationMode = convertsBody && upstreamConfig.upstream_protocol !== ingressProtocol ? "translate" : "passthrough";
+  const translationMode: RoutePreviewResponse["translation_mode"] = convertsBody && upstreamConfig.upstream_protocol !== ingressProtocol ? "translate" : "passthrough";
+  const previewBase = {
+    route: classification.route,
+    compaction_mode: classification.compactionMode,
+    detection_source: classification.detectionSource,
+    method,
+    path,
+    upstream_url: publicRouteUrl(upstream.toString()),
+    upstream_host: upstream.host,
+    ingress_protocol: ingressProtocol,
+    upstream_protocol: upstreamConfig.upstream_protocol,
+    translation_mode: translationMode
+  };
 
   if (usesPrimaryPlan) {
     const keyModelOverride = enabledApiKeyPool(config.primary)[0]?.model_override?.trim() || "";
@@ -332,16 +344,7 @@ export function previewRoute(
       : config;
     const rewrite = rewritePrimaryBody(previewBodyToBuffer(body), modelConfig, parsedUrl.pathname);
     return {
-      route: classification.route,
-      compaction_mode: classification.compactionMode,
-      detection_source: classification.detectionSource,
-      method,
-      path,
-      upstream_url: publicRouteUrl(upstream.toString()),
-      upstream_host: upstream.host,
-      ingress_protocol: ingressProtocol,
-      upstream_protocol: upstreamConfig.upstream_protocol,
-      translation_mode: translationMode,
+      ...previewBase,
       source_model: rewrite.sourceModel,
       target_model: rewrite.targetModel,
       body_rewritten: rewrite.bodyRewritten,
@@ -357,16 +360,7 @@ export function previewRoute(
     : config;
   const targetModel = sourceModel ? deriveCompactModel(sourceModel, compactConfig) : null;
   return {
-    route: classification.route,
-    compaction_mode: classification.compactionMode,
-    detection_source: classification.detectionSource,
-    method,
-    path,
-    upstream_url: publicRouteUrl(upstream.toString()),
-    upstream_host: upstream.host,
-    ingress_protocol: ingressProtocol,
-    upstream_protocol: upstreamConfig.upstream_protocol,
-    translation_mode: translationMode,
+    ...previewBase,
     source_model: sourceModel,
     target_model: targetModel,
     body_rewritten: Boolean(sourceModel && sourceModel !== targetModel),

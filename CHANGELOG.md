@@ -1,3 +1,8 @@
+## 2027-01-01 · 路由预览公共字段共享对象（Round 154）
+
+- `src/server/routing.ts`（+16 / −22）：`previewRoute` 抽出 `previewBase`（`route`、`compaction_mode`、`detection_source`、`method`、`path`、`upstream_url`、`upstream_host`、`ingress_protocol`、`upstream_protocol`、`translation_mode` 十个公共字段），primary 与 compact 分支只补充 `source_model` / `target_model` / `body_rewritten` / `stream_removed`；为独立后的 `ingressProtocol` 标注 `UpstreamProtocol`、`translationMode` 标注 `RoutePreviewResponse["translation_mode"]`。
+- 行为不变：两分支返回对象的字段集合、值与键序与旧实现一致。
+
 ## 2027-01-01 · 慢查询与保留区间 SQL 迁入 SQL 词汇模块（Round 153）
 
 - `src/server/logger-analytics-sql.ts`（300 → 348 行）：新增 `RETAINED_RANGE_SQL`、`SLOWEST_QUERIES`（四类排名的列 / 有效条件 / 方向）、`SlowestKind` 与 `slowestListsSql(filterSql)`（物化 `analytics_rows` 一次，四个 `ROW_NUMBER()` 排名分支按 position 截取前 5 条后 `UNION ALL`）。
