@@ -1,5 +1,6 @@
 import type {
   ConfigProfileScope,
+  PublicApiKeyEntry,
   PublicConfig,
   RouteUrlPresetKind
 } from "../../shared/types.js";
@@ -339,20 +340,7 @@ export function formFromConfig(config: PublicConfig): ConfigFormState {
     primaryModelOverride: config.primary.model_override ?? "",
     primaryReasoningEffort: config.primary.reasoning_effort,
     primaryStateDomainId: config.primary.state_domain_id,
-    // Pool entries keep their saved ids — the server merge matches on id to
-    // inherit the stored plaintext, which the public config never returns.
-    codexPrimaryApiKeys: (config.primary.api_keys ?? []).map((key) => ({
-      id: key.id,
-      label: key.label,
-      apiKey: "",
-      enabled: key.enabled,
-      priority: key.priority ?? 0,
-      tail: key.tail,
-      ...(key.model_access ? { modelAccess: modelAccessFromPolicy(key.model_access) } : {}),
-      ...(key.model_override ? { modelOverride: key.model_override } : {}),
-      ...(key.admission ? { admission: admissionFromPolicy(key.admission) } : {}),
-      ...(key.rate_limit ? { rateLimit: rateLimitFromPolicy(key.rate_limit) } : {})
-    })),
+    codexPrimaryApiKeys: (config.primary.api_keys ?? []).map(apiKeyPoolEntry),
     codexPrimaryKeyStrategy: config.primary.key_strategy ?? "fill_first",
     codexPrimaryRotationOptOut: config.primary.rotation_opt_out,
     codexPrimaryStickyReserveSeconds: config.primary.sticky_reserve_seconds ?? 0,
@@ -372,18 +360,7 @@ export function formFromConfig(config: PublicConfig): ConfigFormState {
     clearClaudePrimaryApiKey: false,
     claudePrimaryCredentialPresetId: "",
     claudePrimaryUpstreamProtocol: config.claude.primary.upstream_protocol,
-    claudePrimaryApiKeys: (config.claude.primary.api_keys ?? []).map((key) => ({
-      id: key.id,
-      label: key.label,
-      apiKey: "",
-      enabled: key.enabled,
-      priority: key.priority ?? 0,
-      tail: key.tail,
-      ...(key.model_access ? { modelAccess: modelAccessFromPolicy(key.model_access) } : {}),
-      ...(key.model_override ? { modelOverride: key.model_override } : {}),
-      ...(key.admission ? { admission: admissionFromPolicy(key.admission) } : {}),
-      ...(key.rate_limit ? { rateLimit: rateLimitFromPolicy(key.rate_limit) } : {})
-    })),
+    claudePrimaryApiKeys: (config.claude.primary.api_keys ?? []).map(apiKeyPoolEntry),
     claudePrimaryKeyStrategy: config.claude.primary.key_strategy ?? "fill_first",
     claudePrimaryRotationOptOut: config.claude.primary.rotation_opt_out,
     claudePrimaryStickyReserveSeconds: config.claude.primary.sticky_reserve_seconds ?? 0,
@@ -697,41 +674,53 @@ function readUpstreamMode(value: unknown, fallback: "split" | "primary"): "split
   return value === "split" || value === "primary" ? value : fallback;
 }
 
+/** Saved pool entry -> editable form row; the plaintext key is never returned.
+ * Pool entries keep their saved ids — the server merge matches on id to
+ * inherit the stored plaintext, which the public config never returns. */
+function apiKeyPoolEntry(key: PublicApiKeyEntry): FormKeyPoolEntry {
+  return {
+    id: key.id,
+    label: key.label,
+    apiKey: "",
+    enabled: key.enabled,
+    priority: key.priority ?? 0,
+    tail: key.tail,
+    ...(key.model_access ? { modelAccess: modelAccessFromPolicy(key.model_access) } : {}),
+    ...(key.model_override ? { modelOverride: key.model_override } : {}),
+    ...(key.admission ? { admission: admissionFromPolicy(key.admission) } : {}),
+    ...(key.rate_limit ? { rateLimit: rateLimitFromPolicy(key.rate_limit) } : {})
+  };
+}
+
+/** Normalized tuple compared between drafts so untouched pool rows stay equal. */
+function apiKeyComparisonKey(entry: FormKeyPoolEntry) {
+  return [
+    entry.id,
+    entry.label,
+    entry.apiKey,
+    entry.enabled,
+    entry.priority === "" ? 0 : entry.priority,
+    entry.tail,
+    modelAccessPolicyKey(entry.modelAccess),
+    entry.modelOverride ?? "",
+    admissionPolicyKey(entry.admission),
+    rateLimitPolicyKey(entry.rateLimit)
+  ];
+}
+
 function draftComparisonState(form: ConfigFormState) {
   return {
     ...form,
     listen: form.listen.trim(),
     codexPrimaryApiKey: normalizedApiKey(form.codexPrimaryApiKey),
     codexPrimaryApiKeyPriority: form.codexPrimaryApiKeyPriority === "" ? 0 : form.codexPrimaryApiKeyPriority,
-    codexPrimaryApiKeys: form.codexPrimaryApiKeys.map((entry) => [
-      entry.id,
-      entry.label,
-      entry.apiKey,
-      entry.enabled,
-      entry.priority === "" ? 0 : entry.priority,
-      entry.tail,
-      modelAccessPolicyKey(entry.modelAccess),
-      entry.modelOverride ?? "",
-      admissionPolicyKey(entry.admission),
-      rateLimitPolicyKey(entry.rateLimit)
-    ]),
+    codexPrimaryApiKeys: form.codexPrimaryApiKeys.map(apiKeyComparisonKey),
     codexPrimaryModelAccess: modelAccessPolicyKey(form.codexPrimaryModelAccess),
     codexCompactApiKey: normalizedApiKey(form.codexCompactApiKey),
     codexCompactModelAccess: modelAccessPolicyKey(form.codexCompactModelAccess),
     claudePrimaryApiKey: normalizedApiKey(form.claudePrimaryApiKey),
     claudePrimaryApiKeyPriority: form.claudePrimaryApiKeyPriority === "" ? 0 : form.claudePrimaryApiKeyPriority,
-    claudePrimaryApiKeys: form.claudePrimaryApiKeys.map((entry) => [
-      entry.id,
-      entry.label,
-      entry.apiKey,
-      entry.enabled,
-      entry.priority === "" ? 0 : entry.priority,
-      entry.tail,
-      modelAccessPolicyKey(entry.modelAccess),
-      entry.modelOverride ?? "",
-      admissionPolicyKey(entry.admission),
-      rateLimitPolicyKey(entry.rateLimit)
-    ]),
+    claudePrimaryApiKeys: form.claudePrimaryApiKeys.map(apiKeyComparisonKey),
     claudePrimaryModelAccess: modelAccessPolicyKey(form.claudePrimaryModelAccess),
     claudeModelMap: normalizeClaudeModelMap(form.claudeModelMap),
     claudeSceneMap: normalizeClaudeSceneMap(form.claudeSceneMap),

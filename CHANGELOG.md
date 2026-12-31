@@ -1,3 +1,8 @@
+## 2027-01-01 · 配置表单 API Key 映射辅助函数（Round 155）
+
+- `src/ui/config/config-form-state.ts`（+39 / −50）：新增 `apiKeyPoolEntry(key: PublicApiKeyEntry): FormKeyPoolEntry` 与 `apiKeyComparisonKey(entry: FormKeyPoolEntry)`；`formFromConfig` 的 `codexPrimaryApiKeys` / `claudePrimaryApiKeys` 改为 `.map(apiKeyPoolEntry)`，`draftComparisonState` 的两处比较元组改为 `.map(apiKeyComparisonKey)`；补充 `PublicApiKeyEntry` 类型导入。
+- 行为不变：映射字段、可选策略展开条件、默认值（`priority ?? 0`、`priority === "" ? 0 : priority`）与数组顺序完全一致。
+
 ## 2027-01-01 · 路由预览公共字段共享对象（Round 154）
 
 - `src/server/routing.ts`（+16 / −22）：`previewRoute` 抽出 `previewBase`（`route`、`compaction_mode`、`detection_source`、`method`、`path`、`upstream_url`、`upstream_host`、`ingress_protocol`、`upstream_protocol`、`translation_mode` 十个公共字段），primary 与 compact 分支只补充 `source_model` / `target_model` / `body_rewritten` / `stream_removed`；为独立后的 `ingressProtocol` 标注 `UpstreamProtocol`、`translationMode` 标注 `RoutePreviewResponse["translation_mode"]`。
