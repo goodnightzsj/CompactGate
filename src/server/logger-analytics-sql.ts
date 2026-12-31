@@ -61,11 +61,11 @@ END`;
 // The generation rate projection lives in logger-helpers so the log speed
 // filter and the stats aggregation share one definition (LOG_GENERATION_TPS_SQL).
 
-// The row projection every stats query shares; `filterSql` appends the route
-// scope right after the two range placeholders (see statsScopeFilter).
+// The row projection the snapshot, overview and summary-metric queries share;
+// `filterSql` appends the route scope right after the two range placeholders
+// (see statsScopeFilter). The slowest lists build their own narrower projection.
 export const analyticsRowsSql = (filterSql: string) => `
     SELECT
-      request_id,
       time,
       status,
       route,
@@ -329,10 +329,11 @@ export const SLOWEST_QUERIES = {
 
 export type SlowestKind = keyof typeof SLOWEST_QUERIES;
 
-/** The four "slowest" lists share one scan: analytics_rows is materialized once
- * and each list keeps its top rows in a branch with an inner ORDER BY ... LIMIT
- * (a bounded top-N sort instead of ranking the whole range) and an outer
- * ROW_NUMBER position so branch output order never matters. */
+/** The four "slowest" lists share one scan: their own narrow row projection is
+ * materialized once (no token/usage/scene columns are read here) and each list
+ * keeps its top rows in a branch with an inner ORDER BY ... LIMIT (a bounded
+ * top-N sort instead of ranking the whole range) and an outer ROW_NUMBER
+ * position so branch output order never matters. */
 export function slowestListsSql(filterSql: string): string {
   const kinds = Object.keys(SLOWEST_QUERIES) as SlowestKind[];
   const branches = kinds.map((kind) => {
@@ -353,7 +354,18 @@ export function slowestListsSql(filterSql: string): string {
     )`;
   }).join(",\n    ");
   return `
-    WITH analytics_rows AS MATERIALIZED (${analyticsRowsSql(filterSql)}),
+    WITH analytics_rows AS MATERIALIZED (
+      SELECT request_id, time, status, route,
+        ${LOG_DISPLAY_ENDPOINT_SQL} AS endpoint,
+        ${LOG_EFFECTIVE_MODEL_SQL} AS response_model,
+        CASE WHEN ${LOG_STANDALONE_ERROR_SQL} THEN 1 ELSE 0 END AS is_error,
+        CASE WHEN typeof(duration_ms) IN ('integer', 'real') AND duration_ms >= 0 THEN duration_ms END AS duration_ms,
+        CASE WHEN typeof(first_token_ms) IN ('integer', 'real') AND first_token_ms >= 0 THEN first_token_ms END AS first_token_ms,
+        ${LOG_POST_FIRST_TOKEN_MS_SQL} AS post_first_token_ms,
+        ${LOG_GENERATION_TPS_SQL} AS generation_tps
+      FROM request_logs
+      WHERE time >= ? AND time < ?${filterSql}
+    ),
     ${branches}
     SELECT * FROM ${kinds.join(" UNION ALL SELECT * FROM ")}
   `;

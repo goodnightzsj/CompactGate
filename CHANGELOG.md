@@ -1,3 +1,13 @@
+## 2027-01-01 · 最慢请求列表使用窄行投影并移除快照未用列（Round 168）
+
+`slowestListsSql` 此前复用完整的 `analyticsRowsSql`（28 列，含 token 求和、usage、场景、profile、错误摘要等）物化 `analytics_rows`，但四个最慢分支只读取其中 11 列；同时 `analyticsRowsSql` 的 `request_id` 列在快照、概览、范围摘要查询中均未被使用。
+
+- `src/server/logger-analytics-sql.ts`（+20 / −8，430 → 442 行）：
+  - `analyticsRowsSql` 移除未使用的 `request_id` 列（快照、概览、`summaryMetricSql` 均不读取它）。
+  - `slowestListsSql` 改为自带窄投影 CTE（`request_id` / `time` / `status` / `route` / `endpoint` / `response_model` / `is_error` / `duration_ms` / `first_token_ms` / `post_first_token_ms` / `generation_tps`），复用与 `analyticsRowsSql` 相同的有效性与派生表达式，不再计算 token 与维度列。
+- 行为不变：随机 4000 行 × 11 组选项的完整快照（含四个最慢列表与平局排序）与旧实现逐项比对一致。
+- 基准（合成 10 万行 / 30 天，worker PRAGMA 生效，完整统计快照 `calendar_tz` + `compare=previous`）：最慢列表语句 139.7ms → 58.9ms，快照聚合 601.8ms → 567.1ms；总中位耗时 903.5ms → 817.2ms（约 −10%）。
+
 ## 2027-01-01 · 统计 worker 连接启用内存临时表与更大页缓存（Round 167）
 
 统计 worker 的只读 SQLite 连接此前只设置 `query_only` 与 `busy_timeout`，`temp_store` 保持默认（临时表/排序落盘），`cache_size` 为默认 2 MiB。一次统计快照会多次扫描 `request_logs`，并用物化 CTE / GROUP BY 排序，临时表文件 I/O 与重复读页成为主要开销。
