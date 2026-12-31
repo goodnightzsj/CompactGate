@@ -1,6 +1,57 @@
-import type { ClaudeScene, LogDrilldownFilter, LogSearchRecoveryFilter, LogStatusKind, RequestLogEntry, RouteKind, StreamOutcome } from "../../shared/types.js";
+import type { ClaudeScene, LogDrilldownFilter, LogSearchRecoveryFilter, LogStatusKind, RequestLogEntry, RequestLogPage, RouteKind, StreamOutcome } from "../../shared/types.js";
 import { buildLogDiagnosticsBundle, type LogDiagnosticsBundle } from "./log-diagnostics.js";
 import { csvDocument, downloadCsv } from "../shared/csv.js";
+
+/** Hard cap for "export all matching rows"; protects the browser and the server. */
+export const LOG_EXPORT_ALL_MAX_ROWS = 2000;
+export const LOG_EXPORT_ALL_PAGE_SIZE = 200;
+
+export interface LogExportCollection {
+  entries: RequestLogEntry[];
+  /** True when the row cap stopped paging before the server reported the end. */
+  truncated: boolean;
+  /** Matching rows reported by the server for the current filters. */
+  total: number;
+}
+
+/**
+ * Walks the existing log cursor (`next_before_sequence`) newest-first until the
+ * server reports no older rows or `maxRows` is reached. Reading by cursor means
+ * rows inserted while exporting neither duplicate nor skip older matches.
+ */
+export async function collectLogPages(
+  fetchPage: (beforeSequence: number | undefined) => Promise<RequestLogPage>,
+  options: { maxRows?: number; onProgress?: (loaded: number) => void } = {}
+): Promise<LogExportCollection> {
+  const maxRows = options.maxRows ?? LOG_EXPORT_ALL_MAX_ROWS;
+  const entries: RequestLogEntry[] = [];
+  let beforeSequence: number | undefined;
+  let total = 0;
+  let truncated = false;
+  for (;;) {
+    const page = await fetchPage(beforeSequence);
+    total = page.total;
+    entries.push(...page.logs);
+    options.onProgress?.(entries.length);
+    if (entries.length >= maxRows) {
+      truncated = entries.length > maxRows || page.has_more;
+      entries.length = Math.min(entries.length, maxRows);
+      break;
+    }
+    const next = page.next_before_sequence;
+    if (!page.has_more || typeof next !== "number" || page.logs.length === 0) {
+      if (page.has_more) truncated = true;
+      break;
+    }
+    // A cursor that does not move backwards would loop forever on a broken page.
+    if (beforeSequence !== undefined && next >= beforeSequence) {
+      truncated = true;
+      break;
+    }
+    beforeSequence = next;
+  }
+  return { entries, truncated, total };
+}
 
 /** Filters active on the logs page when the export was requested. */
 export interface LogExportFilters {

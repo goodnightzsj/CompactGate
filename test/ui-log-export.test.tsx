@@ -6,6 +6,7 @@ import { LogsPage } from "../src/ui/logs/LogsPage.js";
 import { ALL_HOSTS_FILTER } from "../src/ui/logs/log-utils.js";
 import {
   buildLogExportDocument,
+  collectLogPages,
   LOG_CSV_HEADER,
   logCsvFilename,
   logExportFilename,
@@ -13,7 +14,7 @@ import {
   serializeLogExport,
   type LogExportFilters
 } from "../src/ui/logs/log-export.js";
-import type { RequestLogEntry } from "../src/shared/types.js";
+import type { RequestLogEntry, RequestLogPage } from "../src/shared/types.js";
 
 vi.mock("../src/ui/logs/useNarrowViewport.js", () => ({ useNarrowViewport: () => false, useMediaQuery: () => true }));
 const noop = () => undefined;
@@ -147,6 +148,131 @@ describe("log diagnostics export", () => {
       expect(empty.querySelector<HTMLButtonElement>(".logs-export-csv")!.disabled).toBe(true);
     } finally {
       await act(async () => emptyRoot.unmount());
+    }
+  });
+
+  it("collects every matching page through the cursor and stops at the row cap", async () => {
+    const page = (logs: RequestLogEntry[], hasMore: boolean, next: number | null, total = 3): RequestLogPage => ({
+      logs, limit: 2, offset: 0, total, all_total: total, has_more: hasMore, next_before_sequence: next,
+      counts: { all: total, primary: total, compact: 0, claude: 0 },
+      provider_counts: { all: total, openai: total, claude: 0 },
+      status_counts: { all: total, normal: total, error: 0 },
+      host_counts: []
+    });
+    const calls: Array<number | undefined> = [];
+    const progress: number[] = [];
+    const fetched = [page([log("a"), log("b")], true, 10), page([log("c")], false, null)];
+    const result = await collectLogPages(
+      async (beforeSequence) => { calls.push(beforeSequence); return fetched.shift()!; },
+      { onProgress: (loaded) => progress.push(loaded) }
+    );
+    expect(calls).toEqual([undefined, 10]);
+    expect(result.entries.map((entry) => entry.request_id)).toEqual(["a", "b", "c"]);
+    expect(result).toMatchObject({ truncated: false, total: 3 });
+    expect(progress).toEqual([2, 3]);
+
+    const capped = await collectLogPages(async () => page([log("a"), log("b")], true, 10, 5), { maxRows: 2 });
+    expect(capped.entries.map((entry) => entry.request_id)).toEqual(["a", "b"]);
+    expect(capped).toMatchObject({ truncated: true, total: 5 });
+
+    let stuckCalls = 0;
+    const stuck = await collectLogPages(async () => {
+      stuckCalls += 1;
+      return page([log(`r${stuckCalls}`)], true, 10, 5);
+    }, { maxRows: 10 });
+    expect(stuckCalls).toBe(2);
+    expect(stuck).toMatchObject({ truncated: true, total: 5 });
+  });
+
+  it("exports every matching page as CSV from the logs page and reports progress", async () => {
+    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+    vi.stubGlobal("IntersectionObserver", Observer);
+    vi.stubGlobal("scrollTo", noop);
+    const createObjectURL = vi.fn((_blob: Blob) => "blob:mock");
+    const revokeObjectURL = vi.fn((_url: string) => undefined);
+    vi.stubGlobal("URL", Object.assign(URL, { createObjectURL, revokeObjectURL }));
+    let downloadedName = "";
+    vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(function (this: HTMLAnchorElement) {
+      downloadedName = this.download;
+    });
+    const pagePayload = (logs: RequestLogEntry[], hasMore: boolean, next: number | null) => ({
+      logs, limit: 200, offset: 0, total: 2, all_total: 2, has_more: hasMore, next_before_sequence: next,
+      counts: { all: 2, primary: 2, compact: 0, claude: 0 },
+      provider_counts: { all: 2, openai: 2, claude: 0 },
+      status_counts: { all: 2, normal: 2, error: 0 },
+      host_counts: []
+    });
+    const fetchMock = vi.fn(async (url: string) => {
+      if (url.includes("before_sequence=10")) return Response.json(pagePayload([log("row-2")], false, null));
+      return Response.json(pagePayload([log("row-1")], true, 10));
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    const container = document.createElement("div");
+    document.body.append(container);
+    const root = createRoot(container);
+    try {
+      await act(async () => {
+        root.render(<LogsPage {...logsProps([log("row-1")], {
+          hasMoreLogs: true,
+          totalLogCount: 2,
+          searchFilter: "gpt",
+          hostFilter: "upstream.example"
+        })} />);
+      });
+      const button = container.querySelector<HTMLButtonElement>(".logs-export-all-csv")!;
+      expect(button.textContent).toBe("导出全部 CSV");
+      expect(button.disabled).toBe(false);
+      await act(async () => { button.click(); });
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+      const firstUrl = String(fetchMock.mock.calls[0][0]);
+      expect(firstUrl).toContain("/api/logs/recent?");
+      expect(firstUrl).toContain("limit=200");
+      expect(firstUrl).toContain("search=gpt");
+      expect(firstUrl).toContain("host=upstream.example");
+      expect(firstUrl).not.toContain("before_sequence");
+      const secondUrl = String(fetchMock.mock.calls[1][0]);
+      expect(secondUrl).toContain("before_sequence=10");
+      expect(createObjectURL).toHaveBeenCalledOnce();
+      expect(downloadedName).toMatch(/^compactgate-logs-.*\.csv$/);
+      const notice = container.querySelector(".logs-export-notice span");
+      expect(notice?.getAttribute("role")).toBe("status");
+      expect(notice?.textContent).toBe("已导出全部 2 条。");
+      await act(async () => { container.querySelector<HTMLButtonElement>(".logs-export-notice button")!.click(); });
+      expect(container.querySelector(".logs-export-notice")).toBeNull();
+    } finally {
+      await act(async () => root.unmount());
+    }
+  });
+
+  it("disables export-all when every row is loaded and reports failures", async () => {
+    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+    vi.stubGlobal("IntersectionObserver", Observer);
+    vi.stubGlobal("scrollTo", noop);
+    const container = document.createElement("div");
+    document.body.append(container);
+    const root = createRoot(container);
+    try {
+      await act(async () => { root.render(<LogsPage {...logsProps([log("row-1")])} />); });
+      const disabled = container.querySelector<HTMLButtonElement>(".logs-export-all-csv")!;
+      expect(disabled.disabled).toBe(true);
+      expect(disabled.title).toBe("当前筛选结果已全部加载，可直接导出");
+    } finally {
+      await act(async () => root.unmount());
+    }
+    vi.stubGlobal("fetch", vi.fn(async () => Response.json({ error: "logs unavailable" }, { status: 503 })));
+    const failing = document.createElement("div");
+    document.body.append(failing);
+    const failingRoot = createRoot(failing);
+    try {
+      await act(async () => {
+        failingRoot.render(<LogsPage {...logsProps([log("row-1")], { hasMoreLogs: true, totalLogCount: 2 })} />);
+      });
+      await act(async () => { failing.querySelector<HTMLButtonElement>(".logs-export-all-csv")!.click(); });
+      const alert = failing.querySelector(".logs-export-notice.is-error span");
+      expect(alert?.getAttribute("role")).toBe("alert");
+      expect(alert?.textContent).toBe("导出全部失败：logs unavailable");
+    } finally {
+      await act(async () => failingRoot.unmount());
     }
   });
 });

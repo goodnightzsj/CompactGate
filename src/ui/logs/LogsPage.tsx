@@ -25,6 +25,7 @@ import { LogMobileCard } from "./LogMobileCard.js";
 import { LogRowCells } from "./LogRowCells.js";
 import {
   ALL_HOSTS_FILTER,
+  fetchLogPage,
   type HostFilterOption,
   logStatusKind
 } from "./log-utils.js";
@@ -46,7 +47,7 @@ import { groupLogAnimations, isLogTailTrim, sameLogEntries, ROW_SPRING_TRANSITIO
 import { isEditableTarget } from "../shared/studio-commands.js";
 import { api, errorSummary } from "../shared/api.js";
 import { formatDurationMs } from "../shared/format.js";
-import { downloadLogCsv, downloadLogExport, type LogExportFilters } from "./log-export.js";
+import { collectLogPages, downloadLogCsv, downloadLogExport, LOG_EXPORT_ALL_MAX_ROWS, LOG_EXPORT_ALL_PAGE_SIZE, type LogExportFilters } from "./log-export.js";
 
 function logEntryKey(entry: RequestLogEntry): string {
   return `${entry.request_id}-${entry.time}`;
@@ -212,6 +213,12 @@ export function LogsPage({
   const filterOptionsRef = useRef<HTMLDetailsElement>(null);
   const filterPanelRef = useRef<HTMLDivElement>(null);
   const [showAllColumns, setShowAllColumns] = useState(true);
+  const [exportAllState, setExportAllState] = useState<
+    | { status: "idle" }
+    | { status: "running"; loaded: number }
+    | { status: "done"; count: number; truncated: boolean; total: number }
+    | { status: "error"; message: string }
+  >({ status: "idle" });
   const keyboardHintId = useId();
   const searchInputRef = useRef<HTMLInputElement>(null);
   const reduceMotion = useMediaQuery("(prefers-reduced-motion: reduce)");
@@ -638,6 +645,57 @@ export function LogsPage({
     };
   }
 
+  /** Current filters in the /api/logs/recent query vocabulary, for cursor paging. */
+  function exportAllQuery() {
+    return {
+      route: routeFilter,
+      status: statusFilter,
+      host: hostFilter,
+      search: searchFilter,
+      responseModel: responseModelFilter,
+      keyName: keyNameFilter,
+      outcome: outcomeFilter,
+      endpoint: endpointFilter,
+      statusCode: statusCodeFilter,
+      errorSummary: errorSummaryFilter,
+      minDurationMs,
+      maxDurationMs,
+      minFirstTokenMs,
+      maxFirstTokenMs,
+      minPostFirstTokenMs,
+      maxPostFirstTokenMs,
+      minGenerationTps,
+      maxGenerationTps,
+      searchRecovery: searchRecoveryFilter,
+      scene: sceneFilter,
+      profileId: profileIdFilter,
+      drilldown,
+      limit: LOG_EXPORT_ALL_PAGE_SIZE,
+      offset: 0
+    };
+  }
+
+  async function exportAllLogsCsv() {
+    if (exportAllState.status === "running") return;
+    setExportAllState({ status: "running", loaded: 0 });
+    try {
+      const query = exportAllQuery();
+      const collection = await collectLogPages(
+        (beforeSequence) => fetchLogPage({ ...query, beforeSequence }),
+        { onProgress: (loaded) => setExportAllState({ status: "running", loaded }) }
+      );
+      if (collection.entries.length > 0) downloadLogCsv(collection.entries);
+      setExportAllState({
+        status: "done",
+        count: collection.entries.length,
+        truncated: collection.truncated,
+        total: collection.total
+      });
+    } catch (cause) {
+      setExportAllState({ status: "error", message: errorSummary(cause) });
+    }
+  }
+
   /** The live filter state in the same vocabulary as the shareable log URL. */
   function currentFilters(): LogFilterState {
     return {
@@ -771,6 +829,17 @@ export function LogsPage({
           >
             导出 CSV
           </button>
+          <button
+            type="button"
+            className="btn btn-sm logs-export-all-csv"
+            disabled={exportAllState.status === "running" || !hasMoreLogs}
+            title={hasMoreLogs
+              ? `按当前筛选分页读取全部匹配记录并导出脱敏 CSV（最多 ${LOG_EXPORT_ALL_MAX_ROWS} 条，不含正文、请求头、凭据与自由文本错误）`
+              : "当前筛选结果已全部加载，可直接导出"}
+            onClick={() => void exportAllLogsCsv()}
+          >
+            {exportAllState.status === "running" ? `导出中 ${exportAllState.loaded}...` : "导出全部 CSV"}
+          </button>
           <CopyActionButton
             className="logs-copy-filter-link"
             ariaLabel="复制当前筛选链接"
@@ -833,6 +902,19 @@ export function LogsPage({
           pausedLiveCount={pausedLiveCount}
           onToggle={onToggleLivePaused}
         />
+      )}
+
+      {(exportAllState.status === "done" || exportAllState.status === "error") && (
+        <div className={`logs-export-notice ${exportAllState.status === "error" ? "is-error" : ""}`}>
+          <span role={exportAllState.status === "error" ? "alert" : "status"}>
+            {exportAllState.status === "error"
+              ? `导出全部失败：${exportAllState.message}`
+              : exportAllState.count === 0
+                ? "当前筛选没有可导出的记录。"
+                : `已导出全部 ${exportAllState.count} 条${exportAllState.truncated ? `（达到上限 ${LOG_EXPORT_ALL_MAX_ROWS}，服务端共匹配 ${exportAllState.total} 条）` : ""}。`}
+          </span>
+          <button type="button" className="btn btn-sm" onClick={() => setExportAllState({ status: "idle" })}>关闭</button>
+        </div>
       )}
 
       <div className="logs-toolbar">

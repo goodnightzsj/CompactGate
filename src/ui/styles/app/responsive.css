@@ -143,7 +143,8 @@
   }
   .analytics-trend-open,
   .analytics-scene-trend-open,
-  .config-preview-result-actions .btn {
+  .config-preview-result-actions .btn,
+  .logs-export-notice .btn {
     min-height: 44px;
   }
 }

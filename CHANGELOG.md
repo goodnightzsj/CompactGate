@@ -1,3 +1,15 @@
+## 2026-12-31 · 日志页导出全部筛选 CSV
+
+日志页新增“导出全部 CSV”：当服务端还有更多匹配记录时，按当前筛选通过游标分页读取全部匹配日志（最多 2000 条）并下载脱敏 CSV，完成后在页面提示导出条数。
+
+- 分页收集（`src/ui/logs/log-export.ts`）：新增 `LOG_EXPORT_ALL_MAX_ROWS`（2000）、`LOG_EXPORT_ALL_PAGE_SIZE`（200）与 `collectLogPages(fetchPage, options)`，沿既有 `next_before_sequence` 游标倒序读取直到 `has_more=false` 或达到上限；游标不前进、空页或异常时提前停止并标记 `truncated`；支持 `onProgress` 回调。
+- 日志页（`src/ui/logs/LogsPage.tsx`）：
+  - 新增 `exportAllQuery()`（与 `/api/logs/recent` 同一筛选词汇，含全部高级筛选、下钻与 `limit=200`）与 `exportAllLogsCsv()`：调用 `collectLogPages` 拉取全部匹配页后下载 CSV（复用 `downloadLogCsv` 白名单）。
+  - 页头新增 `.logs-export-all-csv`“导出全部 CSV”按钮：进行中禁用并显示 `导出中 N...`；`hasMoreLogs=false` 时禁用并提示“当前筛选结果已全部加载，可直接导出”。
+  - 导出完成/失败在工具栏上方显示 `.logs-export-notice`：成功为 `role="status"`“已导出全部 N 条”（达到上限时附“服务端共匹配 M 条”），失败为 `role="alert"`“导出全部失败：…”；均带“关闭”按钮。
+- 样式（`logs.css`、`responsive.css`）：`.logs-export-notice` 通知条与错误配色；≤640px/粗指针下通知内按钮最小高度 44px。
+- 测试（`test/ui-log-export.test.tsx`）：`collectLogPages` 游标翻页/进度/上限/不前进游标；日志页点击导出全部触发两页请求（校验筛选与 `before_sequence`）、下载 CSV 与状态通知；全部已加载时禁用；503 错误显示 `role="alert"`。
+
 ## 2026-12-31 · 路由页压缩能力探测
 
 路由页“Codex 压缩协议详情”新增“压缩能力探测”面板，把既有 `POST /api/compact/capability-probe` 接入 Studio：填写请求模型后显式点击，向上游发送一次有界真实压缩请求并展示结果。

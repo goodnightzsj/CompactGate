@@ -2476,3 +2476,28 @@
   gap: 6px;
   flex-shrink: 0;
 }
+
+.logs-export-notice {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin: 0 0 8px;
+  padding: 8px 10px;
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-sm);
+  background: var(--surface-muted);
+  color: var(--ink-soft);
+  font-size: 0.76rem;
+}
+
+.logs-export-notice > span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.logs-export-notice.is-error {
+  border-color: color-mix(in srgb, var(--brick) 35%, var(--hairline));
+  background: var(--brick-soft);
+  color: var(--brick);
+}
