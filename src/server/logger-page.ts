@@ -1,7 +1,7 @@
 import type { DatabaseSync } from "node:sqlite";
-import type { HostLogCount, RequestLogEntry, RequestLogPage, RouteKind, StatusLogCounts } from "../shared/types.js";
+import type { HostLogCount, ModelLogCount, RequestLogEntry, RequestLogPage, RouteKind, StatusLogCounts } from "../shared/types.js";
 import {
-  buildFacetWhereClause, buildWhereClause, type LogPageOptions, LOG_STANDALONE_ERROR_SQL,
+  buildFacetWhereClause, buildWhereClause, type LogPageOptions, LOG_EFFECTIVE_MODEL_SQL, LOG_STANDALONE_ERROR_SQL,
   normalizeLogStatus, normalizeRoute, providerCountsFromRouteCounts, readCount,
   readNullableNumber, rowToLogEntry
 } from "./logger-helpers.js";
@@ -57,11 +57,12 @@ function readPageSnapshot(db: DatabaseSync, options: LogPageOptions): RequestLog
     counts,
     provider_counts: providerCountsFromRouteCounts(counts),
     status_counts: statusCounts,
-    host_counts: filtered ? filtered.host_counts : hostCounts(db, options)
+    host_counts: filtered ? filtered.host_counts : hostCounts(db, options),
+    model_counts: filtered ? filtered.model_counts : modelCounts(db, options)
   };
 }
 
-function readFilteredFacets(db: DatabaseSync, options: LogPageOptions): Pick<RequestLogPage, "total" | "counts" | "status_counts" | "host_counts"> {
+function readFilteredFacets(db: DatabaseSync, options: LogPageOptions): Pick<RequestLogPage, "total" | "counts" | "status_counts" | "host_counts" | "model_counts"> {
   const matching = buildWhereClause({
     search: options.search,
     drilldown: options.drilldown,
@@ -83,15 +84,42 @@ function readFilteredFacets(db: DatabaseSync, options: LogPageOptions): Pick<Req
     claudeScene: options.claudeScene,
     profileId: options.profileId
   });
+  // The model facet keeps the other raw filters and route/status/host, but
+  // drops the model filter itself so the picker can list every model in scope.
+  const modelBase = buildWhereClause({
+    search: options.search,
+    drilldown: options.drilldown ? { ...options.drilldown, model: undefined } : undefined,
+    keyName: options.keyName,
+    minDurationMs: options.minDurationMs,
+    maxDurationMs: options.maxDurationMs,
+    minFirstTokenMs: options.minFirstTokenMs,
+    maxFirstTokenMs: options.maxFirstTokenMs,
+    minPostFirstTokenMs: options.minPostFirstTokenMs,
+    maxPostFirstTokenMs: options.maxPostFirstTokenMs,
+    minGenerationTps: options.minGenerationTps,
+    maxGenerationTps: options.maxGenerationTps,
+    outcome: options.outcome,
+    endpoint: options.endpoint,
+    statusCode: options.statusCode,
+    errorSummary: options.errorSummary,
+    searchRecovery: options.searchRecovery,
+    claudeScene: options.claudeScene,
+    profileId: options.profileId
+  });
   const total = buildFacetWhereClause(options);
   const routes = buildFacetWhereClause({ status: options.status, host: options.host });
   const statuses = buildFacetWhereClause({ route: options.route, host: options.host });
   const hosts = buildFacetWhereClause({ route: options.route, status: options.status });
+  const models = buildFacetWhereClause({ route: options.route, status: options.status, host: options.host });
   // Materialize search/drilldown once; each facet still excludes its own filter.
   const rows = db.prepare(`
     WITH matching AS MATERIALIZED (
       SELECT route, upstream_host, CASE WHEN ${LOG_STANDALONE_ERROR_SQL} THEN 'error' ELSE 'normal' END AS log_status
       FROM request_logs ${matching.sql}
+    ), model_matching AS MATERIALIZED (
+      SELECT route, upstream_host, CASE WHEN ${LOG_STANDALONE_ERROR_SQL} THEN 'error' ELSE 'normal' END AS log_status,
+        (${LOG_EFFECTIVE_MODEL_SQL}) AS effective_model
+      FROM request_logs ${modelBase.sql}
     )
     SELECT 'total' AS dimension, '' AS value, COUNT(*) AS count, 0 AS primary_count, 0 AS compact_count, 0 AS claude_count
       FROM matching ${total.sql}
@@ -102,10 +130,13 @@ function readFilteredFacets(db: DatabaseSync, options: LogPageOptions): Pick<Req
       SUM(CASE WHEN route = 'compact' THEN 1 ELSE 0 END),
       SUM(CASE WHEN route = 'claude' THEN 1 ELSE 0 END)
       FROM matching ${hosts.sql} GROUP BY upstream_host
+    UNION ALL SELECT 'model', effective_model, COUNT(*), 0, 0, 0
+      FROM model_matching ${models.sql} GROUP BY effective_model
     ORDER BY dimension, count DESC, value ASC
-  `).all(...matching.params, ...total.params, ...routes.params, ...statuses.params, ...hosts.params) as Array<Record<string, unknown>>;
+  `).all(...matching.params, ...modelBase.params, ...total.params, ...routes.params, ...statuses.params, ...hosts.params, ...models.params) as Array<Record<string, unknown>>;
   const result = { total: 0, counts: { all: 0, primary: 0, compact: 0, claude: 0 },
-    status_counts: { all: 0, normal: 0, error: 0 }, host_counts: [] as HostLogCount[] };
+    status_counts: { all: 0, normal: 0, error: 0 }, host_counts: [] as HostLogCount[],
+    model_counts: [] as ModelLogCount[] };
   for (const row of rows) {
     const count = readCount(row);
     if (row.dimension === "total") result.total = count;
@@ -119,9 +150,39 @@ function readFilteredFacets(db: DatabaseSync, options: LogPageOptions): Pick<Req
       result.host_counts.push({ host: String(row.value), total: count,
         primary: readNullableNumber(row.primary_count) ?? 0, compact: readNullableNumber(row.compact_count) ?? 0,
         claude: readNullableNumber(row.claude_count) ?? 0 });
+    } else if (row.dimension === "model") {
+      result.model_counts.push({
+        model: row.value === null || row.value === undefined ? null : String(row.value),
+        total: count
+      });
     }
   }
+  // The compound ORDER BY cannot use expressions, so the unknown model is
+  // moved behind named models here (ties keep the SQL order by name).
+  result.model_counts.sort(compareModelCounts);
   return result;
+}
+
+function compareModelCounts(left: ModelLogCount, right: ModelLogCount): number {
+  if (right.total !== left.total) return right.total - left.total;
+  if (left.model === null || right.model === null) {
+    return left.model === right.model ? 0 : left.model === null ? 1 : -1;
+  }
+  return left.model < right.model ? -1 : left.model > right.model ? 1 : 0;
+}
+
+function modelCounts(db: DatabaseSync, options: Omit<LogPageOptions, "limit" | "offset">): ModelLogCount[] {
+  const where = buildWhereClause({ route: options.route, status: options.status, host: options.host });
+  const rows = db.prepare(`
+    SELECT (${LOG_EFFECTIVE_MODEL_SQL}) AS model, COUNT(*) AS total
+    FROM request_logs ${where.sql}
+    GROUP BY 1
+    ORDER BY total DESC, model IS NULL, model ASC
+  `).all(...where.params) as Array<Record<string, unknown>>;
+  return rows.map((row) => ({
+    model: row.model === null || row.model === undefined ? null : String(row.model),
+    total: readNullableNumber(row.total) ?? 0
+  }));
 }
 
 export function readLogRows(db: DatabaseSync,

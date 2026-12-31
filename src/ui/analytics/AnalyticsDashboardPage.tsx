@@ -37,12 +37,12 @@ import {
   ROUTE_FILTER_OPTIONS,
   SCENE_FILTER_OPTIONS,
   STATUS_FILTER_OPTIONS,
-  modelFilterSelectOptions,
   profileFilterLabel,
   profileFilterSelectOptions,
   profileRowLabel,
   type AnalyticsProfileOption
 } from "./AnalyticsShared.js";
+import { modelFilterSelectOptions } from "../shared/model-filter-options.js";
 import {
   averageDurationMeta,
   cacheHitRateValue,
@@ -511,7 +511,7 @@ export function AnalyticsDashboardPage({ preferences, onPreferencesChange, onNav
           label="响应模型"
           className="analytics-model-filter"
           value={modelFilter === undefined ? "all" : modelFilter ?? ""}
-          options={modelFilterSelectOptions(stats.data?.model_options ?? stats.data?.by_model, modelFilter)}
+          options={modelFilterSelectOptions(stats.data?.model_options ?? stats.data?.by_model, modelFilter, (option) => option.requests)}
           onChange={(value) => onPreferencesChange({ ...current, modelFilter: value === "all" ? undefined : value === "" ? null : value })}
         />
         <CustomSelect

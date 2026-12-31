@@ -48,6 +48,58 @@ describe("log page reader", () => {
     } });
     expect(drilldown.total).toBe(91);
   });
+  it("counts effective response models per facet without letting the model filter hide other models", async () => {
+    const { writer } = await fixture();
+    writer.exec("DELETE FROM request_logs;");
+    writer.exec(`
+      INSERT INTO request_logs(time, route, method, path, status, duration_ms, upstream_host, request_id, response_model, response_model_source, target_model, error_summary)
+      VALUES ('2026-11-18T00:00:00.000Z', 'primary', 'POST', '/v1/responses', 200, 10, 'a.example', 'mf-a-1', 'alpha', 'upstream', NULL, NULL),
+             ('2026-11-18T00:00:00.000Z', 'primary', 'POST', '/v1/responses', 200, 20, 'a.example', 'mf-a-2', 'alpha', 'upstream', NULL, NULL),
+             ('2026-11-18T00:00:00.000Z', 'primary', 'POST', '/v1/responses', 200, 40, 'a.example', 'mf-fallback', NULL, 'target_fallback', 'alpha', NULL),
+             ('2026-11-18T00:00:00.000Z', 'claude', 'POST', '/v1/messages', 502, 30, 'b.example', 'mf-b-1', 'beta', 'upstream', NULL, 'upstream down'),
+             ('2026-11-18T00:00:00.000Z', 'claude', 'POST', '/v1/messages', 200, 30, 'b.example', 'mf-b-2', 'beta', 'upstream', NULL, NULL),
+             ('2026-11-18T00:00:00.000Z', 'claude', 'POST', '/v1/messages', 503, 30, 'b.example', 'mf-b-3', 'beta', 'upstream', NULL, 'overloaded'),
+             ('2026-11-18T00:00:00.000Z', 'primary', 'POST', '/v1/responses', 500, 50, 'a.example', 'mf-unknown', NULL, 'unavailable', NULL, 'boom')
+    `);
+    const all = [{ model: "alpha", total: 3 }, { model: "beta", total: 3 }, { model: null, total: 1 }];
+    expect(readLogPage(writer, { limit: 10, offset: 0 }).model_counts).toEqual(all);
+    expect(readLogPage(writer, { limit: 10, offset: 0, route: "primary" }).model_counts).toEqual([
+      { model: "alpha", total: 3 },
+      { model: null, total: 1 }
+    ]);
+    expect(readLogPage(writer, { limit: 10, offset: 0, status: "error" }).model_counts).toEqual([
+      { model: "beta", total: 2 },
+      { model: null, total: 1 }
+    ]);
+    expect(readLogPage(writer, { limit: 10, offset: 0, host: "b.example" }).model_counts).toEqual([
+      { model: "beta", total: 3 }
+    ]);
+
+    const filtered = readLogPage(writer, { limit: 10, offset: 0, responseModel: "beta" });
+    expect(filtered.total).toBe(3);
+    expect(filtered.model_counts).toEqual(all);
+    const unknown = readLogPage(writer, { limit: 10, offset: 0, responseModel: null });
+    expect(unknown.total).toBe(1);
+    expect(unknown.model_counts).toEqual(all);
+    const searched = readLogPage(writer, { limit: 10, offset: 0, search: "upstream down" });
+    expect(searched.total).toBe(1);
+    expect(searched.model_counts).toEqual([{ model: "beta", total: 1 }]);
+    const slow = readLogPage(writer, { limit: 10, offset: 0, minDurationMs: 35, maxDurationMs: 45 });
+    expect(slow.total).toBe(1);
+    expect(slow.model_counts).toEqual([{ model: "alpha", total: 1 }]);
+
+    const drilldown = readLogPage(writer, { limit: 10, offset: 0, drilldown: {
+      from: "2026-11-18T00:00:00.000Z", to: "2026-11-19T00:00:00.000Z", model: "alpha"
+    } });
+    expect(drilldown.total).toBe(3);
+    expect(drilldown.model_counts).toEqual(all);
+    const drilldownUnknown = readLogPage(writer, { limit: 10, offset: 0, drilldown: {
+      from: "2026-11-18T00:00:00.000Z", to: "2026-11-19T00:00:00.000Z", model: null
+    } });
+    expect(drilldownUnknown.total).toBe(1);
+    expect(drilldownUnknown.model_counts).toEqual(all);
+  });
+
   it.each(["search=fixture", "host=fixture.invalid", "status=error", "status=normal"])("serves %s without scanning logs on the HTTP thread", async query => {
     const app = await startApp();
     const prepare = DatabaseSync.prototype.prepare;

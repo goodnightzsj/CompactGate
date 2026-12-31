@@ -399,7 +399,7 @@ function readStatsSnapshot(db: DatabaseSync, options: LogStatsOptions): LogAnaly
     FROM request_logs
     WHERE time >= ? AND time < ?${modelOptionFilter.sql}
     GROUP BY 1
-    ORDER BY requests DESC, model ASC
+    ORDER BY requests DESC, model IS NULL, model ASC
   `).all(options.from, options.to, ...modelOptionFilter.params) as Array<Record<string, unknown>>;
 
   const common = {

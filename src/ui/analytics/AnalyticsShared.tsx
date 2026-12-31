@@ -77,32 +77,6 @@ export function profileFilterLabel(
   return profileOptions?.find((option) => option.value === profileId)?.label ?? storedName ?? profileId;
 }
 
-/**
- * Response model scope choices for the analytics filter bars; `""` selects the
- * unknown-model group. `modelOptions` comes from the snapshot's unfiltered
- * `model_options`, so a selected model stays visible alongside the rest.
- */
-export function modelFilterSelectOptions(
-  modelOptions: ReadonlyArray<{ model: string | null; requests: number }> | undefined,
-  selected: string | null | undefined
-): Array<{ value: string; label: string; count?: number; meta?: string }> {
-  const options = modelOptions ?? [];
-  const unknown = options.find((option) => option.model === null);
-  const known = options.filter((option) => option.model !== null).map((option) => ({
-    value: option.model as string,
-    label: option.model as string,
-    count: option.requests
-  }));
-  return [
-    { value: "all", label: "全部响应模型" },
-    ...known,
-    ...(unknown || selected === null ? [{ value: "", label: "未识别模型", count: unknown?.requests }] : []),
-    ...(typeof selected === "string" && selected !== "" && !known.some((option) => option.value === selected)
-      ? [{ value: selected, label: selected, meta: "当前范围未出现" }]
-      : [])
-  ];
-}
-
 /** Panel row label: appends the scope when configured so equal names across scopes stay distinct. */
 export function profileRowLabel(
   profileOptions: readonly AnalyticsProfileOption[] | undefined,

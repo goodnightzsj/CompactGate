@@ -768,6 +768,7 @@ export function useLogFeed({
     drilldown,
     setDrilldown,
     hostOptions,
+    modelCounts: logPage.model_counts ?? [],
     logError: requestError?.message ?? streamError,
     hasStaleLogs,
     historyPollingPaused: polling && browsingHistory,

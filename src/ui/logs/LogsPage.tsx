@@ -11,6 +11,7 @@ import type {
   LogSearchRecoveryFilter,
   LogStatusKind,
   LogDrilldownFilter,
+  ModelLogCount,
   ProviderLogCounts,
   RequestLogEntry,
   RouteKind,
@@ -18,6 +19,7 @@ import type {
   StreamOutcome
 } from "../../shared/types.js";
 import { CustomSelect } from "../shared/CustomSelect.js";
+import { modelFilterSelectOptions } from "../shared/model-filter-options.js";
 import { DateRangePicker } from "../analytics/DateRangePicker.js";
 import { LogDetailPanel } from "./LogDetailRow.js";
 import { LogLivePauseButton, LogLivePausedNotice, useLogLivePauseShortcut } from "./LogLivePauseButton.js";
@@ -114,7 +116,7 @@ export function LogsPage({
   logs, pendingLogCount = 0,
   livePaused = false, pausedLiveCount = 0, onToggleLivePaused, onApplyLogView,
   logCounts, providerCounts, statusCounts, totalLogCount, allLogCount,
-  hostOptions, profileOptions, hasMoreLogs, isLoadingLogs, isLoadingMoreLogs, hasStaleLogs,
+  hostOptions, modelCounts = [], profileOptions, hasMoreLogs, isLoadingLogs, isLoadingMoreLogs, hasStaleLogs,
   routeFilter, statusFilter, hostFilter, searchFilter, responseModelFilter, keyNameFilter, outcomeFilter, endpointFilter, statusCodeFilter, errorSummaryFilter, minDurationMs, maxDurationMs, minFirstTokenMs, maxFirstTokenMs, minPostFirstTokenMs, maxPostFirstTokenMs, minGenerationTps, maxGenerationTps, searchRecoveryFilter, sceneFilter, profileIdFilter, drilldown, onDrilldownChange,
   onRouteFilterChange, onStatusFilterChange, onHostFilterChange, onSearchFilterChange, onResponseModelFilterChange, onKeyNameFilterChange, onOutcomeFilterChange, onEndpointFilterChange, onStatusCodeFilterChange, onErrorSummaryFilterChange, onMinDurationMsChange, onMaxDurationMsChange, onMinFirstTokenMsChange, onMaxFirstTokenMsChange, onMinPostFirstTokenMsChange, onMaxPostFirstTokenMsChange, onMinGenerationTpsChange, onMaxGenerationTpsChange, onSearchRecoveryFilterChange, onSceneFilterChange, onProfileIdFilterChange,
   onLoadMore, onRetryLogs, onOpenSamples, onPreviewRoute, error
@@ -128,6 +130,8 @@ export function LogsPage({
   logCounts: Record<"all" | RouteKind, number>;
   providerCounts: ProviderLogCounts; statusCounts: StatusLogCounts;
   totalLogCount: number; allLogCount: number; hostOptions: HostFilterOption[];
+  /** Effective response model counts under the current scope excluding the model filter. */
+  modelCounts?: ModelLogCount[];
   /** Configured profiles offered in the 档案 filter; the active filter stays listed even if absent. */
   profileOptions?: Array<{ value: string; label: string; meta?: string }>;
   hasMoreLogs: boolean; isLoadingLogs: boolean; isLoadingMoreLogs: boolean;
@@ -1091,6 +1095,17 @@ export function LogsPage({
                         : [])
                     ]}
                     onChange={(value) => onProfileIdFilterChange?.(value === "all" ? undefined : value === "" ? null : value)}
+                  />
+                  <CustomSelect
+                    label="响应模型"
+                    value={responseModelFilter === undefined ? "all" : responseModelFilter ?? ""}
+                    options={modelFilterSelectOptions(
+                      modelCounts,
+                      responseModelFilter,
+                      (option) => option.total,
+                      modelCounts.reduce((total, option) => total + option.total, 0)
+                    )}
+                    onChange={(value) => onResponseModelFilterChange?.(value === "all" ? undefined : value === "" ? null : value)}
                   />
                 </div>
               </section>

@@ -7,6 +7,7 @@ import type {
   LogSearchRecoveryFilter,
   LogStatusKind,
   LogDrilldownFilter,
+  ModelLogCount,
   RequestLogEntry,
   RequestLogPage,
   OpenAiCompactionMode,
@@ -182,7 +183,8 @@ export function emptyLogPage(limit: number): RequestLogPage {
       normal: 0,
       error: 0
     },
-    host_counts: []
+    host_counts: [],
+    model_counts: []
   };
 }
 
@@ -420,6 +422,9 @@ export function mergeLiveLogPage(
   const matchesRouteCountScope = logEntryMatchesFilter(nextEntry, "all", statusFilter, hostFilter, searchFilter, drilldown, responseModelFilter, keyNameFilter, minDurationMs, maxDurationMs, outcomeFilter, endpointFilter, statusCodeFilter, errorSummaryFilter, minFirstTokenMs, maxFirstTokenMs, minPostFirstTokenMs, maxPostFirstTokenMs, minGenerationTps, maxGenerationTps, searchRecoveryFilter, sceneFilter, profileIdFilter);
   const matchesStatusCountScope = logEntryMatchesFilter(nextEntry, routeFilter, "all", hostFilter, searchFilter, drilldown, responseModelFilter, keyNameFilter, minDurationMs, maxDurationMs, outcomeFilter, endpointFilter, statusCodeFilter, errorSummaryFilter, minFirstTokenMs, maxFirstTokenMs, minPostFirstTokenMs, maxPostFirstTokenMs, minGenerationTps, maxGenerationTps, searchRecoveryFilter, sceneFilter, profileIdFilter);
   const matchesHostCountScope = logEntryMatchesFilter(nextEntry, routeFilter, statusFilter, ALL_HOSTS_FILTER, searchFilter, drilldown, responseModelFilter, keyNameFilter, minDurationMs, maxDurationMs, outcomeFilter, endpointFilter, statusCodeFilter, errorSummaryFilter, minFirstTokenMs, maxFirstTokenMs, minPostFirstTokenMs, maxPostFirstTokenMs, minGenerationTps, maxGenerationTps, searchRecoveryFilter, sceneFilter, profileIdFilter);
+  // The model facet counts every model in the current route/status/host scope,
+  // so the entry's own model filter and drilldown model are left out here.
+  const matchesModelCountScope = logEntryMatchesFilter(nextEntry, routeFilter, statusFilter, hostFilter, searchFilter, drilldown ? { ...drilldown, model: undefined } : undefined, undefined, keyNameFilter, minDurationMs, maxDurationMs, outcomeFilter, endpointFilter, statusCodeFilter, errorSummaryFilter, minFirstTokenMs, maxFirstTokenMs, minPostFirstTokenMs, maxPostFirstTokenMs, minGenerationTps, maxGenerationTps, searchRecoveryFilter, sceneFilter, profileIdFilter);
   const loadedWindowSize = Math.max(previous.limit, previous.logs.length);
   const matchingLogs = matchesFilter
     ? mergeUniqueLogs([nextEntry, ...previous.logs.filter((entry) => entry.request_id !== nextEntry.request_id)])
@@ -454,7 +459,8 @@ export function mergeLiveLogPage(
       logStatusKind(nextEntry),
       duplicate || !matchesStatusCountScope
     ),
-    host_counts: incrementHostCounts(previous.host_counts, nextEntry, duplicate || !matchesHostCountScope)
+    host_counts: incrementHostCounts(previous.host_counts, nextEntry, duplicate || !matchesHostCountScope),
+    model_counts: incrementModelCounts(previous.model_counts ?? [], nextEntry, duplicate || !matchesModelCountScope)
   };
 }
 
@@ -687,4 +693,38 @@ function compareHostCounts(left: HostLogCount, right: HostLogCount): number {
   }
 
   return left.host.localeCompare(right.host);
+}
+
+function incrementModelCounts(
+  modelCounts: ModelLogCount[],
+  entry: RequestLogEntry,
+  duplicate: boolean
+): ModelLogCount[] {
+  if (duplicate) {
+    return modelCounts;
+  }
+
+  const model = entry.response_model_source === "target_fallback" ? entry.target_model : entry.response_model;
+  const next = modelCounts.map((option) => ({ ...option }));
+  const existing = next.find((option) => option.model === model);
+
+  if (existing) {
+    existing.total += 1;
+  } else {
+    next.push({ model, total: 1 });
+  }
+
+  return next.sort(compareModelCounts);
+}
+
+function compareModelCounts(left: ModelLogCount, right: ModelLogCount): number {
+  if (right.total !== left.total) {
+    return right.total - left.total;
+  }
+
+  if (left.model === null || right.model === null) {
+    return left.model === right.model ? 0 : left.model === null ? 1 : -1;
+  }
+
+  return left.model.localeCompare(right.model);
 }

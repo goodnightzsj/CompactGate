@@ -1,3 +1,19 @@
+## 2026-12-31 · 日志页响应模型下拉与 `model_counts` 分面
+
+`/api/logs/recent` 响应新增 `model_counts` 分面（按有效响应模型统计当前查询，忽略模型筛选本身、遵守其余条件）；日志页“更多筛选”新增“响应模型”下拉（全部响应模型含合计、各模型及请求数、未识别模型），已选但当前范围未出现的模型保留并标注，实时事件同步维护模型分面计数；`model_options` / `model_counts` 同数排序统一把未识别模型排在最后。
+
+- 共享类型（`src/shared/types.ts`）：新增 `ModelLogCount { model: string | null; total: number }`；`RequestLogPage` 新增可选 `model_counts?: ModelLogCount[]`（旧服务端可省略）。
+- 服务端（`src/server/logger-page.ts`）：
+  - 快路径（无搜索 / 下钻 / 阈值等过滤）新增 `modelCounts(db, options)`：按 `route` / `status` / `host` 约束，`GROUP BY` 有效响应模型（`LOG_EFFECTIVE_MODEL_SQL`），`ORDER BY total DESC, model IS NULL, model ASC`。
+  - 过滤路径 `readFilteredFacets` 增加第二个物化 CTE `model_matching`：沿用除 `response_model` 与下钻 `model` 之外的全部条件，再叠加 route / status / host 分面条件；UNION 增加 `'model'` 行，结果在 JS 侧按 `total` 降序、同数按模型名升序、未识别模型最后排序（复合 SELECT 的 ORDER BY 不能使用表达式）。
+  - `/api/logs/stats` 的 `model_options` 与日志分面排序一致：`ORDER BY requests DESC, model IS NULL, model ASC`。
+- 前端（`src/ui/logs/log-utils.ts`、`LogsPage.tsx`、`useLogFeed.ts`、`useStudioPageModels.ts`）：
+  - `emptyLogPage` 增加 `model_counts: []`；`mergeLiveLogPage` 新增 `matchesModelCountScope`（忽略 `responseModelFilter` 与下钻 `model`）与 `incrementModelCounts`（`target_fallback` 取目标模型，按 `total` 降序、同数按模型名、未识别最后排序）。
+  - `useLogFeed` 返回 `modelCounts: logPage.model_counts ?? []`，经 `useStudioPageModels` 传入 `LogsPage.modelCounts`。
+  - 日志页“更多筛选 → 来源”组新增“响应模型”`CustomSelect`（“全部响应模型”带合计计数），选择/清除写入既有 `responseModelFilter` 与 URL `response_model=`。
+  - 共享选项构造 `src/ui/shared/model-filter-options.ts`：`modelFilterSelectOptions(modelOptions, selected, countOf, allCount?)` 从 `AnalyticsShared.tsx` 抽出，仪表盘 / 用量页 / 日志页共用；支持可选合计计数。
+- 测试：`test/log-page-reader.test.ts`（快路径与过滤路径的 `model_counts`、route/status/host、`responseModel` 与下钻模型不隐藏其他模型、搜索/阈值、未识别模型）、`test/server-logs.scenarios.ts`（`/api/logs/recent` 的 `model_counts`、`response_model=` 与 `status=error`）、`test/ui-log-model-facet.test.tsx`（新增：实时合并分面递增与模型过滤隔离、下拉选项计数与选择、chip 清除、未出现模型保留、未识别模型）、`test/ui-log-filter-toolbar.test.tsx`（高级筛选控件数 15 → 16）。
+
 ## 2026-12-31 · 仪表盘与用量页按响应模型筛选统计
 
 `/api/logs/stats` 新增 `model` 筛选（空值选择未识别模型）；仪表盘与用量页筛选栏新增“响应模型”下拉（全部响应模型、当前范围各有效响应模型及请求数、未识别模型），统计查询、深链、提示与日志下钻都携带该筛选；统计响应新增 `model_options`。

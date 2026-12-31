@@ -350,6 +350,7 @@ export function useStudioPageModels({
         totalLogCount: logFeed.logPage.total,
         allLogCount: logFeed.logPage.all_total,
         hostOptions: logFeed.hostOptions,
+        modelCounts: logFeed.modelCounts,
         profileOptions,
         hasMoreLogs: logFeed.logPage.has_more,
         isLoadingLogs: logFeed.isLoadingLogs,

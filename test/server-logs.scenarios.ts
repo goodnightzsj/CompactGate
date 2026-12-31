@@ -342,6 +342,15 @@ describe("CompactGate logs and capture", () => {
     expect(exact.counts).toEqual({ all: 2, primary: 2, compact: 0, claude: 0 });
     expect(exact.status_counts).toEqual({ all: 2, normal: 2, error: 0 });
     expect(exact.host_counts.map((entry) => entry.host)).toEqual(["a.example"]);
+    const allModels = [
+      { model: "gpt-a", total: 2 },
+      { model: "gpt-b", total: 1 },
+      { model: "gpt-target-fallback", total: 1 },
+      { model: null, total: 1 }
+    ];
+    expect(exact.model_counts).toEqual(allModels);
+    expect((await fetchLogPage(app.url)).model_counts).toEqual(allModels);
+    expect((await fetchLogPage(app.url, "?status=error")).model_counts).toEqual([{ model: "gpt-b", total: 1 }]);
 
     const fallback = await fetchLogPage(app.url, `?${new URLSearchParams({ response_model: "gpt-target-fallback" })}`);
     expect(fallback.logs.map((entry) => entry.request_id)).toEqual(["rm-5"]);
@@ -349,9 +358,11 @@ describe("CompactGate logs and capture", () => {
     const unknown = await fetchLogPage(app.url, "?response_model=");
     expect(unknown.logs.map((entry) => entry.request_id)).toEqual(["rm-4"]);
     expect(unknown.counts).toEqual({ all: 1, primary: 0, compact: 0, claude: 1 });
+    expect(unknown.model_counts).toEqual(allModels);
 
     const combined = await fetchLogPage(app.url, `?${new URLSearchParams({ response_model: "gpt-a", status: "error" })}`);
     expect(combined.total).toBe(0);
+    expect(combined.model_counts).toEqual([{ model: "gpt-b", total: 1 }]);
     const tooLong = await fetch(app.url + `/api/logs/recent?${new URLSearchParams({ response_model: "x".repeat(8193) })}`);
     expect(tooLong.status).toBe(400);
   });

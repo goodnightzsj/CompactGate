@@ -789,6 +789,12 @@ export interface HostLogCount {
   claude: number;
 }
 
+/** Exact effective response model facet count; `model: null` is the unknown-model group. */
+export interface ModelLogCount {
+  model: string | null;
+  total: number;
+}
+
 export type ProviderLogCounts = Record<"all" | ProviderFamily, number>;
 export type StatusLogCounts = Record<"all" | LogStatusKind, number>;
 
@@ -817,6 +823,12 @@ export interface RequestLogPage {
   provider_counts: ProviderLogCounts;
   status_counts: StatusLogCounts;
   host_counts: HostLogCount[];
+  /**
+   * Effective response model counts for the current query excluding the model
+   * filter itself, ordered by total desc then model asc. Optional for older
+   * servers that do not compute this facet.
+   */
+  model_counts?: ModelLogCount[];
 }
 
 export interface LogStatsMetric {
