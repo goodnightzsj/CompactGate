@@ -98,6 +98,32 @@ describe("HealthClaudeSchedulingSection", () => {
     expect(markup).toContain("配置 Claude 路由");
   });
 
+  it("shows queued requests and admission limits for a Claude key", () => {
+    const markup = renderToStaticMarkup(<HealthClaudeSchedulingSection
+      health={schedulingHealth({
+        profiles: [{
+          profile_id: null,
+          profile_name: null,
+          active: true,
+          key_strategy: "fill_first",
+          rotation_opt_out: false,
+          sticky_reserve_seconds: 0,
+          keys: [claudeKey({
+            key_id: "k1",
+            key_label: "主键",
+            in_flight: 1,
+            queued: 1,
+            admission: { max_in_flight: 1, max_pending: 2, max_wait_ms: 5_000 }
+          })]
+        }]
+      })}
+      onRefresh={() => undefined}
+      onConfigure={() => undefined}
+    />);
+    expect(markup).toContain("排队 1");
+    expect(markup).toContain("准入 并发 1 / 等待 2 / 5000ms");
+  });
+
   it("shows scene bindings, profile pools and per-key health", () => {
     const markup = renderToStaticMarkup(<HealthClaudeSchedulingSection health={schedulingHealth({
       active_profile_id: "claude-main",

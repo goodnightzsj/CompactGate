@@ -4,6 +4,12 @@ import { profileIdHeader } from "./profile-id-header.js";
 import type { RouteKind } from "../shared/types.js";
 import { ConfigError } from "./config.js";
 import { AdmissionError } from "./admission-queue.js";
+import {
+  traceAdmissionAdmitted,
+  traceAdmissionRejected,
+  traceAdmissionStale,
+  traceAdmissionWaiting
+} from "./admission-trace.js";
 import { ModelAccessDeniedError } from "./model-access.js";
 import { prepareOAuthRequest } from "./oauth-transport.js";
 import { waitForRequestPreparation } from "./request-preparation.js";
@@ -162,7 +168,14 @@ export async function proxyClaudeRequest(
             modelList ? null : mappedClaudeModel,
             {
               signal,
-              remainingMs: config.timeouts.claude_ms - (performance.now() - startedAt)
+              remainingMs: config.timeouts.claude_ms - (performance.now() - startedAt),
+              onAdmissionEvent: (event) => {
+                const admissionKey = { id: event.keyId, label: event.keyLabel, policy: event.policy };
+                if (event.type === "waiting") traceAdmissionWaiting(trace, admissionKey);
+                else if (event.type === "admitted") traceAdmissionAdmitted(trace, admissionKey, event.waitMs);
+                else if (event.type === "stale") traceAdmissionStale(trace, admissionKey, event.waitMs);
+                else traceAdmissionRejected(trace, admissionKey, event.error, event.waitMs);
+              }
             }
           ),
           {
@@ -509,6 +522,9 @@ export async function proxyClaudeRequest(
         : 502;
     transaction.errorSummary = summaryForError(error);
     if (!res.headersSent) {
+      if (error instanceof AdmissionError) {
+        res.setHeader("retry-after", error.code === "admission_closed" ? "5" : "1");
+      }
       sendTransactionJson(transaction, res, {
         error: error instanceof AdmissionError
           ? { type: error.type, code: error.code, message: transaction.errorSummary }

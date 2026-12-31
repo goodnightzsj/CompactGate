@@ -969,10 +969,11 @@ Primary 的本地准备失败以及复用 Primary 的 compact 缓存命中也只
 池内密钥（`api_keys[]`）可选配置本地并发准入 `admission: { max_in_flight, max_pending, max_wait_ms }`。缺省不限制并发、不建立队列，保持原有轻负载行为；启用后 `max_in_flight` 限制该密钥实例同时发往上游的请求数（1–1024），超出的请求按到达顺序进入 FIFO 等待队列，`max_pending` 限制等待数（0–1024），`max_wait_ms` 限制单次等待时长（0–3600000）。这是进程内本地准入，不是上游限流，也不宣称多进程全局额度。
 
 - 等待期间请求总预算继续计时：`max_wait_ms` 与当前请求剩余超时取较小值，排队时间计入 `startedAt + timeoutMs`，后续上游连接、读取和重试不会重新计时或延长总预算。
-- 队列满立即本地返回 HTTP 429 `{ type: "rate_limit_error", code: "admission_queue_full", message }`；等待超时返回 429 `code: "admission_timeout"`；服务关闭停止准入并让等待者返回 503 `code: "admission_closed"`；被拒绝的请求不发送上游、不预留占用、不更新密钥健康。客户端在排队中取消会立即移出队列，不占用后续名额。
+- 队列满立即本地返回 HTTP 429 `{ type: "rate_limit_error", code: "admission_queue_full", message }`；等待超时返回 429 `code: "admission_timeout"`；服务关闭停止准入并让等待者返回 503 `code: "admission_closed"`；被拒绝的请求不发送上游、不预留占用、不更新密钥健康。429 响应带 `Retry-After: 1`，503 带 `Retry-After: 5`。客户端在排队中取消会立即移出队列，不占用后续名额。
+- 决策时间线记录准入事件：`admission_waiting`（开始等待，含密钥标签与策略上限）、`admission_admitted`（获得准入与等待毫秒数）、`admission_stale`（配置/健康变化后重新选择）、`admission_rejected`（队列满/超时/关闭，含 `code`、`status` 与等待毫秒数）；日志详情把 `admission_rejected` 按失败步骤标出。
 - 配置变更（换钥、删 key、修改策略等）会使排队中的等待者重新检查最新配置：Codex 重新选择候选/档案，Claude 重新解析路由与密钥；不会把旧队列发往已删除或替换的凭据。已获准的请求只释放自己的占用。
-- 适用范围：Codex 档案候选（含复用主路由的 compact）、无档案运行时主路由的首把启用密钥，以及 Claude 路由与档案密钥池。健康页候选/密钥摘要新增 `queued` 排队数显示（`排队 N`）。
-- Studio 配置页在每个池内密钥展开项提供“并发准入”开关与三个数值输入（默认 1 / 4 / 30000ms）；保存草稿写入 `admission`，关闭发送 `null` 清除。公开配置与备份差异显示准入摘要但不含密钥明文；旧配置无需迁移。
+- 适用范围：Codex 档案候选（含复用主路由的 compact）、无档案运行时主路由的首把启用密钥，以及 Claude 路由与档案密钥池。健康快照候选/密钥在配置准入时携带 `admission` 策略，并在有等待者时输出 `queued`；健康页显示 `排队 N` 与 `准入 并发 X / 等待 Y / Zms`。
+- Studio 配置页在每个池内密钥展开项提供“并发准入”开关与三个数值输入（默认 1 / 4 / 30000ms）；保存草稿写入 `admission`，关闭发送 `null` 清除。折叠的密钥行以摘要标签显示模型覆盖、模型访问与准入策略（如 `覆盖 gpt-key`、`模型访问 允许 2`、`准入 1/4/30000ms`）。公开配置与备份差异显示准入摘要但不含密钥明文；旧配置无需迁移。
 
 ## 档案 OAuth
 

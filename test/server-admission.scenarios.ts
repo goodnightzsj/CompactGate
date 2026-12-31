@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { HealthResponse, PublicConfig } from "../src/shared/types.js";
-import { fetchJson, startApp, startClaudeUpstream } from "./helpers/server-test-utils.js";
+import { fetchJson, startApp, startClaudeUpstream, waitForLogEntry } from "./helpers/server-test-utils.js";
 
 const JSON_HEADERS = { "content-type": "application/json" };
 
@@ -121,11 +121,16 @@ describe("bounded admission control", () => {
     const second = postResponses(app.url, "gpt-second");
     await waitFor(async () => {
       const { body } = await fetchJson<HealthResponse>(`${app.url}/api/health`, "GET");
-      return body.primary_failover.candidates.some((candidate) => candidate.queued === 1);
+      return body.primary_failover.candidates.some((candidate) =>
+        candidate.queued === 1 &&
+        candidate.admission?.max_in_flight === 1 &&
+        candidate.admission.max_pending === 1 &&
+        candidate.admission.max_wait_ms === 2_000);
     });
 
     const third = await postResponses(app.url, "gpt-third");
     expect(third.status).toBe(429);
+    expect(third.headers.get("retry-after")).toBe("1");
     const thirdBody = await third.json() as { error: { type: string; code: string; message: string } };
     expect(thirdBody.error).toMatchObject({ type: "rate_limit_error", code: "admission_queue_full" });
     expect(thirdBody.error.message).toContain('key "alpha"');
@@ -140,6 +145,15 @@ describe("bounded admission control", () => {
     const { body: health } = await fetchJson<HealthResponse>(`${app.url}/api/health`, "GET");
     expect(health.primary_failover.candidates[0]).toMatchObject({ in_flight: 0 });
     expect(health.primary_failover.candidates[0].queued ?? 0).toBe(0);
+
+    const admittedLog = await waitForLogEntry(app.url, (entry) => entry.status === 200);
+    const admittedOutcomes = admittedLog.decision_trace?.events.map((event) => event.outcome) ?? [];
+    expect(admittedOutcomes).toContain("admission_waiting");
+    expect(admittedOutcomes).toContain("admission_admitted");
+    const rejectedLog = await waitForLogEntry(app.url, (entry) => entry.status === 429);
+    const rejectedOutcomes = rejectedLog.decision_trace?.events.map((event) => event.outcome) ?? [];
+    expect(rejectedOutcomes).toContain("admission_waiting");
+    expect(rejectedOutcomes).toContain("admission_rejected");
   });
 
   it("applies runtime no-profile OpenAI pool admission without a profile", async () => {
@@ -181,6 +195,7 @@ describe("bounded admission control", () => {
     await waitFor(() => state.requests.length === 1);
     const timedOut = await postResponses(app.url, "gpt-timeout");
     expect(timedOut.status).toBe(429);
+    expect(timedOut.headers.get("retry-after")).toBe("1");
     const timedOutBody = await timedOut.json() as { error: { code: string; message: string } };
     expect(timedOutBody.error.code).toBe("admission_timeout");
     expect(timedOutBody.error.message).toContain('key "alpha"');
@@ -245,11 +260,16 @@ describe("bounded admission control", () => {
     const second = postClaude(app.url, "claude-second");
     await waitFor(async () => {
       const { body } = await fetchJson<HealthResponse>(`${app.url}/api/health`, "GET");
-      return body.claude_scheduling.profiles[0].keys.some((key) => key.queued === 1);
+      return body.claude_scheduling.profiles[0].keys.some((key) =>
+        key.queued === 1 &&
+        key.admission?.max_in_flight === 1 &&
+        key.admission.max_pending === 1 &&
+        key.admission.max_wait_ms === 2_000);
     });
 
     const third = await postClaude(app.url, "claude-third");
     expect(third.status).toBe(429);
+    expect(third.headers.get("retry-after")).toBe("1");
     const thirdBody = await third.json() as { error: { type: string; code: string; message: string } };
     expect(thirdBody.error).toMatchObject({ type: "rate_limit_error", code: "admission_queue_full" });
     expect(thirdBody.error.message).toContain('key "claude-alpha"');
@@ -263,5 +283,14 @@ describe("bounded admission control", () => {
     const { body: health } = await fetchJson<HealthResponse>(`${app.url}/api/health`, "GET");
     expect(health.claude_scheduling.profiles[0].keys[0]).toMatchObject({ in_flight: 0 });
     expect(health.claude_scheduling.profiles[0].keys[0].queued ?? 0).toBe(0);
+
+    const claudeAdmittedLog = await waitForLogEntry(app.url, (entry) => entry.route === "claude" && entry.status === 200);
+    const claudeAdmittedOutcomes = claudeAdmittedLog.decision_trace?.events.map((event) => event.outcome) ?? [];
+    expect(claudeAdmittedOutcomes).toContain("admission_waiting");
+    expect(claudeAdmittedOutcomes).toContain("admission_admitted");
+    const claudeRejectedLog = await waitForLogEntry(app.url, (entry) => entry.route === "claude" && entry.status === 429);
+    const claudeRejectedOutcomes = claudeRejectedLog.decision_trace?.events.map((event) => event.outcome) ?? [];
+    expect(claudeRejectedOutcomes).toContain("admission_waiting");
+    expect(claudeRejectedOutcomes).toContain("admission_rejected");
   });
 });

@@ -8,6 +8,12 @@ import { webSearchScopeHash } from "./web-search-capabilities.js";
 import type { CompactGateConfig, ProviderStatePortabilityLog, RouteKind } from "../shared/types.js";
 import { UnresolvedCompactionStateError } from "./compaction-bridge.js";
 import { AdmissionError } from "./admission-queue.js";
+import {
+  traceAdmissionAdmitted,
+  traceAdmissionRejected,
+  traceAdmissionStale,
+  traceAdmissionWaiting
+} from "./admission-trace.js";
 import { ConfigError } from "./config.js";
 import { ModelAccessDeniedError } from "./model-access.js";
 import { credentialCandidateId, DIRECT_API_KEY_ID, enabledApiKeyPool, upstreamResourceHeaderIdentity } from "./credentials.js";
@@ -185,21 +191,37 @@ export async function proxyPrimaryRequest(
         primaryFailover.reserveSelection(selection, config.primary_failover.auto_schedule);
         break;
       }
-      const outcome = await waitForRequestPreparation(
-        signal => primaryFailover.admitSelection(selection, config.primary_failover.auto_schedule, {
-          signal,
-          remainingMs: plan.timeoutMs - (performance.now() - startedAt)
-        }),
-        {
-          req,
-          res,
-          startedAt,
-          // The gate enforces the precise remaining budget; the outer timer is a safety net.
-          timeoutMs: plan.timeoutMs + 1_000,
-          timeoutMessage: "Primary request timed out while waiting for admission."
+      const admissionKey = { id: selection.keyId, label: selection.keyLabel, policy: selection.keyAdmission };
+      traceAdmissionWaiting(trace, admissionKey);
+      const admissionStarted = performance.now();
+      let outcome: "acquired" | "stale";
+      try {
+        outcome = await waitForRequestPreparation(
+          signal => primaryFailover.admitSelection(selection, config.primary_failover.auto_schedule, {
+            signal,
+            remainingMs: plan.timeoutMs - (performance.now() - startedAt)
+          }),
+          {
+            req,
+            res,
+            startedAt,
+            // The gate enforces the precise remaining budget; the outer timer is a safety net.
+            timeoutMs: plan.timeoutMs + 1_000,
+            timeoutMessage: "Primary request timed out while waiting for admission."
+          }
+        );
+      } catch (error) {
+        if (error instanceof AdmissionError) {
+          traceAdmissionRejected(trace, admissionKey, error, Math.max(0, Math.round(performance.now() - admissionStarted)));
         }
-      );
-      if (outcome === "acquired") break;
+        throw error;
+      }
+      const waitMs = Math.max(0, Math.round(performance.now() - admissionStarted));
+      if (outcome === "acquired") {
+        traceAdmissionAdmitted(trace, admissionKey, waitMs);
+        break;
+      }
+      traceAdmissionStale(trace, admissionKey, waitMs);
     }
     const inMemorySourceCandidateId = requestProfile
       ? null
@@ -593,6 +615,9 @@ export async function proxyPrimaryRequest(
         : 502;
     transaction.errorSummary = summaryForError(error);
     if (!res.headersSent) {
+      if (error instanceof AdmissionError) {
+        res.setHeader("retry-after", error.code === "admission_closed" ? "5" : "1");
+      }
       sendTransactionJson(transaction, res, {
         error: error instanceof ProviderStateRecoveryUnavailableError
           ? { type: "invalid_request_error", code: error.code, message: transaction.errorSummary }

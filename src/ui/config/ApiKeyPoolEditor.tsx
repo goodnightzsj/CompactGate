@@ -5,6 +5,7 @@ import { CustomSelect } from "../shared/CustomSelect.js";
 import { moveKeyInOrder, orderedKeys, type KeyPriorityEntry } from "./key-pool-order.js";
 import { AdmissionEditor } from "./AdmissionEditor.js";
 import { ModelAccessEditor } from "./ModelAccessEditor.js";
+import { parseModelAccessModels } from "./model-access-form.js";
 import type { FormKeyPoolEntry } from "./types.js";
 
 export function ApiKeyPoolEditor({
@@ -97,6 +98,16 @@ export function ApiKeyPoolEditor({
           const expanded = expandedId === entry.id;
           const active = activity?.key_id === entry.id && !entry.apiKey.trim();
           const tail = entry.apiKey.trim().slice(-4) || entry.tail;
+          const overrideText = entry.modelOverride?.trim();
+          const accessModels = entry.modelAccess ? parseModelAccessModels(entry.modelAccess.modelsText) : [];
+          const accessTag = entry.modelAccess?.mode === "allowlist"
+            ? `模型访问 允许 ${accessModels.length}`
+            : entry.modelAccess?.mode === "denylist"
+              ? `模型访问 禁止 ${accessModels.length}`
+              : null;
+          const admissionTag = entry.admission
+            ? `准入 ${displayTagNumber(entry.admission.maxInFlight)}/${displayTagNumber(entry.admission.maxPending)}/${displayTagNumber(entry.admission.maxWaitMs)}ms`
+            : null;
           const preferred = available && (strategy === "spread"
             ? Number(entry.priority) === Number(firstPriority) : entry.id === eligible[0]?.id);
           return <li key={entry.id} data-key-id={entry.id}
@@ -131,6 +142,9 @@ export function ApiKeyPoolEditor({
               <span className="key-order-meta">{tail && <code>…{tail}</code>}{isDirect && <span>直填</span>}
                 {!entry.enabled ? <span>已停用</span> : !available ? <span>未填写 · 不参与</span> : preferred ? <span className="key-order-preferred">首选</span> : <span>备用</span>}
                 {active && <span className="key-order-active" title={`最近选用：${activity.used_at}；不代表所有会话或当前健康`}>Active · 最近选用</span>}
+                {overrideText && <span className="key-order-policy-tag" title={`模型覆盖 ${overrideText}`}>覆盖 {overrideText}</span>}
+                {accessTag && <span className="key-order-policy-tag" title="本地模型访问筛选；与路由策略取交集">{accessTag}</span>}
+                {admissionTag && <span className="key-order-policy-tag" title="本地并发准入；满额后按到达顺序等待">{admissionTag}</span>}
               </span>
             </button>
             <div className="key-order-actions" role="group" aria-label={`${label} 排序操作`}>
@@ -214,6 +228,10 @@ export function ApiKeyPoolEditor({
         <span className="key-pool-track" aria-hidden="true"><span className="key-pool-thumb" /></span><span>不参与自动轮转</span></label>
     </details>
   </section>;
+}
+
+function displayTagNumber(value: number | ""): string {
+  return value === "" || Number.isNaN(value) ? "?" : String(value);
 }
 
 function KeyPriorityField({ label, value, onChange }: { label: string; value: number | ""; onChange: (value: number | "") => void }) {

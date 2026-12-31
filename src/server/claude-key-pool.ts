@@ -10,13 +10,14 @@ import type {
   HealthClaudeProfile,
   HealthClaudeScheduling,
   HealthClaudeScene,
+  KeyAdmissionPolicy,
   PrimaryKeyStrategy,
   SchedulingEvent,
   StreamOutcome,
   UpstreamApiKey
 } from "../shared/types.js";
 import { CLAUDE_SCENES } from "../shared/claude-scheduling.js";
-import { AdmissionGate } from "./admission-queue.js";
+import { AdmissionError, AdmissionGate } from "./admission-queue.js";
 import { credentialCandidateId, DIRECT_API_KEY_ID, enabledApiKeyPool } from "./credentials.js";
 import {
   assertModelAccessAllowed,
@@ -95,6 +96,12 @@ export interface ClaudeKeyPoolResult {
   errorSummary?: string | null;
 }
 
+export type ClaudeAdmissionEvent =
+  | { type: "waiting"; keyId: string; keyLabel: string; policy: KeyAdmissionPolicy }
+  | { type: "admitted"; keyId: string; keyLabel: string; policy: KeyAdmissionPolicy; waitMs: number }
+  | { type: "stale"; keyId: string; keyLabel: string; policy: KeyAdmissionPolicy; waitMs: number }
+  | { type: "rejected"; keyId: string; keyLabel: string; policy: KeyAdmissionPolicy; waitMs: number; error: AdmissionError };
+
 export class ClaudeKeyPoolState {
   private readonly health = new Map<string, ClaudeKeyHealth>();
   private readonly signatures = new Map<string | null, Map<string, string>>();
@@ -169,7 +176,11 @@ export class ClaudeKeyPoolState {
     profileId: string | null,
     headers: IncomingHttpHeaders,
     model: string | null | undefined,
-    options: { signal?: AbortSignal; remainingMs: number }
+    options: {
+      signal?: AbortSignal;
+      remainingMs: number;
+      onAdmissionEvent?: (event: ClaudeAdmissionEvent) => void;
+    }
   ): Promise<{ status: "selected"; selection: ClaudeKeySelection | null } | { status: "stale" }> {
     const selection = this.select(config, profileId, headers, false, model);
     if (!selection) {
@@ -198,20 +209,54 @@ export class ClaudeKeyPoolState {
       enabledApiKeyPool(config.claude.primary).some(
         (item) => item.id === entry.id && item.api_key === entry.api_key
       );
-    const outcome = await this.admission.acquire(health, entry.admission, {
-      active: () => health.inFlight,
-      isCurrent,
-      tryReserve: () => {
-        if (!isCurrent()) return null;
-        return this.reserve(entry, profileId, sessionKey, config, reason, modelOverride);
-      },
-      signal: options.signal,
-      remainingMs: options.remainingMs,
-      label: entry.label || entry.id
+    const keyLabel = entry.label.trim() || entry.id;
+    options.onAdmissionEvent?.({ type: "waiting", keyId: entry.id, keyLabel, policy: entry.admission });
+    const admissionStarted = performance.now();
+    let outcome;
+    try {
+      outcome = await this.admission.acquire(health, entry.admission, {
+        active: () => health.inFlight,
+        isCurrent,
+        tryReserve: () => {
+          if (!isCurrent()) return null;
+          return this.reserve(entry, profileId, sessionKey, config, reason, modelOverride);
+        },
+        signal: options.signal,
+        remainingMs: options.remainingMs,
+        label: entry.label || entry.id
+      });
+    } catch (error) {
+      if (error instanceof AdmissionError) {
+        options.onAdmissionEvent?.({
+          type: "rejected",
+          keyId: entry.id,
+          keyLabel,
+          policy: entry.admission,
+          waitMs: Math.max(0, Math.round(performance.now() - admissionStarted)),
+          error
+        });
+      }
+      throw error;
+    }
+    const waitMs = Math.max(0, Math.round(performance.now() - admissionStarted));
+    if (outcome.status === "acquired") {
+      options.onAdmissionEvent?.({
+        type: "admitted",
+        keyId: entry.id,
+        keyLabel,
+        policy: entry.admission,
+        waitMs
+      });
+      return { status: "selected", selection: outcome.value };
+    }
+    options.onAdmissionEvent?.({
+      type: "stale",
+      keyId: entry.id,
+      keyLabel,
+      policy: entry.admission,
+      waitMs
     });
-    return outcome.status === "acquired"
-      ? { status: "selected", selection: outcome.value }
-      : { status: "stale" };
+    return { status: "stale" };
   }
 
   /** Wake queued waiters after a config change so they re-resolve fresh config. */
@@ -688,6 +733,7 @@ export class ClaudeKeyPoolState {
           state: claudeKeyState(health, elapsed),
           in_flight: health?.inFlight ?? 0,
           ...(health && this.admission.pending(health) > 0 ? { queued: this.admission.pending(health) } : {}),
+          ...(entry.admission ? { admission: { ...entry.admission } } : {}),
           sticky_sessions: stickyCounts.get(composite) ?? 0,
           successes: health?.successes ?? 0,
           failures: health?.failures ?? 0,

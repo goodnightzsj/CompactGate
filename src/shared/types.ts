@@ -1353,6 +1353,8 @@ export interface PrimaryFailoverCandidateHealth {
   in_flight: number;
   /** FIFO admission waiters for this candidate instance. */
   queued?: number;
+  /** Per-key admission limits when configured for this candidate. */
+  admission?: KeyAdmissionPolicy;
   sticky_sessions: number;
   successes: number;
   failures: number;
@@ -1404,6 +1406,8 @@ export interface HealthClaudeKey {
   in_flight: number;
   /** FIFO admission waiters for this key instance. */
   queued?: number;
+  /** Per-key admission limits when configured for this key. */
+  admission?: KeyAdmissionPolicy;
   sticky_sessions: number;
   successes: number;
   failures: number;

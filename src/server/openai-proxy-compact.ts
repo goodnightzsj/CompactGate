@@ -6,6 +6,12 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type { CompactGateConfig, ProviderStatePortabilityLog, RouteKind } from "../shared/types.js";
 import { AdmissionError } from "./admission-queue.js";
+import {
+  traceAdmissionAdmitted,
+  traceAdmissionRejected,
+  traceAdmissionStale,
+  traceAdmissionWaiting
+} from "./admission-trace.js";
 import { ConfigError } from "./config.js";
 import { ModelAccessDeniedError } from "./model-access.js";
 import { enabledApiKeyPool, upstreamResourceHeaderIdentity } from "./credentials.js";
@@ -120,21 +126,37 @@ export async function proxyCompactRequest(
         primaryFailover.reserveSelection(candidate, config.primary_failover.auto_schedule);
         break;
       }
-      const outcome = await waitForRequestPreparation(
-        signal => primaryFailover.admitSelection(candidate, config.primary_failover.auto_schedule, {
-          signal,
-          remainingMs: plan.timeoutMs - (performance.now() - startedAt)
-        }),
-        {
-          req,
-          res,
-          startedAt,
-          // The gate enforces the precise remaining budget; the outer timer is a safety net.
-          timeoutMs: plan.timeoutMs + 1_000,
-          timeoutMessage: "Compact request timed out while waiting for admission."
+      const admissionKey = { id: candidate.keyId, label: candidate.keyLabel, policy: candidate.keyAdmission };
+      traceAdmissionWaiting(trace, admissionKey);
+      const admissionStarted = performance.now();
+      let outcome: "acquired" | "stale";
+      try {
+        outcome = await waitForRequestPreparation(
+          signal => primaryFailover.admitSelection(candidate, config.primary_failover.auto_schedule, {
+            signal,
+            remainingMs: plan.timeoutMs - (performance.now() - startedAt)
+          }),
+          {
+            req,
+            res,
+            startedAt,
+            // The gate enforces the precise remaining budget; the outer timer is a safety net.
+            timeoutMs: plan.timeoutMs + 1_000,
+            timeoutMessage: "Compact request timed out while waiting for admission."
+          }
+        );
+      } catch (error) {
+        if (error instanceof AdmissionError) {
+          traceAdmissionRejected(trace, admissionKey, error, Math.max(0, Math.round(performance.now() - admissionStarted)));
         }
-      );
-      if (outcome === "acquired") break;
+        throw error;
+      }
+      const waitMs = Math.max(0, Math.round(performance.now() - admissionStarted));
+      if (outcome === "acquired") {
+        traceAdmissionAdmitted(trace, admissionKey, waitMs);
+        break;
+      }
+      traceAdmissionStale(trace, admissionKey, waitMs);
     }
     if (selectedPrimary) {
       primarySelection = selectedPrimary;
@@ -418,6 +440,9 @@ export async function proxyCompactRequest(
     }
 
     if (!res.headersSent) {
+      if (error instanceof AdmissionError) {
+        res.setHeader("retry-after", error.code === "admission_closed" ? "5" : "1");
+      }
       sendTransactionJson(transaction, res, {
         error: error instanceof AdmissionError
           ? { type: error.type, code: error.code, message: transaction.errorSummary }

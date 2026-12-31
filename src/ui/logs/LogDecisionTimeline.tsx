@@ -42,7 +42,7 @@ export function LogDecisionTimeline({ trace }: { trace: RequestDecisionTrace | n
           return (
             <li
               key={event.seq}
-              className={`decision-event stage-${event.stage} ${event.outcome === "failed" ? "is-failure" : ""}`}
+              className={`decision-event stage-${event.stage} ${event.outcome === "failed" || event.outcome === "admission_rejected" ? "is-failure" : ""}`}
               data-stage={event.stage}
               data-outcome={event.outcome}
             >

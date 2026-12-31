@@ -1,3 +1,18 @@
+## 2027-01-01 · 准入可观测性与策略可见性（Round 118）
+
+并发准入新增决策轨迹事件、`Retry-After` 响应头、健康快照策略字段与配置页密钥行策略徽标，便于解释请求为何等待、获准或被拒绝。
+
+- 决策轨迹（`src/server/admission-trace.ts` 新增、`openai-proxy-primary.ts`、`openai-proxy-compact.ts`、`claude-key-pool.ts`、`claude-proxy.ts`）：
+  - 新增 `traceAdmissionWaiting` / `traceAdmissionAdmitted` / `traceAdmissionStale` / `traceAdmissionRejected`，以 `credential` 阶段写入 `admission_waiting` / `admission_admitted` / `admission_stale` / `admission_rejected`，detail 含 `key_id` / `key_label` / `wait_ms`，等待事件含策略上限，拒绝事件含 `code` / `status`。
+  - `ClaudeKeyPoolState.selectAdmitted` 新增可选 `onAdmissionEvent` 回调（waiting / admitted / stale / rejected）；主路由、compact 与 Claude 代理在等待循环中记录对应事件，配置失效的 `stale` 重选也留痕。
+  - `LogDecisionTimeline` 将 `admission_rejected` 标记为失败步骤（`is-failure`）。
+- 响应与健康（`openai-proxy-primary.ts`、`openai-proxy-compact.ts`、`claude-proxy.ts`、`primary-failover.ts`、`claude-key-pool.ts`、`src/shared/types.ts`、`HealthPrimaryFailoverSection.tsx`、`HealthClaudeSchedulingSection.tsx`）：
+  - 准入错误响应新增 `Retry-After`：429（`admission_queue_full` / `admission_timeout`）为 `1`，503（`admission_closed`）为 `5`。
+  - 健康快照 `PrimaryFailoverCandidateHealth` / `HealthClaudeKey` 在配置准入时携带 `admission` 策略副本；健康页显示 `准入 并发 X / 等待 Y / Zms`（与既有 `排队 N` 并列）。
+- 配置 UI（`src/ui/config/ApiKeyPoolEditor.tsx`、`styles/app/config.css`）：
+  - 折叠的池内密钥行新增策略摘要徽标：`覆盖 <model>`、`模型访问 允许/禁止 N`、`准入 x/y/zms`（未填数值显示 `?`），超长省略并带 title 说明。
+- 测试：`test/server-admission.scenarios.ts` 扩展断言（429 `Retry-After`、健康 `admission`、日志 `decision_trace` 的 waiting/admitted/rejected 事件）、`test/ui-admission.test.tsx`（折叠行徽标、`admission_rejected` 失败样式）、`test/ui-health-primary-failover.test.tsx` 与 `test/ui-health-claude-scheduling.test.tsx`（排队与准入摘要显示）。
+
 ## 2027-01-01 · 池内密钥并发准入与有界等待（`admission`）
 
 池内密钥（`api_keys[]`）新增可选本地并发准入 `admission: { max_in_flight, max_pending, max_wait_ms }`（缺省关闭，无硬上限与队列）：启用后按密钥实例限制并发、按 FIFO 有界等待，队列满/等待超时返回本地 HTTP 429（`admission_queue_full` / `admission_timeout`），服务关闭返回 503 `admission_closed`；等待时间计入请求总预算，配置变更与删除密钥唤醒等待者重新检查，健康页显示排队数。

@@ -554,6 +554,7 @@ export class PrimaryFailoverState {
           state: candidateHealthState(health, elapsed),
           in_flight: health?.inFlight ?? 0,
           ...(health && this.admission.pending(health) > 0 ? { queued: this.admission.pending(health) } : {}),
+          ...(candidate.keyAdmission ? { admission: { ...candidate.keyAdmission } } : {}),
           sticky_sessions: stickyCounts.get(candidate.id) ?? 0,
           successes: health?.successes ?? 0,
           failures: health?.failures ?? 0,

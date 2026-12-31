@@ -75,6 +75,26 @@ describe("HealthPrimaryFailoverSection", () => {
     expect(markup).not.toContain("下一次 Primary 请求将强制选择");
   });
 
+  it("shows queued requests and admission limits for a keyed candidate", () => {
+    const markup = renderToStaticMarkup(<HealthPrimaryFailoverSection health={failoverHealth({
+      candidates: [
+        candidate({
+          candidate_id: "pool#k1",
+          profile_id: "pool",
+          profile_name: "Pool",
+          name: "Pool · 主键",
+          key_id: "k1",
+          key_label: "主键",
+          in_flight: 1,
+          queued: 2,
+          admission: { max_in_flight: 1, max_pending: 4, max_wait_ms: 30_000 }
+        })
+      ]
+    })} onRefresh={() => undefined} onConfigure={() => undefined} />);
+    expect(markup).toContain("排队 2");
+    expect(markup).toContain("准入 并发 1 / 等待 4 / 30000ms");
+  });
+
   it("shows candidate health, load, deadlines, model cooldowns and failure breakdown", () => {
     const markup = renderToStaticMarkup(<HealthPrimaryFailoverSection health={failoverHealth({
       candidates: [
