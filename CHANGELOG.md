@@ -1,3 +1,11 @@
+## 2027-01-01 · 日志页动效原语拆分为独立模块（Round 143）
+
+`src/ui/logs/LogsPage.tsx`（约 1,430 行）顶部内联了整组行 / 卡片动效原语：行键与可聚焦行查询（`logEntryKey` / `logRowTriggers`）、framer-motion 别名（`MotionDiv` / `MotionSpan` / `MotionTr`）、详情与减弱动效过渡（`detailTransition` / `REDUCED_MOTION_TRANSITION`）、视口懒挂载行 / 卡片（`LogMotionRow` / `LogMotionCard`）与按组动画壳（`LogAnimationGroup` / `LogGroup`）。本轮把它们拆到 `src/ui/logs/log-motion.tsx`。
+
+- 新增 `src/ui/logs/log-motion.tsx`（64 行）：导出上述 11 个名称，函数体与常量逐字搬移。
+- `src/ui/logs/LogsPage.tsx`（1,429 → 1,383 行）：改为从 `./log-motion.js` 导入，清理不再使用的 `memo` / `ReactNode` / `motion` / `HTMLMotionProps` / `LogRowCells` / `sameLogEntries` import；`STATUS_CODE_FILTER_OPTIONS` 与页面其余 `AnimatePresence` 保留。
+- 行为不变：DOM、类名、framer-motion 属性、memo 比较器与键盘行选择器逐项一致。
+
 ## 2027-01-01 · 分析 CSV 导出拆分为独立模块（Round 142）
 
 `src/ui/analytics/analytics-data.ts`（1,024 行）同时承载统计读取 hook、时间范围与趋势分组、排序与格式化工具，以及约 310 行 CSV 构建 / 下载函数（25 个导出）。本轮把 CSV 导出拆到 `src/ui/analytics/analytics-csv.ts`，`analytics-data.ts` 只保留数据读取与展示辅助（1,024 → 704 行）。

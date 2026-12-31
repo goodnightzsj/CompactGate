@@ -1,7 +1,6 @@
-import { memo, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
-import type { KeyboardEvent, ReactNode } from "react";
-import { AnimatePresence, motion } from "framer-motion";
-import type { HTMLMotionProps } from "framer-motion";
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
+import type { KeyboardEvent } from "react";
+import { AnimatePresence } from "framer-motion";
 import { CLAUDE_SCENES, CLAUDE_SCENE_LABELS, isClaudeScene } from "../../shared/claude-scheduling.js";
 import { PROVIDER_LABELS, routeLabel } from "../../shared/route-meta.js";
 import { STREAM_OUTCOMES, streamOutcomeLabel } from "../../shared/stream-outcome.js";
@@ -25,7 +24,19 @@ import { modelFilterSelectOptions } from "../shared/model-filter-options.js";
 import { LogDetailPanel } from "./LogDetailRow.js";
 import { LogLivePauseButton, LogLivePausedNotice, useLogLivePauseShortcut } from "./LogLivePauseButton.js";
 import { LogMobileCard } from "./LogMobileCard.js";
-import { LogRowCells } from "./LogRowCells.js";
+import {
+  LogAnimationGroup,
+  LogMotionCard,
+  LogMotionRow,
+  MotionDiv,
+  MotionSpan,
+  MotionTr,
+  REDUCED_MOTION_TRANSITION,
+  detailTransition,
+  logEntryKey,
+  logRowTriggers,
+  type LogGroup
+} from "./log-motion.js";
 import { LogDateRangeFilter, LogErrorFilterToggle, LogRouteStatusSelects, LogTimePresetButtons } from "./LogFilterControls.js";
 import { logAdvancedFilterLabels } from "./log-filter-summary.js";
 import {
@@ -41,72 +52,15 @@ import { CopyActionButton } from "../shared/CopyActionButton.js";
 import { logDrilldownRange } from "./log-time-presets.js";
 import { useLogTableScroll } from "./useLogTableScroll.js";
 import { useMediaQuery, useNarrowViewport } from "./useNarrowViewport.js";
-import { groupLogAnimations, isLogTailTrim, sameLogEntries, ROW_SPRING_TRANSITION } from "./useStaggeredLogs.js";
+import { groupLogAnimations, isLogTailTrim, ROW_SPRING_TRANSITION } from "./useStaggeredLogs.js";
 import { isEditableTarget } from "../shared/studio-commands.js";
 import { api, errorSummary } from "../shared/api.js";
 import { formatDurationMs } from "../shared/format.js";
 import { collectLogPages, downloadLogCsv, downloadLogExport, LOG_EXPORT_ALL_MAX_ROWS, LOG_EXPORT_ALL_PAGE_SIZE, type LogExportFilters } from "./log-export.js";
 
-function logEntryKey(entry: RequestLogEntry): string {
-  return `${entry.request_id}-${entry.time}`;
-}
-
-function logRowTriggers(): HTMLElement[] {
-  return Array.from(document.querySelectorAll<HTMLElement>(
-    ".log-table-body tr.log-row[data-log-id], .logs-mobile-list .log-mobile-summary"
-  ));
-}
-const MotionDiv = motion.div;
-const MotionSpan = motion.span;
-const MotionTr = motion.tr;
-
-const detailTransition = {
-  duration: 0.2,
-  ease: [0.16, 1, 0.3, 1] as const
-};
-
 // Preset HTTP status codes offered in the logs filter; a URL value outside the
 // list stays selectable through the extra option built at render time.
 const STATUS_CODE_FILTER_OPTIONS = [200, 400, 401, 403, 404, 429, 500, 502, 503, 504];
-
-// Module-level so the prop identity is stable across renders — a fresh object
-// every tick would defeat memoization of the row components below.
-const REDUCED_MOTION_TRANSITION = { duration: 0.01 };
-
-// Keep searchable cells and focusable rows; mount heavy cells near the viewport.
-function LogMotionRow({ reduceMotion, entry, showAllColumns, ...props }: HTMLMotionProps<"tr"> & {
-  reduceMotion: boolean; entry: RequestLogEntry; showAllColumns: boolean;
-}) {
-  const [visible, setVisible] = useState(() => typeof IntersectionObserver === "undefined");
-  const [focused, setFocused] = useState(false);
-  return <MotionTr {...props} layout layoutDependency={visible && !reduceMotion ? undefined : false}
-    viewport={{ margin: "600px 0px" }}
-    onViewportEnter={() => setVisible(true)} onViewportLeave={() => setVisible(false)}
-    onFocusCapture={() => setFocused(true)}
-    onBlurCapture={event => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setFocused(false); }}>
-    <LogRowCells entry={entry} showAllColumns={showAllColumns}
-      offscreen={!visible && !focused && props["aria-expanded"] !== true} />
-  </MotionTr>;
-}
-
-function LogMotionCard({ reduceMotion, ...props }: HTMLMotionProps<"div"> & { reduceMotion: boolean }) {
-  const [visible, setVisible] = useState(false);
-  return <MotionDiv {...props} layout layoutDependency={visible && !reduceMotion ? undefined : false}
-    onViewportEnter={() => setVisible(true)} onViewportLeave={() => setVisible(false)} />;
-}
-
-type LogGroup = ReturnType<typeof groupLogAnimations>[number];
-
-const LogAnimationGroup = memo(function LogAnimationGroup({ group, render, initial }: {
-  group: LogGroup;
-  render: (group: LogGroup) => ReactNode;
-  initial: boolean;
-}) {
-  return <AnimatePresence initial={initial} propagate>{render(group)}</AnimatePresence>;
-}, (previous, next) => previous.render === next.render &&
-  // initial only controls newly mounted groups, not existing rows.
-  (sameLogEntries(previous.group.logs, next.group.logs) ||
-    JSON.stringify(previous.group.logs) === JSON.stringify(next.group.logs)));
 
 export function LogsPage({
   logs, pendingLogCount = 0,
