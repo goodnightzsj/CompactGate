@@ -1,3 +1,12 @@
+## 2027-01-01 · 上一周期摘要指标与百分位合并为单次扫描（Round 162）
+
+完整统计快照带 `compare=previous`（分析仪表盘默认请求）时，`readPreviousPeriod` 对上一周期执行两条扫描：`readSummaryMetric`（物化 `analytics_rows` 聚合指标）与 `readSummary` 内的 `readRangePercentiles`（物化轻量 `base` 计算 P50/P95）。两段范围与筛选完全相同。
+
+- `src/server/logger-analytics-sql.ts`（+18，375 → 393 行）：导出 `METRIC_COLUMN_NAMES`（`METRIC_SQL` 的 14 个列别名，用于对齐合并查询的列数）。
+- `src/server/logger-analytics-percentiles.ts`（+52，243 → 295 行）：新增 `readRangeSummary(db, from, to, filter)`——`WITH analytics_rows AS MATERIALIZED` 物化一次，`summary` CTE 聚合 `METRIC_SQL`，`ranked` / `percentiles` CTE 直接在 `analytics_rows` 的 `duration_ms` / `first_token_ms` / `post_first_token_ms` / `generation_tps` 列上排名（这些列已按相同有效性规则置空或计算），用 `UNION ALL` 一次返回摘要指标行与四项分位数；`setReadBigInts(true)` 保留摘要指标的安全整数保护，分位数值在读取时转回 number。
+- `src/server/logger-analytics.ts`（+11 / −10，788 → 789 行）：`readSummary` 在未传入预计算指标（上一周期路径）时调用 `readRangeSummary` 一次取回指标与百分位；`readPreviousPeriod` 不再单独调用 `readSummaryMetric`。主范围摘要（指标来自快照）与近 5 分钟摘要（指标来自概览查询）仍只跑百分位查询。
+- 行为不变：上一周期的指标与 P50/P95/samples 与旧实现一致；该路径 `request_logs` 扫描由 2 次降为 1 次。
+
 ## 2027-01-01 · 概览窗口合并为单次物化查询（Round 161）
 
 完整统计快照带 `includeOverview`（分析仪表盘每次刷新都带）时，`readOverview` 此前分别执行 4 条指标查询：近 1 分钟、近 5 分钟（`readSummary` 内含一次指标扫描）、今日、保留全量（`0000-01-01` 至 `9999-12-31`）。其中保留全量会物化整表 `analytics_rows`，另外 3 条再各自扫描一次。

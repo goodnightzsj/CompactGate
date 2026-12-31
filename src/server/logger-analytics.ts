@@ -45,6 +45,7 @@ import {
 import {
   readDimensionPercentiles,
   readRangePercentiles,
+  readRangeSummary,
   readTrendPercentiles,
   type PercentileSet,
   type PercentileSummary
@@ -487,14 +488,10 @@ function readPreviousPeriod(
   const range = previousRange(options);
   return {
     ...range,
-    summary: readSummary(
-      db,
-      {
-        ...range,
-        ...scopeOptions(options)
-      },
-      readSummaryMetric(db, range.from, range.to, statsScopeFilter(options))
-    )
+    summary: readSummary(db, {
+      ...range,
+      ...scopeOptions(options)
+    })
   };
 }
 
@@ -517,9 +514,13 @@ function readPreviousUsagePeriod(
 }
 
 function readSummary(db: DatabaseSync, options: LogStatsOptions, metric?: LogStatsMetric): LogStatsSummary {
-  const percentiles = readRangePercentiles(db, options.from, options.to, statsScopeFilter(options));
+  const filter = statsScopeFilter(options);
+  // Without a precomputed metric (the previous-period comparison) the metric
+  // aggregates and percentiles share one materialized analytics_rows scan.
+  const combined = metric === undefined ? readRangeSummary(db, options.from, options.to, filter) : null;
+  const percentiles = combined ? combined.percentiles : readRangePercentiles(db, options.from, options.to, filter);
   return {
-    ...readUsageSummary(db, options, metric),
+    ...readUsageSummary(db, options, metric ?? readMetric(combined!.metricRow)),
     duration_p50_ms: percentiles.duration_ms.p50,
     duration_p95_ms: percentiles.duration_ms.p95,
     first_token_p50_ms: percentiles.first_token_ms.p50,

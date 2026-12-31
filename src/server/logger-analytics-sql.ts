@@ -98,6 +98,24 @@ export const analyticsRowsSql = (filterSql: string) => `
     WHERE time >= ? AND time < ?${filterSql}
 `;
 
+/** Column aliases produced by `METRIC_SQL`, in order. */
+export const METRIC_COLUMN_NAMES = [
+  "requests",
+  "normal_requests",
+  "error_requests",
+  "usage_observed_requests",
+  "input_tokens",
+  "output_tokens",
+  "cache_read_tokens",
+  "cache_creation_tokens",
+  "reasoning_tokens",
+  "total_tokens",
+  "average_duration_ms",
+  "average_first_token_ms",
+  "average_post_first_token_ms",
+  "average_generation_tps"
+] as const;
+
 export const METRIC_SQL = `
   COUNT(*) AS requests,
   COALESCE(SUM(CASE WHEN is_error = 0 THEN 1 ELSE 0 END), 0) AS normal_requests,

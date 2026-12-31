@@ -7,6 +7,7 @@ import {
   readNullableNumber,
   readNumber
 } from "./logger-helpers.js";
+import { METRIC_COLUMN_NAMES, METRIC_SQL, analyticsRowsSql } from "./logger-analytics-sql.js";
 
 /**
  * Latency percentile engine shared by every stats snapshot shape. All queries
@@ -128,6 +129,57 @@ export function readRangePercentiles(
     if (metric) set[metric] = readPercentileSummary(row);
   }
   return set;
+}
+
+const METRIC_NULL_PADDING = METRIC_COLUMN_NAMES.map(() => "NULL").join(", ");
+
+/**
+ * Range metric aggregates and latency percentiles from one materialized
+ * analytics_rows scan. Used where both are needed for the same range (the
+ * previous-period comparison) so the range is not read twice. The analytics_rows
+ * projection already nulls invalid duration / first-token samples and computes
+ * the derived post-first-token and generation-rate columns, so the same
+ * PERCENTILE_VALID_SQL rules apply to its columns.
+ */
+export function readRangeSummary(
+  db: DatabaseSync,
+  from: string,
+  to: string,
+  filter: StatsScopeFilter
+): { metricRow: Record<string, unknown>; percentiles: PercentileSet } {
+  const branches = PERCENTILE_COLUMNS.map((column) => `
+    SELECT '${column}' AS metric, ${column} AS value,
+      ROW_NUMBER() OVER (ORDER BY ${column}) AS row_number,
+      COUNT(*) OVER () AS row_count
+    FROM analytics_rows WHERE ${PERCENTILE_VALID_SQL[column]}`).join(" UNION ALL ");
+  const statement = db.prepare(`
+    WITH analytics_rows AS MATERIALIZED (${analyticsRowsSql(filter.sql)}),
+    summary AS (SELECT ${METRIC_SQL} FROM analytics_rows),
+    ranked AS (${branches}),
+    percentiles AS (SELECT metric, ${PERCENTILE_RANK_SQL}, MAX(row_count) AS samples FROM ranked GROUP BY metric)
+    SELECT 'summary' AS kind, NULL AS metric, NULL AS p50, NULL AS p95, NULL AS samples, summary.* FROM summary
+    UNION ALL SELECT 'percentile', metric, p50, p95, samples, ${METRIC_NULL_PADDING} FROM percentiles
+  `);
+  statement.setReadBigInts(true);
+  const rows = statement.all(from, to, ...filter.params) as Array<Record<string, unknown>>;
+  const set = emptyPercentileSet();
+  let metricRow: Record<string, unknown> = {};
+  for (const row of rows) {
+    if (row.kind === "summary") {
+      metricRow = row;
+      continue;
+    }
+    const metric = percentileMetric(row.metric);
+    // The statement reads bigints so the summary metrics keep the safe-integer
+    // guard; percentile values are small integers, so convert them back for
+    // the nullable number reader.
+    if (metric) set[metric] = readPercentileSummary({
+      p50: typeof row.p50 === "bigint" ? Number(row.p50) : row.p50,
+      p95: typeof row.p95 === "bigint" ? Number(row.p95) : row.p95,
+      samples: row.samples
+    });
+  }
+  return { metricRow, percentiles: set };
 }
 
 // Per-partition latency percentiles use the same rank formula as the range
