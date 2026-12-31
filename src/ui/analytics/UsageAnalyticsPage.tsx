@@ -24,7 +24,6 @@ import {
   cacheHitRateValue,
   compareSortValues,
   dateInputsToRange,
-  defaultUsageDates,
   downloadUsageCsv,
   downloadUsageModelCsv,
   downloadUsageProfileCsv,
@@ -35,57 +34,23 @@ import {
   periodDeltaLabel,
   roundMetric,
   trendPeriodLogFilter,
-  type AnalyticsGranularity,
-  type AnalyticsRouteFilter,
-  type AnalyticsSceneFilter,
-  type AnalyticsStatusFilter,
   type AnalyticsSnapshotCache,
   type AnalyticsTrendPoint,
-  type SortPreference,
   useLogStats
 } from "./analytics-data.js";
+import {
+  DEFAULT_USAGE_PROFILE_SORT,
+  defaultUsagePreferences,
+  type UsageModelSortKey,
+  type UsagePreferences,
+  type UsageProfileSortKey
+} from "./analytics-preferences.js";
 import { DateRangePicker } from "./DateRangePicker.js";
 import { CopyActionButton } from "../shared/CopyActionButton.js";
 
+export type { UsageModelSortKey, UsagePreferences, UsageProfileSortKey } from "./analytics-preferences.js";
+
 const TABLE_PAGE_SIZE = 24;
-
-export type UsageModelSortKey =
-  | "requests"
-  | "error_requests"
-  | "input_tokens"
-  | "output_tokens"
-  | "cache_read_tokens"
-  | "cache_creation_tokens"
-  | "cache_hit_rate"
-  | "total_tokens"
-  | "average_duration_ms"
-  | "average_generation_tps";
-
-/** Profile usage rows sort on the same metric keys as the model usage table. */
-export type UsageProfileSortKey = UsageModelSortKey;
-
-const DEFAULT_USAGE_PROFILE_SORT: SortPreference<UsageProfileSortKey> = { key: "requests", direction: "descending" };
-
-export interface UsagePreferences {
-  from: string;
-  to: string;
-  granularity: AnalyticsGranularity;
-  endpointMeasure: "requests" | "total_tokens";
-  /** Sort state of the model usage table; mirrored into `#usage?model_sort=&model_dir=`. */
-  modelSort: SortPreference<UsageModelSortKey>;
-  /** Route scope applied to every statistics query; mirrored into `#usage?route=`. */
-  routeFilter: AnalyticsRouteFilter;
-  /** Claude scene scope applied to every statistics query; mirrored into `#usage?scene=`. */
-  sceneFilter?: AnalyticsSceneFilter;
-  /** Routing profile scope applied to every statistics query; `undefined` = all, `null` = unrecorded, mirrored into `#usage?profile_id=`. */
-  profileFilter?: string | null;
-  /** Request status scope applied to every statistics query; mirrored into `#usage?status=`. */
-  statusFilter?: AnalyticsStatusFilter;
-  /** Effective response model scope applied to every statistics query; `undefined` = all, `null` = unknown model, mirrored into `#usage?model=`. */
-  modelFilter?: string | null;
-  /** Sort state of the profile usage table; mirrored into `#usage?profile_sort=&profile_dir=`. */
-  profileSort?: SortPreference<UsageProfileSortKey>;
-}
 
 export function UsageAnalyticsPage({ preferences, onPreferencesChange, onNavigate, onOpenLogs, snapshot, profileOptions }: {
   preferences: UsagePreferences | null;
@@ -95,14 +60,7 @@ export function UsageAnalyticsPage({ preferences, onPreferencesChange, onNavigat
   snapshot?: RefObject<AnalyticsSnapshotCache<"usage"> | null>;
   profileOptions?: readonly AnalyticsProfileOption[];
 }) {
-  const defaults = useMemo(() => defaultUsageDates(), []);
-  const fallback: UsagePreferences = {
-    ...defaults,
-    granularity: "day",
-    endpointMeasure: "requests",
-    modelSort: { key: "requests", direction: "descending" },
-    routeFilter: "all"
-  };
+  const fallback = useMemo(() => defaultUsagePreferences(), []);
   const current: UsagePreferences = preferences ? { ...fallback, ...preferences } : fallback;
   const { from: fromDate, to: toDate, granularity, endpointMeasure, modelSort } = current;
   const scope = resolveAnalyticsScope(current);

@@ -20,6 +20,8 @@ import {
   AnalyticsDurationHistogram,
   AnalyticsEmptyState,
   AnalyticsHourProfile,
+  AnalyticsLatencyCells,
+  AnalyticsLatencyHeaders,
   AnalyticsLoadState,
   AnalyticsMetricGrid,
   AnalyticsPanel,
@@ -67,16 +69,30 @@ import {
   trendBucketRange,
   trendPeriodLogFilter,
   type AnalyticsGranularity,
-  type AnalyticsStatusFilter,
   type AnalyticsTrendPoint,
   type AnalyticsPreset,
   type AnalyticsRange,
-  type AnalyticsRouteFilter,
-  type AnalyticsSceneFilter,
   type AnalyticsSnapshotCache,
-  type SortPreference,
   useLogStats
 } from "./analytics-data.js";
+import {
+  DEFAULT_ANALYTICS_PREFERENCES,
+  type AnalyticsDistributionMeasure,
+  type AnalyticsPreferences,
+  type AnalyticsSourceDimension,
+  type EndpointSortKey,
+  type LatencyTrendStat,
+  type ModelPathSortKey,
+  type ModelSortKey
+} from "./analytics-preferences.js";
+
+export type {
+  AnalyticsPreferences,
+  EndpointSortKey,
+  LatencyTrendStat,
+  ModelPathSortKey,
+  ModelSortKey
+} from "./analytics-preferences.js";
 
 const PRESETS: Array<{ value: AnalyticsPreset; label: string }> = [
   { value: "24h", label: "24 小时" },
@@ -84,81 +100,19 @@ const PRESETS: Array<{ value: AnalyticsPreset; label: string }> = [
   { value: "30d", label: "30 天" }
 ];
 
-const SOURCE_OPTIONS = [
+const SOURCE_OPTIONS: ReadonlyArray<{ value: AnalyticsSourceDimension; label: string }> = [
   { value: "platform", label: "平台" },
   { value: "host", label: "Host" }
-] as const;
-const MEASURE_OPTIONS = [
+];
+const MEASURE_OPTIONS: ReadonlyArray<{ value: AnalyticsDistributionMeasure; label: string }> = [
   { value: "requests", label: "请求" },
   { value: "total_tokens", label: "Token" }
-] as const;
-const LATENCY_TREND_OPTIONS = [
+];
+const LATENCY_TREND_OPTIONS: ReadonlyArray<{ value: LatencyTrendStat; label: string }> = [
   { value: "average", label: "平均" },
   { value: "p50", label: "P50" },
   { value: "p95", label: "P95" }
-] as const;
-
-type SourceDimension = typeof SOURCE_OPTIONS[number]["value"];
-type DistributionMeasure = typeof MEASURE_OPTIONS[number]["value"];
-export type LatencyTrendStat = typeof LATENCY_TREND_OPTIONS[number]["value"];
-export type ModelSortKey =
-  | "requests"
-  | "error_requests"
-  | "average_duration_ms"
-  | "average_first_token_ms"
-  | "average_post_first_token_ms"
-  | "duration_p50_ms"
-  | "duration_p95_ms"
-  | "first_token_p50_ms"
-  | "first_token_p95_ms"
-  | "post_first_token_p50_ms"
-  | "post_first_token_p95_ms";
-/** Endpoint latency rows expose the same numeric columns as the model latency table. */
-export type EndpointSortKey = ModelSortKey;
-export type ModelPathSortKey = "requests" | "error_requests" | "cache_hit_rate" | "total_tokens" | "average_duration_ms";
-
-export interface AnalyticsPreferences {
-  preset: AnalyticsPreset;
-  sourceDimension: SourceDimension;
-  sourceMeasure: DistributionMeasure;
-  modelMeasure: DistributionMeasure;
-  /** Local calendar days (YYYY-MM-DD) that take over the window while set. */
-  customRange: { from: string; to: string } | null;
-  /** Statistic plotted by the duration trend chart: mean, P50 or P95. */
-  latencyTrend: LatencyTrendStat;
-  /** Statistic plotted by the generation-speed trend chart: mean, P50 or P95. */
-  speedTrend: LatencyTrendStat;
-  /** Sort state of the model latency table; mirrored into `#analytics?sort=&dir=`. */
-  modelSort: SortPreference<ModelSortKey>;
-  /** Sort state of the model path table; mirrored into `#analytics?path_sort=&path_dir=`. */
-  modelPathSort: SortPreference<ModelPathSortKey>;
-  /** Sort state of the endpoint latency table; mirrored into `#analytics?endpoint_sort=&endpoint_dir=`. */
-  endpointSort: SortPreference<EndpointSortKey>;
-  /** Route scope applied to every statistics query; mirrored into `#analytics?route=`. */
-  routeFilter: AnalyticsRouteFilter;
-  /** Claude scene scope applied to every statistics query; mirrored into `#analytics?scene=`. */
-  sceneFilter?: AnalyticsSceneFilter;
-  /** Routing profile scope applied to every statistics query; `undefined` = all, `null` = unrecorded, mirrored into `#analytics?profile_id=`. */
-  profileFilter?: string | null;
-  /** Request status scope applied to every statistics query; mirrored into `#analytics?status=`. */
-  statusFilter?: AnalyticsStatusFilter;
-  /** Effective response model scope applied to every statistics query; `undefined` = all, `null` = unknown model, mirrored into `#analytics?model=`. */
-  modelFilter?: string | null;
-}
-
-const DEFAULT_PREFERENCES: AnalyticsPreferences = {
-  preset: "24h",
-  sourceDimension: "platform",
-  sourceMeasure: "requests",
-  modelMeasure: "requests",
-  customRange: null,
-  latencyTrend: "average",
-  speedTrend: "average",
-  modelSort: { key: "requests", direction: "descending" },
-  modelPathSort: { key: "requests", direction: "descending" },
-  endpointSort: { key: "requests", direction: "descending" },
-  routeFilter: "all"
-};
+];
 
 export function AnalyticsDashboardPage({ preferences, onPreferencesChange, onNavigate, onOpenLogs, onOpenLog, snapshot, profileOptions }: {
   preferences: AnalyticsPreferences | null;
@@ -169,7 +123,7 @@ export function AnalyticsDashboardPage({ preferences, onPreferencesChange, onNav
   snapshot?: RefObject<AnalyticsSnapshotCache | null>;
   profileOptions?: readonly AnalyticsProfileOption[];
 }) {
-  const current: AnalyticsPreferences = preferences ? { ...DEFAULT_PREFERENCES, ...preferences } : DEFAULT_PREFERENCES;
+  const current: AnalyticsPreferences = preferences ? { ...DEFAULT_ANALYTICS_PREFERENCES, ...preferences } : DEFAULT_ANALYTICS_PREFERENCES;
   const { preset, sourceDimension, sourceMeasure, modelMeasure, latencyTrend, speedTrend, modelSort, modelPathSort, endpointSort } = current;
   const scope = resolveAnalyticsScope(current);
   const { statsRoute, statsScene, statsProfile, statsStatus, statsModel } = scope;
@@ -748,17 +702,7 @@ export function AnalyticsDashboardPage({ preferences, onPreferencesChange, onNav
                     <thead>
                       <tr>
                         <th scope="col">响应模型</th>
-                        <SortableHeader label="请求" sortKey="requests" sort={modelSort} onSort={toggleModelSort} />
-                        <SortableHeader label="错误" sortKey="error_requests" sort={modelSort} onSort={toggleModelSort} />
-                        <SortableHeader label="平均总耗时" sortKey="average_duration_ms" sort={modelSort} onSort={toggleModelSort} />
-                        <SortableHeader label="平均首响应" sortKey="average_first_token_ms" sort={modelSort} onSort={toggleModelSort} />
-                        <SortableHeader label="平均首响应后" sortKey="average_post_first_token_ms" sort={modelSort} onSort={toggleModelSort} />
-                        <SortableHeader label="总耗时 P50" sortKey="duration_p50_ms" sort={modelSort} onSort={toggleModelSort} />
-                        <SortableHeader label="总耗时 P95" sortKey="duration_p95_ms" sort={modelSort} onSort={toggleModelSort} />
-                        <SortableHeader label="首响应 P50" sortKey="first_token_p50_ms" sort={modelSort} onSort={toggleModelSort} />
-                        <SortableHeader label="首响应 P95" sortKey="first_token_p95_ms" sort={modelSort} onSort={toggleModelSort} />
-                        <SortableHeader label="首响应后 P50" sortKey="post_first_token_p50_ms" sort={modelSort} onSort={toggleModelSort} />
-                        <SortableHeader label="首响应后 P95" sortKey="post_first_token_p95_ms" sort={modelSort} onSort={toggleModelSort} />
+                        <AnalyticsLatencyHeaders sort={modelSort} onSort={toggleModelSort} />
                       </tr>
                     </thead>
                     <tbody>
@@ -769,19 +713,7 @@ export function AnalyticsDashboardPage({ preferences, onPreferencesChange, onNav
                             onClick={() => onOpenLogs({ ...stats.data!.range, model: row.model })}>
                             <code title={row.model ?? "未识别模型"}>{row.model ?? "未识别模型"} ↗</code>
                           </button></td>
-                          <td>{formatMetricNumber(row.requests)}</td>
-                          <td className={row.error_requests > 0 ? "is-error" : undefined}>
-                            {formatMetricNumber(row.error_requests)}
-                          </td>
-                          <td>{formatDurationMs(roundMetric(row.average_duration_ms))}</td>
-                          <td>{formatDurationMs(roundMetric(row.average_first_token_ms))}</td>
-                          <td>{formatDurationMs(roundMetric(row.average_post_first_token_ms))}</td>
-                          <td title={`总耗时样本 ${row.duration_samples ?? 0}`}>{formatDurationMs(roundMetric(row.duration_p50_ms ?? null))}</td>
-                          <td title={`总耗时样本 ${row.duration_samples ?? 0}`}>{formatDurationMs(roundMetric(row.duration_p95_ms ?? null))}</td>
-                          <td title={`首响应样本 ${row.first_token_samples ?? 0}`}>{formatDurationMs(roundMetric(row.first_token_p50_ms ?? null))}</td>
-                          <td title={`首响应样本 ${row.first_token_samples ?? 0}`}>{formatDurationMs(roundMetric(row.first_token_p95_ms ?? null))}</td>
-                          <td title={`首响应后样本 ${row.post_first_token_samples ?? 0}`}>{formatDurationMs(roundMetric(row.post_first_token_p50_ms ?? null))}</td>
-                          <td title={`首响应后样本 ${row.post_first_token_samples ?? 0}`}>{formatDurationMs(roundMetric(row.post_first_token_p95_ms ?? null))}</td>
+                          <AnalyticsLatencyCells row={row} />
                         </tr>
                       ))}
                     </tbody>
@@ -807,17 +739,7 @@ export function AnalyticsDashboardPage({ preferences, onPreferencesChange, onNav
                     <thead>
                       <tr>
                         <th scope="col">端点</th>
-                        <SortableHeader label="请求" sortKey="requests" sort={endpointSort} onSort={toggleEndpointSort} />
-                        <SortableHeader label="错误" sortKey="error_requests" sort={endpointSort} onSort={toggleEndpointSort} />
-                        <SortableHeader label="平均总耗时" sortKey="average_duration_ms" sort={endpointSort} onSort={toggleEndpointSort} />
-                        <SortableHeader label="平均首响应" sortKey="average_first_token_ms" sort={endpointSort} onSort={toggleEndpointSort} />
-                        <SortableHeader label="平均首响应后" sortKey="average_post_first_token_ms" sort={endpointSort} onSort={toggleEndpointSort} />
-                        <SortableHeader label="总耗时 P50" sortKey="duration_p50_ms" sort={endpointSort} onSort={toggleEndpointSort} />
-                        <SortableHeader label="总耗时 P95" sortKey="duration_p95_ms" sort={endpointSort} onSort={toggleEndpointSort} />
-                        <SortableHeader label="首响应 P50" sortKey="first_token_p50_ms" sort={endpointSort} onSort={toggleEndpointSort} />
-                        <SortableHeader label="首响应 P95" sortKey="first_token_p95_ms" sort={endpointSort} onSort={toggleEndpointSort} />
-                        <SortableHeader label="首响应后 P50" sortKey="post_first_token_p50_ms" sort={endpointSort} onSort={toggleEndpointSort} />
-                        <SortableHeader label="首响应后 P95" sortKey="post_first_token_p95_ms" sort={endpointSort} onSort={toggleEndpointSort} />
+                        <AnalyticsLatencyHeaders sort={endpointSort} onSort={toggleEndpointSort} />
                       </tr>
                     </thead>
                     <tbody>
@@ -828,19 +750,7 @@ export function AnalyticsDashboardPage({ preferences, onPreferencesChange, onNav
                             onClick={() => onOpenLogs({ ...stats.data!.range, endpoint: row.endpoint })}>
                             <code title={row.endpoint}>{row.endpoint} ↗</code>
                           </button></td>
-                          <td>{formatMetricNumber(row.requests)}</td>
-                          <td className={row.error_requests > 0 ? "is-error" : undefined}>
-                            {formatMetricNumber(row.error_requests)}
-                          </td>
-                          <td>{formatDurationMs(roundMetric(row.average_duration_ms))}</td>
-                          <td>{formatDurationMs(roundMetric(row.average_first_token_ms))}</td>
-                          <td>{formatDurationMs(roundMetric(row.average_post_first_token_ms))}</td>
-                          <td title={`总耗时样本 ${row.duration_samples ?? 0}`}>{formatDurationMs(roundMetric(row.duration_p50_ms ?? null))}</td>
-                          <td title={`总耗时样本 ${row.duration_samples ?? 0}`}>{formatDurationMs(roundMetric(row.duration_p95_ms ?? null))}</td>
-                          <td title={`首响应样本 ${row.first_token_samples ?? 0}`}>{formatDurationMs(roundMetric(row.first_token_p50_ms ?? null))}</td>
-                          <td title={`首响应样本 ${row.first_token_samples ?? 0}`}>{formatDurationMs(roundMetric(row.first_token_p95_ms ?? null))}</td>
-                          <td title={`首响应后样本 ${row.post_first_token_samples ?? 0}`}>{formatDurationMs(roundMetric(row.post_first_token_p50_ms ?? null))}</td>
-                          <td title={`首响应后样本 ${row.post_first_token_samples ?? 0}`}>{formatDurationMs(roundMetric(row.post_first_token_p95_ms ?? null))}</td>
+                          <AnalyticsLatencyCells row={row} />
                         </tr>
                       ))}
                     </tbody>

@@ -1,17 +1,9 @@
 import { useEffect } from "react";
 import type { StudioPage } from "../app-types.js";
-import type {
-  AnalyticsPreferences,
-  EndpointSortKey,
-  ModelPathSortKey,
-  ModelSortKey
-} from "./AnalyticsDashboardPage.js";
-import type { UsagePreferences, UsageModelSortKey, UsageProfileSortKey } from "./UsageAnalyticsPage.js";
 import { CLAUDE_SCENES } from "../../shared/claude-scheduling.js";
 import { hashPage, hashQuery } from "../shared/hash-query.js";
 import {
   dateInputsToRange,
-  defaultUsageDates,
   type AnalyticsGranularity,
   type AnalyticsPreset,
   type AnalyticsRouteFilter,
@@ -20,25 +12,27 @@ import {
   type SortDirection,
   type SortPreference
 } from "./analytics-data.js";
-
-const DEFAULT_ANALYTICS_PREFERENCES: AnalyticsPreferences = {
-  preset: "24h",
-  sourceDimension: "platform",
-  sourceMeasure: "requests",
-  modelMeasure: "requests",
-  customRange: null,
-  latencyTrend: "average",
-  speedTrend: "average",
-  modelSort: { key: "requests", direction: "descending" },
-  modelPathSort: { key: "requests", direction: "descending" },
-  endpointSort: { key: "requests", direction: "descending" },
-  routeFilter: "all"
-};
+import {
+  DEFAULT_ANALYTICS_PREFERENCES,
+  DEFAULT_USAGE_MODEL_SORT,
+  DEFAULT_USAGE_PROFILE_SORT,
+  defaultUsagePreferences,
+  type AnalyticsDistributionMeasure,
+  type AnalyticsPreferences,
+  type AnalyticsSourceDimension,
+  type EndpointSortKey,
+  type LatencyTrendStat,
+  type ModelPathSortKey,
+  type ModelSortKey,
+  type UsageModelSortKey,
+  type UsagePreferences,
+  type UsageProfileSortKey
+} from "./analytics-preferences.js";
 
 const PRESETS: readonly AnalyticsPreset[] = ["24h", "7d", "30d"];
-const DIMENSIONS = ["platform", "host"] as const;
-const MEASURES = ["requests", "total_tokens"] as const;
-const LATENCY_TRENDS = ["average", "p50", "p95"] as const;
+const DIMENSIONS: readonly AnalyticsSourceDimension[] = ["platform", "host"];
+const MEASURES: readonly AnalyticsDistributionMeasure[] = ["requests", "total_tokens"];
+const LATENCY_TRENDS: readonly LatencyTrendStat[] = ["average", "p50", "p95"];
 const MODEL_SORT_KEYS: readonly ModelSortKey[] = [
   "requests", "error_requests", "average_duration_ms", "average_first_token_ms", "average_post_first_token_ms",
   "duration_p50_ms", "duration_p95_ms", "first_token_p50_ms", "first_token_p95_ms",
@@ -52,9 +46,7 @@ const USAGE_MODEL_SORT_KEYS: readonly UsageModelSortKey[] = [
   "requests", "error_requests", "input_tokens", "output_tokens", "cache_read_tokens",
   "cache_creation_tokens", "cache_hit_rate", "total_tokens", "average_duration_ms", "average_generation_tps"
 ];
-const DEFAULT_USAGE_MODEL_SORT: SortPreference<UsageModelSortKey> = { key: "requests", direction: "descending" };
 const USAGE_PROFILE_SORT_KEYS: readonly UsageProfileSortKey[] = USAGE_MODEL_SORT_KEYS;
-const DEFAULT_USAGE_PROFILE_SORT: SortPreference<UsageProfileSortKey> = { key: "requests", direction: "descending" };
 const GRANULARITIES: readonly AnalyticsGranularity[] = ["hour", "day"];
 const ROUTE_FILTERS: readonly AnalyticsRouteFilter[] = ["all", "primary", "compact", "claude"];
 const SCENE_FILTERS: readonly AnalyticsSceneFilter[] = ["all", ...CLAUDE_SCENES];
@@ -235,7 +227,7 @@ export function readUsagePreferencesFromHash(hash: string): UsagePreferences | n
     sceneFilter !== undefined || profileFilter !== undefined || statusFilter !== undefined ||
     modelFilter !== undefined;
   if (!hasAny) return null;
-  const defaults = defaultUsageDates();
+  const defaults = defaultUsagePreferences();
   const from = params.get("from") ?? defaults.from;
   const to = params.get("to") ?? defaults.to;
   try {
@@ -246,10 +238,10 @@ export function readUsagePreferencesFromHash(hash: string): UsagePreferences | n
   return {
     from,
     to,
-    granularity: pick(params.get("granularity"), GRANULARITIES) ?? "day",
-    endpointMeasure: pick(params.get("endpoint"), MEASURES) ?? "requests",
-    modelSort: modelSort ?? DEFAULT_USAGE_MODEL_SORT,
-    routeFilter: routeFilter ?? "all",
+    granularity: pick(params.get("granularity"), GRANULARITIES) ?? defaults.granularity,
+    endpointMeasure: pick(params.get("endpoint"), MEASURES) ?? defaults.endpointMeasure,
+    modelSort: modelSort ?? defaults.modelSort,
+    routeFilter: routeFilter ?? defaults.routeFilter,
     ...(sceneFilter !== undefined ? { sceneFilter } : {}),
     ...(profileFilter !== undefined ? { profileFilter } : {}),
     ...(statusFilter !== undefined ? { statusFilter } : {}),
@@ -261,12 +253,12 @@ export function readUsagePreferencesFromHash(hash: string): UsagePreferences | n
 /** Serializes usage preferences against today's default range; defaults produce "". */
 export function usagePreferencesQuery(preferences: UsagePreferences): string {
   const params = new URLSearchParams();
-  const defaults = defaultUsageDates();
+  const defaults = defaultUsagePreferences();
   if (preferences.from !== defaults.from) params.set("from", preferences.from);
   if (preferences.to !== defaults.to) params.set("to", preferences.to);
-  if (preferences.granularity !== "day") params.set("granularity", preferences.granularity);
-  if (preferences.endpointMeasure !== "requests") params.set("endpoint", preferences.endpointMeasure);
-  if (preferences.routeFilter !== "all") params.set("route", preferences.routeFilter);
+  if (preferences.granularity !== defaults.granularity) params.set("granularity", preferences.granularity);
+  if (preferences.endpointMeasure !== defaults.endpointMeasure) params.set("endpoint", preferences.endpointMeasure);
+  if (preferences.routeFilter !== defaults.routeFilter) params.set("route", preferences.routeFilter);
   if (preferences.sceneFilter && preferences.sceneFilter !== "all") params.set("scene", preferences.sceneFilter);
   writeProfileFilter(params, preferences.profileFilter);
   if (preferences.statusFilter && preferences.statusFilter !== "all") params.set("status", preferences.statusFilter);

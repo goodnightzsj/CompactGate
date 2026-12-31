@@ -1,3 +1,13 @@
+## 2027-01-01 · 分析偏好模型与耗时表格列共享（Round 134）
+
+分析仪表盘与用量页的偏好类型（`AnalyticsPreferences` / `UsagePreferences` 与排序键类型）此前定义在两个页面组件里，URL 编解码模块 `analytics-url.ts` 因此反向依赖页面组件；默认偏好也在 `AnalyticsDashboardPage.tsx` 与 `analytics-url.ts` 各写一份完全相同的字面量，用量页与 URL 模块各有一份 `DEFAULT_USAGE_*_SORT`。同时仪表盘“模型耗时”与“端点耗时”两张表把 11 个排序表头与 11 个指标单元格各复制一份。本轮把偏好模型与默认值收到独立模块，并把两张耗时表的列收成共享组件。
+
+- 新增 `src/ui/analytics/analytics-preferences.ts`：`AnalyticsSourceDimension` / `AnalyticsDistributionMeasure` / `LatencyTrendStat` / `ModelSortKey` / `EndpointSortKey` / `ModelPathSortKey` / `UsageModelSortKey` / `UsageProfileSortKey`、`AnalyticsPreferences`、`UsagePreferences`，以及唯一一份 `DEFAULT_ANALYTICS_PREFERENCES`、`DEFAULT_USAGE_MODEL_SORT`、`DEFAULT_USAGE_PROFILE_SORT` 与 `defaultUsagePreferences(now?)`（`defaultUsageDates` + 默认粒度 / 度量 / 排序 / 通道）。
+- `src/ui/analytics/analytics-url.ts`：改为从 `analytics-preferences.ts` 导入类型与默认值（不再导入页面组件）；用量读写用 `defaultUsagePreferences()` 的字段作默认；校验数组 `DIMENSIONS` / `MEASURES` / `LATENCY_TRENDS` 以偏好联合类型标注，选项与类型漂移会被编译期拦住。
+- `src/ui/analytics/AnalyticsDashboardPage.tsx`、`src/ui/analytics/UsageAnalyticsPage.tsx`：删除本地类型与默认值定义，继续 re-export 这些类型供 `StudioPageOutlet` 与测试使用；用量页 fallback 改用 `defaultUsagePreferences()`。
+- `src/ui/analytics/AnalyticsShared.tsx`：新增 `AnalyticsLatencyRow`、`AnalyticsLatencyHeaders`、`AnalyticsLatencyCells`，仪表盘“模型耗时”与“端点耗时”两张表共用同一份排序表头与 11 个指标单元格。
+- 行为不变：DOM、aria、`title` 样本提示与默认偏好逐项一致。净减 80 行（+130 / −210，不含新模块）。
+
 ## 2027-01-01 · 档案选择原因标签共享（Round 133）
 
 `selectionReasonLabel`（`PrimarySelectionReason` → 中文标签）在服务端 `openai-proxy-shared.ts` 与前端 `ConfigPreviewPanel.tsx` 各写了一份逐字相同的 switch（8 个原因 + `默认`）。本轮把它收到 `src/shared/route-meta.ts`，前后端共用同一份标签表。

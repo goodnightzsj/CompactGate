@@ -23,7 +23,8 @@ import {
   formatMetricNumber,
   formatShortDateTime
 } from "../shared/format.js";
-import { cacheHitRate, durationBucketLabel, formatGenerationSpeed, speedBucketLabel, type AnalyticsRouteFilter, type AnalyticsSceneFilter, type AnalyticsStatusFilter, type AnalyticsTrendPoint, type HourlyProfileBucket, type SortPreference } from "./analytics-data.js";
+import { cacheHitRate, durationBucketLabel, formatGenerationSpeed, roundMetric, speedBucketLabel, type AnalyticsRouteFilter, type AnalyticsSceneFilter, type AnalyticsStatusFilter, type AnalyticsTrendPoint, type HourlyProfileBucket, type SortPreference } from "./analytics-data.js";
+import type { ModelSortKey } from "./analytics-preferences.js";
 
 /** Route scope choices shared by the dashboard and usage filter bars. */
 export const ROUTE_FILTER_OPTIONS: ReadonlyArray<{ value: AnalyticsRouteFilter; label: string }> = [
@@ -189,6 +190,65 @@ export function SortableHeader<K extends string>({ label, sortKey, sort, onSort 
         </span>
       </button>
     </th>
+  );
+}
+
+/** Numeric cells shared by the model latency and endpoint latency tables (after the label cell). */
+export interface AnalyticsLatencyRow {
+  requests: number;
+  error_requests: number;
+  average_duration_ms: number | null;
+  average_first_token_ms: number | null;
+  average_post_first_token_ms: number | null;
+  duration_p50_ms?: number | null;
+  duration_p95_ms?: number | null;
+  first_token_p50_ms?: number | null;
+  first_token_p95_ms?: number | null;
+  post_first_token_p50_ms?: number | null;
+  post_first_token_p95_ms?: number | null;
+  duration_samples?: number;
+  first_token_samples?: number;
+  post_first_token_samples?: number;
+}
+
+export function AnalyticsLatencyHeaders({ sort, onSort }: {
+  sort: SortPreference<ModelSortKey>;
+  onSort: (key: ModelSortKey) => void;
+}) {
+  return (
+    <>
+      <SortableHeader label="请求" sortKey="requests" sort={sort} onSort={onSort} />
+      <SortableHeader label="错误" sortKey="error_requests" sort={sort} onSort={onSort} />
+      <SortableHeader label="平均总耗时" sortKey="average_duration_ms" sort={sort} onSort={onSort} />
+      <SortableHeader label="平均首响应" sortKey="average_first_token_ms" sort={sort} onSort={onSort} />
+      <SortableHeader label="平均首响应后" sortKey="average_post_first_token_ms" sort={sort} onSort={onSort} />
+      <SortableHeader label="总耗时 P50" sortKey="duration_p50_ms" sort={sort} onSort={onSort} />
+      <SortableHeader label="总耗时 P95" sortKey="duration_p95_ms" sort={sort} onSort={onSort} />
+      <SortableHeader label="首响应 P50" sortKey="first_token_p50_ms" sort={sort} onSort={onSort} />
+      <SortableHeader label="首响应 P95" sortKey="first_token_p95_ms" sort={sort} onSort={onSort} />
+      <SortableHeader label="首响应后 P50" sortKey="post_first_token_p50_ms" sort={sort} onSort={onSort} />
+      <SortableHeader label="首响应后 P95" sortKey="post_first_token_p95_ms" sort={sort} onSort={onSort} />
+    </>
+  );
+}
+
+export function AnalyticsLatencyCells({ row }: { row: AnalyticsLatencyRow }) {
+  return (
+    <>
+      <td>{formatMetricNumber(row.requests)}</td>
+      <td className={row.error_requests > 0 ? "is-error" : undefined}>
+        {formatMetricNumber(row.error_requests)}
+      </td>
+      <td>{formatDurationMs(roundMetric(row.average_duration_ms))}</td>
+      <td>{formatDurationMs(roundMetric(row.average_first_token_ms))}</td>
+      <td>{formatDurationMs(roundMetric(row.average_post_first_token_ms))}</td>
+      <td title={`总耗时样本 ${row.duration_samples ?? 0}`}>{formatDurationMs(roundMetric(row.duration_p50_ms ?? null))}</td>
+      <td title={`总耗时样本 ${row.duration_samples ?? 0}`}>{formatDurationMs(roundMetric(row.duration_p95_ms ?? null))}</td>
+      <td title={`首响应样本 ${row.first_token_samples ?? 0}`}>{formatDurationMs(roundMetric(row.first_token_p50_ms ?? null))}</td>
+      <td title={`首响应样本 ${row.first_token_samples ?? 0}`}>{formatDurationMs(roundMetric(row.first_token_p95_ms ?? null))}</td>
+      <td title={`首响应后样本 ${row.post_first_token_samples ?? 0}`}>{formatDurationMs(roundMetric(row.post_first_token_p50_ms ?? null))}</td>
+      <td title={`首响应后样本 ${row.post_first_token_samples ?? 0}`}>{formatDurationMs(roundMetric(row.post_first_token_p95_ms ?? null))}</td>
+    </>
   );
 }
 
