@@ -1,3 +1,10 @@
+## 2027-01-01 · 日志详情筛选回调共享对象（Round 149）
+
+`LogsPage.tsx` 把同一组 10 个筛选回调（`onFilterHost`、`onFilterKeyName`、`onFilterProfileId`、`onFilterOutcome`、`onFilterResultCategory`、`onFilterEndpoint`、`onFilterStatus`、`onFilterErrorSummary`、`onFilterSearchRecovery`、`onFilterScene`）逐项手写给移动卡片、桌面详情面板与固定链接详情面板三处，新增筛选回调要改三处。
+
+- `src/ui/logs/LogsPage.tsx`（+17 / −30）：在组件内抽出 `detailFilterProps` 单一对象，`<LogMobileCard>`、桌面 `<LogDetailPanel>` 与固定链接 `<LogDetailPanel>` 改为 `{...detailFilterProps}`；移动卡片与桌面面板保留 `onFilterModel`，各自保留 `onPreviewRoute` / `onCollapse`，固定链接面板仍不传 `onFilterModel`。
+- 行为不变：三处组件收到的 prop 集合与取值与旧实现一致。
+
 ## 2027-01-01 · 清理未使用导出并稳定重启健康检查测试（Round 148）
 
 - 删除两处零引用导出：`src/ui/logs/log-views.ts` 的 `logViewHasFilters`（已由 `logViewQuery` / `logViewMatchesFilters` 覆盖）与 `src/shared/model-access.ts` 的 `MODEL_ACCESS_MODES`（合法值判断由 `isModelAccessMode` 承担）。

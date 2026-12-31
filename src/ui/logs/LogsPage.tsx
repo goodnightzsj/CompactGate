@@ -433,6 +433,20 @@ export function LogsPage({
     return () => window.removeEventListener("keydown", handleKeyDown);
   }, [expandedLogKey, toggleLog, pinnedLinkedEntry, dismissLinkedRequest]);
 
+  // Filter callbacks forwarded to the log detail surfaces.
+  const detailFilterProps = {
+    onFilterHost: onHostFilterChange,
+    onFilterKeyName: onKeyNameFilterChange,
+    onFilterProfileId: onProfileIdFilterChange,
+    onFilterOutcome: onOutcomeFilterChange,
+    onFilterResultCategory: onResultCategoryFilterChange,
+    onFilterEndpoint: onEndpointFilterChange,
+    onFilterStatus: onStatusCodeFilterChange,
+    onFilterErrorSummary: onErrorSummaryFilterChange,
+    onFilterSearchRecovery: onSearchRecoveryFilterChange,
+    onFilterScene: onSceneFilterChange
+  };
+
   // Status/filter bookkeeping must not re-diff every Motion child before the
   // displayed window changes. Keep the presence tree stable until its inputs do.
   const renderLogGroup = useCallback((group: LogGroup) => narrowViewport ? (
@@ -456,17 +470,8 @@ export function LogsPage({
               detailId={`mobile-log-detail-${entry.request_id}`}
               expanded={expandedLogKey === logKey}
               onToggle={toggleLog}
-              onFilterHost={onHostFilterChange}
+              {...detailFilterProps}
               onFilterModel={onResponseModelFilterChange}
-              onFilterKeyName={onKeyNameFilterChange}
-              onFilterProfileId={onProfileIdFilterChange}
-              onFilterOutcome={onOutcomeFilterChange}
-              onFilterResultCategory={onResultCategoryFilterChange}
-              onFilterEndpoint={onEndpointFilterChange}
-              onFilterStatus={onStatusCodeFilterChange}
-              onFilterErrorSummary={onErrorSummaryFilterChange}
-              onFilterSearchRecovery={onSearchRecoveryFilterChange}
-              onFilterScene={onSceneFilterChange}
               onPreviewRoute={onPreviewRoute}
             />
           </LogMotionCard>
@@ -530,17 +535,8 @@ export function LogsPage({
                   exit={{ height: 0 }}
                   transition={effectiveDetailTransition}
                 >
-                  <LogDetailPanel entry={entry} onFilterHost={onHostFilterChange}
+                  <LogDetailPanel entry={entry} {...detailFilterProps}
                     onFilterModel={onResponseModelFilterChange}
-                    onFilterKeyName={onKeyNameFilterChange}
-                    onFilterProfileId={onProfileIdFilterChange}
-                    onFilterOutcome={onOutcomeFilterChange}
-                    onFilterResultCategory={onResultCategoryFilterChange}
-                    onFilterEndpoint={onEndpointFilterChange}
-                    onFilterStatus={onStatusCodeFilterChange}
-                    onFilterErrorSummary={onErrorSummaryFilterChange}
-                    onFilterSearchRecovery={onSearchRecoveryFilterChange}
-                    onFilterScene={onSceneFilterChange}
                     onPreviewRoute={onPreviewRoute ? () => onPreviewRoute(entry) : undefined}
                     onCollapse={() => {
                     toggleLog(logKey);
@@ -1245,16 +1241,7 @@ export function LogsPage({
           </div>
           <LogDetailPanel
             entry={pinnedLinkedEntry}
-            onFilterHost={onHostFilterChange}
-            onFilterKeyName={onKeyNameFilterChange}
-            onFilterProfileId={onProfileIdFilterChange}
-            onFilterOutcome={onOutcomeFilterChange}
-            onFilterResultCategory={onResultCategoryFilterChange}
-            onFilterEndpoint={onEndpointFilterChange}
-            onFilterStatus={onStatusCodeFilterChange}
-            onFilterErrorSummary={onErrorSummaryFilterChange}
-            onFilterSearchRecovery={onSearchRecoveryFilterChange}
-            onFilterScene={onSceneFilterChange}
+            {...detailFilterProps}
             onPreviewRoute={onPreviewRoute ? () => onPreviewRoute(pinnedLinkedEntry) : undefined}
             onCollapse={dismissLinkedRequest}
           />
