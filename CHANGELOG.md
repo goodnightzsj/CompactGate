@@ -1,3 +1,14 @@
+## 2027-01-01 · 档案选择原因标签共享（Round 133）
+
+`selectionReasonLabel`（`PrimarySelectionReason` → 中文标签）在服务端 `openai-proxy-shared.ts` 与前端 `ConfigPreviewPanel.tsx` 各写了一份逐字相同的 switch（8 个原因 + `默认`）。本轮把它收到 `src/shared/route-meta.ts`，前后端共用同一份标签表。
+
+- `src/shared/route-meta.ts`：新增 `SELECTION_REASON_LABELS`（8 个 `PrimarySelectionReason` 的标签）与 `selectionReasonLabel(reason)`（`undefined` 或未知值返回 `默认`）。
+- `src/server/openai-proxy-shared.ts`：删除本地 `selectionReasonLabel` 与不再使用的 `PrimarySelectionReason` import。
+- `src/server/openai-proxy-primary.ts`、`src/server/openai-proxy-compact.ts`：改为从 `../shared/route-meta.js` 导入 `selectionReasonLabel`。
+- `src/ui/config/ConfigPreviewPanel.tsx`：删除本地副本，从 `../../shared/route-meta.js` 导入。
+- 测试：新增 `test/route-meta-labels.test.ts`（8 个原因逐项标签、`undefined` 与未知值回退 `默认`）。
+- 行为不变：文案、`默认` 回退与调用点一致；Claude 密钥池的 `claudeKeyReasonLabel` 与前端 `keySelectionReasonLabel` 文案有意不同（日志长描述 vs 预览短标签），保持各自实现。
+
 ## 2027-01-01 · 协议响应转换构造共享（Round 132）
 
 五个跨协议响应转换入口各自重复同一段 20 余行模板：`ensureIdentityEncoding` → `translatedHeaders` → 读上游 `content-type`，SSE 响应改写 `content-type` 并返回 `{ stream, responseHeaders, streamProtocol }`，其余走 `bufferedJsonTransform`。本轮把该模板收进 `protocol-stream-shared.ts` 的 `sseOrBufferedResponseTransform`，五个入口只保留各自的流工厂与 JSON 转换函数。

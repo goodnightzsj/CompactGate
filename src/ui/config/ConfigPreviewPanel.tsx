@@ -1,6 +1,6 @@
 import type * as React from "react";
 import { CLAUDE_SCENE_LABELS } from "../../shared/claude-scheduling.js";
-import { routeLabel } from "../../shared/route-meta.js";
+import { routeLabel, selectionReasonLabel } from "../../shared/route-meta.js";
 import { selectionSkipReasonLabel } from "../../shared/selection-skip.js";
 import type { RoutePreviewResponse } from "../../shared/types.js";
 import type { RoutePreviewMethod } from "../hooks/useRoutePreviewAction.js";
@@ -202,19 +202,6 @@ export function ConfigPreviewPanel({
 
 function protocolPreviewLabel(protocol: RoutePreviewResponse["ingress_protocol"]): string {
   return `${upstreamProtocolLabel(protocol)} (${protocol})`;
-}
-
-function selectionReasonLabel(reason: NonNullable<RoutePreviewResponse["profile_selection_reason"]>): string {
-  switch (reason) {
-    case "explicit_profile": return "显式档案";
-    case "forced_profile": return "手动切换强制";
-    case "fixed_active": return "固定当前档案";
-    case "sticky": return "会话粘性";
-    case "priority": return "优先级与健康评分";
-    case "recovering": return "候选均在冷却，选择最早恢复";
-    case "model_not_available": return "模型访问策略拒绝";
-    case "empty": return "无可用候选";
-  }
 }
 
 function previewProfileLabel(preview: RoutePreviewResponse): string {

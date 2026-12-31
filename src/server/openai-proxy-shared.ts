@@ -12,7 +12,7 @@ import { ConfigRevisionError } from "./config.js";
 import { FileCommitError } from "./config-file-repository.js";
 import type { OAuthProviderId } from "../shared/oauth.js";
 import { createCodexResponseTransform } from "./oauth-response.js";
-import { type PrimaryRouteSelection, type PrimarySelectionReason } from "./primary-failover.js";
+import { type PrimaryRouteSelection } from "./primary-failover.js";
 import { type OpenAiProxyPlan } from "./openai-proxy-plan.js";
 import { type RequestScopedProfile } from "./request-profile.js";
 import { createOpenAiProxyTransactionState, extractProxyUsage, type OpenAiProxyTransactionState } from "./openai-proxy-transaction.js";
@@ -233,18 +233,4 @@ export function applyCachedCompactResponse(
   // A replay has no new upstream response sample.
   transaction.firstTokenMs = null;
   transaction.generationSample = null;
-}
-
-export function selectionReasonLabel(reason: PrimarySelectionReason | undefined): string {
-  switch (reason) {
-    case "forced_profile": return "手动切换强制";
-    case "fixed_active": return "固定当前档案";
-    case "sticky": return "会话粘性";
-    case "priority": return "优先级与健康评分";
-    case "recovering": return "候选均在冷却，选择最早恢复";
-    case "model_not_available": return "模型访问策略拒绝";
-    case "empty": return "无可用候选";
-    case "explicit_profile": return "显式档案";
-    default: return "默认";
-  }
 }

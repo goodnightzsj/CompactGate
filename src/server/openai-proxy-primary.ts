@@ -7,6 +7,7 @@ import { localRejectionStatus } from "./local-rejection.js";
 import { sendWithWebSearch, sumRoundUsage, webSearchConfigured, webSearchRequest } from "./web-search-fallback.js";
 import { webSearchScopeHash } from "./web-search-capabilities.js";
 import type { CompactGateConfig, ProviderStatePortabilityLog, RouteKind } from "../shared/types.js";
+import { selectionReasonLabel } from "../shared/route-meta.js";
 import { UnresolvedCompactionStateError } from "./compaction-bridge.js";
 import { AdmissionError } from "./admission-queue.js";
 import {
@@ -45,7 +46,7 @@ import { isEligibleGenericProviderStateFailure, CONFIRMED_WINDOW_TTL_MS, PROVIDE
 import { completedResponseOutput, confirmedWindowEvidenceKey, rememberProviderCheckpoint, restoreProviderCheckpoint, recoveryPlanKey } from "./provider-state-checkpoints.js";
 import { recoveryHash } from "./provider-state-recovery-store.js";
 import { proxyCompactRequest } from "./openai-proxy-compact.js";
-import { buildProviderStatePortabilityLog, compactionResponseHeaders, applyClientResult, pickResponseTransform, requestProfileResponseHeaders, selectionReasonLabel, syncScheduledPrimaryProfile, type OpenAiRequestScope } from "./openai-proxy-shared.js";
+import { buildProviderStatePortabilityLog, compactionResponseHeaders, applyClientResult, pickResponseTransform, requestProfileResponseHeaders, syncScheduledPrimaryProfile, type OpenAiRequestScope } from "./openai-proxy-shared.js";
 
 export async function proxyPrimaryRequest(
   req: IncomingMessage,

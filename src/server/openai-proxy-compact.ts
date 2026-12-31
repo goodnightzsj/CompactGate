@@ -5,6 +5,7 @@
  */
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type { CompactGateConfig, ProviderStatePortabilityLog, RouteKind } from "../shared/types.js";
+import { selectionReasonLabel } from "../shared/route-meta.js";
 import { AdmissionError } from "./admission-queue.js";
 import {
   traceAdmissionAdmitted,
@@ -38,7 +39,7 @@ import { providerStateConversationHash } from "./provider-state-binding.js";
 import { stateDomainForPrimary } from "./provider-state-domain.js";
 import { rememberProviderCheckpoint, restoreProviderCheckpoint } from "./provider-state-checkpoints.js";
 import { createOpenAiStreamObserver } from "./upstream-openai-stream.js";
-import { applyCachedCompactResponse, applyClientResult, buildProviderStatePortabilityLog, compactionResponseHeaders, pickResponseTransform, requestProfileResponseHeaders, selectionReasonLabel, syncScheduledPrimaryProfile, type OpenAiRequestScope } from "./openai-proxy-shared.js";
+import { applyCachedCompactResponse, applyClientResult, buildProviderStatePortabilityLog, compactionResponseHeaders, pickResponseTransform, requestProfileResponseHeaders, syncScheduledPrimaryProfile, type OpenAiRequestScope } from "./openai-proxy-shared.js";
 
 export async function proxyCompactRequest(
   req: IncomingMessage,
