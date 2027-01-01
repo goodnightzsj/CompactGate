@@ -1,3 +1,12 @@
+## 2027-01-01 · 日志筛选重置与下钻收敛到筛选状态所有者（Round 180）
+
+日志筛选状态由 `useLogFeed` 持有，但重置全部筛选（逐字段 23 个 setter）、应用下钻补丁（解构 22 个字段再逐个写回）与按错误/通道/搜索/样本组重置后设置单项都写在 `useStudioPageModels.ts`，筛选维度或默认值变化要跨文件同步。
+
+- `src/ui/logs/log-filter-url.ts`（+27 / −4，211 → 234 行）：内部默认值改名为导出 `DEFAULT_LOG_FILTERS`；新增导出 `logFilterStateFromDrilldown(target: LogDrilldownTarget): LogFilterState`——22 个可选筛选字段解构后带默认值回填 `route`/`status`/`host`/`search`，`profileId` 映射自 `profile_id`，其余字段（from/to/calendar_tz/model）成为 `drilldown`。
+- `src/ui/hooks/useLogFeed.ts`（+8 / −2，715 → 721 行）：初始筛选回退改用 `{ ...DEFAULT_LOG_FILTERS }`（移除 `ALL_HOSTS_FILTER` 导入）；新增并导出 `resetFilters()`（`applyLogView(DEFAULT_LOG_FILTERS)`）。
+- `src/ui/app/useStudioPageModels.ts`（+21 / −97，435 → 359 行）：删除本地 `resetLogFilters` 与逐 setter 写回；`onLogDrilldown` 改为 `applyLogView(logFilterStateFromDrilldown(target))`；`onLogErrorFilter` / `onLogRouteFilter` / `onLogSearch` / `onSearchRecoveryLogs` 改为 `applyLogView({ ...DEFAULT_LOG_FILTERS, 单项 })`；`onLogOpen` 使用 `resetFilters()`；`onLogSampleFilter` 的 switch 改为构造 `Partial<LogFilterState>` 补丁后一次应用。
+- 行为不变：各入口最终筛选状态与旧 setter 序列一致；21 个 UI 测试文件 270 用例通过。
+
 ## 2027-01-01 · 详情查看器共享按需加载生命周期（Round 179）
 
 `LogCaptureViewer.tsx` 与 `LogStoredBodyViewer.tsx` 各自复制了一份相同的按需加载机制（`pending` AbortController、卸载中止、`restoreFocus`、loading/成功/失败/迟到响应丢弃与 finally 清理）。

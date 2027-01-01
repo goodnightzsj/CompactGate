@@ -15,7 +15,6 @@ import type {
   StudioSnapshotEvent
 } from "../../shared/types.js";
 import {
-  ALL_HOSTS_FILTER,
   appendLogPage,
   buildHostFilterOptions,
   DEFAULT_LOG_PAGE_LIMIT,
@@ -34,6 +33,7 @@ import {
   logQueryForView
 } from "../logs/log-feed-query.js";
 import {
+  DEFAULT_LOG_FILTERS,
   readLogFiltersFromHash,
   writeLogFiltersToHash,
   type LogFilterState
@@ -124,7 +124,7 @@ export function useLogFeed({
   }));
   const [initialFilters] = useState<LogFilterState>(() =>
     typeof window === "undefined"
-      ? { route: "all", status: "all", host: ALL_HOSTS_FILTER, search: "" }
+      ? { ...DEFAULT_LOG_FILTERS }
       : readLogFiltersFromHash(window.location.hash)
   );
   const [routeFilter, setRouteFilter] = useState<"all" | RouteKind>(initialFilters.route);
@@ -601,6 +601,11 @@ export function useLogFeed({
     setDrilldown(filters.drilldown);
   }
 
+  /** Restores the unfiltered default view (all filters cleared). */
+  function resetFilters() {
+    applyLogView(DEFAULT_LOG_FILTERS);
+  }
+
   async function loadMoreLogs() {
     if (hasStaleLogs || isLoadingLogsRef.current || isLoadingMoreLogsRef.current || !logPage.has_more) {
       return;
@@ -707,6 +712,7 @@ export function useLogFeed({
     pausedLiveCount,
     toggleLivePaused,
     applyLogView,
+    resetFilters,
     retryLogs,
     isLoadingLogs,
     isLoadingMoreLogs,

@@ -1,4 +1,4 @@
-import type { LogDrilldownFilter, LogStatusKind, RouteKind } from "../../shared/types.js";
+import type { LogDrilldownFilter, LogDrilldownTarget, LogStatusKind, RouteKind } from "../../shared/types.js";
 import { isClaudeScene } from "../../shared/claude-scheduling.js";
 import { isStreamOutcome } from "../../shared/stream-outcome.js";
 import { isRequestResultCategory } from "../../shared/result-category.js";
@@ -9,7 +9,7 @@ import { ALL_HOSTS_FILTER, type LogFilterCriteria } from "./log-utils.js";
 /** Log page filter state as carried in the location hash (`#logs?…`). */
 export type LogFilterState = LogFilterCriteria;
 
-const DEFAULT_FILTERS: LogFilterState = {
+export const DEFAULT_LOG_FILTERS: LogFilterState = {
   route: "all",
   status: "all",
   host: ALL_HOSTS_FILTER,
@@ -31,11 +31,34 @@ function positiveIntParam(params: URLSearchParams, name: string): number | undef
   return Number.isSafeInteger(parsed) && parsed >= 1 ? parsed : undefined;
 }
 
+/**
+ * Full filter state for an analytics drilldown: the target's time range (plus
+ * any model condition) becomes the drilldown and its optional filter fields
+ * replace the default view; omitted fields reset to the defaults.
+ */
+export function logFilterStateFromDrilldown(target: LogDrilldownTarget): LogFilterState {
+  const {
+    host, search, keyName, outcome, resultCategory, endpoint, statusCode, errorSummary,
+    minDurationMs, maxDurationMs, minFirstTokenMs, maxFirstTokenMs, minPostFirstTokenMs, maxPostFirstTokenMs,
+    minGenerationTps, maxGenerationTps, searchRecovery, scene, route, profile_id, status, ...drilldown
+  } = target;
+  return {
+    ...DEFAULT_LOG_FILTERS,
+    route: route ?? "all",
+    status: status ?? "all",
+    host: host ?? ALL_HOSTS_FILTER,
+    search: search ?? "",
+    keyName, outcome, resultCategory, endpoint, statusCode, errorSummary,
+    minDurationMs, maxDurationMs, minFirstTokenMs, maxFirstTokenMs, minPostFirstTokenMs, maxPostFirstTokenMs,
+    minGenerationTps, maxGenerationTps, searchRecovery, scene, profileId: profile_id, drilldown
+  };
+}
+
 /** Reads the filter query out of a hash such as `#logs?route=claude&q=timeout`. */
 export function readLogFiltersFromHash(hash: string): LogFilterState {
   const params = hashQuery(hash);
-  if (!params) return { ...DEFAULT_FILTERS };
-  const state: LogFilterState = { ...DEFAULT_FILTERS };
+  if (!params) return { ...DEFAULT_LOG_FILTERS };
+  const state: LogFilterState = { ...DEFAULT_LOG_FILTERS };
   const route = params.get("route");
   if (isRouteKind(route)) state.route = route;
   const status = params.get("status");

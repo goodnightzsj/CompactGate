@@ -9,8 +9,8 @@ import { useConfigActions } from "../hooks/useConfigActions.js";
 import { useHealthRefresh } from "../hooks/useHealthRefresh.js";
 import { useLogFeed } from "../hooks/useLogFeed.js";
 import { useStudioBootstrap } from "../hooks/useStudioBootstrap.js";
-import { ALL_HOSTS_FILTER, DEFAULT_LOG_PAGE_LIMIT } from "../logs/log-utils.js";
-import { writeOpenLogIdToHash } from "../logs/log-filter-url.js";
+import { DEFAULT_LOG_PAGE_LIMIT } from "../logs/log-utils.js";
+import { DEFAULT_LOG_FILTERS, logFilterStateFromDrilldown, writeOpenLogIdToHash, type LogFilterState } from "../logs/log-filter-url.js";
 import { previewInputFromLog } from "../routes/route-preview-from-log.js";
 import type { LogSampleGroupTarget } from "../logs/LogSampleGroups.js";
 import { useStaggeredLogs } from "../logs/useStaggeredLogs.js";
@@ -146,32 +146,6 @@ export function useStudioPageModels({
     return options;
   }, [config?.profile_scopes]);
 
-  const resetLogFilters = () => {
-    logFeed.setRouteFilter("all");
-    logFeed.setStatusFilter("all");
-    logFeed.setHostFilter(ALL_HOSTS_FILTER);
-    logFeed.setSearchFilter("");
-    logFeed.setResponseModelFilter(undefined);
-    logFeed.setKeyNameFilter(undefined);
-    logFeed.setProfileIdFilter(undefined);
-    logFeed.setOutcomeFilter(undefined);
-    logFeed.setResultCategoryFilter(undefined);
-    logFeed.setEndpointFilter(undefined);
-    logFeed.setStatusCodeFilter(undefined);
-    logFeed.setErrorSummaryFilter(undefined);
-    logFeed.setMinDurationMs(undefined);
-    logFeed.setMaxDurationMs(undefined);
-    logFeed.setMinFirstTokenMs(undefined);
-    logFeed.setMaxFirstTokenMs(undefined);
-    logFeed.setMinPostFirstTokenMs(undefined);
-    logFeed.setMaxPostFirstTokenMs(undefined);
-    logFeed.setMinGenerationTps(undefined);
-    logFeed.setMaxGenerationTps(undefined);
-    logFeed.setSearchRecoveryFilter(undefined);
-    logFeed.setSceneFilter(undefined);
-    logFeed.setDrilldown(undefined);
-  };
-
   return {
     pageOutlet: {
       currentPage,
@@ -180,45 +154,20 @@ export function useStudioPageModels({
       pageError: displayedPageError,
       profileOptions,
       onRetry: pageError || !configActions.exportError ? retryBootstrap : () => { void configActions.retryExport(); },
-      onLogDrilldown: ({ host, search, keyName, outcome, resultCategory, endpoint, statusCode, errorSummary, minDurationMs, maxDurationMs, minFirstTokenMs, maxFirstTokenMs, minPostFirstTokenMs, maxPostFirstTokenMs, minGenerationTps, maxGenerationTps, searchRecovery, scene, route, profile_id, status, ...filter }) => {
-        logFeed.setRouteFilter(route ?? "all");
-        logFeed.setStatusFilter(status ?? "all");
-        logFeed.setHostFilter(host ?? ALL_HOSTS_FILTER);
-        logFeed.setSearchFilter(search ?? "");
-        logFeed.setResponseModelFilter(undefined);
-        logFeed.setKeyNameFilter(keyName);
-        logFeed.setProfileIdFilter(profile_id);
-        logFeed.setOutcomeFilter(outcome);
-        logFeed.setResultCategoryFilter(resultCategory);
-        logFeed.setEndpointFilter(endpoint);
-        logFeed.setStatusCodeFilter(statusCode);
-        logFeed.setErrorSummaryFilter(errorSummary);
-        logFeed.setMinDurationMs(minDurationMs);
-        logFeed.setMaxDurationMs(maxDurationMs);
-        logFeed.setMinFirstTokenMs(minFirstTokenMs);
-        logFeed.setMaxFirstTokenMs(maxFirstTokenMs);
-        logFeed.setMinPostFirstTokenMs(minPostFirstTokenMs);
-        logFeed.setMaxPostFirstTokenMs(maxPostFirstTokenMs);
-        logFeed.setMinGenerationTps(minGenerationTps);
-        logFeed.setMaxGenerationTps(maxGenerationTps);
-        logFeed.setSearchRecoveryFilter(searchRecovery);
-        logFeed.setSceneFilter(scene);
-        logFeed.setDrilldown(filter);
+      onLogDrilldown: (target) => {
+        logFeed.applyLogView(logFilterStateFromDrilldown(target));
       },
       onLogErrorFilter: () => {
-        resetLogFilters();
-        logFeed.setStatusFilter("error");
+        logFeed.applyLogView({ ...DEFAULT_LOG_FILTERS, status: "error" });
       },
       onLogRouteFilter: (route: RouteKind) => {
-        resetLogFilters();
-        logFeed.setRouteFilter(route);
+        logFeed.applyLogView({ ...DEFAULT_LOG_FILTERS, route });
       },
       onLogSearch: (search: string) => {
-        resetLogFilters();
-        logFeed.setSearchFilter(search);
+        logFeed.applyLogView({ ...DEFAULT_LOG_FILTERS, search });
       },
       onLogOpen: (requestId: string) => {
-        resetLogFilters();
+        logFeed.resetFilters();
         writeOpenLogIdToHash(requestId);
       },
       onLogPreview: (entry: RequestLogEntry) => {
@@ -230,46 +179,21 @@ export function useStudioPageModels({
         configActions.setPreviewHeaders(input.headers);
       },
       onLogSampleFilter: (target: LogSampleGroupTarget) => {
-        resetLogFilters();
-        switch (target.kind) {
-          case "endpoint":
-            logFeed.setEndpointFilter(target.endpoint);
-            break;
-          case "statusCode":
-            logFeed.setStatusCodeFilter(target.statusCode);
-            break;
-          case "outcome":
-            logFeed.setOutcomeFilter(target.outcome);
-            break;
-          case "errorSummary":
-            logFeed.setErrorSummaryFilter(target.errorSummary);
-            break;
-          case "scene":
-            logFeed.setSceneFilter(target.scene);
-            break;
-          case "searchRecovery":
-            logFeed.setSearchRecoveryFilter(target.searchRecovery);
-            break;
-          case "model":
-            logFeed.setSearchFilter(target.model);
-            break;
-          case "profile":
-            logFeed.setProfileIdFilter(target.profile_id);
-            break;
-          case "credential":
-            logFeed.setKeyNameFilter(target.credential);
-            break;
-          case "identity":
-            logFeed.setRouteFilter(target.route);
-            logFeed.setHostFilter(target.host);
-            logFeed.setSearchFilter(target.model ?? "");
-            logFeed.setProfileIdFilter(target.profile_id);
-            break;
-        }
+        const patch: Partial<LogFilterState> =
+          target.kind === "endpoint" ? { endpoint: target.endpoint }
+          : target.kind === "statusCode" ? { statusCode: target.statusCode }
+          : target.kind === "outcome" ? { outcome: target.outcome }
+          : target.kind === "errorSummary" ? { errorSummary: target.errorSummary }
+          : target.kind === "scene" ? { scene: target.scene }
+          : target.kind === "searchRecovery" ? { searchRecovery: target.searchRecovery }
+          : target.kind === "model" ? { search: target.model }
+          : target.kind === "profile" ? { profileId: target.profile_id }
+          : target.kind === "credential" ? { keyName: target.credential }
+          : { route: target.route, host: target.host, search: target.model ?? "", profileId: target.profile_id };
+        logFeed.applyLogView({ ...DEFAULT_LOG_FILTERS, ...patch });
       },
       onSearchRecoveryLogs: () => {
-        resetLogFilters();
-        logFeed.setSearchRecoveryFilter("any");
+        logFeed.applyLogView({ ...DEFAULT_LOG_FILTERS, searchRecovery: "any" });
       },
       // An export error does not change whether the loaded data is stale.
       hasStaleData: hasConfig && bootstrapFailed,
