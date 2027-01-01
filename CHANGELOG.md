@@ -1,3 +1,12 @@
+## 2027-01-01 · 日志读请求分道：统计与筛选分页各用独立 worker（Round 183）
+
+统计快照与带筛选日志分页共用同一个 `LogStatsReader`（单 worker、单队列、8 项 `LogReadCache`）：12 万行实测统计运行中到达的 search 分页由 90ms 拖到 772ms，且 8 次不同分页筛选即可把统计缓存挤出（再读 583ms 重算）。
+
+- `src/server/log-stats-reader.ts`（+14 / −7，206 → 213 行）：新增 `hold()`——等待活动查询后把队列保持空闲直到 release（`held` 守卫）；删除已被取代的 `runMaintenance`（`hold` 复用同一维护队列，多次 hold 按顺序互斥）。
+- `src/server/logger.ts`（+26 / −6，906 → 926 行）：新增 `pageReader` 独立实例（独立 worker 线程、只读连接与缓存），`pageAsync` 筛选路径改用它；存储维护改经 `pauseReadWorkers` 按固定顺序 hold 两个 reader 后执行主线程写操作；`requestStoragePrune` 用 `hasReadWorkers()` 判断；关闭时同时关闭两个 reader。
+- `test/log-stats-reader.test.ts`（+15，1134 → 1149 行）：新增 12 万行用例断言长统计查询运行中带 search 的分页先于统计返回；对改动前代码稳定失败。
+- 实测：分页 772ms → 96ms（统计运行中）；10 次不同分页筛选后重读统计 583.1ms → 0.3ms；5 个相关测试文件 132 用例通过。
+
 ## 2027-01-01 · 日志状态分桶表达式收敛到单一定义（Round 182）
 
 `CASE WHEN ${LOG_STANDALONE_ERROR_SQL} THEN 'error' ELSE 'normal' END` 在 `logger-schema.ts`（触发器 NEW./OLD. 与 `LOG_FACET_REBUILD_SQL` 的 SELECT/GROUP BY）与 `logger-page.ts`（两个物化 CTE）共五处逐字复制；分桶键决定持久化 `request_log_facets` 计数与日志页状态分面。

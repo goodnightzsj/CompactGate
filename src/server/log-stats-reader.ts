@@ -39,6 +39,7 @@ export class LogStatsReader {
   private readonly queue: ReadJob[] = [];
   private readonly maintenance: Array<{ run(): void; reject(error: unknown): void }> = [];
   private maintaining = false;
+  private held = false;
   private deadline: NodeJS.Timeout | null = null;
 
   constructor(private readonly databasePath: string) {}
@@ -88,13 +89,19 @@ export class LogStatsReader {
     });
   }
 
-  runMaintenance<T>(operation: () => T): Promise<T> {
+  /** Waits for the active query, then holds the queue idle until the returned
+   * release runs. Storage maintenance holds every reader so main-thread writes
+   * never overlap a worker read transaction; holds run in request order. */
+  hold(): Promise<() => void> {
     if (this.closed) return Promise.reject(new Error("Log statistics reader is closed."));
     return new Promise((resolve, reject) => {
       this.maintenance.push({
-        run() {
-          try { resolve(operation()); }
-          catch (error) { reject(error); }
+        run: () => {
+          this.held = true;
+          resolve(() => {
+            this.held = false;
+            this.dispatch();
+          });
         },
         reject
       });
@@ -109,15 +116,15 @@ export class LogStatsReader {
   }
 
   private dispatch(): void {
-    if (this.active || this.maintaining || this.closed || this.stopping) return;
+    if (this.active || this.maintaining || this.closed || this.stopping || this.held) return;
     // Checkpoint/reclamation must run after the real read transaction, even if its caller aborted.
     this.maintaining = true;
     try {
-      while (this.maintenance.length > 0) this.maintenance.shift()!.run();
+      while (!this.held && this.maintenance.length > 0) this.maintenance.shift()!.run();
     } finally {
       this.maintaining = false;
     }
-    if (this.queue.length === 0 || this.closed) return;
+    if (this.held || this.queue.length === 0 || this.closed) return;
     this.active = this.queue.shift()!;
     try {
       const worker = this.worker ?? this.startWorker();

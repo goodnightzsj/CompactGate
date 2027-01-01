@@ -78,6 +78,8 @@ export class RequestLogger extends EventTarget {
 
   private statsReader: LogStatsReader | null = null;
 
+  private pageReader: LogStatsReader | null = null;
+
   private maxDatabaseBytes: number | null;
 
   private closed = false;
@@ -426,8 +428,10 @@ export class RequestLogger extends EventTarget {
     if (signal?.aborted) throw signal.reason;
     if (this.closed) throw new Error("Request logger is closed.");
     if (!options.search && !options.drilldown && !options.host && !options.status && options.responseModel === undefined && options.keyName === undefined && options.minDurationMs === undefined && options.maxDurationMs === undefined && options.minFirstTokenMs === undefined && options.maxFirstTokenMs === undefined && options.minPostFirstTokenMs === undefined && options.maxPostFirstTokenMs === undefined && options.minGenerationTps === undefined && options.maxGenerationTps === undefined && options.outcome === undefined && options.endpoint === undefined && options.statusCode === undefined && options.errorSummary === undefined && options.searchRecovery === undefined && options.claudeScene === undefined && options.profileId === undefined) return this.page(options);
-    this.statsReader ??= new LogStatsReader(this.databasePath);
-    return this.statsReader.readPage(options, signal);
+    // Filtered pages get their own worker lane so a long statistics query
+    // never queues them, and page browsing cannot evict the stats cache.
+    this.pageReader ??= new LogStatsReader(this.databasePath);
+    return this.pageReader.readPage(options, signal);
   }
 
   stats(options: LogStatsOptions & { view: "usage" }): LogUsageStatsSnapshot;
@@ -532,9 +536,21 @@ export class RequestLogger extends EventTarget {
     finally { this.bodyPurges.delete(purge); }
   }
 
+  private async pauseReadWorkers<T>(operation: () => T): Promise<T> {
+    const releases: Array<() => void> = [];
+    try {
+      // Hold in a fixed order so concurrent maintenance callers cannot deadlock.
+      if (this.statsReader) releases.push(await this.statsReader.hold());
+      if (this.pageReader) releases.push(await this.pageReader.hold());
+      return operation();
+    } finally {
+      for (const release of releases) release();
+    }
+  }
+
   private async runStorageStep<T>(operation: () => T): Promise<T> {
     if (this.closed) throw new Error("Request logger is closed.");
-    return this.statsReader ? this.statsReader.runMaintenance(operation) : operation();
+    return this.pauseReadWorkers(operation);
   }
 
   private async purgeStoredBodiesInSteps(): Promise<LogBodyPurgeResult> {
@@ -590,7 +606,11 @@ export class RequestLogger extends EventTarget {
   }
 
   private async waitForStorageClose(): Promise<void> {
-    await Promise.all([this.statsReader?.close(), Promise.allSettled(this.bodyPurges)]);
+    await Promise.all([this.statsReader?.close(), this.pageReader?.close(), Promise.allSettled(this.bodyPurges)]);
+  }
+
+  private hasReadWorkers(): boolean {
+    return this.statsReader !== null || this.pageReader !== null;
   }
 
   private requestStoragePrune(): void {
@@ -598,7 +618,7 @@ export class RequestLogger extends EventTarget {
       return;
     }
 
-    if (!this.deferStoragePrune && !this.statsReader) {
+    if (!this.deferStoragePrune && !this.hasReadWorkers()) {
       this.prunePersistedStorage();
       return;
     }
@@ -623,7 +643,7 @@ export class RequestLogger extends EventTarget {
           try { return (this.maxDatabaseBytes === null ? steps.return(undefined) : steps.next()).done === true; }
           finally { this.storagePruneInProgress = false; }
         };
-        done = this.statsReader ? await this.statsReader.runMaintenance(step) : step();
+        done = await this.pauseReadWorkers(step);
       } catch (error) {
         steps.return(undefined);
         done = true;

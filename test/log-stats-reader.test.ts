@@ -1131,4 +1131,19 @@ describe("log statistics reader", () => {
     const updatedPage = await logger.pageAsync(page);
     expect(updatedPage.logs.find((entry) => entry.request_id === "1")?.input_tokens).toBe(99);
   });
+
+  it("serves filtered page reads while a long statistics query runs on the other lane", async () => {
+    const { logger } = await fixture(120_000);
+    // Warm both worker lanes so startup does not decide the ordering below.
+    await logger.statsAsync({ from: "2026-08-01T00:00:00.000Z", to: "2026-08-02T00:00:00.000Z" });
+    await logger.pageAsync({ limit: 5, offset: 0, search: "warmup-none" });
+    let statsSettled = false;
+    const stats = logger.statsAsync({ ...range, includeOverview: true, compare: "previous" })
+      .finally(() => { statsSettled = true; });
+    await nextTurn();
+    const page = await logger.pageAsync({ limit: 6, offset: 0, search: "fixture" });
+    expect(page.total).toBe(120_000);
+    expect(statsSettled).toBe(false);
+    expect((await stats).summary.requests).toBe(120_000);
+  }, 20_000);
 });
