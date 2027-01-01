@@ -93,10 +93,10 @@ describe("analytics data helpers", () => {
     const fetcher = vi.spyOn(globalThis, "fetch").mockImplementation(async () =>
       new Response(JSON.stringify(snapshot([]))));
     const clock = vi.spyOn(Date, "now").mockReturnValue(Date.parse("2026-09-14T02:00:00.000Z"));
-    await fetchLogStats("24h", true);
+    await fetchLogStats("24h", { includeOverview: true });
     await fetchLogStats(fixed);
     clock.mockReturnValue(Date.parse("2026-09-14T02:01:00.000Z"));
-    await fetchLogStats("24h", true);
+    await fetchLogStats("24h", { includeOverview: true });
     await fetchLogStats(fixed);
     const queries = fetcher.mock.calls.map(([url]) => new URL(String(url), "https://synthetic.example").searchParams);
     expect(queries[0].get("to")).toBe("2026-09-14T02:00:00.000Z");
@@ -117,7 +117,7 @@ describe("analytics data helpers", () => {
       summary: { ...metric(), average_rpm: 0, average_tpm: 0 }
     };
     const fetcher = vi.spyOn(globalThis, "fetch").mockResolvedValue(Response.json(usage));
-    expect(await fetchLogStats(full.range, false, undefined, "usage")).toEqual(usage);
+    expect(await fetchLogStats(full.range, { view: "usage" })).toEqual(usage);
     const query = new URL(String(fetcher.mock.calls[0][0]), "https://synthetic.example").searchParams;
     expect(query.get("view")).toBe("usage");
     expect(query.has("overview")).toBe(false);
@@ -127,8 +127,8 @@ describe("analytics data helpers", () => {
 
   it("adds the route scope only when the filter is set", async () => {
     const fetcher = vi.spyOn(globalThis, "fetch").mockImplementation(async () => Response.json(snapshot([])));
-    await fetchLogStats("24h", false, undefined, "usage", "previous", "claude");
-    await fetchLogStats("24h", false);
+    await fetchLogStats("24h", { view: "usage", compare: "previous", route: "claude" });
+    await fetchLogStats("24h");
     const queries = fetcher.mock.calls.map(([url]) => new URL(String(url), "https://synthetic.example").searchParams);
     expect(queries[0].get("route")).toBe("claude");
     expect(queries[0].get("view")).toBe("usage");
@@ -138,8 +138,8 @@ describe("analytics data helpers", () => {
 
   it("adds the Claude scene scope only when the filter is set", async () => {
     const fetcher = vi.spyOn(globalThis, "fetch").mockImplementation(async () => Response.json(snapshot([])));
-    await fetchLogStats("24h", true, undefined, undefined, "previous", "claude", "background");
-    await fetchLogStats("24h", true);
+    await fetchLogStats("24h", { includeOverview: true, compare: "previous", route: "claude", scene: "background" });
+    await fetchLogStats("24h", { includeOverview: true });
     const queries = fetcher.mock.calls.map(([url]) => new URL(String(url), "https://synthetic.example").searchParams);
     expect(queries[0].get("scene")).toBe("background");
     expect(queries[0].get("route")).toBe("claude");
@@ -149,8 +149,8 @@ describe("analytics data helpers", () => {
 
   it("adds the request status scope only when the filter is set", async () => {
     const fetcher = vi.spyOn(globalThis, "fetch").mockImplementation(async () => Response.json(snapshot([])));
-    await fetchLogStats("24h", false, undefined, undefined, "previous", "claude", "background", "codex-a", "error");
-    await fetchLogStats("24h", false);
+    await fetchLogStats("24h", { compare: "previous", route: "claude", scene: "background", profileId: "codex-a", status: "error" });
+    await fetchLogStats("24h");
     const queries = fetcher.mock.calls.map(([url]) => new URL(String(url), "https://synthetic.example").searchParams);
     expect(queries[0].get("status")).toBe("error");
     expect(queries[0].get("profile_id")).toBe("codex-a");
@@ -160,9 +160,9 @@ describe("analytics data helpers", () => {
 
   it("adds the response model scope only when the filter is set", async () => {
     const fetcher = vi.spyOn(globalThis, "fetch").mockImplementation(async () => Response.json(snapshot([])));
-    await fetchLogStats("24h", false, undefined, undefined, "previous", "claude", "background", "codex-a", "error", "alpha");
-    await fetchLogStats("24h", false, undefined, undefined, undefined, undefined, undefined, undefined, undefined, null);
-    await fetchLogStats("24h", false);
+    await fetchLogStats("24h", { compare: "previous", route: "claude", scene: "background", profileId: "codex-a", status: "error", model: "alpha" });
+    await fetchLogStats("24h", { model: null });
+    await fetchLogStats("24h");
     const queries = fetcher.mock.calls.map(([url]) => new URL(String(url), "https://synthetic.example").searchParams);
     expect(queries[0].get("model")).toBe("alpha");
     expect(queries[0].get("status")).toBe("error");
@@ -183,8 +183,8 @@ describe("analytics data helpers", () => {
     expect(percentChangeLabel(112, 100)).toBe("+12.0%");
     expect(percentChangeLabel(100, 100)).toBe("持平");
     const fetcher = vi.spyOn(globalThis, "fetch").mockImplementation(async () => Response.json(snapshot([])));
-    await fetchLogStats("24h", true, undefined, undefined, "previous");
-    await fetchLogStats("24h", true);
+    await fetchLogStats("24h", { includeOverview: true, compare: "previous" });
+    await fetchLogStats("24h", { includeOverview: true });
     const first = new URL(String(fetcher.mock.calls[0][0]), "https://synthetic.example").searchParams;
     const second = new URL(String(fetcher.mock.calls[1][0]), "https://synthetic.example").searchParams;
     expect(first.get("compare")).toBe("previous");

@@ -1,3 +1,10 @@
+## 2027-01-01 · 统计请求参数改为选项对象（Round 175）
+
+`fetchLogStats` 以 10 个位置参数接收请求选项（测试不得不用 `undefined` 占位），`useLogStats` 的 options 类型又重复声明了同一组字段与注释。
+
+- `src/ui/analytics/analytics-data.ts`（+28 / −21，682 → 689 行）：新增导出接口 `FetchLogStatsOptions<View>`（`includeOverview` / `signal` / `view` / `compare` / `route` / `scene` / `profileId` / `status` / `model`）；`fetchLogStats(range, options = {})` 改为解构选项对象，查询串编码与 `signal` 传递不变；`useLogStats` 的 options 改为 `Omit<FetchLogStatsOptions<View>, "signal"> & { transitionUpdates?: boolean; snapshot?: RefObject<AnalyticsSnapshotCache<View> | null> }`，删除重复字段与注释。
+- 测试：`test/ui-analytics.test.ts`（+14 / −14）与 `test/ui-analytics-profile-filter.test.tsx`（+2 / −2）改为选项对象形式，删除全部位置占位 `undefined`；断言不变。
+
 ## 2027-01-01 · 统计百分位引擎数组行与原生排序 + 模型选项复用（Round 174）
 
 统计快照的百分位扫描把范围内全部日志以命名对象行读入 JS（10 万行约 165ms），再按 4 个样本列 × 5 个分区做 Map 查找与比较器排序（约 130ms）；快照 SQL 在无模型筛选时还额外执行一条与 `model` 分支同分组键的 `model_option` 分支（约 17ms）。

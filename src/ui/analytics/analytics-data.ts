@@ -93,17 +93,34 @@ export function speedBucketLabel(bucket: Pick<LogSpeedBucket, "min_tps" | "max_t
   return `${bucket.min_tps}–${bucket.max_tps}`;
 }
 
+/** Request options for one `/api/logs/stats` read; shared with `useLogStats`. */
+export interface FetchLogStatsOptions<View extends AnalyticsView = AnalyticsView> {
+  includeOverview?: boolean;
+  signal?: AbortSignal;
+  view?: View;
+  compare?: "previous";
+  route?: RouteKind;
+  scene?: ClaudeScene;
+  /** Routing profile scope: undefined = all, null = unrecorded, string = exact profile id. */
+  profileId?: string | null;
+  status?: LogStatusKind;
+  /** Effective response model scope: undefined = all, null = unknown model, string = exact model. */
+  model?: string | null;
+}
+
 export function fetchLogStats<View extends AnalyticsView = "full">(
   range: AnalyticsRange | AnalyticsPreset,
-  includeOverview = false,
-  signal?: AbortSignal,
-  view?: View,
-  compare?: "previous",
-  route?: RouteKind,
-  scene?: ClaudeScene,
-  profileId?: string | null,
-  status?: LogStatusKind,
-  model?: string | null
+  {
+    includeOverview = false,
+    signal,
+    view,
+    compare,
+    route,
+    scene,
+    profileId,
+    status,
+    model
+  }: FetchLogStatsOptions<View> = {}
 ): Promise<AnalyticsSnapshot<View>> {
   // Resolve relative ranges at request time, including timer/visibility refreshes.
   const { from, to, calendar_tz } = typeof range === "string" ? rangeForPreset(range) : range;
@@ -148,19 +165,9 @@ export function periodDeltaLabel(current: number, previous: number | null | unde
 
 export function useLogStats<View extends AnalyticsView = "full">(
   range: AnalyticsRange | AnalyticsPreset,
-  options: {
-    includeOverview?: boolean;
+  options: Omit<FetchLogStatsOptions<View>, "signal"> & {
     transitionUpdates?: boolean;
-    view?: View;
     snapshot?: RefObject<AnalyticsSnapshotCache<View> | null>;
-    compare?: "previous";
-    route?: RouteKind;
-    scene?: ClaudeScene;
-    /** Routing profile scope: undefined = all, null = unrecorded, string = exact profile id. */
-    profileId?: string | null;
-    status?: LogStatusKind;
-    /** Effective response model scope: undefined = all, null = unknown model, string = exact model. */
-    model?: string | null;
   } = {}
 ) {
   const { includeOverview = false, transitionUpdates = false, view, snapshot, compare, route, scene, profileId, status, model } = options;
@@ -207,7 +214,7 @@ export function useLogStats<View extends AnalyticsView = "full">(
     };
     setError(null);
     setLoading(true);
-    void fetchLogStats(range, includeOverview, controller.signal, view, compare, route, scene, profileId, status, model).then(async (nextData) => {
+    void fetchLogStats(range, { includeOverview, signal: controller.signal, view, compare, route, scene, profileId, status, model }).then(async (nextData) => {
       if (controller.signal.aborted) return;
       const commit = () => {
         if (controller.signal.aborted) return;

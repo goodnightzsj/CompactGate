@@ -342,10 +342,10 @@ describe("analytics profile filter", () => {
 
   it("sends profile_id to the stats API including the unrecorded group", async () => {
     const fetcher = vi.spyOn(globalThis, "fetch").mockImplementation(async () => Response.json(snapshot()));
-    await analyticsData.fetchLogStats("24h", false, undefined, undefined, undefined, undefined, undefined, "codex-a");
+    await analyticsData.fetchLogStats("24h", { profileId: "codex-a" });
     let params = new URL(String(fetcher.mock.calls[0][0]), "http://localhost").searchParams;
     expect(params.get("profile_id")).toBe("codex-a");
-    await analyticsData.fetchLogStats("24h", false, undefined, undefined, undefined, undefined, undefined, null);
+    await analyticsData.fetchLogStats("24h", { profileId: null });
     params = new URL(String(fetcher.mock.calls[1][0]), "http://localhost").searchParams;
     expect(params.has("profile_id")).toBe(true);
     expect(params.get("profile_id")).toBe("");
