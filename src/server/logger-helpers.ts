@@ -169,13 +169,18 @@ export const LOG_DISPLAY_ENDPOINT_SQL = `COALESCE(
 // summaries never form a bucket and whitespace around a message does not split it.
 export const LOG_ERROR_SUMMARY_SQL = "NULLIF(TRIM(error_summary), '')";
 
+// Non-negative numeric sample predicates shared by the stats projections, the
+// percentile scans and the derived latency expressions.
+export const LOG_VALID_DURATION_SQL = "typeof(duration_ms) IN ('integer', 'real') AND duration_ms >= 0";
+export const LOG_VALID_FIRST_TOKEN_SQL = "typeof(first_token_ms) IN ('integer', 'real') AND first_token_ms >= 0";
+
 // Total duration minus first-token latency: the post-first-token tail. NULL unless
 // both samples are valid non-negative numbers and the first token arrived no later
 // than the request finished, so the stats dimensions and exact log filters share
 // one definition.
 export const LOG_POST_FIRST_TOKEN_MS_SQL = `(CASE
-  WHEN typeof(duration_ms) IN ('integer', 'real') AND duration_ms >= 0
-    AND typeof(first_token_ms) IN ('integer', 'real') AND first_token_ms >= 0
+  WHEN ${LOG_VALID_DURATION_SQL}
+    AND ${LOG_VALID_FIRST_TOKEN_SQL}
     AND duration_ms >= first_token_ms
   THEN duration_ms - first_token_ms
 END)`;

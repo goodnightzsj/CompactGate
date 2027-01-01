@@ -1,3 +1,12 @@
+## 2027-01-01 · 统计指标投影与有效样本谓词收敛到单一定义（Round 181）
+
+`metricRowsSql` 与 `analyticsRowsSql` 重复定义 4 个指标 CASE 表达式（时长/首 token 有效性、`is_error`、`usage_observed`）；「非负有效时长」「非负有效首 token」谓词在 `logger-helpers.ts`、`logger-analytics-percentiles.ts` 与 `logger-analytics-sql.ts` 三处、五种写法并存。
+
+- `src/server/logger-helpers.ts`（+7 / −2，711 → 716 行）：新增导出 `LOG_VALID_DURATION_SQL` 与 `LOG_VALID_FIRST_TOKEN_SQL`；`LOG_POST_FIRST_TOKEN_MS_SQL` 改为引用它们（生成 SQL 文本逐字节不变）。
+- `src/server/logger-analytics-sql.ts`（+23 / −28，448 → 443 行）：新增 `METRIC_PROJECTION_SQL`（12 个指标列的唯一投影定义），`analyticsRowsSql` 与 `metricRowsSql` 均改为插值该常量。
+- `src/server/logger-analytics-percentiles.ts`（+8 / −9，250 → 249 行）：删除本地 `VALID_DURATION_SQL` / `VALID_FIRST_TOKEN_SQL`，改用 `logger-helpers.js` 的共享常量。
+- 行为不变：`analyticsRowsSql` / `statsSnapshotSql` / `LOG_POST_FIRST_TOKEN_MS_SQL` 生成 SQL 逐字节一致，`metricRowsSql` / `overviewWindowsSql` / `summaryMetricSql` 仅多一行 SQL 注释；43 组统计选项差分 ALL MATCH，3 个统计测试文件 58 用例通过。
+
 ## 2027-01-01 · 日志筛选重置与下钻收敛到筛选状态所有者（Round 180）
 
 日志筛选状态由 `useLogFeed` 持有，但重置全部筛选（逐字段 23 个 setter）、应用下钻补丁（解构 22 个字段再逐个写回）与按错误/通道/搜索/样本组重置后设置单项都写在 `useStudioPageModels.ts`，筛选维度或默认值变化要跨文件同步。

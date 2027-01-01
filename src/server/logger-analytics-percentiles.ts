@@ -3,7 +3,9 @@ import {
   LOG_DISPLAY_ENDPOINT_SQL,
   LOG_EFFECTIVE_MODEL_SQL,
   LOG_GENERATION_TPS_SQL,
-  LOG_POST_FIRST_TOKEN_MS_SQL
+  LOG_POST_FIRST_TOKEN_MS_SQL,
+  LOG_VALID_DURATION_SQL,
+  LOG_VALID_FIRST_TOKEN_SQL
 } from "./logger-helpers.js";
 
 /**
@@ -59,11 +61,6 @@ const PERCENTILE_COLUMNS: readonly PercentileColumn[] = [
   "post_first_token_ms",
   "generation_tps"
 ];
-
-// Stored samples are valid only when they are non-negative numbers; the two
-// derived columns already read as NULL unless their shared expressions are valid.
-const VALID_DURATION_SQL = "typeof(duration_ms) IN ('integer', 'real') AND duration_ms >= 0";
-const VALID_FIRST_TOKEN_SQL = "typeof(first_token_ms) IN ('integer', 'real') AND first_token_ms >= 0";
 
 type MetricSamples = [number[], number[], number[], number[]];
 
@@ -133,10 +130,12 @@ function metricBucket<K>(buckets: Map<K, MetricSamples>, key: K): MetricSamples 
 }
 
 // The four sample columns in PERCENTILE_COLUMNS order, shared by the full
-// snapshot scan and the range-only scan.
+// snapshot scan and the range-only scan. Stored samples are valid only when
+// they are non-negative numbers; the two derived columns already read as NULL
+// unless their shared expressions are valid.
 const SAMPLE_COLUMNS_SQL = `
-      CASE WHEN ${VALID_DURATION_SQL} THEN duration_ms END AS duration_ms,
-      CASE WHEN ${VALID_FIRST_TOKEN_SQL} THEN first_token_ms END AS first_token_ms,
+      CASE WHEN ${LOG_VALID_DURATION_SQL} THEN duration_ms END AS duration_ms,
+      CASE WHEN ${LOG_VALID_FIRST_TOKEN_SQL} THEN first_token_ms END AS first_token_ms,
       ${LOG_POST_FIRST_TOKEN_MS_SQL} AS post_first_token_ms,
       ${LOG_GENERATION_TPS_SQL} AS generation_tps`;
 

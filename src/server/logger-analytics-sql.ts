@@ -11,7 +11,9 @@ import {
   LOG_ERROR_SUMMARY_SQL,
   LOG_GENERATION_TPS_SQL,
   LOG_POST_FIRST_TOKEN_MS_SQL,
-  LOG_STANDALONE_ERROR_SQL
+  LOG_STANDALONE_ERROR_SQL,
+  LOG_VALID_DURATION_SQL,
+  LOG_VALID_FIRST_TOKEN_SQL
 } from "./logger-helpers.js";
 
 const validToken = (column: string) =>
@@ -61,6 +63,24 @@ END`;
 // The generation rate projection lives in logger-helpers so the log speed
 // filter and the stats aggregation share one definition (LOG_GENERATION_TPS_SQL).
 
+// Metric columns shared by the snapshot row projection and the aggregate-only
+// projection, so both evaluate the same CASE expressions. Starts with a newline
+// and a leading comma slot for the column that precedes it.
+const METRIC_PROJECTION_SQL = `
+      CASE WHEN ${LOG_STANDALONE_ERROR_SQL} THEN 1 ELSE 0 END AS is_error,
+      CASE WHEN ${LOG_VALID_DURATION_SQL} THEN duration_ms END AS duration_ms,
+      CASE WHEN ${LOG_VALID_FIRST_TOKEN_SQL} THEN first_token_ms END AS first_token_ms,
+      ${LOG_POST_FIRST_TOKEN_MS_SQL} AS post_first_token_ms,
+      CASE WHEN ${USAGE_OBSERVED} THEN 1 ELSE 0 END AS usage_observed,
+      ${TOTAL_INPUT} AS input_tokens,
+      ${OUTPUT} AS output_tokens,
+      ${CACHE_READ_TOTAL} AS cache_read_tokens,
+      -- Writes are a breakdown in both dialects; only TOTAL_INPUT decides whether they are additive.
+      ${CACHE_CREATION} AS cache_creation_tokens,
+      ${REASONING} AS reasoning_tokens,
+      ${EFFECTIVE_TOTAL} AS total_tokens,
+      ${LOG_GENERATION_TPS_SQL} AS generation_tps`;
+
 // The row projection the snapshot query reads; `filterSql` appends the route
 // scope right after the two range placeholders (see statsScopeFilter). The
 // overview windows, summary metric and slowest branches build narrower
@@ -82,20 +102,7 @@ export const analyticsRowsSql = (filterSql: string) => `
       ${LOG_DISPLAY_ENDPOINT_SQL} AS endpoint,
       source_model,
       target_model,
-      ${LOG_EFFECTIVE_MODEL_SQL} AS response_model,
-      CASE WHEN ${LOG_STANDALONE_ERROR_SQL} THEN 1 ELSE 0 END AS is_error,
-      CASE WHEN typeof(duration_ms) IN ('integer', 'real') AND duration_ms >= 0 THEN duration_ms END AS duration_ms,
-      CASE WHEN typeof(first_token_ms) IN ('integer', 'real') AND first_token_ms >= 0 THEN first_token_ms END AS first_token_ms,
-      ${LOG_POST_FIRST_TOKEN_MS_SQL} AS post_first_token_ms,
-      CASE WHEN ${USAGE_OBSERVED} THEN 1 ELSE 0 END AS usage_observed,
-      ${TOTAL_INPUT} AS input_tokens,
-      ${OUTPUT} AS output_tokens,
-      ${CACHE_READ_TOTAL} AS cache_read_tokens,
-      -- Writes are a breakdown in both dialects; only TOTAL_INPUT decides whether they are additive.
-      ${CACHE_CREATION} AS cache_creation_tokens,
-      ${REASONING} AS reasoning_tokens,
-      ${EFFECTIVE_TOTAL} AS total_tokens,
-      ${LOG_GENERATION_TPS_SQL} AS generation_tps
+      ${LOG_EFFECTIVE_MODEL_SQL} AS response_model,${METRIC_PROJECTION_SQL}
     FROM request_logs
     WHERE time >= ? AND time < ?${filterSql}
 `;
@@ -105,19 +112,7 @@ export const analyticsRowsSql = (filterSql: string) => `
 // single-row summary metric do not carry unused request metadata.
 export const metricRowsSql = (filterSql: string) => `
     SELECT
-      time,
-      CASE WHEN ${LOG_STANDALONE_ERROR_SQL} THEN 1 ELSE 0 END AS is_error,
-      CASE WHEN typeof(duration_ms) IN ('integer', 'real') AND duration_ms >= 0 THEN duration_ms END AS duration_ms,
-      CASE WHEN typeof(first_token_ms) IN ('integer', 'real') AND first_token_ms >= 0 THEN first_token_ms END AS first_token_ms,
-      ${LOG_POST_FIRST_TOKEN_MS_SQL} AS post_first_token_ms,
-      CASE WHEN ${USAGE_OBSERVED} THEN 1 ELSE 0 END AS usage_observed,
-      ${TOTAL_INPUT} AS input_tokens,
-      ${OUTPUT} AS output_tokens,
-      ${CACHE_READ_TOTAL} AS cache_read_tokens,
-      ${CACHE_CREATION} AS cache_creation_tokens,
-      ${REASONING} AS reasoning_tokens,
-      ${EFFECTIVE_TOTAL} AS total_tokens,
-      ${LOG_GENERATION_TPS_SQL} AS generation_tps
+      time,${METRIC_PROJECTION_SQL}
     FROM request_logs
     WHERE time >= ? AND time < ?${filterSql}
 `;
