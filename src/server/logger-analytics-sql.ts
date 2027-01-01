@@ -63,9 +63,11 @@ END`;
 
 // The row projection the snapshot query reads; `filterSql` appends the route
 // scope right after the two range placeholders (see statsScopeFilter). The
-// overview windows, summary metric and slowest lists build narrower projections.
+// overview windows, summary metric and slowest branches build narrower
+// projections; `request_id` feeds the slowest branches of the same snapshot.
 export const analyticsRowsSql = (filterSql: string) => `
     SELECT
+      request_id,
       time,
       status,
       route,
@@ -201,7 +203,8 @@ const CLAUDE_SCENE_SQL = CLAUDE_SCENES.map((scene) => `'${scene}'`).join(", ");
  * `includeModelOptions` is set (the caller's filter has no model condition),
  * the model branch keeps every model group ordered by requests so the reader
  * takes the top 12 for by_model and derives the model picker's full option
- * list from the same rows instead of scanning analytics_rows again. */
+ * list from the same rows instead of scanning analytics_rows again. The four
+ * slowest lists ride the same scan as extra non-usage branches. */
 export function statsSnapshotSql(
   filterSql: string,
   calendarOffsetSql: string | null,
@@ -210,90 +213,90 @@ export function statsSnapshotSql(
 ): string {
   return `
     WITH analytics_rows AS MATERIALIZED (${analyticsRowsSql(filterSql)})
-    SELECT 'summary' AS dimension, NULL AS key1, NULL AS key2, NULL AS key3, NULL AS key4, ${METRIC_SQL} FROM analytics_rows
+    SELECT 'summary' AS dimension, NULL AS key1, NULL AS key2, NULL AS key3, NULL AS key4, NULL AS key5, ${METRIC_SQL} FROM analytics_rows
     UNION ALL SELECT 'trend', * FROM (
-      SELECT substr(time, 1, 13) || ':00:00.000Z' AS key1, NULL, NULL, NULL, ${METRIC_SQL}
+      SELECT substr(time, 1, 13) || ':00:00.000Z' AS key1, NULL, NULL, NULL, NULL, ${METRIC_SQL}
       FROM analytics_rows GROUP BY key1 ORDER BY key1
     )
     ${calendarOffsetSql ? `UNION ALL SELECT 'day', * FROM (
-      SELECT date(time, ${calendarOffsetSql}) AS key1, NULL, NULL, NULL, ${METRIC_SQL}
+      SELECT date(time, ${calendarOffsetSql}) AS key1, NULL, NULL, NULL, NULL, ${METRIC_SQL}
       FROM analytics_rows GROUP BY key1
     )` : ""}
     UNION ALL SELECT 'model', * FROM (
-      SELECT response_model AS key1, NULL, NULL, NULL, ${metricSql(MODEL_METRIC_COLUMNS)}
+      SELECT response_model AS key1, NULL, NULL, NULL, NULL, ${metricSql(MODEL_METRIC_COLUMNS)}
       FROM analytics_rows GROUP BY response_model ORDER BY requests DESC, key1${includeModelOptions ? "" : " LIMIT 12"}
     )
     UNION ALL SELECT 'endpoint', * FROM (
-      SELECT endpoint AS key1, NULL, NULL, NULL, ${metricSql(ENDPOINT_METRIC_COLUMNS)}
+      SELECT endpoint AS key1, NULL, NULL, NULL, NULL, ${metricSql(ENDPOINT_METRIC_COLUMNS)}
       FROM analytics_rows GROUP BY endpoint ORDER BY requests DESC, key1 LIMIT 8
     )
     UNION ALL SELECT 'profile', * FROM (
-      SELECT profile_id AS key1, MAX(profile_name) AS key2, NULL, NULL, ${metricSql(PROFILE_METRIC_COLUMNS)}
+      SELECT profile_id AS key1, MAX(profile_name) AS key2, NULL, NULL, NULL, ${metricSql(PROFILE_METRIC_COLUMNS)}
       FROM analytics_rows GROUP BY profile_id ORDER BY requests DESC, key1 LIMIT 12
     )
     ${view === "usage" ? "" : `
     UNION ALL SELECT 'status', * FROM (
-      SELECT CAST(status AS TEXT) AS key1, NULL, NULL, NULL, ${metricSql(BUCKET_METRIC_COLUMNS)}
+      SELECT CAST(status AS TEXT) AS key1, NULL, NULL, NULL, NULL, ${metricSql(BUCKET_METRIC_COLUMNS)}
       FROM analytics_rows GROUP BY status ORDER BY requests DESC, key1 LIMIT 12
     )
     UNION ALL SELECT 'credential', * FROM (
-      SELECT key_name AS key1, NULL, NULL, NULL, ${metricSql(BUCKET_METRIC_COLUMNS)}
+      SELECT key_name AS key1, NULL, NULL, NULL, NULL, ${metricSql(BUCKET_METRIC_COLUMNS)}
       FROM analytics_rows GROUP BY key_name ORDER BY requests DESC, key1 LIMIT 12
     )
     UNION ALL SELECT 'outcome', * FROM (
       SELECT CASE WHEN stream_outcome IN (${STREAM_OUTCOME_SQL}) THEN stream_outcome ELSE NULL END AS key1,
-        NULL, NULL, NULL, ${metricSql(BUCKET_METRIC_COLUMNS)}
+        NULL, NULL, NULL, NULL, ${metricSql(BUCKET_METRIC_COLUMNS)}
       FROM analytics_rows GROUP BY key1 ORDER BY requests DESC, key1 LIMIT 12
     )
     UNION ALL SELECT 'result_category', * FROM (
       SELECT CASE WHEN result_category IN (${RESULT_CATEGORY_SQL}) THEN result_category ELSE NULL END AS key1,
-        NULL, NULL, NULL, ${metricSql(BUCKET_METRIC_COLUMNS)}
+        NULL, NULL, NULL, NULL, ${metricSql(BUCKET_METRIC_COLUMNS)}
       FROM analytics_rows GROUP BY key1 ORDER BY requests DESC, key1 LIMIT 12
     )
     UNION ALL SELECT 'scene', * FROM (
-      SELECT claude_scene AS key1, NULL, NULL, NULL, ${metricSql(BUCKET_METRIC_COLUMNS)}
+      SELECT claude_scene AS key1, NULL, NULL, NULL, NULL, ${metricSql(BUCKET_METRIC_COLUMNS)}
       FROM analytics_rows WHERE claude_scene IN (${CLAUDE_SCENE_SQL})
       GROUP BY key1 ORDER BY requests DESC, key1 LIMIT 12
     )
     UNION ALL SELECT 'scene_trend', * FROM (
-      SELECT substr(time, 1, 13) || ':00:00.000Z' AS key1, claude_scene AS key2, NULL, NULL, ${metricSql(COUNT_METRIC_COLUMNS)}
+      SELECT substr(time, 1, 13) || ':00:00.000Z' AS key1, claude_scene AS key2, NULL, NULL, NULL, ${metricSql(COUNT_METRIC_COLUMNS)}
       FROM analytics_rows WHERE claude_scene IN (${CLAUDE_SCENE_SQL})
       GROUP BY key1, key2 ORDER BY key1, key2
     )
     UNION ALL SELECT 'error', * FROM (
-      SELECT ${LOG_ERROR_SUMMARY_SQL} AS key1, NULL, NULL, NULL, ${metricSql(BUCKET_METRIC_COLUMNS)}
+      SELECT ${LOG_ERROR_SUMMARY_SQL} AS key1, NULL, NULL, NULL, NULL, ${metricSql(BUCKET_METRIC_COLUMNS)}
       FROM analytics_rows WHERE ${LOG_ERROR_SUMMARY_SQL} IS NOT NULL
       GROUP BY key1 ORDER BY requests DESC, key1 LIMIT 12
     )
     UNION ALL SELECT 'duration', * FROM (
-      SELECT ${DURATION_BUCKET_KEY_SQL} AS key1, NULL, NULL, NULL, ${metricSql(COUNT_METRIC_COLUMNS)}
+      SELECT ${DURATION_BUCKET_KEY_SQL} AS key1, NULL, NULL, NULL, NULL, ${metricSql(COUNT_METRIC_COLUMNS)}
       FROM analytics_rows WHERE duration_ms IS NOT NULL GROUP BY key1
     )
     UNION ALL SELECT 'first_token', * FROM (
-      SELECT ${FIRST_TOKEN_BUCKET_KEY_SQL} AS key1, NULL, NULL, NULL, ${metricSql(COUNT_METRIC_COLUMNS)}
+      SELECT ${FIRST_TOKEN_BUCKET_KEY_SQL} AS key1, NULL, NULL, NULL, NULL, ${metricSql(COUNT_METRIC_COLUMNS)}
       FROM analytics_rows WHERE first_token_ms IS NOT NULL GROUP BY key1
     )
     UNION ALL SELECT 'post_first_token', * FROM (
-      SELECT ${POST_FIRST_TOKEN_BUCKET_KEY_SQL} AS key1, NULL, NULL, NULL, ${metricSql(COUNT_METRIC_COLUMNS)}
+      SELECT ${POST_FIRST_TOKEN_BUCKET_KEY_SQL} AS key1, NULL, NULL, NULL, NULL, ${metricSql(COUNT_METRIC_COLUMNS)}
       FROM analytics_rows WHERE post_first_token_ms IS NOT NULL GROUP BY key1
     )
     UNION ALL SELECT 'generation_tps', * FROM (
-      SELECT ${GENERATION_TPS_BUCKET_KEY_SQL} AS key1, NULL, NULL, NULL, ${metricSql(COUNT_METRIC_COLUMNS)}
+      SELECT ${GENERATION_TPS_BUCKET_KEY_SQL} AS key1, NULL, NULL, NULL, NULL, ${metricSql(COUNT_METRIC_COLUMNS)}
       FROM analytics_rows WHERE generation_tps IS NOT NULL GROUP BY key1
     )
     UNION ALL SELECT 'route', * FROM (
-      SELECT route AS key1, NULL, NULL, NULL, ${METRIC_SQL}
+      SELECT route AS key1, NULL, NULL, NULL, NULL, ${METRIC_SQL}
       FROM analytics_rows GROUP BY route ORDER BY requests DESC, key1
     )
     UNION ALL SELECT 'host', * FROM (
-      SELECT upstream_host AS key1, NULL, NULL, NULL, ${METRIC_SQL}
+      SELECT upstream_host AS key1, NULL, NULL, NULL, NULL, ${METRIC_SQL}
       FROM analytics_rows GROUP BY upstream_host ORDER BY requests DESC, key1 LIMIT 12
     )
     UNION ALL SELECT 'mapping', * FROM (
-      SELECT upstream_host AS key1, source_model AS key2, target_model AS key3, response_model AS key4, ${METRIC_SQL}
+      SELECT upstream_host AS key1, source_model AS key2, target_model AS key3, response_model AS key4, NULL AS key5, ${METRIC_SQL}
       FROM analytics_rows GROUP BY upstream_host, source_model, target_model, response_model
       ORDER BY requests DESC, key1, key2, key3, key4 LIMIT 20
-    )`}
+    )${slowestBranchesSql()}`}
   `;
 }
 
@@ -345,22 +348,25 @@ export const SLOWEST_QUERIES = {
 
 export type SlowestKind = keyof typeof SLOWEST_QUERIES;
 
-/** The four "slowest" lists share one scan: their own narrow row projection is
- * materialized once (no token/usage/scene columns are read here) and each list
- * keeps its top rows in a branch with an inner ORDER BY ... LIMIT (a bounded
- * top-N sort instead of ranking the whole range) and an outer ROW_NUMBER
- * position so branch output order never matters. */
-export function slowestListsSql(filterSql: string): string {
-  const kinds = Object.keys(SLOWEST_QUERIES) as SlowestKind[];
-  const branches = kinds.map((kind) => {
+/** The four "slowest" lists ride the snapshot's materialized scan as extra
+ * branches: each keeps its top rows with an inner ORDER BY ... LIMIT (a
+ * bounded top-N sort instead of ranking the whole range) and numbers them with
+ * an outer ROW_NUMBER position so branch output order never matters. The row's
+ * text fields travel in the union's key columns (key1 request_id, key2 time,
+ * key3 route, key4 endpoint, key5 response_model) and its numeric fields in the
+ * metric positions (see readSlowestLists). */
+function slowestBranchesSql(): string {
+  return (Object.keys(SLOWEST_QUERIES) as SlowestKind[]).map((kind) => {
     const query = SLOWEST_QUERIES[kind];
     const order = `${query.column} ${query.direction}, time DESC, request_id`;
-    return `${kind} AS (
-      SELECT '${kind}' AS kind, ROW_NUMBER() OVER (ORDER BY ${order}) AS position,
-        request_id, time, status, route, endpoint, response_model, is_error, duration_ms, first_token_ms,
-        generation_tps
+    return `
+    UNION ALL SELECT 'slowest_${kind}', * FROM (
+      SELECT request_id AS key1, time AS key2, route AS key3, endpoint AS key4, response_model AS key5,
+        ROW_NUMBER() OVER (ORDER BY ${order}) AS position,
+        status, is_error, duration_ms, first_token_ms, ${kind === "generation" ? "generation_tps" : "NULL"} AS generation_tps,
+        NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL
       FROM (
-        SELECT request_id, time, status, route, endpoint, response_model, is_error, duration_ms, first_token_ms,
+        SELECT request_id, time, route, endpoint, response_model, status, is_error, duration_ms, first_token_ms,
           post_first_token_ms, generation_tps
         FROM analytics_rows
         WHERE ${query.where}
@@ -368,23 +374,7 @@ export function slowestListsSql(filterSql: string): string {
         LIMIT ${SLOWEST_REQUEST_LIMIT}
       )
     )`;
-  }).join(",\n    ");
-  return `
-    WITH analytics_rows AS MATERIALIZED (
-      SELECT request_id, time, status, route,
-        ${LOG_DISPLAY_ENDPOINT_SQL} AS endpoint,
-        ${LOG_EFFECTIVE_MODEL_SQL} AS response_model,
-        CASE WHEN ${LOG_STANDALONE_ERROR_SQL} THEN 1 ELSE 0 END AS is_error,
-        CASE WHEN typeof(duration_ms) IN ('integer', 'real') AND duration_ms >= 0 THEN duration_ms END AS duration_ms,
-        CASE WHEN typeof(first_token_ms) IN ('integer', 'real') AND first_token_ms >= 0 THEN first_token_ms END AS first_token_ms,
-        ${LOG_POST_FIRST_TOKEN_MS_SQL} AS post_first_token_ms,
-        ${LOG_GENERATION_TPS_SQL} AS generation_tps
-      FROM request_logs
-      WHERE time >= ? AND time < ?${filterSql}
-    ),
-    ${branches}
-    SELECT * FROM ${kinds.join(" UNION ALL SELECT * FROM ")}
-  `;
+  }).join("");
 }
 
 /**

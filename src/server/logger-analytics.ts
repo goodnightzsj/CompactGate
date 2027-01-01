@@ -33,11 +33,9 @@ import {
   DURATION_BUCKETS,
   GENERATION_TPS_BUCKETS,
   RETAINED_RANGE_SQL,
-  SLOWEST_QUERIES,
   modelOptionsSql,
   overviewWindowsSql,
   searchRecoverySql,
-  slowestListsSql,
   statsSnapshotSql,
   summaryMetricSql,
   type SlowestKind
@@ -248,7 +246,7 @@ function readStatsSnapshot(db: DatabaseSync, options: LogStatsOptions): LogAnaly
     };
   }
   const { byModel: modelPercentiles, byEndpoint: endpointPercentiles } = snapshotPercentiles;
-  const slowest = readSlowestLists(db, options);
+  const slowest = readSlowestLists(rows);
   return {
     ...common,
     by_model: common.by_model.map((row) => {
@@ -678,6 +676,10 @@ function endpointBase(row: Record<string, unknown>): LogStatsSnapshot["by_endpoi
 }
 
 function readFiniteNumber(value: unknown): number | null {
+  // AVG aggregates arrive as REAL numbers, while integer columns read with
+  // setReadBigInts(true) (such as the slowest branches' row fields) arrive as
+  // bigint; both normalize to a finite non-negative number.
+  if (typeof value === "bigint") value = Number(value);
   return typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : null;
 }
 
@@ -755,18 +757,26 @@ function readSpeedHistogram(rows: Array<Record<string, unknown>>): LogSpeedBucke
 type SlowestRequest = LogStatsSnapshot["slowest_requests"][number];
 type SlowestGenerationRequest = LogStatsSnapshot["slowest_generation_requests"][number];
 
-function readSlowestLists(
-  db: DatabaseSync,
-  options: LogStatsOptions
-): {
+// Snapshot dimensions of the four slowest branches (see slowestBranchesSql).
+const SLOWEST_DIMENSIONS: Record<string, SlowestKind> = {
+  slowest_duration: "duration",
+  slowest_first_token: "first_token",
+  slowest_post_first_token: "post_first_token",
+  slowest_generation: "generation"
+};
+
+/** Builds the four slowest lists from the snapshot's `slowest_*` rows. Each
+ * branch packs its row into the union's key columns (key1 request_id, key2
+ * time, key3 route, key4 endpoint, key5 response_model) and metric positions
+ * (requests position, normal_requests status, error_requests is_error,
+ * usage_observed_requests duration_ms, input_tokens first_token_ms,
+ * output_tokens generation_tps). */
+function readSlowestLists(rows: Array<Record<string, unknown>>): {
   duration: SlowestRequest[];
   first_token: SlowestRequest[];
   post_first_token: SlowestRequest[];
   generation: SlowestGenerationRequest[];
 } {
-  const filter = statsScopeFilter(options);
-  const rows = db.prepare(slowestListsSql(filter.sql))
-    .all(options.from, options.to, ...filter.params) as Array<Record<string, unknown>>;
   const lists = {
     duration: [] as SlowestRequest[],
     first_token: [] as SlowestRequest[],
@@ -774,12 +784,18 @@ function readSlowestLists(
     generation: [] as SlowestGenerationRequest[]
   };
   const ranked = rows
-    .map((row) => ({ row, kind: slowestKind(row.kind), position: readNumber(row.position) }))
+    .map((row) => ({
+      row,
+      kind: typeof row.dimension === "string" && Object.hasOwn(SLOWEST_DIMENSIONS, row.dimension)
+        ? SLOWEST_DIMENSIONS[row.dimension]
+        : null,
+      position: readNumber(row.requests)
+    }))
     .filter((entry): entry is { row: Record<string, unknown>; kind: SlowestKind; position: number } => entry.kind !== null)
     .sort((left, right) => left.position - right.position);
   for (const { row, kind } of ranked) {
     if (kind === "generation") {
-      lists.generation.push({ ...readSlowestRow(row), generation_tps: readFiniteNumber(row.generation_tps) ?? 0 });
+      lists.generation.push({ ...readSlowestRow(row), generation_tps: readFiniteNumber(row.output_tokens) ?? 0 });
     } else {
       lists[kind].push(readSlowestRow(row));
     }
@@ -787,21 +803,17 @@ function readSlowestLists(
   return lists;
 }
 
-function slowestKind(value: unknown): SlowestKind | null {
-  return typeof value === "string" && Object.hasOwn(SLOWEST_QUERIES, value) ? value as SlowestKind : null;
-}
-
 function readSlowestRow(row: Record<string, unknown>): LogStatsSnapshot["slowest_requests"][number] {
   return {
-    request_id: String(row.request_id),
-    time: String(row.time),
-    status: readNumber(row.status),
-    route: normalizeRoute(row.route),
-    endpoint: readString(row.endpoint) ?? "未知端点",
-    response_model: readString(row.response_model),
-    duration_ms: readFiniteNumber(row.duration_ms) ?? 0,
-    first_token_ms: readFiniteNumber(row.first_token_ms),
-    is_error: readNumber(row.is_error) === 1
+    request_id: String(row.key1),
+    time: String(row.key2),
+    status: readNumber(row.normal_requests),
+    route: normalizeRoute(row.key3),
+    endpoint: readString(row.key4) ?? "未知端点",
+    response_model: readString(row.key5),
+    duration_ms: readFiniteNumber(row.usage_observed_requests) ?? 0,
+    first_token_ms: readFiniteNumber(row.input_tokens),
+    is_error: readNumber(row.error_requests) === 1
   };
 }
 

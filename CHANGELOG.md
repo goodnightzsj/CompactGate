@@ -1,3 +1,12 @@
+## 2027-01-01 · 最慢请求列表并入统计快照扫描（Round 176）
+
+完整统计快照除主快照语句外还单独执行 `slowestListsSql`：先把范围内全部日志投影成 11 列窄 CTE（约 62ms / 10 万行）再跑 4 个 top-5 分支（约 16ms），而主快照的 `analytics_rows` 已物化同样的行并包含除 `request_id` 外的全部列。
+
+- `src/server/logger-analytics-sql.ts`（+43 / −53，458 → 448 行）：`analyticsRowsSql` 恢复 `request_id` 列；`statsSnapshotSql` 的 UNION 形状扩为 5 个 key 列（各分支补一个 `NULL`）；删除 `slowestListsSql` 与独立窄投影 CTE，新增 `slowestBranchesSql()` 在非 usage 块末尾追加 4 个 `slowest_<kind>` 分支（内层 `ORDER BY <metric> <direction>, time DESC, request_id LIMIT 5` + 外层 `ROW_NUMBER()` 生成 `position`）；行文本字段放入 key 列（request_id / time / route / endpoint / response_model），数值字段放入指标位置（position / status / is_error / duration_ms / first_token_ms / generation_tps）。
+- `src/server/logger-analytics.ts`（+37 / −25，818 → 830 行）：`readSlowestLists(rows)` 改为从快照行按 `slowest_*` 维度解析（`SLOWEST_DIMENSIONS`），`readSlowestRow` 从 key 列与指标位置读取；删除 `slowestKind` 与 `slowestListsSql` 导入；`readFiniteNumber` 接受 bigint（快照语句 `setReadBigInts(true)` 下整数列以 bigint 到达）。
+- 行为不变：过滤条件、排序、Top 5 上限与输出字段与旧 `slowestListsSql` 一致，usage 视图不包含最慢分支；42 组选项（4 种日历时区 × 默认 / previous / usage / model 指定、null、空串 / 组合作用域 / profile / 短范围 / 空范围）与旧实现逐字段一致。
+- 性能（10 万行 / 30 天，`calendar_tz` + `compare=previous`，同进程交替 A/B）：`readLogStats` 834.4ms → 794.7ms（约 −4.8%）。
+
 ## 2027-01-01 · 统计请求参数改为选项对象（Round 175）
 
 `fetchLogStats` 以 10 个位置参数接收请求选项（测试不得不用 `undefined` 占位），`useLogStats` 的 options 类型又重复声明了同一组字段与注释。
