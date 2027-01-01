@@ -1,3 +1,11 @@
+## 2027-01-01 · 详情查看器共享按需加载生命周期（Round 179）
+
+`LogCaptureViewer.tsx` 与 `LogStoredBodyViewer.tsx` 各自复制了一份相同的按需加载机制（`pending` AbortController、卸载中止、`restoreFocus`、loading/成功/失败/迟到响应丢弃与 finally 清理）。
+
+- 新增 `src/ui/logs/useViewerLoad.ts`（37 行）：`useViewerLoad<T>({ onStart, onLoaded, onError })` 返回 `{ pending, restoreFocus, load }`；`load(trigger, request)` 统一中止上一次请求、在成功/失败回调前记录触发按钮是否仍持有焦点、按 aborted 丢弃迟到响应并在 finally 清理 pending。
+- `src/ui/logs/LogStoredBodyViewer.tsx`（−10，172 → 162 行）与 `src/ui/logs/LogCaptureViewer.tsx`（−9，379 → 370 行）：改用共享 hook；捕获查看器保留 202/404/410 状态映射与 `capture_status` 变化时的 `useLayoutEffect` 中止/重置，`useViewerFocusRestore` 不变。
+- 行为不变：请求时机、abort 顺序、焦点恢复条件、迟到响应丢弃与错误状态映射与旧实现一致；5 个相关测试文件 95 用例通过。
+
 ## 2027-01-01 · 共享日志下钻目标类型（Round 178）
 
 分析页下钻到日志页的「时间范围 + 可选精确筛选补丁」类型在 `StudioPageOutlet.tsx`（本地 `LogDrilldownTarget`）、`AnalyticsDashboardPage.tsx` 与 `UsageAnalyticsPage.tsx`（`onOpenLogs` 内联展开）三处重复定义，新增筛选维度时容易漏改。

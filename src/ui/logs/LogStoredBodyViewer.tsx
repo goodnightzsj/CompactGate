@@ -1,10 +1,11 @@
-import { useEffect, useId, useRef, useState } from "react";
+import { useId, useRef, useState } from "react";
 import type { RequestLogEntry, StoredLogBodies } from "../../shared/types.js";
 import { api, errorSummary } from "../shared/api.js";
 import { CopyActionButton } from "../shared/CopyActionButton.js";
 import { LogBodyContent } from "./LogBodyContent.js";
 import { LogCaptureTabs } from "./LogCaptureTabs.js";
 import { useViewerFocusRestore } from "./useViewerFocusRestore.js";
+import { useViewerLoad } from "./useViewerLoad.js";
 
 type StoredBodyStage = "incoming_request" | "upstream_request" | "upstream_response" | "client_response";
 type StoredBodyKey =
@@ -34,44 +35,33 @@ export function LogStoredBodyViewer({ entry }: { entry: StoredBodyEntry }) {
 }
 
 function StoredBodyViewer({ entry }: { entry: StoredBodyEntry }) {
-  const pending = useRef<AbortController | null>(null);
   const container = useRef<HTMLElement>(null);
-  const restoreFocus = useRef(false);
   const panelId = useId();
   const [viewState, setViewState] = useState<ViewState>("idle");
   const [bodies, setBodies] = useState<StoredLogBodies | null>(null);
   const [activeStage, setActiveStage] = useState<StoredBodyStage>("incoming_request");
   const [error, setError] = useState<string | null>(null);
-
-  useEffect(() => () => pending.current?.abort(), []);
-  useViewerFocusRestore(restoreFocus, viewState, container);
-
-  const load = async (trigger: HTMLButtonElement) => {
-    pending.current?.abort();
-    restoreFocus.current = false;
-    const controller = new AbortController();
-    pending.current = controller;
-    setViewState("loading");
-    setError(null);
-    try {
-      const payload = await api<StoredLogBodies>(
-        `/api/logs/${encodeURIComponent(entry.request_id)}/body`,
-        { signal: controller.signal }
-      );
-      if (controller.signal.aborted) return;
-      restoreFocus.current = document.activeElement === trigger;
+  const { restoreFocus, load } = useViewerLoad<StoredLogBodies>({
+    onStart: () => {
+      setViewState("loading");
+      setError(null);
+    },
+    onLoaded: (payload) => {
       setBodies(payload);
       setViewState("loaded");
-    } catch (loadError) {
-      if (controller.signal.aborted) return;
-      restoreFocus.current = document.activeElement === trigger;
+    },
+    onError: (loadError) => {
       setBodies(null);
       setError(errorSummary(loadError));
       setViewState("error");
-    } finally {
-      if (pending.current === controller) pending.current = null;
     }
-  };
+  });
+  useViewerFocusRestore(restoreFocus, viewState, container);
+
+  const requestBody = (signal: AbortSignal) => api<StoredLogBodies>(
+    `/api/logs/${encodeURIComponent(entry.request_id)}/body`,
+    { signal }
+  );
 
   const active = VIEWS.find((view) => view.id === activeStage) ?? VIEWS[0];
   const text = bodies ? bodies[active.key] : null;
@@ -91,7 +81,7 @@ function StoredBodyViewer({ entry }: { entry: StoredBodyEntry }) {
             <>
               <strong>正文读取失败</strong>
               <span>{error ?? "未知错误"}</span>
-              <button type="button" className="ghost-button" onClick={(event) => void load(event.currentTarget)}>
+              <button type="button" className="ghost-button" onClick={(event) => void load(event.currentTarget, requestBody)}>
                 重试
               </button>
             </>
@@ -107,7 +97,7 @@ function StoredBodyViewer({ entry }: { entry: StoredBodyEntry }) {
             <>
               <strong>SQLite 正文可用</strong>
               <span>内容可能包含敏感提示词，仅在需要诊断时加载。</span>
-              <button type="button" className="solid-button" onClick={(event) => void load(event.currentTarget)}>
+              <button type="button" className="solid-button" onClick={(event) => void load(event.currentTarget, requestBody)}>
                 查看 SQLite 正文
               </button>
             </>

@@ -1,4 +1,4 @@
-import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type MouseEventHandler } from "react";
+import { useId, useLayoutEffect, useMemo, useRef, useState, type MouseEventHandler } from "react";
 import type {
   CapturePayload,
   CaptureRecord,
@@ -19,6 +19,7 @@ import { CopyActionButton } from "../shared/CopyActionButton.js";
 import { LogBodyContent } from "./LogBodyContent.js";
 import { LogCaptureTabs } from "./LogCaptureTabs.js";
 import { useViewerFocusRestore } from "./useViewerFocusRestore.js";
+import { useViewerLoad } from "./useViewerLoad.js";
 
 type CaptureStage =
   | "incoming_request"
@@ -44,15 +45,41 @@ export function LogCaptureViewer({ entry }: { entry: CaptureEntry }) {
 }
 
 function CaptureViewer({ entry }: { entry: CaptureEntry }) {
-  const pending = useRef<AbortController | null>(null);
   const container = useRef<HTMLElement>(null);
-  const restoreFocus = useRef(false);
-  useEffect(() => () => pending.current?.abort(), []);
   const panelId = useId();
   const [viewState, setViewState] = useState<ViewState>("idle");
   const [capture, setCapture] = useState<CaptureRecord | null>(null);
   const [activeStage, setActiveStage] = useState<CaptureView>("incoming_request");
   const [error, setError] = useState<string | null>(null);
+  const { pending, restoreFocus, load } = useViewerLoad<CaptureRecord>({
+    onStart: () => {
+      setViewState("loading");
+      setError(null);
+    },
+    onLoaded: (record) => {
+      setCapture(record);
+      setViewState("loaded");
+    },
+    onError: (loadError) => {
+      setCapture(null);
+      if (loadError instanceof CaptureRequestError) {
+        if (loadError.status === 202) {
+          setViewState("pending");
+          return;
+        }
+        if (loadError.status === 404) {
+          setViewState("absent");
+          return;
+        }
+        if (loadError.status === 410) {
+          setViewState("purged");
+          return;
+        }
+      }
+      setError(loadError instanceof Error ? loadError.message : "抓包读取失败");
+      setViewState("error");
+    }
+  });
   useLayoutEffect(() => {
     pending.current?.abort();
     restoreFocus.current = false;
@@ -75,43 +102,7 @@ function CaptureViewer({ entry }: { entry: CaptureEntry }) {
           ? "none"
           : entry.capture_status;
 
-  const loadCapture = async (trigger: HTMLButtonElement) => {
-    pending.current?.abort();
-    restoreFocus.current = false;
-    const controller = new AbortController();
-    pending.current = controller;
-    setViewState("loading");
-    setError(null);
-    try {
-      const record = await fetchCaptureRecord(entry.request_id, controller.signal);
-      if (controller.signal.aborted) return;
-      restoreFocus.current = document.activeElement === trigger;
-      setCapture(record);
-      setViewState("loaded");
-    } catch (loadError) {
-      if (controller.signal.aborted) return;
-      restoreFocus.current = document.activeElement === trigger;
-      setCapture(null);
-      if (loadError instanceof CaptureRequestError) {
-        if (loadError.status === 202) {
-          setViewState("pending");
-          return;
-        }
-        if (loadError.status === 404) {
-          setViewState("absent");
-          return;
-        }
-        if (loadError.status === 410) {
-          setViewState("purged");
-          return;
-        }
-      }
-      setError(loadError instanceof Error ? loadError.message : "抓包读取失败");
-      setViewState("error");
-    } finally {
-      if (pending.current === controller) pending.current = null;
-    }
-  };
+  const requestCapture = (signal: AbortSignal) => fetchCaptureRecord(entry.request_id, signal);
 
   return (
     <section ref={container} tabIndex={-1} className="log-detail-section is-wide is-capture" aria-labelledby={`${panelId}-title`}>
@@ -135,7 +126,7 @@ function CaptureViewer({ entry }: { entry: CaptureEntry }) {
           status={effectiveStatus}
           viewState={viewState}
           error={error}
-          onLoad={(event) => void loadCapture(event.currentTarget)}
+          onLoad={(event) => void load(event.currentTarget, requestCapture)}
         />
       )}
 
