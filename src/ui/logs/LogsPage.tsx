@@ -39,10 +39,12 @@ import {
 } from "./log-motion.js";
 import { LogDateRangeFilter, LogErrorFilterToggle, LogRouteStatusSelects, LogTimePresetButtons } from "./LogFilterControls.js";
 import { logAdvancedFilterLabels } from "./log-filter-summary.js";
+import { hasActiveLogFilters } from "./log-feed-query.js";
 import {
   ALL_HOSTS_FILTER,
   fetchLogPage,
   type HostFilterOption,
+  type LogFilterCriteria,
   logStatusKind
 } from "./log-utils.js";
 import { readOpenLogIdFromHash, writeOpenLogIdToHash, logFiltersToQuery, type LogFilterState } from "./log-filter-url.js";
@@ -261,7 +263,32 @@ export function LogsPage({
   const profileFilterLabel = (profileId: string | null) => profileId
     ? profileOptions?.find((option) => option.value === profileId)?.label ?? profileId
     : "未记录档案";
-  const hasActiveFilters = Boolean(drilldown) || responseModelFilter !== undefined || keyNameFilter !== undefined || outcomeFilter !== undefined || resultCategoryFilter !== undefined || endpointFilter !== undefined || statusCodeFilter !== undefined || errorSummaryFilter !== undefined || minDurationMs !== undefined || maxDurationMs !== undefined || minFirstTokenMs !== undefined || maxFirstTokenMs !== undefined || minPostFirstTokenMs !== undefined || maxPostFirstTokenMs !== undefined || minGenerationTps !== undefined || maxGenerationTps !== undefined || searchRecoveryFilter !== undefined || sceneFilter !== undefined || profileIdFilter !== undefined || routeFilter !== "all" || statusFilter !== "all" || hostFilter !== ALL_HOSTS_FILTER || searchFilter.trim().length > 0;
+  const criteria: LogFilterCriteria = {
+    route: routeFilter,
+    status: statusFilter,
+    host: hostFilter,
+    search: searchFilter,
+    responseModel: responseModelFilter,
+    keyName: keyNameFilter,
+    outcome: outcomeFilter,
+    resultCategory: resultCategoryFilter,
+    endpoint: endpointFilter,
+    statusCode: statusCodeFilter,
+    errorSummary: errorSummaryFilter,
+    minDurationMs,
+    maxDurationMs,
+    minFirstTokenMs,
+    maxFirstTokenMs,
+    minPostFirstTokenMs,
+    maxPostFirstTokenMs,
+    minGenerationTps,
+    maxGenerationTps,
+    searchRecovery: searchRecoveryFilter,
+    scene: sceneFilter,
+    profileId: profileIdFilter,
+    drilldown
+  };
+  const hasActiveFilters = hasActiveLogFilters(criteria);
   const advancedFilterSummary = [
     ...logAdvancedFilterLabels({
       responseModelFilter, keyNameFilter, profileIdFilter, profileOptions, outcomeFilter,
@@ -563,31 +590,7 @@ export function LogsPage({
 
   /** Filters shared by the shareable URL and the export payload; only `host` differs. */
   function selectedFilters(host: string): LogFilterState {
-    return {
-      route: routeFilter,
-      status: statusFilter,
-      host,
-      search: searchFilter,
-      ...(responseModelFilter !== undefined ? { responseModel: responseModelFilter } : {}),
-      ...(keyNameFilter !== undefined ? { keyName: keyNameFilter } : {}),
-      ...(profileIdFilter !== undefined ? { profileId: profileIdFilter } : {}),
-      ...(outcomeFilter !== undefined ? { outcome: outcomeFilter } : {}),
-      ...(resultCategoryFilter !== undefined ? { resultCategory: resultCategoryFilter } : {}),
-      ...(endpointFilter !== undefined ? { endpoint: endpointFilter } : {}),
-      ...(statusCodeFilter !== undefined ? { statusCode: statusCodeFilter } : {}),
-      ...(errorSummaryFilter !== undefined ? { errorSummary: errorSummaryFilter } : {}),
-      ...(minDurationMs !== undefined ? { minDurationMs } : {}),
-      ...(maxDurationMs !== undefined ? { maxDurationMs } : {}),
-      ...(minFirstTokenMs !== undefined ? { minFirstTokenMs } : {}),
-      ...(maxFirstTokenMs !== undefined ? { maxFirstTokenMs } : {}),
-      ...(minPostFirstTokenMs !== undefined ? { minPostFirstTokenMs } : {}),
-      ...(maxPostFirstTokenMs !== undefined ? { maxPostFirstTokenMs } : {}),
-      ...(minGenerationTps !== undefined ? { minGenerationTps } : {}),
-      ...(maxGenerationTps !== undefined ? { maxGenerationTps } : {}),
-      ...(searchRecoveryFilter !== undefined ? { searchRecovery: searchRecoveryFilter } : {}),
-      ...(sceneFilter !== undefined ? { scene: sceneFilter } : {}),
-      ...(drilldown ? { drilldown } : {})
-    };
+    return { ...criteria, host };
   }
 
   function exportFilters(): LogExportFilters {
@@ -596,33 +599,7 @@ export function LogsPage({
 
   /** Current filters in the /api/logs/recent query vocabulary, for cursor paging. */
   function exportAllQuery() {
-    return {
-      route: routeFilter,
-      status: statusFilter,
-      host: hostFilter,
-      search: searchFilter,
-      responseModel: responseModelFilter,
-      keyName: keyNameFilter,
-      outcome: outcomeFilter,
-      resultCategory: resultCategoryFilter,
-      endpoint: endpointFilter,
-      statusCode: statusCodeFilter,
-      errorSummary: errorSummaryFilter,
-      minDurationMs,
-      maxDurationMs,
-      minFirstTokenMs,
-      maxFirstTokenMs,
-      minPostFirstTokenMs,
-      maxPostFirstTokenMs,
-      minGenerationTps,
-      maxGenerationTps,
-      searchRecovery: searchRecoveryFilter,
-      scene: sceneFilter,
-      profileId: profileIdFilter,
-      drilldown,
-      limit: LOG_EXPORT_ALL_PAGE_SIZE,
-      offset: 0
-    };
+    return { ...criteria, limit: LOG_EXPORT_ALL_PAGE_SIZE, offset: 0 };
   }
 
   async function exportAllLogs(format: "csv" | "json") {

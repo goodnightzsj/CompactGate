@@ -19,6 +19,13 @@ const OPTIONAL_FILTER_KEYS = [
   "searchRecovery", "scene", "profileId"
 ] as const satisfies readonly (keyof LogFilterCriteria)[];
 
+/** Any active filter, using the toolbar's trimmed-search rule (whitespace is not a search). */
+export function hasActiveLogFilters(filters: LogFilterCriteria): boolean {
+  return filters.route !== "all" || filters.status !== "all" ||
+    filters.host !== ALL_HOSTS_FILTER || filters.search.trim().length > 0 ||
+    Boolean(filters.drilldown) || OPTIONAL_FILTER_KEYS.some((key) => filters[key] !== undefined);
+}
+
 export function isUnfilteredQuery(query: LogPageQuery): boolean {
   return query.route === "all" && query.status === "all" &&
     query.host === ALL_HOSTS_FILTER && query.search === "" &&

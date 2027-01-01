@@ -1,3 +1,12 @@
+## 2027-01-01 · 日志页复用单一筛选条件对象（Round 173）
+
+`LogsPage` 把 20 个筛选 props 重复拼装成三份对象（`hasActiveFilters` 长布尔表达式、`selectedFilters` 的 20 段条件展开、`exportAllQuery` 的 23 字段字面量），`useLogFeed` 又把已经成型的 `requestedQuery` 逐字段复制成新的 `query` 对象。
+
+- `src/ui/logs/log-feed-query.ts`（+7，61 → 68 行）：新增 `hasActiveLogFilters(filters: LogFilterCriteria)`，按工具栏的 `trim()` 搜索规则结合 `OPTIONAL_FILTER_KEYS` 判断是否存在激活筛选。
+- `src/ui/logs/LogsPage.tsx`（−23，1370 → 1347 行）：组件内构造一次 `criteria: LogFilterCriteria`；`hasActiveFilters` 改为 `hasActiveLogFilters(criteria)`；`selectedFilters(host)` 改为 `{ ...criteria, host }`；`exportAllQuery()` 改为 `{ ...criteria, limit: LOG_EXPORT_ALL_PAGE_SIZE, offset: 0 }`。
+- `src/ui/hooks/useLogFeed.ts`（−25，740 → 715 行）：删除 `requestedQuery` 的 24 行逐字段复制，直接使用 `requestedQuery` 作为 `query`。
+- 行为不变：`logFiltersToQuery`、`logPageQueryKey`、导出与保存视图比较逻辑对 `undefined` 字段的处理与旧对象一致；13 个日志相关 UI 测试文件 146 项通过。
+
 ## 2027-01-01 · 日志查询键与筛选 URL 解析去重（Round 172）
 
 Round 171 把实时合并改为 `LogFilterCriteria` 对象后，查询层仍有两处按字段逐个枚举的重复实现：`log-feed-query.ts` 的 `isUnfilteredQuery` 与 `logPageQueryKey` 各自列出全部 19 个可选筛选字段，`log-filter-url.ts` 的 `readLogFiltersFromHash` 有 8 段相同的正整数参数解析。

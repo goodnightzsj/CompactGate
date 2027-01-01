@@ -237,32 +237,7 @@ export function useLogFeed({
     pendingMoreLoadRef.current = null;
     isLoadingMoreLogsRef.current = false;
     setIsLoadingMoreLogs(false);
-    const query: LogPageQuery = {
-      route: requestedQuery.route,
-      status: requestedQuery.status,
-      host: requestedQuery.host,
-      search: requestedQuery.search,
-      responseModel: requestedQuery.responseModel,
-      keyName: requestedQuery.keyName,
-      outcome: requestedQuery.outcome,
-      resultCategory: requestedQuery.resultCategory,
-      endpoint: requestedQuery.endpoint,
-      statusCode: requestedQuery.statusCode,
-      errorSummary: requestedQuery.errorSummary,
-      minDurationMs: requestedQuery.minDurationMs,
-      maxDurationMs: requestedQuery.maxDurationMs,
-      minFirstTokenMs: requestedQuery.minFirstTokenMs,
-      maxFirstTokenMs: requestedQuery.maxFirstTokenMs,
-      minPostFirstTokenMs: requestedQuery.minPostFirstTokenMs,
-      maxPostFirstTokenMs: requestedQuery.maxPostFirstTokenMs,
-      minGenerationTps: requestedQuery.minGenerationTps,
-      maxGenerationTps: requestedQuery.maxGenerationTps,
-      searchRecovery: requestedQuery.searchRecovery,
-      scene: requestedQuery.scene,
-      profileId: requestedQuery.profileId,
-      drilldown: requestedQuery.drilldown,
-      limit: logPageLimit
-    };
+    const query: LogPageQuery = requestedQuery;
     isLoadingLogsRef.current = true;
     const pendingLoad: PendingLogLoad = {
       controller: new AbortController(),
