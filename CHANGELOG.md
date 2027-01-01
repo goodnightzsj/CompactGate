@@ -1,3 +1,15 @@
+## 2027-01-01 · 统计百分位引擎数组行与原生排序 + 模型选项复用（Round 174）
+
+统计快照的百分位扫描把范围内全部日志以命名对象行读入 JS（10 万行约 165ms），再按 4 个样本列 × 5 个分区做 Map 查找与比较器排序（约 130ms）；快照 SQL 在无模型筛选时还额外执行一条与 `model` 分支同分组键的 `model_option` 分支（约 17ms）。
+
+- `src/server/logger-analytics-percentiles.ts`（+50 / −24，192 → 218 行）：`readSnapshotPercentiles` 的扫描语句启用 `statement.setReturnArrays(true)`（Node 22.16+），按列下标读取行；分区桶改为 4 元组数组并按行惰性查找一次 Map（保持旧插入顺序）；`percentilePair` 改用 `Float64Array.from(values).sort()` 原生数值排序（排名公式不变）；小时键按 `hour` 值缓存，避免每行重复拼接模板字符串。
+- `src/server/logger-analytics-sql.ts`（+6 / −12，464 → 458 行）：删除 `statsSnapshotSql` 的 `model_option` 分支；`model` 分支在 `includeModelOptions`（无模型筛选）时去掉 `LIMIT 12`，返回按 `requests DESC, key1` 排序的全部模型分组。
+- `src/server/logger-analytics.ts`（+9 / −6，815 → 818 行）：`model_options` 直接由 `model` 行派生（仍按 `compareModelOptions` 排序），`by_model` 取前 12 行（保留 SQLite 排序与 NULL 优先平局规则）；有模型筛选时继续走 `modelOptionsSql`。
+- `package.json` / `package-lock.json`：`engines.node` 由 `>=22.15` 提升为 `>=22.16`（`setReturnArrays` 自 v22.16.0 提供）。
+- 新增测试：`test/log-stats-reader.test.ts`（+27）覆盖 15 个模型下 `by_model` 为 Top 12、`model_options` 列出全部模型（含模型筛选与 usage 视图）。
+- 行为不变：42 组选项（4 种日历时区含 DST 与半时区 × 默认 / `compare=previous` / usage / model 指定、null、空串 / 组合作用域 / profile 与 profile=null / 短范围 / 空范围）的 `readLogStats` 输出与旧实现逐字段一致。
+- 性能（10 万行 / 30 天，`calendar_tz` + `compare=previous`，同进程交替 A/B）：`readLogStats` 中位 910.8ms → 812.4ms（约 −11%）；`readSnapshotPercentiles` 200.3ms → 129.2ms（约 −35%）；快照语句移除 `model_option` 分支 557.4ms → 538.6ms。
+
 ## 2027-01-01 · 日志页复用单一筛选条件对象（Round 173）
 
 `LogsPage` 把 20 个筛选 props 重复拼装成三份对象（`hasActiveFilters` 长布尔表达式、`selectedFilters` 的 20 段条件展开、`exportAllQuery` 的 23 字段字面量），`useLogFeed` 又把已经成型的 `requestedQuery` 逐字段复制成新的 `query` 对象。

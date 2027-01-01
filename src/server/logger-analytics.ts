@@ -148,7 +148,7 @@ function readStatsSnapshot(db: DatabaseSync, options: LogStatsOptions): LogAnaly
   const trend = rows.filter(row => row.dimension === "trend");
   const routes = rows.filter(row => row.dimension === "route");
   const hosts = rows.filter(row => row.dimension === "host");
-  const models = rows.filter(row => row.dimension === "model");
+  const modelRows = rows.filter(row => row.dimension === "model");
   const endpoints = rows.filter(row => row.dimension === "endpoint");
   const statuses = rows.filter(row => row.dimension === "status");
   const credentials = rows.filter(row => row.dimension === "credential");
@@ -172,12 +172,12 @@ function readStatsSnapshot(db: DatabaseSync, options: LogStatsOptions): LogAnaly
   // The model picker keeps every model in the current scope so switching
   // models never requires clearing the filter first; only the model filter
   // itself is dropped from this lightweight aggregate. Without a model filter
-  // the snapshot's analytics_rows already covers that scope, so the
-  // model_option branch rides the same materialized scan instead of a second
-  // request_logs pass.
+  // the snapshot's model branch already returns every model group ordered by
+  // requests, so the picker list is derived from those rows (and the first 12
+  // stay by_model); with a model filter the branch is capped at 12 and the
+  // picker runs its own lightweight aggregate without the model condition.
   const modelOptions = options.model === undefined
-    ? rows.filter(row => row.dimension === "model_option")
-      .map(row => ({ model: readString(row.key1), requests: readNumber(row.requests) }))
+    ? modelRows.map(row => ({ model: readString(row.key1), requests: readNumber(row.requests) }))
     : (() => {
       const modelOptionFilter = statsScopeFilter({
         route: options.route,
@@ -190,6 +190,9 @@ function readStatsSnapshot(db: DatabaseSync, options: LogStatsOptions): LogAnaly
         .map(row => ({ model: readString(row.model), requests: readNumber(row.requests) }));
     })();
   modelOptions.sort(compareModelOptions);
+  // The model branch is ordered by requests DESC, key1 (SQLite NULL-first ties)
+  // and capped at 12 unless the picker list above rides the same rows.
+  const models = modelRows.slice(0, 12);
 
   const common = {
     generated_at: generatedAt,

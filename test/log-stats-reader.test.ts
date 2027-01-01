@@ -304,6 +304,33 @@ describe("log statistics reader", () => {
     expect(all.model_options).toEqual(full.model_options);
   });
 
+  it("lists every model option while by_model keeps the top 12 groups", async () => {
+    const { writer } = await fixture();
+    writer.exec("DELETE FROM request_logs;");
+    const insert = writer.prepare(`
+      INSERT INTO request_logs(time, route, method, path, status, duration_ms, upstream_host, request_id, response_model, response_model_source)
+      VALUES ('2026-08-07T00:00:00.000Z', 'primary', 'POST', '/v1/responses', 200, 10, 'fixture.invalid', ?, ?, 'upstream')
+    `);
+    for (let model = 1; model <= 15; model++) {
+      for (let n = 0; n < model; n++) insert.run(`model-${model}-${n}`, `model-${model}`);
+    }
+    const full = readLogStats(writer, range);
+    const options = full.model_options ?? [];
+    expect(full.by_model.map((row) => [row.model, row.requests])).toEqual(
+      Array.from({ length: 12 }, (_, index) => [`model-${15 - index}`, 15 - index])
+    );
+    expect(options).toHaveLength(15);
+    expect(options.slice(0, 3)).toEqual([
+      { model: "model-15", requests: 15 },
+      { model: "model-14", requests: 14 },
+      { model: "model-13", requests: 13 }
+    ]);
+    const scoped = readLogStats(writer, { ...range, model: "model-3" });
+    expect(scoped.by_model.map((row) => [row.model, row.requests])).toEqual([["model-3", 3]]);
+    expect(scoped.model_options).toEqual(options);
+    expect(readLogStats(writer, { ...range, view: "usage" }).model_options).toEqual(options);
+  });
+
   it("groups the full stats snapshot by routing profile and scopes every aggregate by profile", async () => {
     const { writer } = await fixture();
     writer.exec("DELETE FROM request_logs;");

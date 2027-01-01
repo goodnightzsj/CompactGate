@@ -51,6 +51,8 @@ export interface SnapshotPercentiles {
   byEndpoint: Map<string | null, PercentileSet>;
 }
 
+// The scan selects the four sample columns in this order, so a bucket is a
+// tuple of four sample lists indexed like this list.
 const PERCENTILE_COLUMNS: readonly PercentileColumn[] = [
   "duration_ms",
   "first_token_ms",
@@ -63,10 +65,10 @@ const PERCENTILE_COLUMNS: readonly PercentileColumn[] = [
 const VALID_DURATION_SQL = "typeof(duration_ms) IN ('integer', 'real') AND duration_ms >= 0";
 const VALID_FIRST_TOKEN_SQL = "typeof(first_token_ms) IN ('integer', 'real') AND first_token_ms >= 0";
 
-type MetricSamples = Record<PercentileColumn, number[]>;
+type MetricSamples = [number[], number[], number[], number[]];
 
 function emptyMetricSamples(): MetricSamples {
-  return { duration_ms: [], first_token_ms: [], post_first_token_ms: [], generation_tps: [] };
+  return [[], [], [], []];
 }
 
 function emptyPercentileSet(): PercentileSet {
@@ -80,19 +82,20 @@ function emptyPercentileSet(): PercentileSet {
 
 // Same rank formula the SQL window engine used: the one-based position
 // CAST(samples * p + 0.999999 AS INTEGER) in ascending order, which is
-// ceil(samples * p) for the two fixed fractions.
+// ceil(samples * p) for the two fixed fractions. The native typed-array sort
+// orders the scanned numbers without a comparator call per comparison.
 function percentilePair(values: number[]): PercentilePair | null {
   if (values.length === 0) return null;
-  values.sort((left, right) => left - right);
-  const at = (fraction: number) => values[Math.floor(values.length * fraction + 0.999999) - 1];
+  const sorted = Float64Array.from(values).sort();
+  const at = (fraction: number) => sorted[Math.floor(sorted.length * fraction + 0.999999) - 1];
   return { p50: at(0.5), p95: at(0.95) };
 }
 
 function percentileSet(samples: MetricSamples): PercentileSet {
   const set = emptyPercentileSet();
-  for (const column of PERCENTILE_COLUMNS) {
-    const pair = percentilePair(samples[column]);
-    if (pair) set[column] = { ...pair, samples: samples[column].length };
+  for (let index = 0; index < PERCENTILE_COLUMNS.length; index++) {
+    const pair = percentilePair(samples[index]);
+    if (pair) set[PERCENTILE_COLUMNS[index]] = { ...pair, samples: samples[index].length };
   }
   return set;
 }
@@ -101,9 +104,9 @@ function trendBuckets(samples: Map<string, MetricSamples>): Map<string, TrendPer
   const buckets = new Map<string, TrendPercentileBucket>();
   for (const [key, metricSamples] of samples) {
     const bucket: TrendPercentileBucket = {};
-    for (const column of PERCENTILE_COLUMNS) {
-      const pair = percentilePair(metricSamples[column]);
-      if (pair) bucket[column] = pair;
+    for (let index = 0; index < PERCENTILE_COLUMNS.length; index++) {
+      const pair = percentilePair(metricSamples[index]);
+      if (pair) bucket[PERCENTILE_COLUMNS[index]] = pair;
     }
     buckets.set(key, bucket);
   }
@@ -158,27 +161,50 @@ export function readSnapshotPercentiles(
   // calendar.offsetSql placeholders appear in the SELECT list before the WHERE
   // placeholders, so its params are bound first; the scope filter binds after
   // the range placeholders.
-  const rows = db.prepare(percentileScanSql(filter.sql, calendar?.offsetSql ?? null, includeDimensions))
-    .all(...(calendar ? calendar.params : []), from, to, ...filter.params) as Array<Record<string, unknown>>;
+  const statement = db.prepare(percentileScanSql(filter.sql, calendar?.offsetSql ?? null, includeDimensions));
+  // This scan returns one row per matching log; array rows (Node 22.16+) skip
+  // constructing a named object for every row, and the partition buckets are
+  // looked up once per row instead of once per sample column.
+  statement.setReturnArrays(true);
+  const rows = statement.all(
+    ...(calendar ? calendar.params : []), from, to, ...filter.params
+  ) as unknown as unknown[][];
   const range = emptyMetricSamples();
   const hourly = new Map<string, MetricSamples>();
   const daily = new Map<string, MetricSamples>();
   const byModel = new Map<string | null, MetricSamples>();
   const byEndpoint = new Map<string | null, MetricSamples>();
+  const hourKeys = new Map<string, string>();
+  const sampleStart = includeDimensions ? 4 : 2;
   for (const row of rows) {
-    const hourKey = `${String(row.hour)}:00:00.000Z`;
-    const dayKey = calendar ? String(row.day) : null;
-    const modelKey = includeDimensions ? partitionKey(row.model_key) : null;
-    const endpointKey = includeDimensions ? partitionKey(row.endpoint_key) : null;
-    for (const column of PERCENTILE_COLUMNS) {
-      const value = row[column];
+    const rawHour = String(row[0]);
+    let hourKey = hourKeys.get(rawHour);
+    if (hourKey === undefined) {
+      hourKey = `${rawHour}:00:00.000Z`;
+      hourKeys.set(rawHour, hourKey);
+    }
+    const dayKey = calendar ? String(row[1]) : null;
+    const modelKey = includeDimensions ? partitionKey(row[2]) : null;
+    const endpointKey = includeDimensions ? partitionKey(row[3]) : null;
+    let hourSamples: MetricSamples | null = null;
+    let daySamples: MetricSamples | null = null;
+    let modelSamples: MetricSamples | null = null;
+    let endpointSamples: MetricSamples | null = null;
+    for (let index = 0; index < PERCENTILE_COLUMNS.length; index++) {
+      const value = row[sampleStart + index];
       if (typeof value !== "number") continue;
-      range[column].push(value);
-      metricBucket(hourly, hourKey)[column].push(value);
-      if (dayKey !== null) metricBucket(daily, dayKey)[column].push(value);
+      range[index].push(value);
+      if (hourSamples === null) hourSamples = metricBucket(hourly, hourKey);
+      hourSamples[index].push(value);
+      if (dayKey !== null) {
+        if (daySamples === null) daySamples = metricBucket(daily, dayKey);
+        daySamples[index].push(value);
+      }
       if (includeDimensions) {
-        metricBucket(byModel, modelKey)[column].push(value);
-        metricBucket(byEndpoint, endpointKey)[column].push(value);
+        if (modelSamples === null) modelSamples = metricBucket(byModel, modelKey);
+        modelSamples[index].push(value);
+        if (endpointSamples === null) endpointSamples = metricBucket(byEndpoint, endpointKey);
+        endpointSamples[index].push(value);
       }
     }
   }
