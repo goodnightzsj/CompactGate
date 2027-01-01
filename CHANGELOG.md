@@ -1,3 +1,11 @@
+## 2027-01-01 · 日志查询键与筛选 URL 解析去重（Round 172）
+
+Round 171 把实时合并改为 `LogFilterCriteria` 对象后，查询层仍有两处按字段逐个枚举的重复实现：`log-feed-query.ts` 的 `isUnfilteredQuery` 与 `logPageQueryKey` 各自列出全部 19 个可选筛选字段，`log-filter-url.ts` 的 `readLogFiltersFromHash` 有 8 段相同的正整数参数解析。
+
+- `src/ui/logs/log-feed-query.ts`（−13，74 → 61 行）：新增 `OPTIONAL_FILTER_KEYS`（按原 query key 编码顺序列出 18 个可选字段，`satisfies readonly (keyof LogFilterCriteria)[]`）；`isUnfilteredQuery` 改为 `!query.drilldown && OPTIONAL_FILTER_KEYS.every(key => query[key] === undefined)`，`logPageQueryKey` 由该列表生成同样的编码数组（`undefined` → `[]`），键字符串与旧实现逐字节一致。
+- `src/ui/logs/log-filter-url.ts`（−17，228 → 211 行）：新增 `positiveIntParam(params, name)`（`/^\d+$/` + 安全整数 + `>= 1`），替换 `min/max_duration_ms`、`min/max_first_token_ms`、`min/max_post_first_token_ms`、`min/max_generation_tps` 八段重复解析；非法/零/非数字输入继续被忽略。
+- 行为不变：查询键、未筛选判断与 URL 参数解析语义保持一致；`test/ui-log-feed.test.tsx`、`test/ui-log-filter-url.test.tsx`、`test/ui-log-filter-toolbar.test.tsx`、`test/log-filter-summary.test.ts`、`test/ui-stats-lifecycle.test.tsx`、`test/ui-log-live-pause.test.tsx`、`test/ui-studio-live-state.test.tsx` 7 文件 116 用例通过。
+
 ## 2027-01-01 · 实时日志合并改为筛选条件对象（Round 171）
 
 `mergeLiveLogPage`、`replayLiveLogEvents` 与 `logEntryMatchesFilter` 以 20～26 个位置参数传递筛选条件（且 `mergeLiveLogPage` 内部把同一长参数列表重复传 5 次），调用方与测试不得不用 `undefined` 占位（测试里甚至用 18 个 `undefined` 的 `LIVE_ARGS` 数组和注释说明槽位），新增筛选维度容易错位。

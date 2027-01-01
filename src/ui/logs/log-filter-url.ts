@@ -24,6 +24,13 @@ function isLogStatusKind(value: string | null): value is LogStatusKind {
   return value === "normal" || value === "error";
 }
 
+function positiveIntParam(params: URLSearchParams, name: string): number | undefined {
+  const raw = params.get(name);
+  if (!raw || !/^\d+$/.test(raw)) return undefined;
+  const parsed = Number(raw);
+  return Number.isSafeInteger(parsed) && parsed >= 1 ? parsed : undefined;
+}
+
 /** Reads the filter query out of a hash such as `#logs?route=claude&q=timeout`. */
 export function readLogFiltersFromHash(hash: string): LogFilterState {
   const params = hashQuery(hash);
@@ -68,46 +75,22 @@ export function readLogFiltersFromHash(hash: string): LogFilterState {
   }
   const errorSummary = params.get("error_summary");
   if (errorSummary && errorSummary.trim()) state.errorSummary = errorSummary.trim();
-  const minDuration = params.get("min_duration_ms");
-  if (minDuration && /^\d+$/.test(minDuration)) {
-    const parsed = Number(minDuration);
-    if (Number.isSafeInteger(parsed) && parsed >= 1) state.minDurationMs = parsed;
-  }
-  const maxDuration = params.get("max_duration_ms");
-  if (maxDuration && /^\d+$/.test(maxDuration)) {
-    const parsed = Number(maxDuration);
-    if (Number.isSafeInteger(parsed) && parsed >= 1) state.maxDurationMs = parsed;
-  }
-  const minFirstToken = params.get("min_first_token_ms");
-  if (minFirstToken && /^\d+$/.test(minFirstToken)) {
-    const parsed = Number(minFirstToken);
-    if (Number.isSafeInteger(parsed) && parsed >= 1) state.minFirstTokenMs = parsed;
-  }
-  const maxFirstToken = params.get("max_first_token_ms");
-  if (maxFirstToken && /^\d+$/.test(maxFirstToken)) {
-    const parsed = Number(maxFirstToken);
-    if (Number.isSafeInteger(parsed) && parsed >= 1) state.maxFirstTokenMs = parsed;
-  }
-  const minPostFirstToken = params.get("min_post_first_token_ms");
-  if (minPostFirstToken && /^\d+$/.test(minPostFirstToken)) {
-    const parsed = Number(minPostFirstToken);
-    if (Number.isSafeInteger(parsed) && parsed >= 1) state.minPostFirstTokenMs = parsed;
-  }
-  const maxPostFirstToken = params.get("max_post_first_token_ms");
-  if (maxPostFirstToken && /^\d+$/.test(maxPostFirstToken)) {
-    const parsed = Number(maxPostFirstToken);
-    if (Number.isSafeInteger(parsed) && parsed >= 1) state.maxPostFirstTokenMs = parsed;
-  }
-  const minGenerationTps = params.get("min_generation_tps");
-  if (minGenerationTps && /^\d+$/.test(minGenerationTps)) {
-    const parsed = Number(minGenerationTps);
-    if (Number.isSafeInteger(parsed) && parsed >= 1) state.minGenerationTps = parsed;
-  }
-  const maxGenerationTps = params.get("max_generation_tps");
-  if (maxGenerationTps && /^\d+$/.test(maxGenerationTps)) {
-    const parsed = Number(maxGenerationTps);
-    if (Number.isSafeInteger(parsed) && parsed >= 1) state.maxGenerationTps = parsed;
-  }
+  const minDurationMs = positiveIntParam(params, "min_duration_ms");
+  if (minDurationMs !== undefined) state.minDurationMs = minDurationMs;
+  const maxDurationMs = positiveIntParam(params, "max_duration_ms");
+  if (maxDurationMs !== undefined) state.maxDurationMs = maxDurationMs;
+  const minFirstTokenMs = positiveIntParam(params, "min_first_token_ms");
+  if (minFirstTokenMs !== undefined) state.minFirstTokenMs = minFirstTokenMs;
+  const maxFirstTokenMs = positiveIntParam(params, "max_first_token_ms");
+  if (maxFirstTokenMs !== undefined) state.maxFirstTokenMs = maxFirstTokenMs;
+  const minPostFirstTokenMs = positiveIntParam(params, "min_post_first_token_ms");
+  if (minPostFirstTokenMs !== undefined) state.minPostFirstTokenMs = minPostFirstTokenMs;
+  const maxPostFirstTokenMs = positiveIntParam(params, "max_post_first_token_ms");
+  if (maxPostFirstTokenMs !== undefined) state.maxPostFirstTokenMs = maxPostFirstTokenMs;
+  const minGenerationTps = positiveIntParam(params, "min_generation_tps");
+  if (minGenerationTps !== undefined) state.minGenerationTps = minGenerationTps;
+  const maxGenerationTps = positiveIntParam(params, "max_generation_tps");
+  if (maxGenerationTps !== undefined) state.maxGenerationTps = maxGenerationTps;
   const searchRecovery = params.get("search_recovery");
   if (searchRecovery && isLogSearchRecoveryFilter(searchRecovery)) state.searchRecovery = searchRecovery;
   const scene = params.get("scene");
