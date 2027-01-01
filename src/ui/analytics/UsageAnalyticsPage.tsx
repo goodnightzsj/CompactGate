@@ -1,6 +1,6 @@
 import { useMemo, useState, type RefObject } from "react";
 import type { StudioPage } from "../app-types.js";
-import type { ClaudeScene, LogDrilldownFilter, LogStatsSnapshot, LogStatusKind, RouteKind } from "../../shared/types.js";
+import type { LogDrilldownTarget, LogStatsSnapshot } from "../../shared/types.js";
 import { formatCompactMetricNumber, formatDurationMs, formatMetricNumber } from "../shared/format.js";
 import { AnalyticsTokenBreakdownChart } from "./AnalyticsCharts.js";
 import {
@@ -58,7 +58,7 @@ export function UsageAnalyticsPage({ preferences, onPreferencesChange, onNavigat
   preferences: UsagePreferences | null;
   onPreferencesChange: (preferences: UsagePreferences) => void;
   onNavigate: (page: StudioPage) => void;
-  onOpenLogs: (filter: LogDrilldownFilter & { host?: string; endpoint?: string; scene?: ClaudeScene; route?: RouteKind; profile_id?: string | null; status?: LogStatusKind }) => void;
+  onOpenLogs: (filter: LogDrilldownTarget) => void;
   snapshot?: RefObject<AnalyticsSnapshotCache<"usage"> | null>;
   profileOptions?: readonly AnalyticsProfileOption[];
 }) {

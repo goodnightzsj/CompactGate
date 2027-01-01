@@ -1,3 +1,12 @@
+## 2027-01-01 · 共享日志下钻目标类型（Round 178）
+
+分析页下钻到日志页的「时间范围 + 可选精确筛选补丁」类型在 `StudioPageOutlet.tsx`（本地 `LogDrilldownTarget`）、`AnalyticsDashboardPage.tsx` 与 `UsageAnalyticsPage.tsx`（`onOpenLogs` 内联展开）三处重复定义，新增筛选维度时容易漏改。
+
+- `src/shared/types-logs.ts`（+29，681 → 710 行）：导入 `LogSearchRecoveryFilter`，在 `LogDrilldownFilter` 后新增导出类型 `LogDrilldownTarget`（`LogDrilldownFilter & { host?, search?, keyName?, outcome?, resultCategory?, endpoint?, statusCode?, errorSummary?, min/maxDurationMs?, min/maxFirstTokenMs?, min/maxPostFirstTokenMs?, min/maxGenerationTps?, searchRecovery?, scene?, route?, profile_id?, status? }`），注释说明省略字段在日志页重置为默认值、字段集合对应日志页全部筛选维度。
+- `src/ui/app/StudioPageOutlet.tsx`（−25，215 → 190 行）：删除本地类型定义，改为导入共享 `LogDrilldownTarget`。
+- `src/ui/analytics/AnalyticsDashboardPage.tsx`、`src/ui/analytics/UsageAnalyticsPage.tsx`（行数不变）：`onOpenLogs: (filter: LogDrilldownTarget) => void`，删除仅用于内联类型的导入。
+- 行为不变：运行时下钻处理器（`useStudioPageModels.ts` 的字段解构与 `logFeed.set*` 调用）未改动；20 个 UI 测试文件 248 用例通过。
+
 ## 2027-01-01 · 摘要比较路径改用仅范围百分位扫描（Round 177）
 
 `readSummary` 在未传入预计算百分位时（`compare=previous` 的上一周期摘要、概览近 5 分钟摘要）调用 `readSnapshotPercentiles(..., null, false)` 只取 `.range`，却仍读取 `hour` 列、构造小时键并分组小时桶（10 万行实测 77.4ms，仅范围扫描 53.5ms）。

@@ -6,7 +6,7 @@ import type {
   ResponseModelSource, RouteKind, StreamOutcome
 } from "./types-core.js";
 import type {
-  WebSearchRecoveryLog, WebSearchRecoveryReason
+  LogSearchRecoveryFilter, WebSearchRecoveryLog, WebSearchRecoveryReason
 } from "./types-config.js";
 
 /** One source-stream attempt's measurements; never an additional billing counter. */
@@ -280,6 +280,35 @@ export interface LogDrilldownFilter {
   /** Omitted means all models; null selects the unobserved/unavailable group. */
   model?: string | null;
 }
+
+/**
+ * Analytics drilldown target: the time range plus an optional exact filter
+ * patch. Omitted filter fields reset to their defaults on the logs page; the
+ * field set mirrors every log-page filter dimension.
+ */
+export type LogDrilldownTarget = LogDrilldownFilter & {
+  host?: string;
+  search?: string;
+  keyName?: string | null;
+  outcome?: StreamOutcome | null;
+  resultCategory?: RequestResultCategory | null;
+  endpoint?: string;
+  statusCode?: number;
+  errorSummary?: string;
+  minDurationMs?: number;
+  maxDurationMs?: number;
+  minFirstTokenMs?: number;
+  maxFirstTokenMs?: number;
+  minPostFirstTokenMs?: number;
+  maxPostFirstTokenMs?: number;
+  minGenerationTps?: number;
+  maxGenerationTps?: number;
+  searchRecovery?: LogSearchRecoveryFilter;
+  scene?: ClaudeScene;
+  route?: RouteKind;
+  profile_id?: string | null;
+  status?: LogStatusKind;
+};
 
 export interface RequestLogPage {
   /** Highest persisted insert ID in this snapshot, across all filters. */

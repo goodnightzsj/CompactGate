@@ -1,6 +1,6 @@
 import { Component, Suspense, useRef, useState, type ComponentProps, type ReactNode } from "react";
 import type { StudioPage } from "../app-types.js";
-import type { ClaudeScene, LogDrilldownFilter, LogSearchRecoveryFilter, LogStatusKind, RequestLogEntry, RequestResultCategory, RouteKind, StreamOutcome } from "../../shared/types.js";
+import type { LogDrilldownTarget, RequestLogEntry, RouteKind } from "../../shared/types.js";
 import type { LogSampleGroupTarget } from "../logs/LogSampleGroups.js";
 import { DashboardPage } from "../dashboard/DashboardPage.js";
 import type { ConfigDisplayScope } from "../config/ConfigPage.js";
@@ -22,31 +22,6 @@ import {
   RoutesPage,
   UsageAnalyticsPage
 } from "./studio-page-chunks.js";
-
-/** Drilldown target shared by analytics clicks: a time range plus optional exact filters. */
-type LogDrilldownTarget = LogDrilldownFilter & {
-  host?: string;
-  search?: string;
-  keyName?: string | null;
-  outcome?: StreamOutcome | null;
-  resultCategory?: RequestResultCategory | null;
-  endpoint?: string;
-  statusCode?: number;
-  errorSummary?: string;
-  minDurationMs?: number;
-  maxDurationMs?: number;
-  minFirstTokenMs?: number;
-  maxFirstTokenMs?: number;
-  minPostFirstTokenMs?: number;
-  maxPostFirstTokenMs?: number;
-  minGenerationTps?: number;
-  maxGenerationTps?: number;
-  searchRecovery?: LogSearchRecoveryFilter;
-  scene?: ClaudeScene;
-  route?: RouteKind;
-  profile_id?: string | null;
-  status?: LogStatusKind;
-};
 
 export type StudioPageOutletProps = {
   configPage: Omit<ComponentProps<typeof ConfigPage>, "displayScope" | "onDisplayScopeChange">;

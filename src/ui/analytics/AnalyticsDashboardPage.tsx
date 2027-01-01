@@ -1,6 +1,6 @@
 import { useMemo, useState, type RefObject } from "react";
 import type { StudioPage } from "../app-types.js";
-import type { ClaudeScene, LogDrilldownFilter, LogSearchRecoveryFilter, LogStatsSnapshot, LogStatusKind, RequestResultCategory, RouteKind, StreamOutcome } from "../../shared/types.js";
+import type { LogDrilldownTarget, LogStatsSnapshot } from "../../shared/types.js";
 import { CLAUDE_SCENE_LABELS } from "../../shared/claude-scheduling.js";
 import { streamOutcomeLabel } from "../../shared/stream-outcome.js";
 import { requestResultCategoryLabel } from "../../shared/result-category.js";
@@ -122,7 +122,7 @@ export function AnalyticsDashboardPage({ preferences, onPreferencesChange, onNav
   preferences: AnalyticsPreferences | null;
   onPreferencesChange: (preferences: AnalyticsPreferences) => void;
   onNavigate: (page: StudioPage) => void;
-  onOpenLogs: (filter: LogDrilldownFilter & { host?: string; search?: string; keyName?: string | null; outcome?: StreamOutcome | null; resultCategory?: RequestResultCategory | null; endpoint?: string; statusCode?: number; errorSummary?: string; minDurationMs?: number; maxDurationMs?: number; minFirstTokenMs?: number; maxFirstTokenMs?: number; minPostFirstTokenMs?: number; maxPostFirstTokenMs?: number; minGenerationTps?: number; maxGenerationTps?: number; searchRecovery?: LogSearchRecoveryFilter; scene?: ClaudeScene; route?: RouteKind; profile_id?: string | null; status?: LogStatusKind }) => void;
+  onOpenLogs: (filter: LogDrilldownTarget) => void;
   onOpenLog?: (requestId: string) => void;
   snapshot?: RefObject<AnalyticsSnapshotCache | null>;
   profileOptions?: readonly AnalyticsProfileOption[];
