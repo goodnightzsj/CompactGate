@@ -1,9 +1,9 @@
 import type { DatabaseSync } from "node:sqlite";
 import type { RequestLogEntry } from "../shared/types.js";
 import {
-  LOG_STANDALONE_ERROR_SQL,
+  LOG_STATUS_SQL,
   LOG_TOKEN_FIELDS,
-  logStandaloneErrorSql,
+  logStatusSql,
   rowToLogEntry
 } from "./logger-helpers.js";
 
@@ -100,8 +100,8 @@ export const PROVIDER_STATE_RECOVERY_EVIDENCE_SCHEMA_SQL = `
     ON provider_state_recovery_evidence(expires_at);
 `;
 
-const insertedLogStatusSql = `CASE WHEN ${logStandaloneErrorSql("NEW.")} THEN 'error' ELSE 'normal' END`;
-const deletedLogStatusSql = `CASE WHEN ${logStandaloneErrorSql("OLD.")} THEN 'error' ELSE 'normal' END`;
+const insertedLogStatusSql = logStatusSql("NEW.");
+const deletedLogStatusSql = logStatusSql("OLD.");
 
 export const LOG_FACET_SCHEMA_SQL = `
   CREATE TABLE IF NOT EXISTS request_log_facets (
@@ -144,10 +144,10 @@ export const LOG_FACET_REBUILD_SQL = `
   SELECT
     upstream_host,
     route,
-    CASE WHEN ${LOG_STANDALONE_ERROR_SQL} THEN 'error' ELSE 'normal' END,
+    ${LOG_STATUS_SQL} AS log_status,
     COUNT(*)
   FROM request_logs
-  GROUP BY upstream_host, route, CASE WHEN ${LOG_STANDALONE_ERROR_SQL} THEN 'error' ELSE 'normal' END;
+  GROUP BY upstream_host, route, log_status;
 `;
 
 export const LOG_INTERNAL_STATE_SCHEMA_SQL = `

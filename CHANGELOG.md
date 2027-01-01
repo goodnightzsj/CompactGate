@@ -1,3 +1,12 @@
+## 2027-01-01 · 日志状态分桶表达式收敛到单一定义（Round 182）
+
+`CASE WHEN ${LOG_STANDALONE_ERROR_SQL} THEN 'error' ELSE 'normal' END` 在 `logger-schema.ts`（触发器 NEW./OLD. 与 `LOG_FACET_REBUILD_SQL` 的 SELECT/GROUP BY）与 `logger-page.ts`（两个物化 CTE）共五处逐字复制；分桶键决定持久化 `request_log_facets` 计数与日志页状态分面。
+
+- `src/server/logger-helpers.ts`（+7 / −0，716 → 723 行）：新增导出 `logStatusSql(columnPrefix = "")` 与 `LOG_STATUS_SQL = logStatusSql()`。
+- `src/server/logger-schema.ts`（+6 / −6，290 → 290 行）：触发器改调 `logStatusSql("NEW.")` / `logStatusSql("OLD.")`；`LOG_FACET_REBUILD_SQL` 的 SELECT 与 GROUP BY 改用 `LOG_STATUS_SQL AS log_status`（GROUP BY 引用输出别名，只保留一处表达式）。
+- `src/server/logger-page.ts`（+3 / −3，258 → 258 行）：`matching` / `model_matching` 两个 CTE 的状态列改用 `LOG_STATUS_SQL`。
+- 行为不变：内存库实测触发器计数与重建结果逐行一致；4 个日志测试文件 131 用例通过。
+
 ## 2027-01-01 · 统计指标投影与有效样本谓词收敛到单一定义（Round 181）
 
 `metricRowsSql` 与 `analyticsRowsSql` 重复定义 4 个指标 CASE 表达式（时长/首 token 有效性、`is_error`、`usage_observed`）；「非负有效时长」「非负有效首 token」谓词在 `logger-helpers.ts`、`logger-analytics-percentiles.ts` 与 `logger-analytics-sql.ts` 三处、五种写法并存。

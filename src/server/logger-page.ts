@@ -1,7 +1,7 @@
 import type { DatabaseSync } from "node:sqlite";
 import type { HostLogCount, ModelLogCount, RequestLogEntry, RequestLogPage } from "../shared/types.js";
 import {
-  buildFacetWhereClause, buildWhereClause, type LogPageOptions, LOG_EFFECTIVE_MODEL_SQL, LOG_STANDALONE_ERROR_SQL,
+  buildFacetWhereClause, buildWhereClause, type LogPageOptions, LOG_EFFECTIVE_MODEL_SQL, LOG_STATUS_SQL,
   normalizeLogStatus, normalizeRoute, providerCountsFromRouteCounts, readCount,
   readNullableNumber, rowToLogEntry
 } from "./logger-helpers.js";
@@ -103,13 +103,13 @@ function readFilteredFacets(db: DatabaseSync, options: LogPageOptions): FacetRow
   const models = buildFacetWhereClause({ route: options.route, status: options.status, host: options.host });
   // Materialize search/drilldown once; each facet still excludes its own filter.
   const matchingCte = `WITH matching AS MATERIALIZED (
-      SELECT route, upstream_host, CASE WHEN ${LOG_STANDALONE_ERROR_SQL} THEN 'error' ELSE 'normal' END AS log_status${sharedModelScope
+      SELECT route, upstream_host, ${LOG_STATUS_SQL} AS log_status${sharedModelScope
         ? `,
         (${LOG_EFFECTIVE_MODEL_SQL}) AS effective_model`
         : ""}
       FROM request_logs ${matching.sql}
     )${sharedModelScope ? "" : `, model_matching AS MATERIALIZED (
-      SELECT route, upstream_host, CASE WHEN ${LOG_STANDALONE_ERROR_SQL} THEN 'error' ELSE 'normal' END AS log_status,
+      SELECT route, upstream_host, ${LOG_STATUS_SQL} AS log_status,
         (${LOG_EFFECTIVE_MODEL_SQL}) AS effective_model
       FROM request_logs ${modelBase.sql}
     )`}`;

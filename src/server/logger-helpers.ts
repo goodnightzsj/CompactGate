@@ -139,6 +139,13 @@ export function logStandaloneErrorSql(columnPrefix = ""): string {
 
 export const LOG_STANDALONE_ERROR_SQL = logStandaloneErrorSql();
 
+/** Facet bucket key for a log row: the standalone error rule as 'error'/'normal'. */
+export function logStatusSql(columnPrefix = ""): string {
+  return `CASE WHEN ${logStandaloneErrorSql(columnPrefix)} THEN 'error' ELSE 'normal' END`;
+}
+
+export const LOG_STATUS_SQL = logStatusSql();
+
 export function providerCountsFromRouteCounts(
   counts: Record<"all" | RouteKind, number>
 ): ProviderLogCounts {
