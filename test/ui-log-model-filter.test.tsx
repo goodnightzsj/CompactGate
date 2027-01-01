@@ -57,7 +57,7 @@ function stubEnv() {
 describe("response model filter", () => {
   it("matches the effective response model in live merges", () => {
     const filtered = (entry: RequestLogEntry, model: string | null) =>
-      mergeLiveLogPage(emptyLogPage(10), entry, "all", "all", ALL_HOSTS_FILTER, "", "insert", undefined, model);
+      mergeLiveLogPage(emptyLogPage(10), entry, { route: "all", status: "all", host: ALL_HOSTS_FILTER, search: "", responseModel: model }, "insert");
     expect(filtered(log("match"), "gpt-a").logs.map((entry) => entry.request_id)).toEqual(["match"]);
     expect(filtered(log("other"), "gpt-b").logs).toEqual([]);
     const fallback = log("fallback", {

@@ -134,7 +134,7 @@ describe("RequestLogger", () => {
         for (const host of [undefined, entries[0].upstream_host]) {
           const page = logger.page({ limit: 20, offset: 0, host, drilldown });
           const live = entries.reduce((current, entry) => mergeLiveLogPage(current, entry,
-            "all", "all", host ?? ALL_HOSTS_FILTER, "", "insert", drilldown), emptyLogPage(20));
+            { route: "all", status: "all", host: host ?? ALL_HOSTS_FILTER, search: "", drilldown }, "insert"), emptyLogPage(20));
           expect(page.logs.map((entry) => entry.request_id)).toEqual(live.logs.map((entry) => entry.request_id));
           expect(page.total).toBe(live.total);
           expect(page.counts).toEqual(live.counts);
@@ -160,7 +160,7 @@ describe("RequestLogger", () => {
       for (const search of ["gpt_test", "%", "\\", "GpT", "Ä", "ä", "absent"]) {
         const page = logger.page({ limit: 20, offset: 0, search });
         const live = entries.reduce((current, entry) =>
-          mergeLiveLogPage(current, entry, "all", "all", ALL_HOSTS_FILTER, search), emptyLogPage(20));
+          mergeLiveLogPage(current, entry, { route: "all", status: "all", host: ALL_HOSTS_FILTER, search }), emptyLogPage(20));
         expect(page.logs.map((entry) => entry.request_id)).toEqual(live.logs.map((entry) => entry.request_id));
         expect(page.total).toBe(live.total);
         expect(page.counts).toEqual(live.counts);
@@ -203,7 +203,7 @@ describe("RequestLogger", () => {
         "unique-error-marker", "request-id-marker"
       ]) {
         const page = logger.page({ limit: 20, offset: 0, search });
-        const live = mergeLiveLogPage(emptyLogPage(20), entry, "all", "all", ALL_HOSTS_FILTER, search);
+        const live = mergeLiveLogPage(emptyLogPage(20), entry, { route: "all", status: "all", host: ALL_HOSTS_FILTER, search });
         expect(page.total, search).toBe(1);
         expect(live.total, search).toBe(1);
         expect(page.logs.map((item) => item.request_id), search).toEqual(["request-id-marker"]);

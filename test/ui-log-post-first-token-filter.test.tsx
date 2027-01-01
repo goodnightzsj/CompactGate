@@ -54,21 +54,12 @@ function stubEnv() {
   vi.stubGlobal("scrollTo", noop);
 }
 
-// mergeLiveLogPage / replayLiveLogEvents positional slots before the two
-// post-first-token thresholds: route, status, host, search, operation,
-// drilldown, responseModel, keyName, minDuration, maxDuration, outcome,
-// endpoint, statusCode, errorSummary, minFirstToken, maxFirstToken.
-const LIVE_ARGS = [
-  "all", "all", ALL_HOSTS_FILTER, "", "insert",
-  undefined, undefined, undefined, undefined, undefined,
-  undefined, undefined, undefined, undefined,
-  undefined, undefined
-] as const;
+const LIVE_FILTER = { route: "all", status: "all", host: ALL_HOSTS_FILTER, search: "" } as const;
 
 describe("minimum post-first-token latency filter", () => {
   it("matches slow tails in live merges, including the threshold and excluding invalid tails", () => {
     const filtered = (entry: RequestLogEntry, minPostFirstTokenMs: number) =>
-      mergeLiveLogPage(emptyLogPage(10), entry, ...LIVE_ARGS, minPostFirstTokenMs);
+      mergeLiveLogPage(emptyLogPage(10), entry, { ...LIVE_FILTER, minPostFirstTokenMs });
     expect(filtered(log("slow", { duration_ms: 1500, first_token_ms: 500 }), 1000).logs.map((entry) => entry.request_id)).toEqual(["slow"]);
     expect(filtered(log("boundary", { duration_ms: 2000, first_token_ms: 1000 }), 1000).logs.map((entry) => entry.request_id)).toEqual(["boundary"]);
     expect(filtered(log("fast", { duration_ms: 1999, first_token_ms: 1000 }), 1000).logs).toEqual([]);
@@ -134,14 +125,14 @@ describe("minimum post-first-token latency filter", () => {
 describe("maximum post-first-token latency filter", () => {
   it("matches faster tails in live merges, excluding the upper bound and invalid tails", () => {
     const filtered = (entry: RequestLogEntry, maxPostFirstTokenMs: number) =>
-      mergeLiveLogPage(emptyLogPage(10), entry, ...LIVE_ARGS, undefined, maxPostFirstTokenMs);
+      mergeLiveLogPage(emptyLogPage(10), entry, { ...LIVE_FILTER, maxPostFirstTokenMs });
     expect(filtered(log("fast", { duration_ms: 999, first_token_ms: 0 }), 1000).logs.map((entry) => entry.request_id)).toEqual(["fast"]);
     expect(filtered(log("boundary", { duration_ms: 2000, first_token_ms: 1000 }), 1000).logs).toEqual([]);
     expect(filtered(log("slow", { duration_ms: 1500, first_token_ms: 500 }), 1000).logs).toEqual([]);
     expect(filtered(log("missing", { duration_ms: 5000, first_token_ms: null }), 1000).logs).toEqual([]);
     expect(filtered(log("short", { duration_ms: 100, first_token_ms: 300 }), 1000).logs).toEqual([]);
     const ranged = (entry: RequestLogEntry) =>
-      mergeLiveLogPage(emptyLogPage(10), entry, ...LIVE_ARGS, 1000, 3000);
+      mergeLiveLogPage(emptyLogPage(10), entry, { ...LIVE_FILTER, minPostFirstTokenMs: 1000, maxPostFirstTokenMs: 3000 });
     expect(ranged(log("in-range", { duration_ms: 2500, first_token_ms: 1000 })).logs.map((entry) => entry.request_id)).toEqual(["in-range"]);
     expect(ranged(log("at-max", { duration_ms: 3000, first_token_ms: 0 })).logs).toEqual([]);
     expect(ranged(log("below-min", { duration_ms: 1999, first_token_ms: 1000 })).logs).toEqual([]);
@@ -221,9 +212,7 @@ describe("post-first-token filter requests", () => {
         { operation: "insert", entry: log("too-short", { duration_ms: 1500, first_token_ms: 1000 }) },
         { operation: "insert", entry: log("missing", { duration_ms: 5000, first_token_ms: null }) }
       ],
-      "all", "all", ALL_HOSTS_FILTER, "",
-      undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined,
-      undefined, undefined, 1000
+      { ...LIVE_FILTER, minPostFirstTokenMs: 1000 }
     );
     expect(replayed.logs.map((entry) => entry.request_id)).toEqual(["included"]);
   });

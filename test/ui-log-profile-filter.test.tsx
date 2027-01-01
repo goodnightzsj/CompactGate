@@ -58,23 +58,12 @@ function stubEnv() {
   vi.stubGlobal("scrollTo", noop);
 }
 
-// mergeLiveLogPage / replayLiveLogEvents positional slots before the profile
-// filter: route, status, host, search, operation, drilldown, responseModel,
-// keyName, minDuration, maxDuration, outcome, endpoint, statusCode,
-// errorSummary, minFirstToken, maxFirstToken, minPostFirstToken,
-// maxPostFirstToken, minGenerationTps, maxGenerationTps, searchRecovery, scene.
-const LIVE_ARGS = [
-  "all", "all", ALL_HOSTS_FILTER, "", "insert",
-  undefined, undefined, undefined, undefined, undefined,
-  undefined, undefined, undefined, undefined,
-  undefined, undefined, undefined, undefined,
-  undefined, undefined, undefined, undefined
-] as const;
+const LIVE_FILTER = { route: "all", status: "all", host: ALL_HOSTS_FILTER, search: "" } as const;
 
 describe("log profile filter", () => {
   it("matches live rows by recorded profile and matches the unrecorded group for null", () => {
     const filtered = (entry: RequestLogEntry, profileId: string | null) =>
-      mergeLiveLogPage(emptyLogPage(10), entry, ...LIVE_ARGS, profileId).logs.map((row) => row.request_id);
+      mergeLiveLogPage(emptyLogPage(10), entry, { ...LIVE_FILTER, profileId }).logs.map((row) => row.request_id);
     const alpha = log("alpha", { profile_id: "profile-a", profile_name: "Alpha" });
     const beta = log("beta", { profile_id: "profile-b", profile_name: "Beta" });
     const legacy = log("legacy", { profile_id: null, profile_name: null });
@@ -91,12 +80,7 @@ describe("log profile filter", () => {
         { operation: "insert", entry: beta },
         { operation: "insert", entry: legacy }
       ],
-      "all", "all", ALL_HOSTS_FILTER, "",
-      undefined, undefined, undefined, undefined, undefined,
-      undefined, undefined, undefined, undefined,
-      undefined, undefined, undefined, undefined,
-      undefined, undefined, undefined, undefined,
-      "profile-a"
+      { ...LIVE_FILTER, profileId: "profile-a" }
     );
     expect(replayed.logs.map((entry) => entry.request_id)).toEqual(["alpha"]);
   });

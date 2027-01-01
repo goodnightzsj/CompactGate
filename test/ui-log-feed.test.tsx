@@ -138,7 +138,7 @@ describe("live log page updates", () => {
       next_before_sequence: 4, has_more: true };
     const merged = mergeSnapshotLogPage(history, head);
     expect(merged).toMatchObject({ next_before_sequence: 1, has_more: false, total: 5 });
-    expect(mergeLiveLogPage(merged, row(6), "all", "all", "other.invalid", ""))
+    expect(mergeLiveLogPage(merged, row(6), { route: "all", status: "all", host: "other.invalid", search: "" }))
       .toMatchObject({ next_before_sequence: 1, has_more: false, total: 5, all_total: 6 });
     const disjoint = { ...head, logs: [row(8), row(7)], latest_sequence: 8, total: 8, all_total: 8, next_before_sequence: 7 };
     expect(mergeSnapshotLogPage(history, disjoint)).toEqual(disjoint);
@@ -149,7 +149,7 @@ describe("live log page updates", () => {
       total: 1, all_total: 2, counts: { all: 2, primary: 1, compact: 1, claude: 0 } };
     const result = replayLiveLogEvents(page,
       [{ operation: "insert", entry: requestLog("compact", { route: "compact", sequence: 2 }) }],
-      "primary", "all", ALL_HOSTS_FILTER, "");
+      { route: "primary", status: "all", host: ALL_HOSTS_FILTER, search: "" });
     expect(result.all_total).toBe(2);
     expect(result.counts.compact).toBe(1);
   });
@@ -238,19 +238,13 @@ describe("live log page updates", () => {
     const afterInsert = mergeLiveLogPage(
       initial,
       pending,
-      "primary",
-      "all",
-      ALL_HOSTS_FILTER,
-      "",
+      { route: "primary", status: "all", host: ALL_HOSTS_FILTER, search: "" },
       "insert"
     );
     const afterUpdate = mergeLiveLogPage(
       afterInsert,
       { ...pending, capture_status: "present" },
-      "primary",
-      "all",
-      ALL_HOSTS_FILTER,
-      "",
+      { route: "primary", status: "all", host: ALL_HOSTS_FILTER, search: "" },
       "update"
     );
 
@@ -287,10 +281,7 @@ describe("live log page updates", () => {
     const updated = mergeLiveLogPage(
       initial,
       requestLog("request-3"),
-      "all",
-      "all",
-      ALL_HOSTS_FILTER,
-      "",
+      { route: "all", status: "all", host: ALL_HOSTS_FILTER, search: "" },
       "insert"
     );
 
@@ -322,10 +313,7 @@ describe("live log page updates", () => {
         { operation: "insert", entry: requestLog("request-live") },
         { operation: "update", entry: { ...existing, capture_status: "present" } }
       ],
-      "all",
-      "all",
-      ALL_HOSTS_FILTER,
-      ""
+      { route: "all", status: "all", host: ALL_HOSTS_FILTER, search: "" }
     );
 
     expect(replayed.logs.map((entry) => entry.request_id)).toEqual([

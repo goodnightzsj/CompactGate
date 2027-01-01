@@ -54,16 +54,12 @@ function stubEnv() {
   vi.stubGlobal("scrollTo", noop);
 }
 
-const LIVE_ARGS = [
-  "all", "all", ALL_HOSTS_FILTER, "", "insert",
-  undefined, undefined, undefined, undefined, undefined,
-  undefined, undefined, undefined, undefined
-] as const;
+const LIVE_FILTER = { route: "all", status: "all", host: ALL_HOSTS_FILTER, search: "" } as const;
 
 describe("minimum first-token latency filter", () => {
   it("matches slow first tokens in live merges, including the threshold and excluding missing samples", () => {
     const filtered = (entry: RequestLogEntry, minFirstTokenMs: number) =>
-      mergeLiveLogPage(emptyLogPage(10), entry, ...LIVE_ARGS, minFirstTokenMs);
+      mergeLiveLogPage(emptyLogPage(10), entry, { ...LIVE_FILTER, minFirstTokenMs });
     expect(filtered(log("slow", { first_token_ms: 1500 }), 1000).logs.map((entry) => entry.request_id)).toEqual(["slow"]);
     expect(filtered(log("boundary", { first_token_ms: 1000 }), 1000).logs.map((entry) => entry.request_id)).toEqual(["boundary"]);
     expect(filtered(log("fast", { first_token_ms: 999 }), 1000).logs).toEqual([]);
@@ -128,13 +124,13 @@ describe("minimum first-token latency filter", () => {
 describe("maximum first-token latency filter", () => {
   it("matches faster first tokens in live merges, excluding the upper bound and missing samples", () => {
     const filtered = (entry: RequestLogEntry, maxFirstTokenMs: number) =>
-      mergeLiveLogPage(emptyLogPage(10), entry, ...LIVE_ARGS, undefined, maxFirstTokenMs);
+      mergeLiveLogPage(emptyLogPage(10), entry, { ...LIVE_FILTER, maxFirstTokenMs });
     expect(filtered(log("fast", { first_token_ms: 999 }), 1000).logs.map((entry) => entry.request_id)).toEqual(["fast"]);
     expect(filtered(log("boundary", { first_token_ms: 1000 }), 1000).logs).toEqual([]);
     expect(filtered(log("slow", { first_token_ms: 1500 }), 1000).logs).toEqual([]);
     expect(filtered(log("missing", { first_token_ms: null }), 1000).logs).toEqual([]);
     const ranged = (entry: RequestLogEntry) =>
-      mergeLiveLogPage(emptyLogPage(10), entry, ...LIVE_ARGS, 1000, 3000);
+      mergeLiveLogPage(emptyLogPage(10), entry, { ...LIVE_FILTER, minFirstTokenMs: 1000, maxFirstTokenMs: 3000 });
     expect(ranged(log("in-range", { first_token_ms: 1000 })).logs.map((entry) => entry.request_id)).toEqual(["in-range"]);
     expect(ranged(log("at-max", { first_token_ms: 3000 })).logs).toEqual([]);
     expect(ranged(log("below-min", { first_token_ms: 999 })).logs).toEqual([]);
@@ -214,8 +210,7 @@ describe("first-token filter requests", () => {
         { operation: "insert", entry: log("too-fast", { first_token_ms: 900 }) },
         { operation: "insert", entry: log("missing", { first_token_ms: null }) }
       ],
-      "all", "all", ALL_HOSTS_FILTER, "",
-      undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, 1000
+      { ...LIVE_FILTER, minFirstTokenMs: 1000 }
     );
     expect(replayed.logs.map((entry) => entry.request_id)).toEqual(["included"]);
   });

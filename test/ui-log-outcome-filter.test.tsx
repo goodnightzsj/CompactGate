@@ -57,7 +57,7 @@ function stubEnv() {
 describe("stream outcome filter", () => {
   it("matches the exact stream outcome in live merges, including unrecorded rows", () => {
     const filtered = (entry: RequestLogEntry, outcome: RequestLogEntry["stream_outcome"] | null) =>
-      mergeLiveLogPage(emptyLogPage(10), entry, "all", "all", ALL_HOSTS_FILTER, "", "insert", undefined, undefined, undefined, undefined, undefined, outcome);
+      mergeLiveLogPage(emptyLogPage(10), entry, { route: "all", status: "all", host: ALL_HOSTS_FILTER, search: "", outcome }, "insert");
     expect(filtered(log("match", { stream_outcome: "timeout" }), "timeout").logs.map((entry) => entry.request_id)).toEqual(["match"]);
     expect(filtered(log("other", { stream_outcome: "success" }), "timeout").logs).toEqual([]);
     const unrecorded = log("unrecorded", { stream_outcome: null });

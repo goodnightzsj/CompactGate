@@ -1,3 +1,12 @@
+## 2027-01-01 · 实时日志合并改为筛选条件对象（Round 171）
+
+`mergeLiveLogPage`、`replayLiveLogEvents` 与 `logEntryMatchesFilter` 以 20～26 个位置参数传递筛选条件（且 `mergeLiveLogPage` 内部把同一长参数列表重复传 5 次），调用方与测试不得不用 `undefined` 占位（测试里甚至用 18 个 `undefined` 的 `LIVE_ARGS` 数组和注释说明槽位），新增筛选维度容易错位。
+
+- `src/ui/logs/log-utils.ts`（+39 / −106，786 → 719 行）：三个函数统一改为接收既有的 `LogFilterCriteria` 对象（`mergeLiveLogPage(previous, nextEntry, filter, operation = "insert")`、`replayLiveLogEvents(page, events, filter)`、`logEntryMatchesFilter(entry, filter)`）；各计数作用域改为 `{ ...filter, route: "all" }` / `status: "all"` / `host: ALL_HOSTS_FILTER` / `responseModel: undefined` + `drilldown.model: undefined` 的派生对象，语义与旧实现一致；`logEntryMatchesFilter` 解构字段后保持原判断顺序与注释。
+- `src/ui/hooks/useLogFeed.ts`（+3 / −56，793 → 740 行）：`fetchPendingLogPage` / `fetchMoreLogPage` 直接传入 `query`，`handleLog` 改为 `mergeLiveLogPage(previous.page, payload.entry, appliedQuery, operation)`，删除两段 23 行的参数展开。
+- 测试：15 个测试文件同步改为对象形式（`...LIVE_FILTER` 常量或内联条件），删除 `LIVE_ARGS` 位置占位数组与槽位注释；所有断言与场景保持不变。
+- 行为不变：合并、重放、分面计数与过滤判断逻辑未改动；16 个相关测试文件 141 项通过。
+
 ## 2027-01-01 · 概览保留窗口按数据版本缓存（Round 170）
 
 Round 169 把概览的保留全量聚合拆成独立的流式扫描后，该聚合只依赖范围筛选（`route` / `scene` / `profile_id` / `status` / `model`），与所选时间范围和当前时钟无关；但 worker 每次带 `overview=1` 的统计请求仍会重新扫描整张表计算它（10 万行约 95～150ms），切换时间范围或 60 秒空闲轮询都会重复执行。

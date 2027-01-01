@@ -64,23 +64,12 @@ function stubEnv() {
   vi.stubGlobal("scrollTo", noop);
 }
 
-// mergeLiveLogPage / replayLiveLogEvents positional slots before the
-// searchRecovery filter: route, status, host, search, operation, drilldown,
-// responseModel, keyName, minDuration, maxDuration, outcome, endpoint,
-// statusCode, errorSummary, minFirstToken, maxFirstToken, minPostFirstToken,
-// maxPostFirstToken, minGenerationTps, maxGenerationTps.
-const LIVE_ARGS = [
-  "all", "all", ALL_HOSTS_FILTER, "", "insert",
-  undefined, undefined, undefined, undefined, undefined,
-  undefined, undefined, undefined, undefined,
-  undefined, undefined, undefined, undefined,
-  undefined, undefined
-] as const;
+const LIVE_FILTER = { route: "all", status: "all", host: ALL_HOSTS_FILTER, search: "" } as const;
 
 describe("search recovery filter", () => {
   it("matches live rows by record presence, outcome and reason", () => {
     const filtered = (entry: RequestLogEntry, filter: LogSearchRecoveryFilter) =>
-      mergeLiveLogPage(emptyLogPage(10), entry, ...LIVE_ARGS, filter).logs.map((row) => row.request_id);
+      mergeLiveLogPage(emptyLogPage(10), entry, { ...LIVE_FILTER, searchRecovery: filter }).logs.map((row) => row.request_id);
     const failed = log("failed", { web_search_recovery: recovery() });
     const success = log("success", {
       web_search_recovery: recovery({ reason: "unsupported", outcome: "success", native_status: 400, native_error: undefined })
@@ -166,11 +155,7 @@ describe("search recovery filter", () => {
         }) },
         { operation: "insert", entry: log("none", { web_search_recovery: null }) }
       ],
-      "all", "all", ALL_HOSTS_FILTER, "",
-      undefined, undefined, undefined, undefined, undefined,
-      undefined, undefined, undefined, undefined,
-      undefined, undefined, undefined, undefined,
-      undefined, undefined, "failed"
+      { ...LIVE_FILTER, searchRecovery: "failed" }
     );
     expect(replayed.logs.map((entry) => entry.request_id)).toEqual(["failed"]);
   });

@@ -57,7 +57,7 @@ function stubEnv() {
 describe("endpoint and status code filters", () => {
   it("matches the exact display endpoint and status code in live merges", () => {
     const filtered = (entry: RequestLogEntry, endpoint?: string, statusCode?: number) =>
-      mergeLiveLogPage(emptyLogPage(10), entry, "all", "all", ALL_HOSTS_FILTER, "", "insert", undefined, undefined, undefined, undefined, undefined, undefined, endpoint, statusCode);
+      mergeLiveLogPage(emptyLogPage(10), entry, { route: "all", status: "all", host: ALL_HOSTS_FILTER, search: "", endpoint, statusCode }, "insert");
     expect(filtered(log("match", { endpoint: "/v1/messages", status: 502 }), "/v1/messages", 502).logs.map((entry) => entry.request_id)).toEqual(["match"]);
     expect(filtered(log("other", { endpoint: "/v1/responses", status: 200 }), "/v1/messages").logs).toEqual([]);
     // Exact match: a longer path with the same prefix is not included.

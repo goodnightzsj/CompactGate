@@ -57,7 +57,7 @@ function stubEnv() {
 describe("upstream credential filter", () => {
   it("matches the exact key_name label in live merges, including the unlabeled group", () => {
     const filtered = (entry: RequestLogEntry, keyName: string | null) =>
-      mergeLiveLogPage(emptyLogPage(10), entry, "all", "all", ALL_HOSTS_FILTER, "", "insert", undefined, undefined, keyName);
+      mergeLiveLogPage(emptyLogPage(10), entry, { route: "all", status: "all", host: ALL_HOSTS_FILTER, search: "", keyName }, "insert");
     expect(filtered(log("match", { key_name: "primary-a" }), "primary-a").logs.map((entry) => entry.request_id)).toEqual(["match"]);
     expect(filtered(log("other", { key_name: "primary-b" }), "primary-a").logs).toEqual([]);
     const unlabeled = log("unlabeled", { key_name: null });

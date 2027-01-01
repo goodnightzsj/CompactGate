@@ -58,22 +58,12 @@ function stubEnv() {
   vi.stubGlobal("scrollTo", noop);
 }
 
-// mergeLiveLogPage / replayLiveLogEvents positional slots before the two
-// generation-speed thresholds: route, status, host, search, operation,
-// drilldown, responseModel, keyName, minDuration, maxDuration, outcome,
-// endpoint, statusCode, errorSummary, minFirstToken, maxFirstToken,
-// minPostFirstToken, maxPostFirstToken.
-const LIVE_ARGS = [
-  "all", "all", ALL_HOSTS_FILTER, "", "insert",
-  undefined, undefined, undefined, undefined, undefined,
-  undefined, undefined, undefined, undefined,
-  undefined, undefined, undefined, undefined
-] as const;
+const LIVE_FILTER = { route: "all", status: "all", host: ALL_HOSTS_FILTER, search: "" } as const;
 
 describe("minimum generation speed filter", () => {
   it("matches slower generation in live merges, including the threshold and excluding missing or invalid samples", () => {
     const filtered = (entry: RequestLogEntry, minGenerationTps: number) =>
-      mergeLiveLogPage(emptyLogPage(10), entry, ...LIVE_ARGS, minGenerationTps);
+      mergeLiveLogPage(emptyLogPage(10), entry, { ...LIVE_FILTER, minGenerationTps });
     expect(filtered(log("slow", { generation_sample: sample(100, 1000) }), 100).logs.map((entry) => entry.request_id)).toEqual(["slow"]);
     expect(filtered(log("fast", { generation_sample: sample(99, 1000) }), 100).logs).toEqual([]);
     expect(filtered(log("missing", { generation_sample: null }), 100).logs).toEqual([]);
@@ -138,14 +128,14 @@ describe("minimum generation speed filter", () => {
 describe("maximum generation speed filter", () => {
   it("matches slower generation in live merges, excluding the upper bound and missing or invalid samples", () => {
     const filtered = (entry: RequestLogEntry, maxGenerationTps: number) =>
-      mergeLiveLogPage(emptyLogPage(10), entry, ...LIVE_ARGS, undefined, maxGenerationTps);
+      mergeLiveLogPage(emptyLogPage(10), entry, { ...LIVE_FILTER, maxGenerationTps });
     expect(filtered(log("slow", { generation_sample: sample(50, 1000) }), 100).logs.map((entry) => entry.request_id)).toEqual(["slow"]);
     expect(filtered(log("boundary", { generation_sample: sample(100, 1000) }), 100).logs).toEqual([]);
     expect(filtered(log("fast", { generation_sample: sample(150, 1000) }), 100).logs).toEqual([]);
     expect(filtered(log("missing", { generation_sample: null }), 100).logs).toEqual([]);
     expect(filtered(log("short", { generation_sample: sample(50, 50) }), 100).logs).toEqual([]);
     const ranged = (entry: RequestLogEntry) =>
-      mergeLiveLogPage(emptyLogPage(10), entry, ...LIVE_ARGS, 50, 100);
+      mergeLiveLogPage(emptyLogPage(10), entry, { ...LIVE_FILTER, minGenerationTps: 50, maxGenerationTps: 100 });
     expect(ranged(log("in-range", { generation_sample: sample(50, 1000) })).logs.map((entry) => entry.request_id)).toEqual(["in-range"]);
     expect(ranged(log("at-max", { generation_sample: sample(100, 1000) })).logs).toEqual([]);
     expect(ranged(log("below-min", { generation_sample: sample(20, 1000) })).logs).toEqual([]);
@@ -226,9 +216,7 @@ describe("generation speed filter requests", () => {
         { operation: "insert", entry: log("too-slow", { generation_sample: sample(20, 1000) }) },
         { operation: "insert", entry: log("missing", { generation_sample: null }) }
       ],
-      "all", "all", ALL_HOSTS_FILTER, "",
-      undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined,
-      undefined, undefined, undefined, undefined, 50, 120
+      { ...LIVE_FILTER, minGenerationTps: 50, maxGenerationTps: 120 }
     );
     expect(replayed.logs.map((entry) => entry.request_id)).toEqual(["included"]);
   });

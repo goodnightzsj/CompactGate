@@ -69,33 +69,7 @@ export async function fetchPendingLogPage(
     pending.liveEvents = [];
     page = await fetchLogPage({ ...query, offset: 0 }, pending.controller.signal);
   } while (pending.snapshot && isCurrent());
-  return replayLiveLogEvents(
-    page,
-    pending.liveEvents,
-    query.route,
-    query.status,
-    query.host,
-    query.search,
-    query.drilldown,
-    query.responseModel,
-    query.keyName,
-    query.minDurationMs,
-    query.maxDurationMs,
-    query.outcome,
-    query.endpoint,
-    query.statusCode,
-    query.errorSummary,
-    query.minFirstTokenMs,
-    query.maxFirstTokenMs,
-    query.minPostFirstTokenMs,
-    query.maxPostFirstTokenMs,
-    query.minGenerationTps,
-    query.maxGenerationTps,
-    query.searchRecovery,
-    query.scene,
-    query.profileId,
-    query.resultCategory
-  );
+  return replayLiveLogEvents(page, pending.liveEvents, query);
 }
 
 export async function fetchMoreLogPage(
@@ -111,7 +85,7 @@ export async function fetchMoreLogPage(
   // pending. Start from its original window and grow it before replaying.
   const merged = replayLiveLogEvents({
     ...appendLogPage(baseline, next), limit: baseline.logs.length + query.limit
-  }, pending.liveEvents, query.route, query.status, query.host, query.search, query.drilldown, query.responseModel, query.keyName, query.minDurationMs, query.maxDurationMs, query.outcome, query.endpoint, query.statusCode, query.errorSummary, query.minFirstTokenMs, query.maxFirstTokenMs, query.minPostFirstTokenMs, query.maxPostFirstTokenMs, query.minGenerationTps, query.maxGenerationTps, query.searchRecovery, query.scene, query.profileId, query.resultCategory);
+  }, pending.liveEvents, query);
   return { ...merged, limit: query.limit };
 }
 
@@ -533,34 +507,7 @@ export function useLogFeed({
         const appliedQuery = appliedQueryRef.current;
         setLogState((previous) => {
           const operation = payload.operation ?? "insert";
-          const nextPage = mergeLiveLogPage(
-            previous.page,
-            payload.entry,
-            appliedQuery.route,
-            appliedQuery.status,
-            appliedQuery.host,
-            appliedQuery.search,
-            operation,
-            appliedQuery.drilldown,
-            appliedQuery.responseModel,
-            appliedQuery.keyName,
-            appliedQuery.minDurationMs,
-            appliedQuery.maxDurationMs,
-            appliedQuery.outcome,
-            appliedQuery.endpoint,
-            appliedQuery.statusCode,
-            appliedQuery.errorSummary,
-            appliedQuery.minFirstTokenMs,
-            appliedQuery.maxFirstTokenMs,
-            appliedQuery.minPostFirstTokenMs,
-            appliedQuery.maxPostFirstTokenMs,
-            appliedQuery.minGenerationTps,
-            appliedQuery.maxGenerationTps,
-            appliedQuery.searchRecovery,
-            appliedQuery.scene,
-            appliedQuery.profileId,
-            appliedQuery.resultCategory
-          );
+          const nextPage = mergeLiveLogPage(previous.page, payload.entry, appliedQuery, operation);
           const existing = previous.page.logs.some(
             (entry) => entry.request_id === payload.entry.request_id
           );

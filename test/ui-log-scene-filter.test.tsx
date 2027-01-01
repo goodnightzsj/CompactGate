@@ -58,23 +58,12 @@ function stubEnv() {
   vi.stubGlobal("scrollTo", noop);
 }
 
-// mergeLiveLogPage / replayLiveLogEvents positional slots before the scene
-// filter: route, status, host, search, operation, drilldown, responseModel,
-// keyName, minDuration, maxDuration, outcome, endpoint, statusCode,
-// errorSummary, minFirstToken, maxFirstToken, minPostFirstToken,
-// maxPostFirstToken, minGenerationTps, maxGenerationTps, searchRecovery.
-const LIVE_ARGS = [
-  "all", "all", ALL_HOSTS_FILTER, "", "insert",
-  undefined, undefined, undefined, undefined, undefined,
-  undefined, undefined, undefined, undefined,
-  undefined, undefined, undefined, undefined,
-  undefined, undefined, undefined
-] as const;
+const LIVE_FILTER = { route: "all", status: "all", host: ALL_HOSTS_FILTER, search: "" } as const;
 
 describe("Claude scene log filter", () => {
   it("matches live rows by recorded scene and never matches rows without one", () => {
     const filtered = (entry: RequestLogEntry, scene: "background" | "web_search" | "default") =>
-      mergeLiveLogPage(emptyLogPage(10), entry, ...LIVE_ARGS, scene).logs.map((row) => row.request_id);
+      mergeLiveLogPage(emptyLogPage(10), entry, { ...LIVE_FILTER, scene }).logs.map((row) => row.request_id);
     const background = log("background", { claude_scene: "background" });
     const webSearch = log("web_search", { claude_scene: "web_search" });
     const none = log("none", { claude_scene: null });
@@ -90,11 +79,7 @@ describe("Claude scene log filter", () => {
         { operation: "insert", entry: webSearch },
         { operation: "insert", entry: none }
       ],
-      "all", "all", ALL_HOSTS_FILTER, "",
-      undefined, undefined, undefined, undefined, undefined,
-      undefined, undefined, undefined, undefined,
-      undefined, undefined, undefined, undefined,
-      undefined, undefined, undefined, "background"
+      { ...LIVE_FILTER, scene: "background" }
     );
     expect(replayed.logs.map((entry) => entry.request_id)).toEqual(["background"]);
   });

@@ -57,7 +57,7 @@ function stubEnv() {
 describe("error summary filter", () => {
   it("matches the trimmed error summary in live merges", () => {
     const filtered = (entry: RequestLogEntry, errorSummary?: string) =>
-      mergeLiveLogPage(emptyLogPage(10), entry, "all", "all", ALL_HOSTS_FILTER, "", "insert", undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, errorSummary);
+      mergeLiveLogPage(emptyLogPage(10), entry, { route: "all", status: "all", host: ALL_HOSTS_FILTER, search: "", errorSummary }, "insert");
     expect(filtered(log("match", { error_summary: "upstream failed" }), "upstream failed").logs.map((entry) => entry.request_id)).toEqual(["match"]);
     expect(filtered(log("padded", { error_summary: "  upstream failed  " }), "upstream failed").logs.map((entry) => entry.request_id)).toEqual(["padded"]);
     expect(filtered(log("other", { error_summary: "boom" }), "upstream failed").logs).toEqual([]);

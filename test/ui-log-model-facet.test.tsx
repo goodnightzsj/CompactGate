@@ -54,30 +54,32 @@ function stubEnv() {
   vi.stubGlobal("scrollTo", noop);
 }
 
+const UNFILTERED = { route: "all", status: "all", host: ALL_HOSTS_FILTER, search: "" } as const;
+
 describe("log response model facet", () => {
   it("increments the model facet on live merges without letting the model filter hide other models", () => {
     const alpha = mergeLiveLogPage(
       emptyLogPage(10), log("m-1", { response_model: "alpha", response_model_source: "upstream" }),
-      "all", "all", ALL_HOSTS_FILTER, "", "insert"
+      UNFILTERED
     );
     expect(alpha.model_counts).toEqual([{ model: "alpha", total: 1 }]);
 
     const fallback = mergeLiveLogPage(
       alpha, log("m-2", { sequence: 6, response_model: null, response_model_source: "target_fallback", target_model: "alpha" }),
-      "all", "all", ALL_HOSTS_FILTER, "", "insert"
+      UNFILTERED
     );
     expect(fallback.model_counts).toEqual([{ model: "alpha", total: 2 }]);
 
     const duplicate = mergeLiveLogPage(
       fallback, log("m-2", { sequence: 6, response_model: null, response_model_source: "target_fallback", target_model: "alpha" }),
-      "all", "all", ALL_HOSTS_FILTER, "", "insert"
+      UNFILTERED
     );
     expect(duplicate.model_counts).toEqual([{ model: "alpha", total: 2 }]);
 
     // Filtering to alpha keeps the beta row out of the list but still counted in the facet.
     const scoped = mergeLiveLogPage(
       fallback, log("m-3", { sequence: 7, response_model: "beta", response_model_source: "upstream" }),
-      "all", "all", ALL_HOSTS_FILTER, "", "insert", undefined, "alpha"
+      { ...UNFILTERED, responseModel: "alpha" }
     );
     expect(scoped.total).toBe(2);
     expect(scoped.logs.map((entry) => entry.request_id)).toEqual(["m-2", "m-1"]);
@@ -86,16 +88,14 @@ describe("log response model facet", () => {
     // A drilldown model filter is excluded from the facet for the same reason.
     const drilldown = mergeLiveLogPage(
       fallback, log("m-4", { sequence: 8, response_model: "beta", response_model_source: "upstream" }),
-      "all", "all", ALL_HOSTS_FILTER, "", "insert", {
-        from: "2026-12-27T00:00:00Z", to: "2026-12-29T00:00:00Z", model: "alpha"
-      }
+      { ...UNFILTERED, drilldown: { from: "2026-12-27T00:00:00Z", to: "2026-12-29T00:00:00Z", model: "alpha" } }
     );
     expect(drilldown.total).toBe(2);
     expect(drilldown.model_counts).toEqual([{ model: "alpha", total: 2 }, { model: "beta", total: 1 }]);
 
     const unknown = mergeLiveLogPage(
       fallback, log("m-5", { sequence: 9, response_model: null, response_model_source: "unavailable" }),
-      "all", "all", ALL_HOSTS_FILTER, "", "insert"
+      UNFILTERED
     );
     expect(unknown.model_counts).toEqual([{ model: "alpha", total: 2 }, { model: null, total: 1 }]);
   });

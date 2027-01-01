@@ -57,7 +57,7 @@ function stubEnv() {
 describe("minimum duration filter", () => {
   it("matches slow requests in live merges, including the threshold itself", () => {
     const filtered = (entry: RequestLogEntry, minDurationMs: number) =>
-      mergeLiveLogPage(emptyLogPage(10), entry, "all", "all", ALL_HOSTS_FILTER, "", "insert", undefined, undefined, undefined, minDurationMs);
+      mergeLiveLogPage(emptyLogPage(10), entry, { route: "all", status: "all", host: ALL_HOSTS_FILTER, search: "", minDurationMs }, "insert");
     expect(filtered(log("slow", { duration_ms: 1500 }), 1000).logs.map((entry) => entry.request_id)).toEqual(["slow"]);
     expect(filtered(log("boundary", { duration_ms: 1000 }), 1000).logs.map((entry) => entry.request_id)).toEqual(["boundary"]);
     expect(filtered(log("fast", { duration_ms: 999 }), 1000).logs).toEqual([]);
@@ -121,12 +121,12 @@ describe("minimum duration filter", () => {
 describe("maximum duration filter", () => {
   it("matches faster requests in live merges, excluding the upper bound itself", () => {
     const filtered = (entry: RequestLogEntry, maxDurationMs: number) =>
-      mergeLiveLogPage(emptyLogPage(10), entry, "all", "all", ALL_HOSTS_FILTER, "", "insert", undefined, undefined, undefined, undefined, maxDurationMs);
+      mergeLiveLogPage(emptyLogPage(10), entry, { route: "all", status: "all", host: ALL_HOSTS_FILTER, search: "", maxDurationMs }, "insert");
     expect(filtered(log("fast", { duration_ms: 999 }), 1000).logs.map((entry) => entry.request_id)).toEqual(["fast"]);
     expect(filtered(log("boundary", { duration_ms: 1000 }), 1000).logs).toEqual([]);
     expect(filtered(log("slow", { duration_ms: 1500 }), 1000).logs).toEqual([]);
     const ranged = (entry: RequestLogEntry) =>
-      mergeLiveLogPage(emptyLogPage(10), entry, "all", "all", ALL_HOSTS_FILTER, "", "insert", undefined, undefined, undefined, 1000, 3000);
+      mergeLiveLogPage(emptyLogPage(10), entry, { route: "all", status: "all", host: ALL_HOSTS_FILTER, search: "", minDurationMs: 1000, maxDurationMs: 3000 }, "insert");
     expect(ranged(log("in-range", { duration_ms: 1000 })).logs.map((entry) => entry.request_id)).toEqual(["in-range"]);
     expect(ranged(log("at-max", { duration_ms: 3000 })).logs).toEqual([]);
     expect(ranged(log("below-min", { duration_ms: 999 })).logs).toEqual([]);

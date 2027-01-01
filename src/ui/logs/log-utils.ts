@@ -425,30 +425,8 @@ export function mergeSnapshotLogPage(
 export function mergeLiveLogPage(
   previous: RequestLogPage,
   nextEntry: RequestLogEntry,
-  routeFilter: "all" | RouteKind,
-  statusFilter: "all" | LogStatusKind,
-  hostFilter: string,
-  searchFilter: string,
-  operation: "insert" | "update" = "insert",
-  drilldown?: LogDrilldownFilter,
-  responseModelFilter?: string | null,
-  keyNameFilter?: string | null,
-  minDurationMs?: number,
-  maxDurationMs?: number,
-  outcomeFilter?: StreamOutcome | null,
-  endpointFilter?: string,
-  statusCodeFilter?: number,
-  errorSummaryFilter?: string,
-  minFirstTokenMs?: number,
-  maxFirstTokenMs?: number,
-  minPostFirstTokenMs?: number,
-  maxPostFirstTokenMs?: number,
-  minGenerationTps?: number,
-  maxGenerationTps?: number,
-  searchRecoveryFilter?: LogSearchRecoveryFilter,
-  sceneFilter?: ClaudeScene,
-  profileIdFilter?: string | null,
-  resultCategoryFilter?: RequestResultCategory | null
+  filter: LogFilterCriteria,
+  operation: "insert" | "update" = "insert"
 ): RequestLogPage {
   if (operation === "update") {
     const existingIndex = previous.logs.findIndex(
@@ -469,13 +447,17 @@ export function mergeLiveLogPage(
   const duplicate = (nextEntry.sequence !== undefined && previous.latest_sequence !== undefined &&
     nextEntry.sequence <= previous.latest_sequence) ||
     previous.logs.some((entry) => entry.request_id === nextEntry.request_id);
-  const matchesFilter = logEntryMatchesFilter(nextEntry, routeFilter, statusFilter, hostFilter, searchFilter, drilldown, responseModelFilter, keyNameFilter, minDurationMs, maxDurationMs, outcomeFilter, endpointFilter, statusCodeFilter, errorSummaryFilter, minFirstTokenMs, maxFirstTokenMs, minPostFirstTokenMs, maxPostFirstTokenMs, minGenerationTps, maxGenerationTps, searchRecoveryFilter, sceneFilter, profileIdFilter, resultCategoryFilter);
-  const matchesRouteCountScope = logEntryMatchesFilter(nextEntry, "all", statusFilter, hostFilter, searchFilter, drilldown, responseModelFilter, keyNameFilter, minDurationMs, maxDurationMs, outcomeFilter, endpointFilter, statusCodeFilter, errorSummaryFilter, minFirstTokenMs, maxFirstTokenMs, minPostFirstTokenMs, maxPostFirstTokenMs, minGenerationTps, maxGenerationTps, searchRecoveryFilter, sceneFilter, profileIdFilter, resultCategoryFilter);
-  const matchesStatusCountScope = logEntryMatchesFilter(nextEntry, routeFilter, "all", hostFilter, searchFilter, drilldown, responseModelFilter, keyNameFilter, minDurationMs, maxDurationMs, outcomeFilter, endpointFilter, statusCodeFilter, errorSummaryFilter, minFirstTokenMs, maxFirstTokenMs, minPostFirstTokenMs, maxPostFirstTokenMs, minGenerationTps, maxGenerationTps, searchRecoveryFilter, sceneFilter, profileIdFilter, resultCategoryFilter);
-  const matchesHostCountScope = logEntryMatchesFilter(nextEntry, routeFilter, statusFilter, ALL_HOSTS_FILTER, searchFilter, drilldown, responseModelFilter, keyNameFilter, minDurationMs, maxDurationMs, outcomeFilter, endpointFilter, statusCodeFilter, errorSummaryFilter, minFirstTokenMs, maxFirstTokenMs, minPostFirstTokenMs, maxPostFirstTokenMs, minGenerationTps, maxGenerationTps, searchRecoveryFilter, sceneFilter, profileIdFilter, resultCategoryFilter);
+  const matchesFilter = logEntryMatchesFilter(nextEntry, filter);
+  const matchesRouteCountScope = logEntryMatchesFilter(nextEntry, { ...filter, route: "all" });
+  const matchesStatusCountScope = logEntryMatchesFilter(nextEntry, { ...filter, status: "all" });
+  const matchesHostCountScope = logEntryMatchesFilter(nextEntry, { ...filter, host: ALL_HOSTS_FILTER });
   // The model facet counts every model in the current route/status/host scope,
   // so the entry's own model filter and drilldown model are left out here.
-  const matchesModelCountScope = logEntryMatchesFilter(nextEntry, routeFilter, statusFilter, hostFilter, searchFilter, drilldown ? { ...drilldown, model: undefined } : undefined, undefined, keyNameFilter, minDurationMs, maxDurationMs, outcomeFilter, endpointFilter, statusCodeFilter, errorSummaryFilter, minFirstTokenMs, maxFirstTokenMs, minPostFirstTokenMs, maxPostFirstTokenMs, minGenerationTps, maxGenerationTps, searchRecoveryFilter, sceneFilter, profileIdFilter, resultCategoryFilter);
+  const matchesModelCountScope = logEntryMatchesFilter(nextEntry, {
+    ...filter,
+    responseModel: undefined,
+    drilldown: filter.drilldown ? { ...filter.drilldown, model: undefined } : undefined
+  });
   const loadedWindowSize = Math.max(previous.limit, previous.logs.length);
   const matchingLogs = matchesFilter
     ? mergeUniqueLogs([nextEntry, ...previous.logs.filter((entry) => entry.request_id !== nextEntry.request_id)])
@@ -518,59 +500,10 @@ export function mergeLiveLogPage(
 export function replayLiveLogEvents(
   page: RequestLogPage,
   events: StudioLogEvent[],
-  routeFilter: "all" | RouteKind,
-  statusFilter: "all" | LogStatusKind,
-  hostFilter: string,
-  searchFilter: string,
-  drilldown?: LogDrilldownFilter,
-  responseModelFilter?: string | null,
-  keyNameFilter?: string | null,
-  minDurationMs?: number,
-  maxDurationMs?: number,
-  outcomeFilter?: StreamOutcome | null,
-  endpointFilter?: string,
-  statusCodeFilter?: number,
-  errorSummaryFilter?: string,
-  minFirstTokenMs?: number,
-  maxFirstTokenMs?: number,
-  minPostFirstTokenMs?: number,
-  maxPostFirstTokenMs?: number,
-  minGenerationTps?: number,
-  maxGenerationTps?: number,
-  searchRecoveryFilter?: LogSearchRecoveryFilter,
-  sceneFilter?: ClaudeScene,
-  profileIdFilter?: string | null,
-  resultCategoryFilter?: RequestResultCategory | null
+  filter: LogFilterCriteria
 ): RequestLogPage {
   return events.reduce(
-    (current, event) => mergeLiveLogPage(
-      current,
-      event.entry,
-      routeFilter,
-      statusFilter,
-      hostFilter,
-      searchFilter,
-      event.operation ?? "insert",
-      drilldown,
-      responseModelFilter,
-      keyNameFilter,
-      minDurationMs,
-      maxDurationMs,
-      outcomeFilter,
-      endpointFilter,
-      statusCodeFilter,
-      errorSummaryFilter,
-      minFirstTokenMs,
-      maxFirstTokenMs,
-      minPostFirstTokenMs,
-      maxPostFirstTokenMs,
-      minGenerationTps,
-      maxGenerationTps,
-      searchRecoveryFilter,
-      sceneFilter,
-      profileIdFilter,
-      resultCategoryFilter
-    ),
+    (current, event) => mergeLiveLogPage(current, event.entry, filter, event.operation ?? "insert"),
     page
   );
 }
@@ -600,32 +533,32 @@ export function logPostFirstTokenMs(entry: Pick<RequestLogEntry, "duration_ms" |
     : null;
 }
 
-function logEntryMatchesFilter(
-  entry: RequestLogEntry,
-  routeFilter: "all" | RouteKind,
-  statusFilter: "all" | LogStatusKind,
-  hostFilter: string,
-  searchFilter: string,
-  drilldown?: LogDrilldownFilter,
-  responseModelFilter?: string | null,
-  keyNameFilter?: string | null,
-  minDurationMs?: number,
-  maxDurationMs?: number,
-  outcomeFilter?: StreamOutcome | null,
-  endpointFilter?: string,
-  statusCodeFilter?: number,
-  errorSummaryFilter?: string,
-  minFirstTokenMs?: number,
-  maxFirstTokenMs?: number,
-  minPostFirstTokenMs?: number,
-  maxPostFirstTokenMs?: number,
-  minGenerationTps?: number,
-  maxGenerationTps?: number,
-  searchRecoveryFilter?: LogSearchRecoveryFilter,
-  sceneFilter?: ClaudeScene,
-  profileIdFilter?: string | null,
-  resultCategoryFilter?: RequestResultCategory | null
-): boolean {
+function logEntryMatchesFilter(entry: RequestLogEntry, filter: LogFilterCriteria): boolean {
+  const {
+    route: routeFilter,
+    status: statusFilter,
+    host: hostFilter,
+    search: searchFilter,
+    drilldown,
+    responseModel: responseModelFilter,
+    keyName: keyNameFilter,
+    minDurationMs,
+    maxDurationMs,
+    outcome: outcomeFilter,
+    endpoint: endpointFilter,
+    statusCode: statusCodeFilter,
+    errorSummary: errorSummaryFilter,
+    minFirstTokenMs,
+    maxFirstTokenMs,
+    minPostFirstTokenMs,
+    maxPostFirstTokenMs,
+    minGenerationTps,
+    maxGenerationTps,
+    searchRecovery: searchRecoveryFilter,
+    scene: sceneFilter,
+    profileId: profileIdFilter,
+    resultCategory: resultCategoryFilter
+  } = filter;
   const routeMatches = routeFilter === "all" || entry.route === routeFilter;
   const statusMatches = statusFilter === "all" || logStatusKind(entry) === statusFilter;
   const hostMatches = hostFilter === ALL_HOSTS_FILTER || entry.upstream_host === hostFilter;
