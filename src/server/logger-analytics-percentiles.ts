@@ -132,22 +132,54 @@ function metricBucket<K>(buckets: Map<K, MetricSamples>, key: K): MetricSamples 
   return samples;
 }
 
+// The four sample columns in PERCENTILE_COLUMNS order, shared by the full
+// snapshot scan and the range-only scan.
+const SAMPLE_COLUMNS_SQL = `
+      CASE WHEN ${VALID_DURATION_SQL} THEN duration_ms END AS duration_ms,
+      CASE WHEN ${VALID_FIRST_TOKEN_SQL} THEN first_token_ms END AS first_token_ms,
+      ${LOG_POST_FIRST_TOKEN_MS_SQL} AS post_first_token_ms,
+      ${LOG_GENERATION_TPS_SQL} AS generation_tps`;
+
 function percentileScanSql(filterSql: string, calendarOffsetSql: string | null, includeDimensions: boolean): string {
   const dimensionColumns = includeDimensions
-    ? `(${LOG_EFFECTIVE_MODEL_SQL}) AS model_key, (${LOG_DISPLAY_ENDPOINT_SQL}) AS endpoint_key,`
+    ? `\n      (${LOG_EFFECTIVE_MODEL_SQL}) AS model_key, (${LOG_DISPLAY_ENDPOINT_SQL}) AS endpoint_key,`
     : "";
   return `
     SELECT
       substr(time, 1, 13) AS hour,
-      ${calendarOffsetSql ? `date(time, ${calendarOffsetSql})` : "NULL"} AS day,
-      ${dimensionColumns}
-      CASE WHEN ${VALID_DURATION_SQL} THEN duration_ms END AS duration_ms,
-      CASE WHEN ${VALID_FIRST_TOKEN_SQL} THEN first_token_ms END AS first_token_ms,
-      ${LOG_POST_FIRST_TOKEN_MS_SQL} AS post_first_token_ms,
-      ${LOG_GENERATION_TPS_SQL} AS generation_tps
+      ${calendarOffsetSql ? `date(time, ${calendarOffsetSql})` : "NULL"} AS day,${dimensionColumns}${SAMPLE_COLUMNS_SQL}
     FROM request_logs
     WHERE time >= ? AND time < ?${filterSql}
   `;
+}
+
+function percentileRangeSql(filterSql: string): string {
+  return `
+    SELECT${SAMPLE_COLUMNS_SQL}
+    FROM request_logs
+    WHERE time >= ? AND time < ?${filterSql}
+  `;
+}
+
+/** Range percentiles only (previous-period and five-minute summaries): scans
+ * just the four sample columns without the hour column or partition buckets. */
+export function readRangePercentiles(
+  db: DatabaseSync,
+  from: string,
+  to: string,
+  filter: StatsScopeFilter
+): PercentileSet {
+  const statement = db.prepare(percentileRangeSql(filter.sql));
+  statement.setReturnArrays(true);
+  const rows = statement.all(from, to, ...filter.params) as unknown as unknown[][];
+  const samples = emptyMetricSamples();
+  for (const row of rows) {
+    for (let index = 0; index < PERCENTILE_COLUMNS.length; index++) {
+      const value = row[index];
+      if (typeof value === "number") samples[index].push(value);
+    }
+  }
+  return percentileSet(samples);
 }
 
 export function readSnapshotPercentiles(

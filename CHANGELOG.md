@@ -1,3 +1,12 @@
+## 2027-01-01 · 摘要比较路径改用仅范围百分位扫描（Round 177）
+
+`readSummary` 在未传入预计算百分位时（`compare=previous` 的上一周期摘要、概览近 5 分钟摘要）调用 `readSnapshotPercentiles(..., null, false)` 只取 `.range`，却仍读取 `hour` 列、构造小时键并分组小时桶（10 万行实测 77.4ms，仅范围扫描 53.5ms）。
+
+- `src/server/logger-analytics-percentiles.ts`（+39 / −7，218 → 250 行）：抽出 `SAMPLE_COLUMNS_SQL`（4 个样本列表达式）供 `percentileScanSql` 与新增 `percentileRangeSql` 共用；新增导出 `readRangePercentiles(db, from, to, filter): PercentileSet`——只选 4 个样本列、`setReturnArrays(true)` 读数组行、经既有 `percentileSet` 计算 P50/P95/samples。
+- `src/server/logger-analytics.ts`（+4 / −2，830 → 832 行）：`readSummary` 兜底改为 `readRangePercentiles(db, options.from, options.to, filter)`；`readSnapshotPercentiles` 的 `includeDimensions=false` 路径继续供 usage 视图快照使用。
+- 行为不变：范围分位数与空样本形状一致；43 组选项（含新增 `includeOverview: true` + `compare=previous` 概览用例）与 Round 176 实现逐字段一致。
+- 性能（10 万行，同进程交替 A/B）：仅范围扫描 77.4ms → 53.5ms；上一周期含 ~10 万行且 `compare=previous` 的 `readLogStats` 中位 263.4ms → 237.9ms（约 −9.7%）。
+
 ## 2027-01-01 · 最慢请求列表并入统计快照扫描（Round 176）
 
 完整统计快照除主快照语句外还单独执行 `slowestListsSql`：先把范围内全部日志投影成 11 列窄 CTE（约 62ms / 10 万行）再跑 4 个 top-5 分支（约 16ms），而主快照的 `analytics_rows` 已物化同样的行并包含除 `request_id` 外的全部列。

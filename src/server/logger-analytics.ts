@@ -41,6 +41,7 @@ import {
   type SlowestKind
 } from "./logger-analytics-sql.js";
 import {
+  readRangePercentiles,
   readSnapshotPercentiles,
   type PercentileSet,
   type PercentileSummary
@@ -543,9 +544,10 @@ function readSummary(
   const filter = statsScopeFilter(options);
   // The snapshot passes the percentiles its range scan already computed; the
   // previous-period comparison and the five-minute overview read their own
-  // range percentiles, and a missing metric aggregate from its own scan.
+  // range percentiles from a range-only scan, and a missing metric aggregate
+  // from its own scan.
   const resolved = percentiles
-    ?? readSnapshotPercentiles(db, options.from, options.to, filter, null, false).range;
+    ?? readRangePercentiles(db, options.from, options.to, filter);
   return {
     ...readUsageSummary(db, options, metric ?? readSummaryMetric(db, options.from, options.to, filter)),
     duration_p50_ms: resolved.duration_ms.p50,
