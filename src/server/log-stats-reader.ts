@@ -89,6 +89,18 @@ export class LogStatsReader {
     });
   }
 
+  /** Starts the worker ahead of the first request so its startup (module
+   * load, read-only connection, pragmas) overlaps with server startup instead
+   * of a user-facing read. Failures surface on the next real request. */
+  prewarm(): void {
+    if (this.closed || this.worker || this.stopping) return;
+    try {
+      this.startWorker();
+    } catch {
+      // A spawn failure is reported by the next queued request.
+    }
+  }
+
   /** Waits for the active query, then holds the queue idle until the returned
    * release runs. Storage maintenance holds every reader so main-thread writes
    * never overlap a worker read transaction; holds run in request order. */

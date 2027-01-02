@@ -1016,6 +1016,24 @@ describe("log statistics reader", () => {
     await expect(reader.read(range)).rejects.toThrow(/unable to open database/i);
   });
 
+  it("prewarms both read workers and still serves and closes them", async () => {
+    const { logger } = await fixture();
+    logger.prewarmReadWorkers();
+    logger.prewarmReadWorkers();
+    expect((await logger.statsAsync(range)).summary.requests).toBe(1);
+    expect((await logger.pageAsync({ limit: 5, offset: 0, search: "fixture" })).total).toBe(1);
+    await logger.close();
+  });
+
+  it("reports a missing database on the next read after a failed prewarm", async () => {
+    const dir = await mkdtemp(path.join(os.tmpdir(), "compactgate-stats-missing-"));
+    cleanups.push(() => rm(dir, { recursive: true, force: true }));
+    const reader = new LogStatsReader(path.join(dir, "missing.sqlite"));
+    cleanups.push(() => reader.close());
+    expect(() => reader.prewarm()).not.toThrow();
+    await expect(reader.read(range)).rejects.toThrow(/unable to open database/i);
+  });
+
   it("times out only the active query and resumes maintenance and searches after the worker exits", async () => {
     const { logger, writer } = await fixture();
     writer.exec("UPDATE request_logs SET incoming_request_body = 'saved body', body_status = 'present'");

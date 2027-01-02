@@ -450,6 +450,16 @@ export class RequestLogger extends EventTarget {
     return this.statsReader.read(options, signal);
   }
 
+  /** Starts both log read workers ahead of the first statistics snapshot or
+   * filtered page request; server startup calls this once the logger is ready. */
+  prewarmReadWorkers(): void {
+    if (this.closed) return;
+    this.statsReader ??= new LogStatsReader(this.databasePath);
+    this.pageReader ??= new LogStatsReader(this.databasePath);
+    this.statsReader.prewarm();
+    this.pageReader.prewarm();
+  }
+
   getByRequestId(requestId: string):
     | { status: "found"; entry: RequestLogEntry }
     | { status: "not_found" }

@@ -64,7 +64,7 @@ if (${JSON.stringify(failure)} === "before-shutdown") {
 `);
     let shutdownFailed = false;
     const result = await promisify(execFile)(process.execPath, [...(failedShutdown ? ["--import", preload] : []), "scripts/isolated-e2e.mjs"], {
-      cwd: process.cwd(), timeout: 120_000, maxBuffer: 1024 * 1024,
+      cwd: process.cwd(), timeout: 180_000, maxBuffer: 1024 * 1024,
       env: { PATH: process.env.PATH, TMPDIR: dir, CI: "1",
         COMPACTGATE_SOURCE_URL: `http://127.0.0.1:${address.port}`, COMPACTGATE_SOURCE_CONFIG: sourcePath,
         COMPACTGATE_CONFIG: sourcePath, COMPACTGATE_CAPTURE_DIR: captures, COMPACTGATE_LOG_DB: path.join(dir, "source.sqlite"),

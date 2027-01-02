@@ -22,6 +22,9 @@ const configStore = await loadConfigStore(configPath);
 const { host, port } = parseListenAddress(configStore.get().listen);
 const logger = createRequestLogger(configStore);
 const server = await createCompactGateServer(configStore, logger);
+// Warm the log read workers while the console is still loading, so the first
+// statistics snapshot or filtered log page skips the worker startup wait.
+logger.prewarmReadWorkers();
 
 server.on("error", (error: NodeJS.ErrnoException) => {
   if (error.code === "EADDRINUSE") {

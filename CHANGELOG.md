@@ -1,3 +1,14 @@
+## 2027-01-01 · 启动时预热日志读 worker（Round 184）
+
+两个日志读 worker（统计与筛选分页）都在首次请求时才惰性启动，启动开销（线程 + 模块加载 + 只读连接）落在用户第一次打开仪表盘或首次筛选日志上：tsx 实测首读 180.8ms / 167.1ms，worker 就绪后仅 13.4ms / 5.2ms。
+
+- `src/server/log-stats-reader.ts`（+12 / −0，213 → 225 行）：新增 `prewarm()`（未关闭且无 worker 时启动，不 ref、幂等、同步失败静默，下一次真实请求照常报错）。
+- `src/server/logger.ts`（+10 / −0，926 → 936 行）：新增 `prewarmReadWorkers()`，创建两个 reader 并各预热一次。
+- `src/server/main.ts`（+3 / −0，133 → 136 行）：服务创建后调用 `logger.prewarmReadWorkers()`。
+- `test/log-stats-reader.test.ts`（+18，1149 → 1167 行）：新增预热后读取与关闭用例、缺失数据库预热后仍正确报错用例。
+- `test/isolated-e2e.test.ts`（1 行）：`execFile` 超时预算 120s → 180s（全量并行负载下曾撞 120s 超时，单跑 32.3s 通过）。
+- 实测：首读统计 180.8ms → 27.0ms，首次筛选分页 167.1ms → 5.5ms；2 个相关测试文件 44 用例通过。
+
 ## 2027-01-01 · 日志读请求分道：统计与筛选分页各用独立 worker（Round 183）
 
 统计快照与带筛选日志分页共用同一个 `LogStatsReader`（单 worker、单队列、8 项 `LogReadCache`）：12 万行实测统计运行中到达的 search 分页由 90ms 拖到 772ms，且 8 次不同分页筛选即可把统计缓存挤出（再读 583ms 重算）。
