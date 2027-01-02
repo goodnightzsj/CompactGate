@@ -9,6 +9,7 @@ import { readLogViews } from "../logs/log-views.js";
 import { useThemeMode } from "../hooks/useThemeMode.js";
 import { StudioSidebar } from "../layout/StudioSidebar.js";
 import { ProfileDeleteDialogHost } from "./ProfileDeleteDialogHost.js";
+import { preloadStudioPagesWhenIdle } from "./studio-page-chunks.js";
 import { StudioPageOutlet } from "./StudioPageOutlet.js";
 import { useStudioNavigation } from "./useStudioNavigation.js";
 import { useStudioPageModels } from "./useStudioPageModels.js";
@@ -66,6 +67,8 @@ export function StudioApp() {
     themeMode,
     setThemeMode
   ]);
+
+  useEffect(() => preloadStudioPagesWhenIdle(), []);
 
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {

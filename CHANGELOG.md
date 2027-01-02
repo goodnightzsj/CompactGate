@@ -1,3 +1,12 @@
+## 2027-01-01 · 页面分块预热与已加载页同步渲染（Round 185）
+
+新开页面后首次点击任意按需加载页面，即使分块已缓存也会先闪现「正在加载页面…」并约 310ms 后才渲染（`React.lazy` 首次挂载必挂起、React 约 300ms 后重试），第二次访问仅 9–16ms；侧栏悬停预热只导入模块，未把已解析组件交给懒加载包装器。
+
+- `src/ui/app/studio-page-chunks.ts`（+67 / −18，33 → 82 行）：新增 `preloadablePage(load, pick)`——保留 `React.lazy` 冷路径，`preload()` 保存解析出的组件，已加载时 `Page` 直接 `createElement` 同步渲染；`preloadStudioPage` 改调页面 `preload()`；新增 `preloadStudioPagesWhenIdle()`（`requestIdleCallback` 超时 2000ms，退回 200ms 定时器，返回取消函数）。
+- `src/ui/app/StudioApp.tsx`（+3，143 → 146 行）：挂载时 `useEffect(() => preloadStudioPagesWhenIdle(), [])`。
+- 新增 `test/ui-page-preload.test.ts`（47 行）与 `test/ui-page-preload-render.test.tsx`（50 行）：空闲调度/取消与七页加载、回退定时器、冷渲染与预热后同步渲染（不插入回退节点）。
+- 实测（Playwright，隔离预览）：日志页首次点击 310ms → 12ms、仪表盘 514ms → 23ms，均无回退闪现；2 个新测试文件 4 用例通过。
+
 ## 2027-01-01 · 启动时预热日志读 worker（Round 184）
 
 两个日志读 worker（统计与筛选分页）都在首次请求时才惰性启动，启动开销（线程 + 模块加载 + 只读连接）落在用户第一次打开仪表盘或首次筛选日志上：tsx 实测首读 180.8ms / 167.1ms，worker 就绪后仅 13.4ms / 5.2ms。
